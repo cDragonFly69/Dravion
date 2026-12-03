@@ -1,10 +1,19 @@
 name: Build Windows Installer
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish installer and latest.yml to GitHub Releases for auto-update'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
@@ -42,7 +51,7 @@ jobs:
         run: pnpm run build:native
 
       - name: Build Windows installer
-        run: pnpm run build:desktop:assets && pnpm run ensure:electron-runtime && pnpm exec electron-builder --config config/electron-builder.config.cjs --win
+        run: pnpm run build:desktop:assets && pnpm run ensure:electron-runtime && pnpm exec electron-builder --config config/electron-builder.config.cjs --win --publish never
 
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
@@ -54,3 +63,22 @@ jobs:
             dist/latest.yml
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish Windows assets to GitHub Release
+        if: github.event_name == 'push' || inputs.publish_release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$version" }
+          $files = @()
+          $files += Get-ChildItem -Path dist -Filter "*.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+          $files += Get-ChildItem -Path dist -Filter "*.blockmap" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+          if (Test-Path "dist/latest.yml") { $files += (Resolve-Path "dist/latest.yml").Path }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Tavro $tag" --notes "Automated release for $tag" --latest $files
+          } else {
+            gh release upload $tag --clobber $files
+          }

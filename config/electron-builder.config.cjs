@@ -1009,10 +1009,9 @@ module.exports = {
   npmRebuild: true,
   publish: {
     provider: 'github',
-    owner: 'stablyai',
-    repo: devChannelRepo ?? 'tavro',
-    // Keep main-repo releases draft until release-cut verifies all assets; early --publish always would expose missing Windows installers.
-    releaseType: devChannelRepo ? 'prerelease' : 'draft'
+    owner: 'cDragonFly69',
+    repo: 'Dravion',
+    releaseType: 'release'
   }
 }
 

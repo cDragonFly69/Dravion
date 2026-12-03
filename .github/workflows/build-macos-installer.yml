@@ -1,10 +1,19 @@
 name: Build macOS Installer
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish installer to GitHub Releases'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-macos:
@@ -44,3 +53,24 @@ jobs:
             dist/*.zip
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish macOS assets to GitHub Release
+        if: github.event_name == 'push' || inputs.publish_release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="${GITHUB_REF_TYPE:-}"
+          if [ "$TAG" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v${VERSION}"
+          fi
+          shopt -s nullglob
+          FILES=(dist/*.dmg dist/*.zip dist/latest-mac.yml)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "${FILES[@]}"
+          else
+            gh release create "$TAG" --title "Tavro $TAG" --notes "Automated release for $TAG" --latest "${FILES[@]}"
+          fi
