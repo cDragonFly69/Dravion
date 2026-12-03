@@ -1,0 +1,2002 @@
+--- a/src/shared/network/managed-network.ts
++++ b/src/shared/network/managed-network.ts
+@@ -44,6 +44,11 @@
+   source: NetworkSource
+   state: 'open' | 'completed' | 'failed' | 'blocked'
+   route: 'direct' | 'proxy' | 'blocked' | null
++  proxyEndpoint?: string
++  routeCandidates?: string[]
++  routeEvidence?: 'connection' | 'session'
++  routeError?: string
++  fromCache?: boolean
+   startedAt: number
+   endedAt?: number
+   bytesSent: number | null
+--- a/src/main/network/managed/network-monitor.ts
++++ b/src/main/network/managed/network-monitor.ts
+@@ -16,12 +16,26 @@
+     target: { host: string; port: number; protocol: string }
+   ): TrackedNetworkEntry {
+     if (
+-      [...this.entries.values()].filter((entry) => entry.state === 'open').length >=
+-      MAX_OPEN_CONNECTIONS
++      [...this.entries.values()].filter(
++        (entry) => entry.state === 'open' && entry.bytesSent !== null
++      ).length >= MAX_OPEN_CONNECTIONS
+     ) {
+       throw new Error('Too many managed network connections.')
+     }
+-    const entry: TrackedNetworkEntry = {
++    return this.create(source, target, 0)
++  }
++  observe(
++    source: NetworkSource,
++    target: { host: string; port: number; protocol: string }
++  ): NetworkEntry {
++    return this.create(source, target, null)
++  }
++  private create<T extends number | null>(
++    source: NetworkSource,
++    target: { host: string; port: number; protocol: string },
++    bytes: T
++  ): NetworkEntry & { bytesSent: T; bytesReceived: T } {
++    const entry: NetworkEntry & { bytesSent: T; bytesReceived: T } = {
+       id: String(++this.sequence),
+       host: target.host,
+       port: String(target.port),
+@@ -30,12 +44,14 @@
+       state: 'open',
+       route: null,
+       startedAt: Date.now(),
+-      bytesSent: 0,
+-      bytesReceived: 0
++      bytesSent: bytes,
++      bytesReceived: bytes
+     }
+     this.entries.set(entry.id, entry)
+     while (this.entries.size > MAX_NETWORK_ENTRIES) {
+-      const oldest = [...this.entries.values()].find((value) => value.state !== 'open')
++      const oldest = [...this.entries.values()].find(
++        (value) => value.state !== 'open' || value.bytesSent === null
++      )
+       if (!oldest) {
+         break
+       }
+--- a/src/main/network/managed/network-service.ts
++++ b/src/main/network/managed/network-service.ts
+@@ -27,7 +27,7 @@
+ const SOURCES = ['app', 'browser', 'claude', 'executor'] as const satisfies NetworkSource[]
+ export type ManagedNetworkSource = (typeof SOURCES)[number]
+ export class NetworkService {
+-  private readonly monitor = new NetworkMonitor()
++  readonly monitor = new NetworkMonitor()
+   private readonly settings: NetworkSettingsStore
+   private activeSettings: ManagedNetworkSettings
+   private readonly listeners = new Map<ManagedNetworkSource, Server>()
+@@ -294,6 +294,10 @@
+       throw new Error('Proxy loop refused.')
+     }
+     entry.route = proxy ? 'proxy' : 'direct'
++    entry.routeEvidence = 'connection'
++    if (proxy) {
++      entry.proxyEndpoint = new URL(proxy).origin
++    }
+     const upstream = await connectNetworkTarget(
+       entry.host,
+       Number(entry.port),
+--- a/src/main/network/managed/network-desktop.ts
++++ b/src/main/network/managed/network-desktop.ts
+@@ -1,6 +1,54 @@
+ import type { App } from 'electron'
+ import { join } from 'node:path'
+ import { NetworkService, type ManagedNetworkSource } from './network-service'
++import {
++  NetworkRequestObserver,
++  type NetworkRequestEvent,
++  type NetworkRequestDetails
++} from './network-request-observer'
++import { findSessionProxyApplicationState } from '../proxy-session-application-state'
++import type { ProxySession } from '../electron-default-proxy-session'
++
++type ObservedSession = ProxySession
++const requestObservers = new WeakMap<ObservedSession, NetworkRequestObserver>()
++
++export function observeSessionNetworkRequest(
++  session: ObservedSession,
++  source: 'app' | 'browser' | 'claude',
++  event: NetworkRequestEvent,
++  details: NetworkRequestDetails
++): void {
++  const network = desktopNetwork
++  if (!network) {
++    return
++  }
++  let observer = requestObservers.get(session)
++  if (!observer) {
++    observer = new NetworkRequestObserver(
++      network.monitor,
++      source,
++      async (url) => {
++        const revision = findSessionProxyApplicationState(session)?.tail
++        const route = await session.resolveProxy(url)
++        if (findSessionProxyApplicationState(session)?.tail !== revision) {
++          throw Object.assign(new Error('Proxy policy changed during observation.'), {
++            code: 'PROXY_POLICY_CHANGED'
++          })
++        }
++        return route
++      },
++      () =>
++        !(source === 'claude' ? network.claudeProxyMode !== 'inherit' : network.protectionActive)
++    )
++    requestObservers.set(session, observer)
++  }
++  observer.record(event, details)
++}
++
++export function closeSessionNetworkObservation(session: ObservedSession): void {
++  requestObservers.get(session)?.close()
++  requestObservers.delete(session)
++}
+ 
+ let desktopNetwork: NetworkService | undefined
+ 
+--- a/src/main/network/electron-proxy-request-guard.ts
++++ b/src/main/network/electron-proxy-request-guard.ts
+@@ -1,11 +1,34 @@
+ import type { Session } from 'electron'
+ import { getProxySessionApplicationReadiness } from './proxy-settings'
++import { observeSessionNetworkRequest } from './managed/network-desktop'
++
++const observedSessions = new WeakSet<Session>()
+ 
+ /** Hold default-session requests until the newest app-wide proxy transition settles. */
+-export function installElectronProxyRequestGuard(proxySession: Session): void {
+-  proxySession.webRequest.onBeforeRequest((_details, callback) => {
++export function installElectronProxyRequestGuard(
++  proxySession: Session,
++  source: 'app' | 'claude' = 'app'
++): void {
++  if (!observedSessions.has(proxySession)) {
++    observedSessions.add(proxySession)
++    proxySession.webRequest.onBeforeRedirect((details) =>
++      observeSessionNetworkRequest(proxySession, source, 'onBeforeRedirect', details)
++    )
++    proxySession.webRequest.onCompleted((details) =>
++      observeSessionNetworkRequest(proxySession, source, 'onCompleted', details)
++    )
++    proxySession.webRequest.onErrorOccurred((details) =>
++      observeSessionNetworkRequest(proxySession, source, 'onErrorOccurred', details)
++    )
++  }
++  proxySession.webRequest.onBeforeRequest((details, callback) => {
+     const readiness = getProxySessionApplicationReadiness(proxySession)
+-    const answer = (ready: boolean): void => callback(ready ? {} : { cancel: true })
++    const answer = (ready: boolean): void => {
++      if (ready) {
++        observeSessionNetworkRequest(proxySession, source, 'onBeforeRequest', details)
++      }
++      callback(ready ? {} : { cancel: true })
++    }
+     if (typeof readiness === 'boolean') {
+       answer(readiness)
+     } else {
+--- a/src/main/host/electron-http-client.ts
++++ b/src/main/host/electron-http-client.ts
+@@ -51,7 +51,7 @@
+   }
+   if (claudeSession?.endpoint !== proxy.endpoint) {
+     const partition = session.fromPartition('tavro-managed-claude', { cache: false })
+-    installElectronProxyRequestGuard(partition)
++    installElectronProxyRequestGuard(partition, 'claude')
+     claudeSession = {
+       endpoint: proxy.endpoint,
+       session: partition,
+--- a/src/main/browser/sessions/requests/browser-session-request-gate.ts
++++ b/src/main/browser/sessions/requests/browser-session-request-gate.ts
+@@ -5,7 +5,11 @@
+   isProxySessionApplicationReady
+ } from '../../../network/proxy-settings'
+ import { onProxySessionReadinessChanged } from '../../../network/proxy-session-readiness-listeners'
+-import { answerBrowserSessionBeforeRequest } from './browser-session-request-decisions'
++import {
++  answerBrowserSessionBeforeRequest,
++  retainBrowserSessionRequestLifecycle
++} from './browser-session-request-decisions'
++import { closeSessionNetworkObservation } from '../../../network/managed/network-desktop'
+ import { reportBrowserSessionWebRequest } from './browser-session-web-request-observer'
+ import { holdBrowserSessionWebRequest } from './browser-session-web-request-owner'
+ 
+@@ -28,9 +32,8 @@
+ 
+ /**
+  * Any session listener makes every page request wait on main (Electron's per-request loader
+- * gate), so the gate listens only while it can change an outcome: until the session's newest
+- * proxy policy applies (requests fail closed rather than leave unproxied, including after a
+- * failed or retired policy), while extensions need request decisions, and while a holder needs it.
++ * gate). The network panel also needs the destination before a request leaves; recording shares
++ * this owner so it cannot replace the proxy/extension security decisions.
+  */
+ function refresh(session: Session): void {
+   const gated = gatedSessions.get(session)
+@@ -51,11 +54,11 @@
+ 
+ function listen(session: Session): () => void {
+   return holdBrowserSessionWebRequest(session, 'onBeforeRequest', (details, callback) => {
+-    reportBrowserSessionWebRequest(session, 'onBeforeRequest', details)
+     // Rechecked after every wait: a newer policy can start applying before the held request leaves.
+     const decide = (): void => {
+       const readiness = getProxySessionApplicationReadiness(session)
+       if (readiness === true) {
++        reportBrowserSessionWebRequest(session, 'onBeforeRequest', details)
+         answerBrowserSessionBeforeRequest(session, details, callback)
+       } else if (readiness === false) {
+         callback({ cancel: true })
+@@ -72,6 +75,7 @@
+     return
+   }
+   const onExtensionsChanged = (): void => refresh(session)
++  const releaseLifecycle = retainBrowserSessionRequestLifecycle(session)
+   session.extensions?.on('extension-loaded', onExtensionsChanged)
+   session.extensions?.on('extension-unloaded', onExtensionsChanged)
+   gatedSessions.set(session, {
+@@ -80,9 +84,12 @@
+     stop: () => {
+       session.extensions?.off('extension-loaded', onExtensionsChanged)
+       session.extensions?.off('extension-unloaded', onExtensionsChanged)
++      releaseObservation()
++      releaseLifecycle()
++      closeSessionNetworkObservation(session)
+     }
+   })
+-  refresh(session)
++  const releaseObservation = holdBrowserSessionRequestGate(session)
+ }
+ 
+ export function removeBrowserSessionRequestGate(session: Session): void {
+--- a/src/main/browser/sessions/requests/browser-session-request-decisions.ts
++++ b/src/main/browser/sessions/requests/browser-session-request-decisions.ts
+@@ -132,9 +132,35 @@
+ const WEB_URLS = { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }
+ const releaseHeadersReceived = new WeakMap<Electron.Session, () => void>()
+ const releaseRequestLifecycle = new WeakMap<Electron.Session, () => void>()
++const retainedRequestLifecycle = new WeakMap<Electron.Session, number>()
++const requestedRequestLifecycle = new WeakSet<Electron.Session>()
++
++export function retainBrowserSessionRequestLifecycle(session: Electron.Session): () => void {
++  retainedRequestLifecycle.set(session, (retainedRequestLifecycle.get(session) ?? 0) + 1)
++  ensureBrowserSessionRequestLifecycle(session)
++  let released = false
++  return () => {
++    if (released) {
++      return
++    }
++    released = true
++    const remaining = (retainedRequestLifecycle.get(session) ?? 1) - 1
++    if (remaining > 0) {
++      retainedRequestLifecycle.set(session, remaining)
++    } else {
++      retainedRequestLifecycle.delete(session)
++    }
++    releaseUnusedRequestLifecycle(session)
++  }
++}
+ 
+ /** Shared completion handlers also release enforcement state for cache hits and failed requests. */
+ export function installBrowserSessionRequestLifecycle(session: Electron.Session): void {
++  requestedRequestLifecycle.add(session)
++  ensureBrowserSessionRequestLifecycle(session)
++}
++
++function ensureBrowserSessionRequestLifecycle(session: Electron.Session): void {
+   if (releaseRequestLifecycle.has(session)) {
+     return
+   }
+@@ -161,13 +187,28 @@
+     (details) => finished('onErrorOccurred', details),
+     WEB_URLS
+   )
++  const releaseRedirect = holdBrowserSessionWebRequest(
++    session,
++    'onBeforeRedirect',
++    (details) => reportBrowserSessionWebRequest(session, 'onBeforeRedirect', details),
++    WEB_URLS
++  )
+   releaseRequestLifecycle.set(session, () => {
+     releaseCompleted()
+     releaseErrorOccurred()
++    releaseRedirect()
+   })
+ }
+ 
+ export function removeBrowserSessionRequestLifecycle(session: Electron.Session): void {
++  requestedRequestLifecycle.delete(session)
++  releaseUnusedRequestLifecycle(session)
++}
++
++function releaseUnusedRequestLifecycle(session: Electron.Session): void {
++  if (requestedRequestLifecycle.has(session) || retainedRequestLifecycle.has(session)) {
++    return
++  }
+   const release = releaseRequestLifecycle.get(session)
+   if (release) {
+     releaseRequestLifecycle.delete(session)
+--- a/src/main/browser/sessions/requests/browser-session-web-request-observer.ts
++++ b/src/main/browser/sessions/requests/browser-session-web-request-observer.ts
+@@ -1,3 +1,5 @@
++import { observeSessionNetworkRequest } from '../../../network/managed/network-desktop'
++
+ /**
+  * Electron allows one session.webRequest listener per event, and any listener at all turns off
+  * extensions' own chrome.webRequest for the whole session (electron_browser_client.cc
+@@ -70,6 +72,14 @@
+   event: ObservedWebRequestEvent,
+   details: ObservedWebRequestDetails
+ ): void {
++  if (
++    event === 'onBeforeRequest' ||
++    event === 'onBeforeRedirect' ||
++    event === 'onCompleted' ||
++    event === 'onErrorOccurred'
++  ) {
++    observeSessionNetworkRequest(session, 'browser', event, details)
++  }
+   if (details.webContentsId !== undefined) {
+     const observers = guestObservers.get(details.webContentsId)
+     if (observers) {
+--- a/src/main/browser/extensions/requests/browser-extension-web-request-observer.ts
++++ b/src/main/browser/extensions/requests/browser-extension-web-request-observer.ts
+@@ -99,12 +99,6 @@
+       'onResponseStarted',
+       (details) => forward(session, 'onResponseStarted', details),
+       OBSERVE_ALL
+-    ),
+-    holdBrowserSessionWebRequest(
+-      session,
+-      'onBeforeRedirect',
+-      (details) => forward(session, 'onBeforeRedirect', details),
+-      OBSERVE_ALL
+     )
+   )
+   installBrowserSessionRequestLifecycle(session)
+--- /dev/null
++++ b/src/main/network/managed/network-request-observer.ts
+@@ -0,0 +1,149 @@
++import type { NetworkEntry, NetworkSource } from '../../../shared/network/managed-network'
++import { MAX_NETWORK_ENTRIES, type NetworkMonitor } from './network-monitor'
++import { normalizeHost, safeNetworkError } from './network-policy'
++
++type ResolvedRoute = Pick<NetworkEntry, 'route' | 'proxyEndpoint' | 'routeCandidates'>
++const PROXY_SCHEMES: Record<string, string> = {
++  PROXY: 'http',
++  HTTPS: 'https',
++  SOCKS: 'socks4',
++  SOCKS4: 'socks4',
++  SOCKS5: 'socks5'
++}
++
++/** A PAC list is a set of possible routes, never evidence that its first member was used. */
++export function parseSessionProxyRoute(result: string): ResolvedRoute {
++  const candidates = result
++    .split(';')
++    .map((value) => value.trim())
++    .filter(Boolean)
++    .map((value) => {
++      if (value === 'DIRECT') {
++        return value
++      }
++      const match = /^(PROXY|HTTPS|SOCKS|SOCKS4|SOCKS5)\s+(\S+)$/.exec(value)
++      if (!match) {
++        throw new Error('Unrecognized proxy resolution.')
++      }
++      const url = new URL(`${PROXY_SCHEMES[match[1]!]!}://${match[2]}`)
++      if (
++        !url.hostname ||
++        (url.port && Number(url.port) < 1) ||
++        (url.pathname && url.pathname !== '/') ||
++        url.search ||
++        url.hash
++      ) {
++        throw new Error('Invalid proxy endpoint.')
++      }
++      // Construct from host fields so credentials can never enter IPC or the connection list.
++      return `${url.protocol}//${url.host}`
++    })
++  if (candidates.length === 0) {
++    throw new Error('No proxy resolution was returned.')
++  }
++  if (candidates.length > 1) {
++    return { route: null, routeCandidates: candidates }
++  }
++  return candidates[0] === 'DIRECT'
++    ? { route: 'direct' }
++    : { route: 'proxy', proxyEndpoint: candidates[0] }
++}
++
++export type NetworkRequestDetails = { id: number; url: string; fromCache?: boolean; error?: string }
++export type NetworkRequestEvent =
++  | 'onBeforeRequest'
++  | 'onBeforeRedirect'
++  | 'onCompleted'
++  | 'onErrorOccurred'
++
++export class NetworkRequestObserver {
++  private readonly pending = new Map<number, NetworkEntry>()
++  private generation = 0
++
++  constructor(
++    private readonly monitor: NetworkMonitor,
++    private readonly source: NetworkSource,
++    private readonly resolveProxy: (url: string) => Promise<string>,
++    private readonly shouldObserve: () => boolean
++  ) {}
++
++  record(event: NetworkRequestEvent, details: NetworkRequestDetails): void {
++    if (event === 'onBeforeRequest') {
++      this.begin(details)
++      return
++    }
++    const entry = this.pending.get(details.id)
++    if (!entry) {
++      return
++    }
++    this.pending.delete(details.id)
++    if (details.fromCache) {
++      entry.fromCache = true
++      entry.route = null
++      delete entry.proxyEndpoint
++      delete entry.routeCandidates
++      delete entry.routeEvidence
++      delete entry.routeError
++    }
++    const error =
++      event === 'onErrorOccurred'
++        ? safeNetworkError({ code: details.error?.replace(/^net::/, '') })
++        : undefined
++    this.monitor.finish(entry, error)
++  }
++
++  close(): void {
++    this.generation += 1
++    for (const entry of this.pending.values()) {
++      this.monitor.finish(entry, 'Request observation ended with the browser session.')
++    }
++    this.pending.clear()
++  }
++
++  private begin(details: NetworkRequestDetails): void {
++    const previous = this.pending.get(details.id)
++    if (previous) {
++      this.monitor.finish(previous)
++    }
++    this.pending.delete(details.id)
++    if (!this.shouldObserve()) {
++      return
++    }
++    let url: URL
++    try {
++      url = new URL(details.url)
++    } catch {
++      return
++    }
++    if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) {
++      return
++    }
++    const entry = this.monitor.observe(this.source, {
++      host: normalizeHost(url.hostname),
++      port: Number(url.port || (url.protocol === 'https:' || url.protocol === 'wss:' ? 443 : 80)),
++      protocol: url.protocol.slice(0, -1).toUpperCase()
++    })
++    this.pending.set(details.id, entry)
++    while (this.pending.size > MAX_NETWORK_ENTRIES) {
++      const oldest = this.pending.entries().next().value!
++      this.monitor.finish(oldest[1], 'Request observation limit reached.')
++      this.pending.delete(oldest[0])
++    }
++    // Do not delay, reroute, consume the body or retain a request URL for monitoring.
++    void this.resolveRoute(entry, url.href, this.generation)
++  }
++
++  private async resolveRoute(entry: NetworkEntry, url: string, generation: number): Promise<void> {
++    try {
++      const result = await this.resolveProxy(url)
++      if (generation !== this.generation || entry.fromCache) {
++        return
++      }
++      Object.assign(entry, parseSessionProxyRoute(result), { routeEvidence: 'session' })
++    } catch (error) {
++      if (generation === this.generation && !entry.fromCache) {
++        entry.routeError = safeNetworkError(error)
++      }
++    }
++  }
++}
+--- /dev/null
++++ b/src/main/network/managed/network-request-observer.test.ts
+@@ -0,0 +1,83 @@
++import { expect, test } from 'vitest'
++import { NetworkMonitor } from './network-monitor'
++import { NetworkRequestObserver, parseSessionProxyRoute } from './network-request-observer'
++
++test('route metadata removes credentials and never turns a PAC fallback chain into an observed exit', () => {
++  expect(parseSessionProxyRoute('PROXY fixture-user:fixture-password@127.0.0.1:7890')).toEqual({
++    route: 'proxy',
++    proxyEndpoint: 'http://127.0.0.1:7890'
++  })
++  expect(parseSessionProxyRoute('SOCKS5 [::1]:1080; DIRECT')).toEqual({
++    route: null,
++    routeCandidates: ['socks5://[::1]:1080', 'DIRECT']
++  })
++  expect(parseSessionProxyRoute('DIRECT')).toEqual({ route: 'direct' })
++  expect(() => parseSessionProxyRoute('PROXY 127.0.0.1:7890/private?token=fixture')).toThrow()
++  expect(() => parseSessionProxyRoute('')).toThrow()
++})
++
++test('redirects, cache hits and a retired session cannot receive another request’s delayed route', async () => {
++  const monitor = new NetworkMonitor()
++  const answers = new Map<string, (route: string) => void>()
++  const observer = new NetworkRequestObserver(
++    monitor,
++    'app',
++    (url) => new Promise((resolve) => answers.set(new URL(url).host, resolve)),
++    () => true
++  )
++  const first = { id: 1, url: 'https://first.example/private?token=fixture-secret' }
++  const second = { id: 1, url: 'https://second.example/private' }
++  const cached = { id: 2, url: 'https://cached.example/private' }
++  observer.record('onBeforeRequest', first)
++  observer.record('onBeforeRedirect', first)
++  observer.record('onBeforeRequest', second)
++  observer.record('onBeforeRequest', cached)
++  observer.record('onCompleted', { ...cached, fromCache: true })
++  await Promise.resolve()
++  answers.get('second.example')!('PROXY 127.0.0.1:7890')
++  answers.get('cached.example')!('PROXY 127.0.0.1:7890')
++  await new Promise<void>((resolve) => setImmediate(resolve))
++  observer.record('onCompleted', second)
++  observer.close()
++  answers.get('first.example')!('DIRECT')
++  await new Promise<void>((resolve) => setImmediate(resolve))
++  const snapshot = monitor.snapshot()
++  expect(snapshot.entries).toMatchObject([
++    {
++      host: 'cached.example',
++      route: null,
++      fromCache: true,
++      state: 'completed',
++      bytesSent: null,
++      bytesReceived: null
++    },
++    {
++      host: 'second.example',
++      route: 'proxy',
++      proxyEndpoint: 'http://127.0.0.1:7890',
++      routeEvidence: 'session',
++      state: 'completed'
++    },
++    { host: 'first.example', route: null, state: 'completed' }
++  ])
++  expect(JSON.stringify(snapshot)).not.toMatch(/fixture-secret|private|token/)
++  expect(snapshot.entries[0]).not.toHaveProperty('proxyEndpoint')
++})
++
++test('passive observation is bounded and cannot evict or exhaust live managed connections', () => {
++  const monitor = new NetworkMonitor()
++  const managed = monitor.start('executor', {
++    host: 'agent.example',
++    port: 443,
++    protocol: 'CONNECT'
++  })
++  for (let index = 0; index < 600; index += 1) {
++    monitor.observe('app', { host: 'app.example', port: 443, protocol: 'HTTPS' })
++  }
++  expect(monitor.snapshot().entries).toHaveLength(500)
++  expect(monitor.snapshot().entries.find((entry) => entry.id === managed.id)).toEqual(managed)
++  expect(() =>
++    monitor.start('executor', { host: 'next.example', port: 443, protocol: 'CONNECT' })
++  ).not.toThrow()
++  expect(monitor.snapshot().entries).toHaveLength(500)
++})
+--- a/src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx
++++ b/src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx
+@@ -1,33 +1,39 @@
+ import { useEffect, useRef, useState } from 'react'
+-import { ArrowDown, ArrowUp, ChevronRight } from 'lucide-react'
++import { ChevronRight } from 'lucide-react'
+ import {
+   NETWORK_NO_FIXED_REMOTE_HOST,
+-  type NetworkEntry,
+   type NetworkScope,
+   type NetworkSnapshot
+ } from '../../../../../../shared/network/managed-network'
+-import { formatBytes } from '../../../../../../shared/text/format-bytes'
+ import { Input } from '@/components/ui/input'
+-import { Badge } from '@/components/ui/badge'
+ import { cn } from '@/lib/class-names'
+ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+-import { useIntlLocale, useTranslate, type Translate } from '@/i18n/use-translate'
++import { useTranslate } from '@/i18n/use-translate'
++import { NetworkConnectionRow, type NetworkConnectionDraft } from './NetworkConnectionRow'
++import { networkSourceLabel } from './network-connection-presentation'
+ 
+ const REFRESH_DELAY_MS = 2_000
+-type GetConnections = (scope: NetworkScope) => Promise<NetworkSnapshot>
++export type GetNetworkConnections = (scope: NetworkScope) => Promise<NetworkSnapshot>
+ 
+ export function ManagedNetworkConnections({
+   getConnections,
+-  appearance = 'settings'
++  appearance = 'settings',
++  onAskAI
+ }: {
+-  getConnections: GetConnections
++  getConnections: GetNetworkConnections
+   appearance?: 'settings' | 'sidebar'
++  onAskAI?: NetworkConnectionDraft
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const sidebar = appearance === 'sidebar'
+   const systemSupported = window.api.platform.get().platform === 'darwin'
+   const [scope, setScope] = useState<NetworkScope>(systemSupported ? 'computer' : 'managed')
++  if (sidebar) {
++    return (
++      <ConnectionList scope="managed" getConnections={getConnections} sidebar onAskAI={onAskAI} />
++    )
++  }
+   return (
+     <Tabs
+       value={scope}
+@@ -36,39 +42,27 @@
+           setScope(value)
+         }
+       }}
+-      className={sidebar ? 'mx-2 mb-2 min-h-0 flex-1' : 'mb-4'}
++      className="mb-4"
+     >
+       <TabsList size="sm" aria-label={t('settings.managedNetwork.scope', 'Connection scope')}>
+         <TabsTrigger value="computer" disabled={!systemSupported}>
+           {t('settings.managedNetwork.computer', 'This computer')}
+         </TabsTrigger>
+-        <TabsTrigger value="managed">{t('settings.managedNetwork.managed', 'Managed')}</TabsTrigger>
++        <TabsTrigger value="managed">
++          {t('settings.managedNetwork.managed', 'Tavro connections')}
++        </TabsTrigger>
+       </TabsList>
+-      <TabsContent
+-        value={scope}
+-        key={scope}
+-        className={sidebar ? 'flex min-h-0 flex-1 flex-col' : undefined}
+-      >
++      <TabsContent value={scope} key={scope}>
+         <p className="mb-2 text-settings-detail text-muted-foreground">
+-          {sidebar
+-            ? scope === 'computer'
+-              ? t(
+-                  'settings.managedNetwork.computerSidebarHelp',
+-                  'System-wide observation reads reported sockets and traffic, not proxy routes. UDP sockets may have no fixed remote peer. Times are first observations.'
+-                )
+-              : t(
+-                  'settings.managedNetwork.managedSidebarHelp',
+-                  'Connections through this desktop’s managed proxy only.'
+-                )
+-            : scope === 'computer'
+-              ? t(
+-                  'settings.managedNetwork.computerHelp',
+-                  'Current macOS TCP and UDP sockets, owning processes and cumulative bytes. The system does not report proxy routes; UDP sockets may have no fixed remote peer.'
+-                )
+-              : t(
+-                  'settings.managedNetwork.managedHelp',
+-                  'Connections passing through Tavro’s managed proxy. Local work, independent programs and traffic using other routes may be absent.'
+-                )}
++          {scope === 'computer'
++            ? t(
++                'settings.managedNetwork.computerHelp',
++                'Current macOS TCP and UDP sockets, owning processes and cumulative bytes. The system does not report proxy routes; UDP sockets may have no fixed remote peer.'
++              )
++            : t(
++                'settings.managedNetwork.managedHelp',
++                'This desktop’s Tavro app, built-in browser and executors connected through its proxy. Other programs and remote-host traffic may be absent.'
++              )}
+         </p>
+         {!systemSupported && (
+           <p className="mb-2 text-settings-detail text-muted-foreground">
+@@ -78,7 +72,7 @@
+             )}
+           </p>
+         )}
+-        <ConnectionList scope={scope} getConnections={getConnections} sidebar={sidebar} />
++        <ConnectionList scope={scope} getConnections={getConnections} sidebar={false} />
+       </TabsContent>
+     </Tabs>
+   )
+@@ -87,11 +81,13 @@
+ function ConnectionList({
+   scope,
+   getConnections,
+-  sidebar
++  sidebar,
++  onAskAI
+ }: {
+   scope: NetworkScope
+-  getConnections: GetConnections
++  getConnections: GetNetworkConnections
+   sidebar: boolean
++  onAskAI?: NetworkConnectionDraft
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const [snapshot, setSnapshot] = useState<NetworkSnapshot>()
+@@ -162,7 +158,8 @@
+         entry.processName,
+         entry.pid,
+         entry.localAddress,
+-        sourceLabel(t, entry.source)
++        entry.proxyEndpoint,
++        networkSourceLabel(t, entry.source)
+       ].some((value) =>
+         String(value ?? '')
+           .toLowerCase()
+@@ -184,24 +181,35 @@
+     : scope === 'managed'
+       ? t(
+           'settings.managedNetwork.emptyManaged',
+-          'No connections have been recorded through this desktop’s managed proxy.'
++          'No Tavro connections have been recorded on this desktop.'
+         )
+       : t('settings.managedNetwork.emptyComputer', 'The system reported no network sockets.')
+   return (
+-    <div ref={listRef} className={sidebar ? 'flex min-h-0 flex-1 flex-col gap-2' : 'space-y-2'}>
+-      <Input
+-        aria-label={filterLabel}
+-        placeholder={filterLabel}
+-        value={filter}
+-        onChange={(event) => setFilter(event.target.value)}
+-      />
++    <div
++      ref={listRef}
++      className={sidebar ? 'flex min-h-0 min-w-0 flex-1 flex-col px-1.5 pb-1.5' : 'space-y-2'}
++    >
++      {!sidebar && (
++        <Input
++          aria-label={filterLabel}
++          placeholder={filterLabel}
++          value={filter}
++          onChange={(event) => setFilter(event.target.value)}
++        />
++      )}
+       {error && (
+-        <p role="alert" className="break-words text-settings-detail text-destructive">
++        <p
++          role="alert"
++          className={cn(
++            'break-words text-settings-detail text-destructive',
++            sidebar && 'px-1.5 py-2'
++          )}
++        >
+           {error}
+         </p>
+       )}
+       {snapshot && snapshot.totalEntries > snapshot.entries.length && (
+-        <p className="text-settings-detail text-muted-foreground">
++        <p className={cn('text-settings-detail text-muted-foreground', sidebar && 'px-1.5 py-2')}>
+           {t(
+             'settings.managedNetwork.limited',
+             'Showing {{shown}} of {{total}} sampled connections.',
+@@ -221,7 +229,12 @@
+           )}
+         >
+           {addressedEntries.map((entry) => (
+-            <ConnectionRow key={entry.id} entry={entry} />
++            <NetworkConnectionRow
++              key={entry.id}
++              entry={entry}
++              showAskAI={sidebar}
++              onAskAI={onAskAI}
++            />
+           ))}
+           {noRemoteEntries.length > 0 && (
+             <li>
+@@ -238,7 +251,7 @@
+                 <CollapsibleContent>
+                   <ul aria-label={noRemoteLabel} className="mt-1 space-y-1">
+                     {noRemoteEntries.map((entry) => (
+-                      <ConnectionRow key={entry.id} entry={entry} />
++                      <NetworkConnectionRow key={entry.id} entry={entry} />
+                     ))}
+                   </ul>
+                 </CollapsibleContent>
+@@ -247,7 +260,10 @@
+           )}
+         </ul>
+       ) : !error ? (
+-        <p role="status" className="text-settings-detail text-muted-foreground">
++        <p
++          role="status"
++          className={cn('text-settings-detail text-muted-foreground', sidebar && 'px-1.5 py-2')}
++        >
+           {snapshot
+             ? emptyMessage
+             : t('settings.managedNetwork.sampling', 'Reading network connections…')}
+@@ -256,138 +272,3 @@
+     </div>
+   )
+ }
+-
+-function sourceLabel(t: Translate, source: NetworkEntry['source']): string {
+-  switch (source) {
+-    case 'app':
+-      return t('settings.managedNetwork.sourceApp', 'Tavro app')
+-    case 'browser':
+-      return t('settings.managedNetwork.sourceBrowser', 'Tavro browser')
+-    case 'claude':
+-      return t('settings.managedNetwork.sourceClaude', 'Claude')
+-    case 'executor':
+-      return t('settings.managedNetwork.sourceExecutor', 'Agent')
+-    case 'system':
+-      return t('settings.managedNetwork.sourceSystem', 'System')
+-  }
+-}
+-
+-function ConnectionRow({ entry }: { entry: NetworkEntry }): React.JSX.Element {
+-  const t = useTranslate()
+-  const locale = useIntlLocale()
+-  const unknown = t('settings.managedNetwork.unknown', 'Not reported')
+-  let route = t('settings.managedNetwork.routeUnknown', 'Route not reported')
+-  if (entry.route === 'proxy') {
+-    route = t('settings.managedNetwork.routeProxy', 'Proxy')
+-  }
+-  if (entry.route === 'direct') {
+-    route = t('settings.managedNetwork.routeDirect', 'Direct')
+-  }
+-  if (entry.route === 'blocked') {
+-    route = t('settings.managedNetwork.routeBlocked', 'Blocked')
+-  }
+-  const host = entry.host.includes(':') ? `[${entry.host}]` : entry.host
+-  const destination =
+-    entry.host === NETWORK_NO_FIXED_REMOTE_HOST
+-      ? t('settings.managedNetwork.noRemote', 'No fixed remote address')
+-      : `${host}:${entry.port}`
+-  const time = new Date(entry.startedAt).toLocaleTimeString(locale)
+-  const process = entry.processName ?? sourceLabel(t, entry.source)
+-  const timeLabel =
+-    entry.source === 'system'
+-      ? t('settings.managedNetwork.firstObserved', 'First observed')
+-      : t('settings.managedNetwork.opened', 'Opened')
+-  return (
+-    <li>
+-      <details className="group rounded-md open:bg-accent/50">
+-        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-1.5 py-1.5 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+-          <span
+-            aria-hidden
+-            className={cn(
+-              'size-1.5 shrink-0 rounded-full',
+-              entry.state === 'failed' || entry.state === 'blocked'
+-                ? 'bg-destructive'
+-                : 'bg-muted-foreground'
+-            )}
+-          />
+-          <span className="min-w-0 flex-1">
+-            <span className="flex items-center justify-between gap-2">
+-              <span className="truncate font-mono text-sm" title={destination}>
+-                {destination}
+-              </span>
+-              <Badge
+-                variant={
+-                  entry.route === 'proxy'
+-                    ? 'success'
+-                    : entry.route === 'blocked'
+-                      ? 'warning'
+-                      : 'referenceLabel'
+-                }
+-              >
+-                {route}
+-              </Badge>
+-            </span>
+-            <span className="flex flex-wrap items-center gap-x-1 text-2xs text-muted-foreground">
+-              <span className="max-w-full truncate" title={process}>
+-                {process}
+-              </span>
+-              <span aria-label={`${timeLabel} ${time}`}>· {time}</span>
+-              <span className="inline-flex items-center gap-0.5">
+-                <ArrowUp className="size-3" aria-hidden />
+-                <span className="sr-only">{t('settings.managedNetwork.sent', 'Sent')} </span>
+-                {entry.bytesSent === null ? unknown : formatBytes(entry.bytesSent)}
+-              </span>
+-              <span className="inline-flex items-center gap-0.5">
+-                <ArrowDown className="size-3" aria-hidden />
+-                <span className="sr-only">
+-                  {t('settings.managedNetwork.received', 'Received')}{' '}
+-                </span>
+-                {entry.bytesReceived === null ? unknown : formatBytes(entry.bytesReceived)}
+-              </span>
+-              {entry.state === 'failed' && (
+-                <span className="text-destructive">
+-                  {t('settings.managedNetwork.failed', 'Failed')}
+-                </span>
+-              )}
+-            </span>
+-          </span>
+-          <ChevronRight
+-            className="size-3 shrink-0 text-muted-foreground group-open:rotate-90"
+-            aria-hidden
+-          />
+-        </summary>
+-        <div className="space-y-1 break-all px-5 pb-2 text-settings-detail text-muted-foreground">
+-          <p className="font-mono">{destination}</p>
+-          {entry.pid != null && (
+-            <p>
+-              {t('settings.managedNetwork.processId', '{{process}} · PID {{pid}}', {
+-                process,
+-                pid: entry.pid
+-              })}
+-            </p>
+-          )}
+-          <p>
+-            {[entry.protocol, entry.socketState, entry.networkInterface]
+-              .filter(Boolean)
+-              .join(' · ')}
+-          </p>
+-          <p>
+-            {t('settings.managedNetwork.sent', 'Sent')}{' '}
+-            {entry.bytesSent === null ? unknown : formatBytes(entry.bytesSent)} ·{' '}
+-            {t('settings.managedNetwork.received', 'Received')}{' '}
+-            {entry.bytesReceived === null ? unknown : formatBytes(entry.bytesReceived)}
+-          </p>
+-          <p>
+-            {timeLabel} {time}
+-          </p>
+-          {entry.localAddress && (
+-            <p className="font-mono">
+-              {entry.localAddress} · {entry.localPort}
+-            </p>
+-          )}
+-          {entry.error && <p className="text-destructive">{entry.error}</p>}
+-        </div>
+-      </details>
+-    </li>
+-  )
+-}
+--- /dev/null
++++ b/src/renderer/src/components/settings/advanced/network/NetworkConnectionRow.tsx
+@@ -0,0 +1,257 @@
++import { useState } from 'react'
++import { ChevronRight, Flag, MessageCircle } from 'lucide-react'
++import {
++  NETWORK_NO_FIXED_REMOTE_HOST,
++  type NetworkEntry
++} from '../../../../../../shared/network/managed-network'
++import { formatBytes } from '../../../../../../shared/text/format-bytes'
++import { formatNativeChatDuration } from '../../../../../../shared/native-chat/transcript/turns/native-chat-turn-status'
++import { Badge } from '@/components/ui/badge'
++import { Button } from '@/components/ui/button'
++import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
++import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
++import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
++import { cn } from '@/lib/class-names'
++import { useNow } from '@/lib/window-activity/use-now'
++import { networkRouteLabel, networkSourceLabel } from './network-connection-presentation'
++
++export type NetworkConnectionDraft = (prompt: string) => boolean
++
++export function NetworkConnectionRow({
++  entry,
++  onAskAI,
++  showAskAI = false
++}: {
++  entry: NetworkEntry
++  onAskAI?: NetworkConnectionDraft
++  showAskAI?: boolean
++}): React.JSX.Element {
++  const t = useTranslate()
++  const locale = useIntlLocale()
++  const [open, setOpen] = useState(false)
++  const [flagged, setFlagged] = useState(false)
++  const [draftAdded, setDraftAdded] = useState<boolean>()
++  const now = useNow(2_000, open && entry.state === 'open')
++  const unknown = t('settings.managedNetwork.unknown', 'Not reported')
++  const route = networkRouteLabel(t, entry)
++  const process = entry.processName ?? networkSourceLabel(t, entry.source)
++  const destination =
++    entry.host === NETWORK_NO_FIXED_REMOTE_HOST
++      ? t('settings.managedNetwork.noRemote', 'No fixed remote address')
++      : entry.host
++  const time = new Date(entry.startedAt).toLocaleTimeString(locale, { hour12: false })
++  const sent = entry.bytesSent === null ? unknown : formatBytes(entry.bytesSent)
++  const received = entry.bytesReceived === null ? unknown : formatBytes(entry.bytesReceived)
++  const metadata = [
++    process,
++    time,
++    ...(entry.bytesSent === null ? [] : [`↑ ${sent}`]),
++    ...(entry.bytesReceived === null ? [] : [`↓ ${received}`]),
++    ...(entry.state === 'failed' ? [t('settings.managedNetwork.failed', 'Failed')] : [])
++  ].join(' · ')
++  const evidence = entry.fromCache
++    ? t('settings.managedNetwork.cacheEvidence', 'Served from cache; no network route observed.')
++    : entry.routeEvidence === 'connection'
++      ? t('settings.managedNetwork.connectionEvidence', 'Observed connection')
++      : entry.routeEvidence === 'session'
++        ? t(
++            'settings.managedNetwork.sessionEvidence',
++            'Proxy resolution for this request; the actual connection is not confirmed.'
++          )
++        : t('settings.managedNetwork.routeUnknown', 'Route not reported')
++  const timeLabel =
++    entry.source === 'system'
++      ? t('settings.managedNetwork.firstObserved', 'First observed')
++      : t('settings.managedNetwork.started', 'Started')
++  const details = [
++    { label: t('settings.managedNetwork.domain', 'Domain'), value: destination, mono: true },
++    { label: t('settings.managedNetwork.port', 'Port'), value: entry.port, mono: true },
++    {
++      label: t('settings.managedNetwork.initiator', 'Initiator'),
++      value: entry.pid == null ? process : `${process} · PID ${entry.pid}`
++    },
++    { label: t('settings.managedNetwork.route', 'Route'), value: route },
++    ...(!entry.fromCache && entry.proxyEndpoint
++      ? [
++          {
++            label: t('settings.managedNetwork.proxyEndpoint', 'Proxy'),
++            value: entry.proxyEndpoint,
++            mono: true
++          }
++        ]
++      : []),
++    { label: t('settings.managedNetwork.routeEvidence', 'Evidence'), value: evidence },
++    ...(!entry.fromCache && entry.routeCandidates?.length
++      ? [
++          {
++            label: t('settings.managedNetwork.routeCandidates', 'Candidates'),
++            value: entry.routeCandidates.join('; '),
++            mono: true
++          }
++        ]
++      : []),
++    { label: timeLabel, value: time },
++    {
++      label:
++        entry.source === 'system'
++          ? t('settings.managedNetwork.observedFor', 'Observed for')
++          : t('settings.managedNetwork.duration', 'Duration'),
++      value: formatNativeChatDuration(((entry.endedAt ?? now) - entry.startedAt) / 1_000)
++    },
++    {
++      label: t('settings.managedNetwork.data', 'Data'),
++      value: `↑ ${sent} · ↓ ${received}`
++    },
++    ...(entry.protocol
++      ? [
++          {
++            label: t('settings.managedNetwork.protocol', 'Protocol'),
++            value: [entry.protocol, entry.socketState, entry.networkInterface]
++              .filter(Boolean)
++              .join(' · ')
++          }
++        ]
++      : []),
++    ...(entry.localAddress
++      ? [
++          {
++            label: t('settings.managedNetwork.localAddress', 'Local'),
++            value: `${entry.localAddress}${entry.localPort ? `:${entry.localPort}` : ''}`,
++            mono: true
++          }
++        ]
++      : [])
++  ]
++  const flagLabel = flagged
++    ? t('settings.managedNetwork.unflag', 'Unmark this connection')
++    : t('settings.managedNetwork.flag', 'Mark this connection in this view')
++  const badgeVariant = entry.fromCache
++    ? 'referenceLabel'
++    : entry.route === 'proxy'
++      ? 'success'
++      : entry.route === 'direct'
++        ? 'warning'
++        : entry.route === 'blocked'
++          ? 'destructive'
++          : 'referenceLabel'
++
++  return (
++    <li data-network-entry={entry.id}>
++      <Collapsible open={open} onOpenChange={setOpen} variant="network">
++        <div className="flex items-center">
++          <CollapsibleTrigger variant="network">
++            <span
++              aria-hidden
++              className={cn(
++                'size-1.5 shrink-0 rounded-full',
++                entry.state === 'failed' || entry.state === 'blocked'
++                  ? 'bg-destructive'
++                  : entry.state === 'open' && !entry.fromCache
++                    ? 'bg-status-success'
++                    : 'bg-muted-foreground/50'
++              )}
++            />
++            <span className="min-w-0 flex-1">
++              <span className="block truncate font-mono text-xs leading-4" title={destination}>
++                {destination}
++              </span>
++              <span
++                className="block truncate text-2xs leading-4 text-muted-foreground"
++                title={metadata}
++              >
++                {metadata}
++              </span>
++            </span>
++            <Badge variant={badgeVariant} size="network">
++              {route}
++            </Badge>
++            <ChevronRight
++              className="size-3 shrink-0 text-muted-foreground transition-transform duration-150 group-data-[state=open]/disclosure:rotate-90 motion-reduce:transition-none"
++              aria-hidden
++            />
++          </CollapsibleTrigger>
++          <Tooltip>
++            <TooltipTrigger asChild>
++              <Button
++                variant="network-flag"
++                size="icon-xs"
++                aria-label={flagLabel}
++                aria-pressed={flagged}
++                onClick={() => setFlagged((value) => !value)}
++              >
++                <Flag className={cn('size-4', flagged && 'fill-current')} />
++              </Button>
++            </TooltipTrigger>
++            <TooltipContent side="top" sideOffset={4}>
++              {flagLabel}
++            </TooltipContent>
++          </Tooltip>
++        </div>
++        <CollapsibleContent animation="height">
++          <div className="space-y-2 px-5 pt-1.5 pb-2.5 text-xs">
++            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 leading-4">
++              {details.map(({ label, value, mono }) => (
++                <div key={label} className="contents">
++                  <dt className="text-muted-foreground">{label}</dt>
++                  <dd className={cn('min-w-0 wrap-anywhere', mono && 'font-mono')}>{value}</dd>
++                </div>
++              ))}
++            </dl>
++            {entry.routeError && (
++              <p className="wrap-anywhere text-destructive">{entry.routeError}</p>
++            )}
++            {entry.error && <p className="wrap-anywhere text-destructive">{entry.error}</p>}
++            {showAskAI && (
++              <div className="space-y-1.5 pt-1">
++                <Button
++                  variant="outline"
++                  size="xs"
++                  disabled={!onAskAI}
++                  onClick={() => {
++                    const prompt = [
++                      t(
++                        'settings.managedNetwork.explainConnection',
++                        'Explain what this network connection is used for and its reported route.'
++                      ),
++                      ...details.map(({ label, value }) => `${label}: ${value}`),
++                      ...(entry.routeError ? [entry.routeError] : []),
++                      ...(entry.error ? [entry.error] : [])
++                    ].join('\n')
++                    setDraftAdded(onAskAI?.(prompt) ?? false)
++                  }}
++                >
++                  <MessageCircle aria-hidden />
++                  {t('settings.managedNetwork.askAI', 'Ask AI about this')}
++                </Button>
++                {!onAskAI && (
++                  <p className="text-2xs text-muted-foreground">
++                    {t(
++                      'settings.managedNetwork.openChatForDraft',
++                      'Open a chat to add this connection to its draft.'
++                    )}
++                  </p>
++                )}
++                {draftAdded !== undefined && (
++                  <p
++                    role="status"
++                    className={cn(
++                      'text-2xs',
++                      draftAdded ? 'text-muted-foreground' : 'text-destructive'
++                    )}
++                  >
++                    {draftAdded
++                      ? t('settings.managedNetwork.draftAdded', 'Added to the draft; not sent.')
++                      : t(
++                          'settings.managedNetwork.draftUnavailable',
++                          'The chat is no longer available. Open it and try again.'
++                        )}
++                  </p>
++                )}
++              </div>
++            )}
++          </div>
++        </CollapsibleContent>
++      </Collapsible>
++    </li>
++  )
++}
+--- /dev/null
++++ b/src/renderer/src/components/settings/advanced/network/network-connection-presentation.ts
+@@ -0,0 +1,33 @@
++import type { NetworkEntry } from '../../../../../../shared/network/managed-network'
++import type { Translate } from '@/i18n/use-translate'
++
++export function networkSourceLabel(t: Translate, source: NetworkEntry['source']): string {
++  switch (source) {
++    case 'app':
++      return t('settings.managedNetwork.sourceApp', 'Tavro app')
++    case 'browser':
++      return t('settings.managedNetwork.sourceBrowser', 'Tavro browser')
++    case 'claude':
++      return t('settings.managedNetwork.sourceClaude', 'Claude')
++    case 'executor':
++      return t('settings.managedNetwork.sourceExecutor', 'Agent')
++    case 'system':
++      return t('settings.managedNetwork.sourceSystem', 'System')
++  }
++}
++
++export function networkRouteLabel(t: Translate, entry: NetworkEntry): string {
++  if (entry.fromCache) {
++    return t('settings.managedNetwork.routeCache', 'Cache')
++  }
++  switch (entry.route) {
++    case 'proxy':
++      return t('settings.managedNetwork.routeProxy', 'Proxy')
++    case 'direct':
++      return t('settings.managedNetwork.routeDirect', 'Direct')
++    case 'blocked':
++      return t('settings.managedNetwork.routeBlocked', 'Blocked')
++    case null:
++      return t('settings.managedNetwork.routeUnknownShort', 'Unknown')
++  }
++}
+--- a/src/renderer/src/components/right-sidebar/network/NetworkPanel.tsx
++++ b/src/renderer/src/components/right-sidebar/network/NetworkPanel.tsx
+@@ -1,21 +1,38 @@
+-import { ManagedNetworkConnections } from '@/components/settings/advanced/network/ManagedNetworkConnections'
++import {
++  ManagedNetworkConnections,
++  type GetNetworkConnections
++} from '@/components/settings/advanced/network/ManagedNetworkConnections'
++import type { NetworkConnectionDraft } from '@/components/settings/advanced/network/NetworkConnectionRow'
+ import { useTranslate } from '@/i18n/use-translate'
++import { useNetworkConnectionDraft } from './use-network-connection-draft'
+ 
+ export default function NetworkPanel(): React.JSX.Element {
++  const api = window.api.settings.managedNetwork
++  const onAskAI = useNetworkConnectionDraft()
++  return <NetworkPanelContent getConnections={api?.connections} onAskAI={onAskAI} />
++}
++
++export function NetworkPanelContent({
++  getConnections,
++  onAskAI
++}: {
++  getConnections?: GetNetworkConnections
++  onAskAI?: NetworkConnectionDraft
++}): React.JSX.Element {
+   const t = useTranslate()
+-  const api = window.api.settings.managedNetwork
+   return (
+-    <section className="flex min-h-0 flex-1 flex-col" aria-labelledby="network-panel-title">
+-      <header className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
++    <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-labelledby="network-panel-title">
++      <header className="flex h-9 shrink-0 items-center border-b border-border px-3">
+         <h2 id="network-panel-title" className="text-xs font-medium">
+           {t('settings.managedNetwork.panelTitle', 'Network')}
+         </h2>
+-        <span className="text-2xs text-muted-foreground">
+-          {t('settings.managedNetwork.localDesktop', 'This desktop')}
+-        </span>
+       </header>
+-      {api ? (
+-        <ManagedNetworkConnections getConnections={api.connections} appearance="sidebar" />
++      {getConnections ? (
++        <ManagedNetworkConnections
++          getConnections={getConnections}
++          appearance="sidebar"
++          onAskAI={onAskAI}
++        />
+       ) : (
+         <p className="px-3 py-2 text-xs text-muted-foreground">
+           {t(
+--- /dev/null
++++ b/src/renderer/src/components/right-sidebar/network/use-network-connection-draft.ts
+@@ -0,0 +1,50 @@
++import { useCallback, useMemo } from 'react'
++import { isStructuredTab } from '../../../../../shared/agent-session/view/structured-agent-session-tab'
++import type { AgentMessageTarget } from '@/lib/agent-session/messaging/agent-message-target'
++import { workspaceChatTargetFor } from '@/components/native-chat/selection-quotes/native-chat-workspace-selection'
++import { appendNativeChatDraftCache } from '@/components/native-chat/drafts/native-chat-draft-views'
++import { requestNativeChatComposerFocus } from '@/components/native-chat/composer/focus/native-chat-composer-focus-intent'
++import type { NetworkConnectionDraft } from '@/components/settings/advanced/network/NetworkConnectionRow'
++import { useAppStore } from '@/store'
++
++export function useNetworkConnectionDraft(): NetworkConnectionDraft | undefined {
++  const worktreeId = useAppStore((state) => state.activeWorktreeId)
++  const tab = useAppStore((state) => (worktreeId ? state.getActiveTab(worktreeId) : null))
++  const chatLeafId = useAppStore((state) =>
++    tab?.contentType === 'terminal'
++      ? state.terminalLayoutsByTabId[tab.entityId]?.chatLeafId
++      : undefined
++  )
++  const target = useMemo<AgentMessageTarget | undefined>(() => {
++    if (tab && isStructuredTab(tab)) {
++      return { kind: 'structured-session', sessionId: tab.entityId }
++    }
++    if (tab?.contentType === 'terminal' && tab.viewMode === 'chat' && chatLeafId) {
++      return { kind: 'terminal', tabId: tab.entityId, leafId: chatLeafId }
++    }
++    return undefined
++  }, [tab, chatLeafId])
++  const addDraft = useCallback(
++    (prompt: string): boolean => {
++      const state = useAppStore.getState()
++      if (
++        !worktreeId ||
++        !target ||
++        state.activeWorktreeId !== worktreeId ||
++        state.getActiveTab(worktreeId)?.id !== tab?.id
++      ) {
++        return false
++      }
++      const chat = workspaceChatTargetFor(state, worktreeId, target)
++      if (!chat || !appendNativeChatDraftCache(chat.scopeKey, prompt)) {
++        return false
++      }
++      requestNativeChatComposerFocus(chat.chatLeafId ? chat.tab.entityId : chat.tab.id, {
++        revealDraft: true
++      })
++      return true
++    },
++    [worktreeId, target, tab?.id]
++  )
++  return worktreeId && target ? addDraft : undefined
++}
+--- /dev/null
++++ b/src/renderer/src/components/right-sidebar/network/NetworkPanel.fixture.tsx
+@@ -0,0 +1,310 @@
++import type { NetworkEntry, NetworkScope } from '../../../../../shared/network/managed-network'
++import type { Tab } from '../../../../../shared/workspace-layout/tab-groups/tab-types'
++import { defineFixture } from '../../../component-fixtures/component-fixture'
++import { useAppStore } from '@/store'
++import { setRendererUiLanguage } from '@/i18n/i18n'
++import {
++  readNativeChatDraftCache,
++  writeNativeChatDraftCache
++} from '@/components/native-chat/drafts/native-chat-draft-views'
++import { structuredAgentSessionDraftScopeKey } from '@/components/native-chat/drafts/native-chat-draft-scope'
++import { ManagedNetworkConnections } from '@/components/settings/advanced/network/ManagedNetworkConnections'
++import { NetworkPanelContent } from './NetworkPanel'
++import { useNetworkConnectionDraft } from './use-network-connection-draft'
++
++const STARTED_AT = Date.parse('2026-12-01T08:06:32Z')
++const WORKSPACE = 'network-fixture'
++const SESSION = 'network-fixture-session'
++const DRAFT_SCOPE = structuredAgentSessionDraftScopeKey(SESSION)
++const ORIGINAL_DRAFT = '已有草稿，保留这段内容。'
++const TAB: Tab = {
++  id: `agent-session:${SESSION}`,
++  entityId: SESSION,
++  groupId: 'network-fixture-group',
++  worktreeId: WORKSPACE,
++  contentType: 'agent-session',
++  agentSessionAgent: 'codex',
++  label: 'Network investigation',
++  customLabel: null,
++  color: null,
++  sortOrder: 0,
++  createdAt: STARTED_AT
++}
++
++const ENTRIES: NetworkEntry[] = [
++  {
++    id: 'proxy',
++    host: 'api.anthropic.com',
++    port: '443',
++    protocol: 'CONNECT',
++    source: 'claude',
++    state: 'completed',
++    route: 'proxy',
++    proxyEndpoint: 'http://127.0.0.1:7897',
++    routeEvidence: 'connection',
++    startedAt: STARTED_AT,
++    endedAt: STARTED_AT + 14_500,
++    bytesSent: 2_048,
++    bytesReceived: 49_152
++  },
++  {
++    id: 'session',
++    host: 'chatgpt.com',
++    port: '443',
++    protocol: 'HTTPS',
++    source: 'app',
++    state: 'completed',
++    route: 'proxy',
++    proxyEndpoint: 'PROXY 127.0.0.1:7890',
++    routeEvidence: 'session',
++    startedAt: STARTED_AT + 1_000,
++    endedAt: STARTED_AT + 1_750,
++    bytesSent: null,
++    bytesReceived: null
++  },
++  {
++    id: 'direct',
++    host: 'long-regional-endpoint.research.example.test',
++    port: '443',
++    protocol: 'TCP',
++    source: 'executor',
++    state: 'completed',
++    route: 'direct',
++    routeEvidence: 'connection',
++    startedAt: STARTED_AT + 2_000,
++    endedAt: STARTED_AT + 4_000,
++    bytesSent: 1_024,
++    bytesReceived: 8_192
++  },
++  {
++    id: 'unknown',
++    host: 'unknown-route.example.test',
++    port: '443',
++    protocol: 'HTTPS',
++    source: 'browser',
++    state: 'completed',
++    route: null,
++    routeError: 'Proxy resolution failed: net::ERR_FAILED',
++    startedAt: STARTED_AT + 3_000,
++    endedAt: STARTED_AT + 3_250,
++    bytesSent: null,
++    bytesReceived: null
++  },
++  {
++    id: 'cache',
++    host: 'static.example.test',
++    port: '443',
++    protocol: 'HTTPS',
++    source: 'browser',
++    state: 'completed',
++    route: 'proxy',
++    proxyEndpoint: 'PROXY should-not-appear.example.test:7890',
++    routeEvidence: 'session',
++    fromCache: true,
++    startedAt: STARTED_AT + 4_000,
++    endedAt: STARTED_AT + 4_100,
++    bytesSent: null,
++    bytesReceived: null
++  },
++  {
++    id: 'candidates',
++    host: 'api.multiple-routes.example.test',
++    port: '443',
++    protocol: 'HTTPS',
++    source: 'app',
++    state: 'completed',
++    route: null,
++    routeEvidence: 'session',
++    routeCandidates: ['PROXY primary-proxy.with-a-long-name.example.test:7890', 'DIRECT'],
++    startedAt: STARTED_AT + 5_000,
++    endedAt: STARTED_AT + 5_250,
++    bytesSent: null,
++    bytesReceived: null
++  },
++  {
++    id: 'blocked',
++    host: 'blocked.example.test',
++    port: '443',
++    protocol: 'CONNECT',
++    source: 'executor',
++    state: 'blocked',
++    route: 'blocked',
++    startedAt: STARTED_AT + 6_000,
++    endedAt: STARTED_AT + 6_002,
++    bytesSent: 0,
++    bytesReceived: 0,
++    error: 'Blocked by the configured host rule'
++  },
++  {
++    id: 'failed',
++    host: 'unreachable.example.test',
++    port: '443',
++    protocol: 'CONNECT',
++    source: 'claude',
++    state: 'failed',
++    route: 'proxy',
++    proxyEndpoint: 'http://127.0.0.1:7897',
++    routeEvidence: 'connection',
++    startedAt: STARTED_AT + 7_000,
++    endedAt: STARTED_AT + 8_100,
++    bytesSent: 0,
++    bytesReceived: 0,
++    error: 'connect ECONNREFUSED 127.0.0.1:7897'
++  }
++]
++
++function setupChat(): void {
++  useAppStore.setState((state) => ({
++    activeWorktreeId: WORKSPACE,
++    activeView: 'terminal',
++    unifiedTabsByWorktree: { [WORKSPACE]: [TAB] },
++    getActiveTab: () => TAB,
++    settings: state.settings && { ...state.settings, uiLanguage: 'zh' }
++  }))
++  writeNativeChatDraftCache(DRAFT_SCOPE, ORIGINAL_DRAFT)
++}
++
++function FixturePanel({ first = 'proxy' }: { first?: string }): React.JSX.Element {
++  const onAskAI = useNetworkConnectionDraft()
++  return (
++    <div className="-m-4 flex h-[560px]" data-network-fixture>
++      <NetworkPanelContent
++        onAskAI={onAskAI}
++        getConnections={async (scope) => {
++          if (scope !== 'managed') {
++            throw new Error('The sidebar requested system scope')
++          }
++          return {
++            scope,
++            entries: [
++              ...ENTRIES.filter((entry) => entry.id === first),
++              ...ENTRIES.filter((entry) => entry.id !== first)
++            ],
++            totalEntries: ENTRIES.length
++          }
++        }}
++      />
++    </div>
++  )
++}
++
++async function ready(frame: HTMLElement): Promise<void> {
++  await setRendererUiLanguage('zh')
++  const deadline = performance.now() + 5_000
++  while (frame.querySelectorAll('[data-network-entry]').length !== ENTRIES.length) {
++    if (performance.now() > deadline) {
++      throw new Error('Network fixture did not load')
++    }
++    await new Promise((resolve) => requestAnimationFrame(resolve))
++  }
++  if (frame.querySelector('[role="tablist"], input')) {
++    throw new Error('Sidebar scope tabs or search should not be present')
++  }
++}
++
++function sidebar(width: number, expanded?: string) {
++  return defineFixture({
++    width,
++    setup: setupChat,
++    render: () => <FixturePanel first={expanded} />,
++    interact: async (frame) => {
++      await ready(frame)
++      if (expanded) {
++        frame
++          .querySelector<HTMLButtonElement>(
++            `[data-network-entry="${expanded}"] [data-slot="collapsible-trigger"]`
++          )
++          ?.click()
++        await new Promise((resolve) => requestAnimationFrame(resolve))
++      }
++    }
++  })
++}
++
++export const sidebar349 = sidebar(349)
++export const sidebar280 = sidebar(280)
++export const proxy349 = sidebar(349, 'proxy')
++export const proxy280 = sidebar(280, 'proxy')
++export const resolution349 = sidebar(349, 'session')
++export const cached280 = sidebar(280, 'cache')
++export const unknown280 = sidebar(280, 'unknown')
++export const candidates280 = sidebar(280, 'candidates')
++
++export const draft349 = defineFixture({
++  ...sidebar(349, 'proxy'),
++  interact: async (frame) => {
++    await ready(frame)
++    frame
++      .querySelector<HTMLButtonElement>(
++        '[data-network-entry="proxy"] [data-slot="collapsible-trigger"]'
++      )
++      ?.click()
++    await new Promise((resolve) => requestAnimationFrame(resolve))
++    const ask = [...frame.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
++      button.textContent?.includes('问问 AI')
++    )
++    if (!ask || ask.disabled) {
++      throw new Error('The active chat has no draft action')
++    }
++    ask.click()
++    await new Promise((resolve) => requestAnimationFrame(resolve))
++    const draft = readNativeChatDraftCache(DRAFT_SCOPE)
++    if (
++      !draft.includes(ORIGINAL_DRAFT) ||
++      !draft.includes('api.anthropic.com') ||
++      !draft.includes('127.0.0.1:7897')
++    ) {
++      throw new Error('The connection was not appended to the original draft')
++    }
++    if (!frame.textContent?.includes('已加入草稿，尚未发送')) {
++      throw new Error('Draft acknowledgement is missing')
++    }
++    frame.dataset.networkDraftVerified = 'true'
++  }
++})
++
++async function settingsConnections(scope: NetworkScope) {
++  const entries =
++    scope === 'computer'
++      ? [
++          ...ENTRIES,
++          {
++            ...ENTRIES[0]!,
++            id: 'no-remote',
++            host: '*',
++            source: 'system' as const,
++            route: null,
++            proxyEndpoint: undefined,
++            routeEvidence: undefined
++          }
++        ]
++      : ENTRIES
++  return { scope, entries, totalEntries: entries.length }
++}
++
++export const settings = defineFixture({
++  width: 640,
++  setup: () => {
++    setupChat()
++    const platform = window.api.platform.get()
++    window.api.platform.get = () => ({ ...platform, platform: 'darwin' })
++  },
++  render: () => <ManagedNetworkConnections getConnections={settingsConnections} />,
++  interact: async (frame) => {
++    await setRendererUiLanguage('zh')
++    const deadline = performance.now() + 5_000
++    while (!frame.querySelector('[data-network-entry]')) {
++      if (performance.now() > deadline) {
++        throw new Error('Settings connections did not load')
++      }
++      await new Promise((resolve) => requestAnimationFrame(resolve))
++    }
++    if (
++      !frame.querySelector('[role="tablist"]') ||
++      !frame.querySelector('input') ||
++      !frame.textContent?.includes('无固定远端地址')
++    ) {
++      throw new Error('Settings scope, filter or unaddressed-socket group is missing')
++    }
++  }
++})
+--- a/src/renderer/src/components/ui/collapsible.tsx
++++ b/src/renderer/src/components/ui/collapsible.tsx
+@@ -5,10 +5,29 @@
+ import { cn } from '@/lib/class-names'
+ import * as CollapsiblePrimitive from 'radix-ui/collapsible'
+ 
++const collapsibleVariants = cva('', {
++  variants: {
++    variant: {
++      default: '',
++      network: 'group/network rounded-md data-[state=open]:bg-accent/50'
++    }
++  },
++  defaultVariants: { variant: 'default' }
++})
++
+ function Collapsible({
++  className,
++  variant,
+   ...props
+-}: React.ComponentProps<typeof CollapsiblePrimitive.Root>): React.JSX.Element {
+-  return <CollapsiblePrimitive.Root data-slot="collapsible" {...props} />
++}: React.ComponentProps<typeof CollapsiblePrimitive.Root> &
++  VariantProps<typeof collapsibleVariants>): React.JSX.Element {
++  return (
++    <CollapsiblePrimitive.Root
++      data-slot="collapsible"
++      className={cn(collapsibleVariants({ variant }), className)}
++      {...props}
++    />
++  )
+ }
+ 
+ const collapsibleTriggerVariants = cva('', {
+@@ -17,6 +36,8 @@
+       default: '',
+       chat: 'group flex max-w-full items-start gap-1 rounded-md py-0.5 text-left text-sm text-chat-foreground-faint hover:text-chat-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+       row: 'group flex w-full cursor-pointer items-center justify-between gap-4 rounded-md bg-transparent py-2 text-left text-sm font-medium outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:hover:bg-accent/50',
++      network:
++        'group/disclosure flex h-[39px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring pointer-coarse:min-h-11',
+       // A one-line summary of settings inside a bordered box, opening to edit them.
+       summary:
+         'group flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-muted-foreground outline-none hover:bg-accent/50 focus-visible:ring-[3px] focus-visible:ring-ring/50'
+--- a/src/renderer/src/components/ui/badge.tsx
++++ b/src/renderer/src/components/ui/badge.tsx
+@@ -43,6 +43,10 @@
+         /** Someone whose words a chat message carries as context only, such as a person without access. */
+         chatContextSender:
+           'h-5 max-w-full border-dashed border-chat-user-border px-2 text-2xs font-normal text-chat-foreground-faint'
++      },
++      size: {
++        default: '',
++        network: 'h-3.5 rounded px-1 py-0 text-3xs leading-none'
+       }
+     },
+     defaultVariants: {
+@@ -54,6 +58,7 @@
+ function Badge({
+   className,
+   variant = 'default',
++  size,
+   asChild = false,
+   ...props
+ }: React.ComponentProps<'span'> & VariantProps<typeof badgeVariants> & { asChild?: boolean }) {
+@@ -63,7 +68,7 @@
+     <Comp
+       data-slot="badge"
+       data-variant={variant}
+-      className={cn(badgeVariants({ variant }), className)}
++      className={cn(badgeVariants({ variant, size }), className)}
+       {...props}
+     />
+   )
+--- a/src/renderer/src/components/ui/button.tsx
++++ b/src/renderer/src/components/ui/button.tsx
+@@ -16,6 +16,8 @@
+ // A focus ring drawn inside the button, for controls at the edge of a clipped list or pane.
+ const insetFocusRingClasses =
+   'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring'
++
++const insetGhostButtonClasses = `hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 transition-colors ${insetFocusRingClasses}`
+ 
+ const titlebarButtonClasses = `[-webkit-app-region:no-drag] hover:bg-accent hover:text-foreground ${insetFocusRingClasses}`
+ 
+@@ -59,7 +61,8 @@
+         'outline-on-accent': `${outlineButtonClasses} hover:bg-foreground/5 ${disabledOnAccentButtonClasses} disabled:border-border disabled:shadow-none disabled:hover:border-border dark:disabled:border-border dark:disabled:bg-accent dark:disabled:hover:bg-accent`,
+         disclosure:
+           'text-xs focus-visible:ring-inset hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50',
+-        'ghost-inset': `hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50 transition-colors ${insetFocusRingClasses}`,
++        'ghost-inset': insetGhostButtonClasses,
++        'network-flag': `${insetGhostButtonClasses} text-muted-foreground opacity-0 group-hover/network:opacity-100 group-focus-within/network:opacity-100 aria-pressed:text-status-warning-text aria-pressed:opacity-100 motion-reduce:transition-none pointer-coarse:opacity-100`,
+         titlebar: `${titlebarButtonClasses} text-muted-foreground`,
+         'titlebar-navigation': `${titlebarButtonClasses} text-foreground disabled:text-muted-foreground`,
+         // SVG opacity avoids brightening overlaps between icon strokes; the current page stays fully visible.
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -407,12 +407,33 @@
+   "settings": {
+     "managedNetwork": {
+       "panelTitle": "网络",
+-      "localDesktop": "本机桌面",
+-      "computerSidebarHelp": "整机观察读取系统报告的套接字和流量，不追踪代理路线。UDP 套接字可能没有固定远端；时间为首次观察。",
+-      "managedSidebarHelp": "仅显示经过本机桌面受管代理的连接。",
++      "routeUnknownShort": "未知",
++      "routeCache": "缓存",
++      "cacheEvidence": "命中缓存，未观察到网络路线。",
++      "connectionEvidence": "实际连接",
++      "sessionEvidence": "本次请求代理解析，未确认实际连接。",
++      "domain": "域名",
++      "port": "端口",
++      "initiator": "发起者",
++      "route": "路线",
++      "proxyEndpoint": "代理地址",
++      "routeEvidence": "依据",
++      "routeCandidates": "候选路线",
++      "started": "开始",
++      "duration": "持续",
++      "observedFor": "观察时长",
++      "data": "数据",
++      "protocol": "协议",
++      "localAddress": "本机地址",
++      "flag": "标记此连接（当前面板）",
++      "unflag": "取消标记此连接",
++      "askAI": "问问 AI 这是做什么的",
++      "explainConnection": "请解释这条网络连接的用途，以及记录中报告的路线。",
++      "openChatForDraft": "打开聊天后，可将这条连接加入草稿。",
++      "draftAdded": "已加入草稿，尚未发送。",
++      "draftUnavailable": "该聊天已不可用，请打开后重试。",
+       "routeUnknown": "路线未报告",
+       "proxyExample": "http://127.0.0.1:7897",
+-      "processId": "{{process}} · PID {{pid}}",
+       "keywordDns": "DNS",
+       "keywordIpv6": "IPv6",
+       "title": "受管网络",
+@@ -440,14 +461,14 @@
+       "restart": "重启 Tavro",
+       "scope": "连接范围",
+       "computer": "整台电脑",
+-      "managed": "受管连接",
++      "managed": "Tavro 连接",
+       "computerHelp": "展示 macOS 可见的 TCP/UDP 套接字、所属进程和累计收发量。系统不报告代理路线；UDP 套接字可能没有固定远端地址。",
+-      "managedHelp": "展示经过 Tavro 受管代理的连接。本机工作、独立程序和其他路线上的流量可能未被采集。",
++      "managedHelp": "展示本机 Tavro 应用、内置浏览器与已接入代理的执行器连接。其他程序和远端主机流量可能不在此列。",
+       "systemUnsupported": "整机连接采样可在 macOS 上使用。",
+       "filter": "按应用、PID 或地址筛选",
+       "limited": "显示已采样的 {{total}} 条连接中的 {{shown}} 条。",
+       "empty": "没有匹配的连接。",
+-      "emptyManaged": "尚无经过本机受管代理的连接记录。",
++      "emptyManaged": "尚无本机 Tavro 连接记录。",
+       "emptyComputer": "系统本次未报告网络套接字。",
+       "sampling": "正在读取网络连接…",
+       "sourceApp": "Tavro 应用",
+@@ -461,10 +482,7 @@
+       "routeBlocked": "已阻止",
+       "failed": "失败",
+       "noRemote": "无固定远端地址",
+-      "sent": "发送",
+-      "received": "接收",
+-      "firstObserved": "首次观察",
+-      "opened": "开始转发"
++      "firstObserved": "首次观察"
+     },
+     "chat": {
+       "permissionsAgentsLink": "设置 → 智能体",
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -1128,12 +1128,33 @@
+   "settings": {
+     "managedNetwork": {
+       "panelTitle": "Network",
+-      "localDesktop": "This desktop",
+-      "computerSidebarHelp": "System-wide observation reads reported sockets and traffic, not proxy routes. UDP sockets may have no fixed remote peer. Times are first observations.",
+-      "managedSidebarHelp": "Connections through this desktop’s managed proxy only.",
++      "routeUnknownShort": "Unknown",
++      "routeCache": "Cache",
++      "cacheEvidence": "Served from cache; no network route observed.",
++      "connectionEvidence": "Observed connection",
++      "sessionEvidence": "Proxy resolution for this request; the actual connection is not confirmed.",
++      "domain": "Domain",
++      "port": "Port",
++      "initiator": "Initiator",
++      "route": "Route",
++      "proxyEndpoint": "Proxy",
++      "routeEvidence": "Evidence",
++      "routeCandidates": "Candidates",
++      "started": "Started",
++      "duration": "Duration",
++      "observedFor": "Observed for",
++      "data": "Data",
++      "protocol": "Protocol",
++      "localAddress": "Local",
++      "flag": "Mark this connection in this view",
++      "unflag": "Unmark this connection",
++      "askAI": "Ask AI about this",
++      "explainConnection": "Explain what this network connection is used for and its reported route.",
++      "openChatForDraft": "Open a chat to add this connection to its draft.",
++      "draftAdded": "Added to the draft; not sent.",
++      "draftUnavailable": "The chat is no longer available. Open it and try again.",
+       "routeUnknown": "Route not reported",
+       "proxyExample": "http://127.0.0.1:7897",
+-      "processId": "{{process}} · PID {{pid}}",
+       "keywordDns": "DNS",
+       "keywordIpv6": "IPv6",
+       "title": "Managed network",
+@@ -1161,14 +1182,14 @@
+       "restart": "Restart Tavro",
+       "scope": "Connection scope",
+       "computer": "This computer",
+-      "managed": "Managed",
++      "managed": "Tavro connections",
+       "computerHelp": "Current macOS TCP and UDP sockets, owning processes and cumulative bytes. The system does not report proxy routes; UDP sockets may have no fixed remote peer.",
+-      "managedHelp": "Connections passing through Tavro’s managed proxy. Local work, independent programs and traffic using other routes may be absent.",
++      "managedHelp": "This desktop’s Tavro app, built-in browser and executors connected through its proxy. Other programs and remote-host traffic may be absent.",
+       "systemUnsupported": "System connection sampling is available on macOS.",
+       "filter": "Filter by application, PID or address",
+       "limited": "Showing {{shown}} of {{total}} sampled connections.",
+       "empty": "No matching connections.",
+-      "emptyManaged": "No connections have been recorded through this desktop’s managed proxy.",
++      "emptyManaged": "No Tavro connections have been recorded on this desktop.",
+       "emptyComputer": "The system reported no network sockets.",
+       "sampling": "Reading network connections…",
+       "sourceApp": "Tavro app",
+@@ -1182,10 +1203,7 @@
+       "routeBlocked": "Blocked",
+       "failed": "Failed",
+       "noRemote": "No fixed remote address",
+-      "sent": "Sent",
+-      "received": "Received",
+-      "firstObserved": "First observed",
+-      "opened": "Opened"
++      "firstObserved": "First observed"
+     },
+     "chat": {
+       "permissionsAgentsLink": "Settings → Agents",
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -4,11 +4,25 @@
+ 
+ ## R97　保留 Tavro 桌面基线，迁入指定工具能力
+ 
++<a id="r97-network-muyu-routing-20261201"></a>
++
++### 2026-12-01 按 Muyu 还原网络侧栏，并显示目标地址的代理路线
++
++用户要求网络侧栏完全参考本机 Muyu，首先看清目标地址走哪个代理或直连。默认面板使用紧凑双行连接列表、路线标签、独立标记和可展开详情，不再默认铺满整机套接字、范围标签与说明。整机观察继续保留在设置页。
++
++普通应用与内置浏览器无需开启严格代理保护即可记录目标域名；受管连接显示已选择的代理端点，普通请求说明会话代理解析的证据边界。多个 PAC 候选、缓存命中和未报告路线分别呈现，不根据本机端口或进程猜测。AI 解释入口仅追加当前聊天草稿，由用户发送。[实施与证据](reports/2026-12-01-network-muyu-routing.md)
++
+ <a id="r97-chat-translation-settings-repair-20261201"></a>
+ 
+ ### 2026-12-01 修复聊天翻译设置页崩溃
+ 
+ 用户反馈点击聊天翻译入口和打开“设置 → 聊天”都会报错。两处应能加载翻译 API 设置与手动配置；供应商或模型目录请求失败时明确呈现错误，不能让页面渲染崩溃，已有可用型号仍可选择。聊天内跳转保留原草稿，翻译失败时不发送原文。[修复与隐藏窗口证据](reports/2026-12-01-chat-translation-settings-repair.md)
++
++<a id="r97-chat-translation-auth-diagnosis-20261201"></a>
++
++### 2026-12-01 准确说明聊天翻译的授权拒绝
++
++聊天翻译收到 HTTP 401 时，应说明服务端拒绝了当前授权，并提示检查所选 API 密钥、接口地址及账号权限；不得仅凭状态码断言密钥无效。界面错误不展示密钥。[诊断记录与修订](reports/2026-12-01-chat-translation-auth-diagnosis.md)
+ 
+ <a id="r97-tavro-menubar-icon-20261201"></a>
+ 
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,4 +1,14 @@
+ # 源码来源登记
++
++<a id="network-muyu-routing-20261201"></a>
++
++## 2026-12-01 Muyu 网络侧栏与目标路线
++
++直接查看本机 Muyu 2.0.6 的网络列表与展开详情，复核 36px 标题、39px 双行、12px 域名、11px 元数据和14px路线标签；行为参考独立标记及 AI 解释入口。没有复制其私有源码、账号数据、流量或界面资源。历史观测见[11 月 29 日来源](reports/assets/2026-11-29-network-muyu-design/reference-observations.json)，本次边界见[观测记录](reports/assets/2026-12-01-network-muyu-routing/reference-observations.json)。
++
++复用仓内已登记 Orca MIT 来源的 NetworkMonitor／NetworkService、Electron 代理就绪策略、浏览器 webRequest 单一所有者、Collapsible、Badge、Button、主题 token 与聊天草稿接口，没有新依赖或第二套转发器。Electron 官方网页检索未返回可用正文，代理和请求事件契约核对本机已安装 `electron.d.ts`；实际行为由隔离 Electron 回环请求验证。`resolveProxy` 只作为本次请求的会话代理解析证据，不冒充 socket 实测上游。
++
++验证脚本复用本仓已登记的 fixture 截图入口、隔离 Electron profile／清理、命令超时记录与临时 Git 索引检查。所有截图和连接均为合成测试数据；实现及完整证据见[交付报告](reports/2026-12-01-network-muyu-routing.md)。
+ 
+ ## 2026-12-01 按网页原版还原两个模型控件
+ 
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -2,6 +2,22 @@
+ 
+ <a id="chat-translation-settings-repair-20261201"></a>
+ 
++<a id="network-muyu-routing-20261201"></a>
++
++## 2026-12-01 Muyu 网络侧栏与目标代理路线
++
++对应 [R97 网络路线要求](../requirements.md#r97-network-muyu-routing-20261201)。网络侧栏改为 Muyu 双行布局：36px 标题、39px 行高、12px 域名、11px 元数据和14px路线标签，整行展开详情，独立标记，AI 解释只追加当前聊天草稿。默认显示 Tavro 连接，整机采样和搜索仍保留在设置；长域名和代理端点不挤出窄栏。
++
++普通应用与内置浏览器的请求通过现有 Electron 就绪门禁和浏览器 webRequest 单一所有者进入原 NetworkMonitor。受管代理保留实际转发路径与字节，普通观察只携带会话代理解析和空字节；重定向、缓存和生命周期退出隔离迟到解析。多个 PAC 候选不猜测实际路径，系统 VPN 不作绕过承诺，严格保护及代理设置语义保持原权威。
++
++7 项定向测试通过，覆盖凭据脱敏、迟到解析与重定向隔离、缓存不误报、500 条观察上限及受管连接保护。真实无窗口 Electron 用本地服务器验证应用直连、应用代理、浏览器代理及重定向、扩展释放后的持续观察、Claude 受管代理：6 条记录无重复，实际代理端点一致，服务器与临时资料清理。[运行回执](../reports/assets/2026-12-01-network-muyu-routing/network-runtime.json) · [测试](../reports/assets/2026-12-01-network-muyu-routing/verification/network-invariants-final.result.json)
++
++基础组件样式归属调整前，20 张合成 fixture 覆盖 349px／280px、浅深色、代理／直连／未知／缓存／候选、展开、键盘与减少动态效果；草稿验证保留原文并且不发送。首次冷启动资源404保留，后续截图无页面异常、独立页无失败资源，浏览器和 fixture 服务已停止。[组件回执](../reports/assets/2026-12-01-network-muyu-routing/renderer-verification.json)
++
++最终规范修复将39px行、14px标签及标记状态的相同样式移入 Collapsible、Badge、Button 专用变体，显式处理 null 路线并删除7个废弃翻译键；9个 TypeScript 文件的普通 lint、类型感知 lint、设计系统及 Web 类型检查通过。修后 fixture 复验和完整应用隐藏验收各两次自动审批超时，均未启动，停止重试；旧截图不代表修后复验。本次收尾未构建、未安装或替换应用。[前端检查](../reports/assets/2026-12-01-network-muyu-routing/renderer-checks.json) · [权限记录](../reports/assets/2026-12-01-network-muyu-routing/validation-environment.json) · [报告](../reports/2026-12-01-network-muyu-routing.md)
++
++最终限定门禁覆盖27文件，42项中25项通过、17项失败，耗时75.9秒；外层103.534秒、940秒硬超时未触发，内部使用timeout900。格式、lint、变更代码质量、关联测试、导入边界通过，本轮24项新增规范问题已消除。17项失败均在前一轮出现，最终诊断未点名这27个文件；问题属于更新器3处类型错误、迁移／阻塞基线、生成目录、本地化、runner登记及其他工具页React Compiler，不标为通过。真实Git索引SHA256仍为`a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`，临时验证仓库已清理。[门禁回执](../reports/assets/2026-12-01-network-muyu-routing/scoped-gate-result.json) · [完整输出](../reports/assets/2026-12-01-network-muyu-routing/scoped-gate-output.txt) · [失败对照](../reports/assets/2026-12-01-network-muyu-routing/scoped-gate-analysis.json) · [执行记录](../reports/assets/2026-12-01-network-muyu-routing/verification/final-scoped-gate.result.json)
++
+ ## 2026-12-01 聊天翻译设置页崩溃修复
+ 
+ 对应 [R97 聊天翻译设置需求](../requirements.md#r97-chat-translation-settings-repair-20261201)。翻译供应商菜单用 `SelectLabel` 显示异步状态和读取错误，但分组标签需要位于 `SelectGroup` 内。菜单关闭时内容也会挂载，首次加载即可触发设置页错误，无需缺少 CC Switch 配置。翻译模型目录的等待和失败状态也存在相同的标签误用。
+@@ -9,6 +25,16 @@
+ 通用 Select 新增带同样菜单标题样式的 `SelectMessage`，错误与状态消息不再消费分组选项标题。供应商下拉可显示读取错误并保留手动配置；模型目录失败显示明确错误，已配置模型仍可选择。聊天内错误的设置入口回到同一配置页，离开设置后原草稿保持，失败原文不发送。[修复报告与渲染证据](../reports/2026-12-01-chat-translation-settings-repair.md)。
+ 
+ 修复前的独立隐藏 Electron 窗口两次记录到 `SelectLabel must be used within SelectGroup`；修复后同一窗口验证聊天设置、手动 API 表单、翻译开关、聊天错误跳转、草稿保留，以及模型目录模拟 HTTP 503 后继续选择本机已配置型号。页面异常和设置边界崩溃均为 0，Electron 进程正常结束，临时资料清理。E2E 构建成功。定向门禁 31 项中 21 项通过、10 项失败；类型检查报错位于更新器，其他失败为既存迁移／定时器基线、本地化仓库和其余页面 React Compiler 项，没有指向三项 UI 修改。真实 API 翻译调用及安装包替换不在这次验证范围，详情见[报告](../reports/2026-12-01-chat-translation-settings-repair.md)。
++
++<a id="chat-translation-auth-diagnosis-20261201"></a>
++
++## 2026-12-01 聊天翻译 HTTP 401 诊断修订
++
++对应 [R97 翻译授权拒绝要求](../requirements.md#r97-chat-translation-auth-diagnosis-20261201)。用户截图中的提示来自翻译传输层对 HTTP 401 的分支。只凭状态码无法区分密钥错误、账号权限或服务端策略，因此改为报告“授权被拒绝（HTTP 401）”，并提示核查所选 API 的密钥、接口地址和权限，不展示任何凭据。
++
++对本机 CC Switch 只读检查确认 `DeepSeek-company` 属于 Codex，模型来源为用户所选 `deepseek-flash`，API 主机为 `api.deepseek.com`，配置中存在密钥；密钥未读取到输出，也未发起新的外部 API 请求。当前源代码使用 DeepSeek 标准 Bearer 鉴权。运行时成功仍取决于用户在 CC Switch 中保存的密钥被上游接受；状态截图和脱敏元数据见[诊断报告](../reports/2026-12-01-chat-translation-auth-diagnosis.md)。
++
++格式、Oxlint、changed-code quality、导入边界和选定 ratchet 检查通过。隔离增量门禁 26 项中 14 项通过、12 项失败；失败涉及 updater 类型、daemon／迁移 ratchet、本地化提取和主进程基线，没有指向翻译传输文件。真实 Git 索引未改变，临时索引已清理。[完整输出与结果](../reports/assets/2026-12-01-chat-translation-auth-diagnosis/)。
+ 
+ <a id="tavro-menubar-icon-20261201"></a>
+ 
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -1,4 +1,8 @@
+ # Dravion 架构：DSH 演进与 v1.2 平台基线
++
++2026-12-01 网络观察与代理保护解耦：普通 Electron 应用、更新器及内置浏览器请求的目标元数据接入已有 NetworkMonitor，浏览器复用 webRequest 单一所有者及共享请求生命周期。严格代理和 Claude 专用代理继续由现有转发器记录，观察器跳过这些已接管通道，避免重复；没有新增转发层或改变出口策略。
++
++受管记录携带连接使用的代理端点；普通请求携带 `session.resolveProxy` 的解析证据，PAC 多候选保持未知，缓存不宣称网络路线，未报告字节保持空值。默认侧栏显示 Tavro 相关记录，整机观察仍位于设置；本机观察不代表远端主机或独立执行器全覆盖。[实现与验证](reports/2026-12-01-network-muyu-routing.md)
+ 
+ 2026-11-29 Code 外观统一：本机工作台在当前受管 iframe 中观察原生主题的 CSS 颜色角色，经来源、项目会话与颜色白名单校验后交给 Tavro 既有主题绘制及对比度校正。Code 模式启用该临时外观，右侧原生会话优先沿用它；返回协作模式恢复用户原主题。项目 settings.json 仍是 Code 主题持久化权威，协作主题与启动缓存不被覆盖。[实施报告](reports/2026-11-29-code-theme-unification.md)
+ 

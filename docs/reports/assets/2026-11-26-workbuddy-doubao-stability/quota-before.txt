@@ -1,0 +1,51 @@
+
+> @dravion/desktop-client@0.1.0 test
+> vitest run --config vitest.config.ts test/workbuddy-quota.test.ts
+
+
+ RUN  v5.0.5 /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+
+ ❯ test/workbuddy-quota.test.ts (24 tests | 2 failed) 149ms
+   ❯ WorkBuddy read source lifecycle (13)
+     × does not let an identity-only snapshot swallow a concurrent manual refresh 6ms
+     × retries a failed manual refresh before the previous successful reading expires, with bounded backoff 4ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/workbuddy-quota.test.ts > WorkBuddy read source lifecycle > does not let an identity-only snapshot swallow a concurrent manual refresh
+AssertionError: expected "vi.fn()" to be called 1 times, but got 0 times
+ ❯ test/workbuddy-quota.test.ts:51:21
+     49|     const f = await fixture();
+     50|     await Promise.all([f.source.refresh(false), f.source.refresh(true,…
+     51|     expect(f.query).toHaveBeenCalledTimes(1);
+       |                     ^
+     52|     expect(f.source.snapshot().rows[0]).toMatchObject({ kind: "balance…
+     53|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  test/workbuddy-quota.test.ts > WorkBuddy read source lifecycle > retries a failed manual refresh before the previous successful reading expires, with bounded backoff
+AssertionError: expected "vi.fn()" to be called 2 times, but got 3 times
+ ❯ test/workbuddy-quota.test.ts:59:21
+     57|     await f.source.refresh(true, true);
+     58|     f.advance(WORKBUDDY_RETRY_INTERVAL - 1); await f.source.refresh(tr…
+     59|     expect(f.query).toHaveBeenCalledTimes(2);
+       |                     ^
+     60|     f.advance(1); await f.source.refresh(true);
+     61|     expect(f.query).toHaveBeenCalledTimes(3);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 22 passed (24)
+   Start at  02:31:59
+   Duration  302ms (tests 77%, import 13%, transform 9%, worker 1%)
+
+npm error Lifecycle script `test` failed with error:
+npm error code 1
+npm error path /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+npm error workspace @dravion/desktop-client@0.1.0
+npm error location /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+npm error command failed
+npm error command sh -c vitest run --config vitest.config.ts test/workbuddy-quota.test.ts

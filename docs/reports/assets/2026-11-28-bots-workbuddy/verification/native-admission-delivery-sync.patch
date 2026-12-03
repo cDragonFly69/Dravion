@@ -1,0 +1,29 @@
+--- a/src/main/automations/bot-automation-native-admission.test.ts
++++ b/src/main/automations/bot-automation-native-admission.test.ts
+@@ -20,7 +20,7 @@
+ afterEach(async () => rig?.dispose())
+ 
+ it('writes no native command receipt on deferral, then retries the identical operation after restart', async () => {
+-  rig = await createQueuedMessageTestRig()
++  rig = await createQueuedMessageTestRig({ restartable: true })
+   const session = rig
+   let now = Date.parse('2026-11-27T08:00:00Z')
+   const bot = makeTestBot({
+@@ -55,6 +55,8 @@
+     replayed: false,
+     value: { clientMessageId: operationId }
+   })
++  // Durable acceptance precedes provider startup and handover; read history after delivery parks.
++  await session.host.collaboratorsForTests().conversationDelivery.loop.wake(HOST_TEST_SESSION)
+   const accepted = await session.store.readCommandReceipt(scope, operationId)
+   expect(accepted.verdict).toBe('readable')
+   expect(await send()).toMatchObject({
+@@ -63,5 +65,7 @@
+     value: { clientMessageId: operationId }
+   })
+   expect(await session.store.readCommandReceipt(scope, operationId)).toEqual(accepted)
+-  expect((await session.submission(operationId))?.clientMessageId).toBe(operationId)
++  const submission = await session.submission(operationId)
++  expect(submission?.clientMessageId).toBe(operationId)
++  expect(submission?.handedOverAt).toBeDefined()
+ })

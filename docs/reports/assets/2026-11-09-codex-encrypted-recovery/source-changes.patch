@@ -1,0 +1,773 @@
+--- a/platforms/desktop/Sources/RelayCore/Scheduler.swift
++++ b/platforms/desktop/Sources/RelayCore/Scheduler.swift
+@@ -1730,6 +1730,24 @@
+                         message: "\(connection.kind.label) 启动配置无效，任务已暂停，进度和原会话保留。请修正配置后点“继续”。\n\(message)"))
+                     throw error
+                 }
++                if connection.kind == .codex, RelayRecovery.isEncryptedSessionFailure(message) {
++                    let opened = current.newSessionAttempts[attemptKey, default: 0]
++                    let allowed = max(0, store.state.routing.codexNewSessions ?? 5)
++                    if (error as? RelayExecutionFailure)?.result.rejectedBeforeActivity == true, opened < allowed {
++                        nextPrompt = try freshSession(id, run: current, role: role, stage: stage, attemptKey: attemptKey,
++                            directory: directory, reason: message, opened: opened) + "\n本次步骤的原始要求：\n" + prompt
++                        try event(id, .status, "Codex 无法校验旧会话的加密内容，本轮尚无回答或工具活动；已带交接说明换新会话继续。",
++                                  role: roleID, task: taskID)
++                        continue
++                    }
++                    if let slotID = current.managedSessionIDs?[RelaySessionKey.binding(roleID: roleID, stage: stage)] {
++                        try sessions.requestReplacement(slotID)
++                    }
++                    try write(id) { run in var next = run; next.roleSessions.removeValue(forKey: roleID); return next }
++                    try pauseRun(id, .init(reason: .unavailable,
++                        message: "Codex 会话的加密内容无法校验，已停止复用并保留进度；本次未自动重试，请查看执行记录后继续。\n\(message)", modelKey: key))
++                    throw error
++                }
+                 // Codex: whatever went wrong inside the client, three tries per session, then a new session with a
+                 // handoff, up to five; only then the run pauses. Quota, sign-in and refused tools are not retried
+                 // here, since a new session cannot fix them.
+@@ -2019,6 +2037,12 @@
+             try recordCall(id, roleID: request.role.id, result: measured, lease: lease, failed: true,
+                            checkpoint: nil, callID: callID, error: store.redact(error.localizedDescription))
+             if unconfirmed { try announcePause(id, sharedPause) }
++            if !unconfirmed, request.connection.kind == .codex, RelayRecovery.isEncryptedSessionFailure(cause.localizedDescription) {
++                var recovery = measured
++                recovery.rejectedBeforeActivity = measured.rejectedBeforeActivity && request.sessionID != nil
++                    && measured.text.isEmpty && measured.question == nil && measured.outputTokens == 0
++                throw RelayExecutionFailure(cause: cause, result: recovery)
++            }
+             throw cause
+         }
+         if let sessionID = result.sessionID { try attachSession(sessionID, lease: lease, runID: id, roleID: request.role.id) }
+@@ -2443,11 +2467,20 @@
+ }
+ 
+ public enum RelayRecovery {
++    /// These spellings describe rejected native reasoning history, not an arbitrary encrypted file.
++    public static func isEncryptedSessionFailure(_ message: String) -> Bool {
++        guard !RelayModelFailure.requiresConfigurationChange(message) else { return false }
++        let text = message.lowercased()
++        return ["invalid_encrypted_content", "invalidencryptedcontent", "invalid encrypted content",
++                "encrypted content could not be decrypted or parsed"].contains(where: text.contains)
++            || (text.contains("encrypted content for item") && text.contains("could not be verified"))
++    }
+     public static func isSessionFailure(_ message: String) -> Bool {
+         guard !RelayModelFailure.requiresConfigurationChange(message) else { return false }
++        if isEncryptedSessionFailure(message) { return true }
+         let text = message.lowercased()
+         return ["created under a different azure openai resource", "previous response not found", "previous_response_id", "conversation not found",
+-                "session not found", "thread not found", "invalid encrypted content", "stream disconnected",
++                "session not found", "thread not found", "stream disconnected",
+                 "stream closed before", "connection closed before", "connection reset", "unexpected eof"].contains(where: text.contains)
+     }
+     /// A client fell over mid-turn for a reason that does not depend on the task (a garbled model stream, a dropped
+--- a/platforms/desktop/Sources/RelayCore/ModelPolicy.swift
++++ b/platforms/desktop/Sources/RelayCore/ModelPolicy.swift
+@@ -166,6 +166,11 @@
+     }
+ 
+     public static func diagnostic(_ message: String) -> Diagnostic {
++        if RelayRecovery.isEncryptedSessionFailure(message) {
++            return .init(summary: "Codex 无法校验旧会话的加密内容。",
++                         guidance: "旧会话内容已无法续接，需要新会话继续；聊天记录仍保留。",
++                         rawDetails: message, requiresConfigurationChange: false)
++        }
+         let issue = configurationIssue(message.lowercased())
+         let summary: String
+         let guidance: String
+--- a/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift
++++ b/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift
+@@ -1067,7 +1067,9 @@
+         }
+         // Snapshots stay on for chats too: app-driven employees (WorkBuddy App) may still write with the app's permission.
+         let checkpointID = personal || (taskChat && !direct) ? nil : beginCheckpoint(assignment, thread: thread, folder: folder)
+-        var body = prompt(assignment, role: role, channel: channel, thread: thread)
++        var body: String
++        do { body = try prompt(assignment, role: role, channel: channel, thread: thread) }
++        catch { return finishTurn(assignmentID, text: "", error: error.localizedDescription, checkpoint: checkpointID) }
+         if let taskRun {
+             do {
+                 try prepareTaskChat(assignment)
+@@ -1180,6 +1182,7 @@
+             try observeCallConfiguration(assignmentID, attemptID: attemptID,
+                                          value: .init(model: result.reportedModel, effort: result.reportedEffort))
+             thread.sessionID = result.sessionID ?? thread.sessionID; thread.turns += 1; thread.updatedAt = Date()
++            thread.needsRecoveryContext = nil
+             save("thread", thread.id, thread)
+             if direct && (result.text.contains("<dravion-task>") || result.text.contains("<dravion-task-update>")) {
+                 throw RelayError.invalid("这条消息要求直接处理，员工却返回了任务分发指令；未创建任务，请重新发送。")
+@@ -1261,16 +1264,80 @@
+                 }
+                 return
+             }
++            do {
++                if try recoverRejectedSession(assignment, thread: thread, request: request, error: error,
++                                               checkpoint: checkpointID, usage: responseUsage) { return }
++            } catch let recoveryError {
++                return finishTurn(assignmentID, text: "", error: store.redact(error.localizedDescription)
++                    + "\n会话恢复失败：" + store.redact(recoveryError.localizedDescription), checkpoint: checkpointID, usage: responseUsage)
++            }
+             finishTurn(assignmentID, text: "", error: store.redact(error.localizedDescription), checkpoint: checkpointID, usage: responseUsage)
+         }
+     }
+ 
+-    private func prompt(_ assignment: RelayWorkAssignment, role: RelayRole, channel: RelayChannel?, thread: RelayThread) -> String {
++    /// Requeue through pump so replacement obeys the current employee, model, connection and workspace gates.
++    /// A failed attempt remains a separate receipt; it must not finish a workflow node before recovery runs.
++    private func recoverRejectedSession(_ assignment: RelayWorkAssignment, thread: RelayThread, request: RelayAgentRequest,
++                                        error: Error, checkpoint: String?, usage: RelayResponseUsage?) throws -> Bool {
++        let failure = error as? RelayExecutionFailure, cause = (error as? RelayExecutionFailure)?.cause ?? error
++        guard request.connection.kind == .codex, !(cause is RelayUnconfirmedExternalExecution),
++              RelayRecovery.isEncryptedSessionFailure(cause.localizedDescription) else { return false }
++        if case .configuration = cause as? RelayError { return false }
++        guard var current = try database.get(RelayWorkAssignment.self, "assignment", assignment.id),
++              current.attemptID == assignment.attemptID, current.callState == .running else {
++            throw RelayError.invalid("会话恢复回执已过期，未修改当前调用。")
++        }
++        var invalidated = thread
++        invalidated.sessionID = nil; invalidated.knowledgeHash = nil
++        invalidated.needsRecoveryContext = true; invalidated.updatedAt = Date()
++        try database.put("thread", invalidated.id, invalidated)
++
++        let retry = request.sessionID != nil && current.sessionRecoveryAttempted != true
++            && (store.state.routing.codexNewSessions ?? 5) > 0
++            && failure?.result.rejectedBeforeActivity == true && failure?.result.question == nil
++            && failure?.result.text.isEmpty == true && failure?.result.outputTokens == 0
++        let reason = store.redact(cause.localizedDescription)
++        let note = RelayModelFailure.diagnostic(reason).summary + (retry
++            ? " 已停止复用旧会话，本轮尚无回答或工具活动；将带入近期聊天，用新会话重试一次。"
++            : " 已停止复用旧会话；本次未自动重试，再次发送消息时将使用新会话。")
++        guard retry else {
++            finishTurn(assignment.id, text: "", error: note + "\n原始错误：\n" + reason, checkpoint: checkpoint, usage: usage)
++            return true
++        }
++        recordProgress(assignment.id, kind: .error, message: reason)
++        let progress = progressLogs[assignment.id]?.finishing(reply: "")
++        endCheckpoint(checkpoint, interrupted: true)
++        try database.transaction {
++            if let checkpoint { current.checkpointIDs.append(checkpoint) }
++            try finishCallConfiguration(current, error: reason, cancelled: false)
++            _ = try database.append(.init(id: newID("msg"), channelID: Self.logChannel(current), seq: 0,
++                authorKind: .system, authorID: "router", text: note + "\n原始错误：\n" + reason,
++                assignmentIDs: current.assistantMemberIDs, usage: usage, progress: progress))
++            if let progress { try database.put("assignment-progress", current.id, progress) }
++            current.sessionRecoveryAttempted = true
++            current.state = .queued; current.callState = .idle; current.result.execution = .notStarted
++            current.updatedAt = Date()
++            try database.put("assignment", current.id, current)
++        }
++        if let progress { progressLogs[assignment.id] = progress }
++        revision += 1
++        return true
++    }
++
++    private func prompt(_ assignment: RelayWorkAssignment, role: RelayRole, channel: RelayChannel?, thread: RelayThread) throws -> String {
+         let context = assignment.taskChatRunID != nil ? "这是当前任务群的讨论，请按最新任务状态回答。" :
+             channel.map { "你是群“\($0.name)”的成员\($0.leadID == role.id ? "，也是群负责人" : "")。\($0.purpose)" } ?? "这是你和用户的日常对话。"
++        var history = ""
++        if thread.sessionID == nil, thread.needsRecoveryContext == true, let requestID = assignment.requestMessageID {
++            history = RelayAssistantContext.recentHistory(
++                try database.conversationHistory(Self.logChannel(assignment), beforeRequestID: requestID), employeeName: role.name)
++        }
+         return [
+             role.prompt, context,
+-            thread.sessionID == nil && thread.turns > 0 ? "（换了新会话：只有以上笔记和下面的请求，之前的对话不在上下文里。）" : "",
++            thread.sessionID == nil && thread.turns > 0 ? (history.isEmpty
++                ? "（换了新会话：只有以上笔记和下面的请求，之前的对话不在上下文里。）"
++                : "（旧会话无法续接，以下是有长度上限的近期聊天，仅作背景；按本次请求继续，不重复已完成的操作。）") : "",
++            history,
+             assignment.reworkNote.map { "补充说明：\($0)" } ?? "",
+             "请求：\(assignment.instruction)",
+             "如果这件事在业务上没能完成（例如数据源不可用、无法交付），在回复最后单独一行写：\(Self.failureMarker) <原因>。没有更新不算失败。",
+--- a/platforms/desktop/Tests/RelayCoreTests/ModelFailureTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/ModelFailureTests.swift
+@@ -4,6 +4,58 @@
+ 
+ @Suite("Model access failures", .serialized) @MainActor
+ struct ModelFailureTests {
++    @Test(arguments: ["recovered", "disabled", "unknown", "fresh-failed"])
++    func schedulerNeverContinuesRejectedEncryptedHistory(mode: String) async throws {
++        try await ScenarioRig.use { rig in
++            var state = rig.store.state
++            state.routing.continueDelaySeconds = 1
++            state.routing.codexTriesPerSession = 3
++            state.routing.codexNewSessions = mode == "disabled" ? 0 : 5
++            try rig.store.commit(state)
++            rig.executor.handler = { request in
++                // The first fixture failure establishes a resumed call through the existing Codex retry rule.
++                if rig.executor.calls.count == 1 { throw RelayError.executor("fixture connection interrupted") }
++                if rig.executor.calls.count == 2 || mode == "fresh-failed" {
++                    var partial = RelayAgentResult(text: "", usageReported: false)
++                    partial.rejectedBeforeActivity = mode != "unknown"
++                    throw RelayExecutionFailure(cause: RelayError.executor("invalid_encrypted_content"), result: partial)
++                }
++                return try rig.executor.result(request)
++            }
++            var input = rig.input
++            input.plannerID = ""; input.executorIDs = ["engineer"]; input.testerID = ""; input.reviewerID = ""
++            let run = try await rig.scheduler.create(input)
++            let expectedCalls = ["recovered", "fresh-failed"].contains(mode) ? 3 : 2
++            try await rig.wait {
++                let current = try rig.store.run(run.id)
++                return mode == "recovered" ? current.callRecords?.count == expectedCalls && current.callRecords?.last?.status == .succeeded
++                    : current.status == .paused && !rig.scheduler.activeIDs.contains(run.id)
++            }
++            #expect(rig.executor.calls.count == expectedCalls)
++            #expect(rig.executor.calls[1].sessionID != nil)
++            if expectedCalls == 3 { #expect(rig.executor.calls[2].sessionID == nil) }
++            let current = try rig.store.run(run.id)
++            #expect(current.callRecords?.count == expectedCalls)
++            if mode == "recovered" {
++                #expect(current.callRecords?.last?.status == .succeeded)
++                #expect(rig.executor.calls[2].prompt.contains("本次步骤的原始要求"))
++            } else {
++                #expect(current.status == .paused && current.pause?.automatic == false)
++                #expect(current.roleSessions["engineer"] == nil)
++            }
++        }
++    }
++
++    @Test func encryptedSessionFailuresRecognizeCodesAndTheProviderMessage() {
++        for message in ["invalid_encrypted_content", "InvalidEncryptedContent", "invalid encrypted content",
++                        "The encrypted content for item rs_fixture could not be verified. Reason: Encrypted content could not be decrypted or parsed."] {
++            #expect(RelayRecovery.isSessionFailure(message))
++            #expect(RelayModelFailure.diagnostic(message).summary.contains("加密内容"))
++        }
++        #expect(!RelayRecovery.isSessionFailure("A file with encrypted content could not be opened"))
++        #expect(!RelayRecovery.isSessionFailure("403 Forbidden: invalid_encrypted_content"))
++    }
++
+     @Test func modelAccessAndMissingModelsNeedConfigurationEvenInsideStreamErrors() {
+         let messages = [
+             "Model \"gpt-5.6\" is not available for this group",
+--- /dev/null
++++ b/platforms/desktop/Tests/RelayCoreTests/SessionRecoveryTests.swift
+@@ -0,0 +1,232 @@
++import Foundation
++import Testing
++@testable import RelayCore
++
++private let encryptedSessionFailure = #"{"error":{"message":"The encrypted content for item rs_fixture could not be verified. Reason: Encrypted content could not be decrypted or parsed.","type":"invalid_request_error","param":"","code":null}}"#
++
++@MainActor private final class SessionRecoveryClient: RelayAgentExecuting {
++    var requests: [RelayAgentRequest] = []
++    var failure: String?
++    var failFresh = false
++    var activity: RelayEventKind?
++    var confirmsRejection = true
++    var unconfirmed = false
++    var beforeFailure: (() throws -> Void)?
++    func capabilities(_ connection: RelayConnection) -> RelayExecutorCapabilitySnapshot {
++        RelayCapabilityProfiles.snapshot(for: connection)
++    }
++    func preflight(_ role: RelayRole, connection: RelayConnection) async throws {}
++    func execute(_ request: RelayAgentRequest, emit: @escaping @MainActor (RelayEventKind, String) -> Void,
++                 session: @escaping @MainActor (String) -> Void) async throws -> RelayAgentResult {
++        requests.append(request)
++        let id = request.sessionID ?? "session-\(requests.count)"
++        session(id)
++        try request.observeConfiguration?(.init(transport: .cli))
++        request.observeAcceptance?()
++        if let failure, request.sessionID != nil || failFresh {
++            if let activity { emit(activity, "本轮已经产生实际活动") }
++            try beforeFailure?()
++            var result = RelayAgentResult(text: "", sessionID: id, usageReported: false)
++            result.rejectedBeforeActivity = confirmsRejection && activity == nil
++            throw RelayExecutionFailure(cause: unconfirmed ? RelaySharedTurnUnconfirmed() : RelayError.executor(failure), result: result)
++        }
++        return .init(text: "已完成本轮请求", sessionID: id)
++    }
++}
++
++@MainActor private final class SessionRecoveryRig {
++    let root: URL, store: RelayStore, client: SessionRecoveryClient
++    private var hostStorage: RelayWorkforceHost?
++    var host: RelayWorkforceHost { hostStorage! }
++    init() throws {
++        root = FileManager.default.temporaryDirectory.appendingPathComponent("dravion-session-recovery-\(UUID().uuidString)")
++        let project = root.appendingPathComponent("project")
++        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
++        store = try RelayStore(directory: root.appendingPathComponent("state"), secrets: MemorySecrets())
++        try store.saveProject(.init(name: "fixture", path: project.path, testCommand: "true"))
++        client = SessionRecoveryClient()
++        hostStorage = try RelayWorkforceHost(store: store, scheduler: RelayScheduler(store: store, executor: client), executor: client)
++    }
++    func settle(_ activeHost: RelayWorkforceHost? = nil) async throws {
++        let observedHost = activeHost ?? host
++        let deadline = ContinuousClock.now + .seconds(3)
++        while !observedHost.running.isEmpty && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
++        #expect(observedHost.running.isEmpty)
++    }
++    func send(_ text: String, channel: String? = nil) async throws {
++        #expect(channel.map { host.postAccepted($0, text: text) } ?? host.sendDirect("engineer", text: text))
++        try await settle()
++    }
++    func restart() throws {
++        client.beforeFailure = nil
++        hostStorage?.shutdown(); hostStorage = nil
++        hostStorage = try RelayWorkforceHost(store: store, scheduler: RelayScheduler(store: store, executor: client), executor: client)
++    }
++    func close() {
++        client.beforeFailure = nil
++        hostStorage?.shutdown(); hostStorage = nil
++        try? FileManager.default.removeItem(at: root)
++    }
++}
++
++@MainActor @Suite(.serialized) struct SessionRecoveryTests {
++    @Test(arguments: [false, true])
++    func rejectedEncryptedHistoryGetsOneFreshAttemptAndKeepsTheConversation(group: Bool) async throws {
++        let rig = try SessionRecoveryRig()
++        defer { rig.close() }
++        var channel: String?
++        if group {
++            rig.host.createChannel(name: "隔离群聊", purpose: "", leadID: "engineer", memberIDs: ["engineer"],
++                                   projectID: rig.store.state.projects[0].id)
++            channel = try #require(rig.host.channels().first).id
++        }
++        try await rig.send("此前约定：保留已有改动", channel: channel)
++        rig.client.failure = encryptedSessionFailure
++        try await rig.send("按此前约定继续", channel: channel)
++        #expect(rig.client.requests.count == 3)
++        let retry = try #require(rig.client.requests.last)
++        #expect(retry.sessionID == nil)
++        #expect(retry.prompt.contains("此前约定：保留已有改动"))
++        #expect(retry.prompt.contains("按此前约定继续"))
++        #expect(!retry.prompt.contains("rs_fixture"))
++        let messages = rig.host.messages(channel ?? RelayWorkforceHost.directChannel("engineer"))
++        #expect(messages.filter { $0.authorKind == .user }.count == 2)
++        #expect(messages.last?.text == "已完成本轮请求")
++        #expect(messages.contains { $0.authorKind == .system && $0.text.contains("新会话") && $0.text.contains("could not be verified") })
++        let assignment = try #require(rig.host.allAssignments().first { $0.instruction == "按此前约定继续" })
++        #expect(assignment.state == .completed && assignment.attempts == 2)
++        let calls = rig.host.callConfigurations.values.filter { $0.taskID == assignment.id }
++        #expect(calls.count == 2)
++        #expect(calls.filter { $0.status == .failed && $0.error == encryptedSessionFailure }.count == 1)
++        #expect(calls.filter { $0.status == .succeeded }.count == 1)
++        #expect(try rig.host.database.get(RelayThread.self, "thread", assignment.threadID)?.sessionID == "session-3")
++    }
++
++    @Test(arguments: [RelayEventKind.tool, .text, .test])
++    func activityPreventsAutomaticReplayButInvalidatesTheBrokenSession(activity: RelayEventKind) async throws {
++        let rig = try SessionRecoveryRig()
++        defer { rig.close() }
++        try await rig.send("先建立会话")
++        rig.client.failure = encryptedSessionFailure; rig.client.activity = activity
++        try await rig.send("本轮已经开始工作")
++        #expect(rig.client.requests.count == 2)
++        let assignment = try #require(rig.host.allAssignments().first { $0.instruction == "本轮已经开始工作" })
++        #expect(assignment.state == .failed)
++        #expect(try rig.host.database.get(RelayThread.self, "thread", assignment.threadID)?.sessionID == nil)
++    }
++
++    @Test func aFreshSessionFailureStopsWithoutAnotherAutomaticAttempt() async throws {
++        let rig = try SessionRecoveryRig()
++        defer { rig.close() }
++        try await rig.send("先建立会话")
++        rig.client.failure = encryptedSessionFailure; rig.client.failFresh = true
++        try await rig.send("重复错误必须停止")
++        #expect(rig.client.requests.count == 3)
++        let assignment = try #require(rig.host.allAssignments().first { $0.instruction == "重复错误必须停止" })
++        #expect(assignment.state == .failed && assignment.attempts == 2)
++        #expect(try rig.host.database.get(RelayThread.self, "thread", assignment.threadID)?.sessionID == nil)
++    }
++
++    @Test func disabledReplacementAndConfigurationRefusalsDoNotRetry() async throws {
++        for message in [encryptedSessionFailure, "403 Forbidden: invalid_encrypted_content"] {
++            let rig = try SessionRecoveryRig()
++            defer { rig.close() }
++            var state = rig.store.state; state.routing.codexNewSessions = 0; try rig.store.commit(state)
++            try await rig.send("先建立会话")
++            rig.client.failure = message
++            try await rig.send("不自动重试")
++            #expect(rig.client.requests.count == 2)
++            let assignment = try #require(rig.host.allAssignments().first { $0.instruction == "不自动重试" })
++            let thread = try #require(try rig.host.database.get(RelayThread.self, "thread", assignment.threadID))
++            #expect(assignment.state == .failed)
++            #expect(message == encryptedSessionFailure ? thread.sessionID == nil : thread.sessionID == "session-1")
++        }
++    }
++
++    @Test func aRecoveryReentersTheExistingEmployeeGate() async throws {
++        let rig = try SessionRecoveryRig()
++        defer { rig.close() }
++        try await rig.send("先建立会话")
++        rig.client.failure = encryptedSessionFailure
++        rig.client.beforeFailure = {
++            var role = try #require(rig.store.state.roles.first { $0.id == "engineer" })
++            role.enabled = false
++            try rig.store.saveRole(role)
++        }
++        try await rig.send("停用后不得自动执行")
++        #expect(rig.client.requests.count == 2)
++        #expect(rig.host.allAssignments().first { $0.instruction == "停用后不得自动执行" }?.state == .queued)
++    }
++
++    @Test(arguments: [false, true])
++    func missingEvidenceAndUnconfirmedCallsNeverReplay(unconfirmed: Bool) async throws {
++        let rig = try SessionRecoveryRig()
++        defer { rig.close() }
++        try await rig.send("先建立会话")
++        rig.client.failure = encryptedSessionFailure
++        rig.client.confirmsRejection = false; rig.client.unconfirmed = unconfirmed
++        try await rig.send("没有明确结束证据")
++        #expect(rig.client.requests.count == 2)
++        let assignment = try #require(rig.host.allAssignments().first { $0.instruction == "没有明确结束证据" })
++        let thread = try #require(try rig.host.database.get(RelayThread.self, "thread", assignment.threadID))
++        #expect(assignment.callState == (unconfirmed ? .unconfirmed : .idle))
++        #expect(thread.sessionID == (unconfirmed ? "session-1" : nil))
++        #expect(assignment.sessionRecoveryAttempted != true)
++    }
++
++    @Test func aRejectedFirstTurnDoesNotLoop() async throws {
++        let rig = try SessionRecoveryRig()
++        defer { rig.close() }
++        rig.client.failure = encryptedSessionFailure; rig.client.failFresh = true
++        try await rig.send("第一轮失败")
++        #expect(rig.client.requests.count == 1)
++        let assignment = try #require(rig.host.allAssignments().first)
++        #expect(assignment.state == .failed && assignment.sessionRecoveryAttempted != true)
++        #expect(try rig.host.database.get(RelayThread.self, "thread", assignment.threadID)?.sessionID == nil)
++    }
++
++    @Test func queuedRecoveryKeepsItsLimitAndContextAcrossRestart() async throws {
++        let rig = try SessionRecoveryRig()
++        defer { rig.close() }
++        try await rig.send("此前约定：只改目标文件")
++        rig.client.failure = encryptedSessionFailure
++        rig.client.beforeFailure = {
++            var role = try #require(rig.store.state.roles.first { $0.id == "engineer" })
++            role.enabled = false; try rig.store.saveRole(role)
++        }
++        try await rig.send("重启后继续同一请求")
++        let queued = try #require(rig.host.allAssignments().first { $0.instruction == "重启后继续同一请求" })
++        #expect(queued.state == .queued && queued.sessionRecoveryAttempted == true)
++        try rig.restart()
++        let restarted = rig.host
++        #expect(restarted.callConfigurations.values.contains { $0.taskID == queued.id && $0.status == .failed })
++        rig.client.beforeFailure = nil; rig.client.failFresh = true
++        var role = try #require(rig.store.state.roles.first { $0.id == "engineer" })
++        role.enabled = true; try rig.store.saveRole(role)
++        restarted.pump()
++        try await rig.settle(restarted)
++        #expect(rig.client.requests.count == 3)
++        #expect(rig.client.requests.last?.sessionID == nil)
++        #expect(rig.client.requests.last?.prompt.contains("此前约定：只改目标文件") == true)
++        let ended = try #require(restarted.allAssignments().first { $0.id == queued.id })
++        #expect(ended.state == .failed && ended.attempts == 2 && ended.sessionRecoveryAttempted == true)
++    }
++
++    @Test func recoveryContextExcludesFutureMessagesAndStaysBounded() async throws {
++        let rig = try SessionRecoveryRig()
++        defer { rig.close() }
++        try await rig.send(String(repeating: "旧对话背景", count: 500))
++        rig.client.failure = encryptedSessionFailure
++        rig.client.beforeFailure = {
++            _ = try rig.host.database.append(.init(id: "future-user", channelID: RelayWorkforceHost.directChannel("engineer"), seq: 0,
++                authorKind: .user, authorID: "user", text: "尚未轮到的未来消息"))
++        }
++        try await rig.send("只处理本轮请求")
++        let prompt = try #require(rig.client.requests.last?.prompt)
++        #expect(rig.client.requests.count == 3)
++        #expect(!prompt.contains("尚未轮到的未来消息"))
++        #expect(prompt.contains("仅作背景") && prompt.contains("只处理本轮请求"))
++        let history = try #require(prompt.components(separatedBy: "【近期聊天，仅作背景】\n").last?.components(separatedBy: "\n\n请求：").first)
++        #expect(RelayKnowledgeRecall.estimatedTokens(history) <= RelayAssistantContext.historyTokens)
++    }
++}
+--- a/platforms/desktop/Sources/RelayCore/Providers.swift
++++ b/platforms/desktop/Sources/RelayCore/Providers.swift
+@@ -51,6 +51,9 @@
+     public var reportedModel: String?
+     public var reportedEffort: String?
+     public var question: RelayUserQuestion?
++    /// A native terminal rejection confirmed that this turn produced no answer, reasoning or tool activity.
++    /// Unknown transports leave this false; UI progress (which includes startup warnings) is not evidence.
++    public var rejectedBeforeActivity = false
+     /// How big the session's context was at the end of this call (the last model request's whole input plus its
+     /// reply), when the client reports it per request; nil otherwise. Drives `RelayRouting.freshSessionAtTokens`.
+     public var contextTokens: Int?
+@@ -700,10 +703,12 @@
+         public var reportedModel: String?
+         public var question: RelayUserQuestion?
+         public var contextTokens: Int?
++        public var rejectedBeforeActivity = false
+         func agentResult(text: String) -> RelayAgentResult {
+             var result = RelayAgentResult(text: text, inputTokens: input, outputTokens: output, cachedInputTokens: cached,
+                                           cacheWriteTokens: cacheWrite, sessionID: sessionID, usageReported: usageReported)
+             result.reportedModel = reportedModel; result.question = question; result.contextTokens = contextTokens
++            result.rejectedBeforeActivity = rejectedBeforeActivity
+             return result
+         }
+     }
+@@ -712,17 +717,23 @@
+     private var value = Result()
+     private var claudeMessages: [String: RelayTokenUsage] = [:]
+     private var codexStreamError: String?
++    private var codexTurnFailed = false
++    private var codexTurnActivity = false
+     public init(kind: RelayProviderKind) { self.kind = kind }
+     public func result() -> Result {
+         lock.lock(); defer { lock.unlock() }
+         var result = value
+         if result.error.isEmpty { result.error = codexStreamError ?? "" }
++        result.rejectedBeforeActivity = kind == .codex && codexTurnFailed && !codexTurnActivity && !value.completed
+         return result
+     }
+     public func consume(_ line: String, stderr: Bool) -> [Signal] {
+         lock.lock(); defer { lock.unlock() }
+         if stderr { return [.event(.text, line)] }
+-        guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { return [.event(.text, line)] }
++        guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else {
++            if kind == .codex { codexTurnActivity = true }
++            return [.event(.text, line)]
++        }
+         var signals: [Signal] = []
+         if let id = (row["session_id"] ?? row["sessionId"] ?? row["sessionID"] ?? row["thread_id"]) as? String,
+            !id.isEmpty, value.sessionID != id { value.sessionID = id; signals.append(.session(id)) }
+@@ -777,6 +788,12 @@
+                 if let usage = row["usage"] as? [String: Any], !usage.isEmpty { setUsage(claudeUsage(usage)) }
+             }
+         case .codex:
++            if type.hasPrefix("item."), let item = row["item"] as? [String: Any] {
++                // An error item is a diagnostic (including startup configuration warnings), not a tool call.
++                if !["error", "user_message"].contains(item["type"] as? String ?? "") { codexTurnActivity = true }
++            } else if !["thread.started", "turn.started", "turn.completed", "turn.failed", "error"].contains(type) {
++                codexTurnActivity = true // Unknown protocol activity cannot authorize replay.
++            }
+             if ["item.started", "item.updated"].contains(type), let item = row["item"] as? [String: Any],
+                item["type"] as? String != "agent_message", item["type"] as? String != "reasoning" {
+                 signals.append(.event(.tool, serialized(item)))
+@@ -814,6 +831,7 @@
+                 }
+             }
+             if type == "turn.failed" {
++                codexTurnFailed = true
+                 value.error = (row["error"] as? [String: Any])?["message"] as? String ?? row["message"] as? String ?? serialized(row)
+             }
+             if type == "error" {
+--- a/platforms/desktop/Sources/RelayCore/CodexConnector.swift
++++ b/platforms/desktop/Sources/RelayCore/CodexConnector.swift
+@@ -70,7 +70,8 @@
+             if case .configuration = executionError as? RelayError { throw executionError }
+             // A timeout or stall used up the call's time: running it again through the CLI would only overrun.
+             let spent: Bool = { if case .stalled = executionError as? RelayError { return true }; return (executionError as? RelayError) == .timedOut }()
+-            if flow.neverStartedTurn, !spent, !(executionError is CancellationError), (executionError as? RelayError) != .cancelled {
++            if flow.neverStartedTurn, !spent, !(executionError is CancellationError), (executionError as? RelayError) != .cancelled,
++               !RelayRecovery.isEncryptedSessionFailure(executionError.localizedDescription) {
+                 throw RelayCodexAppUnavailable(cause: executionError)
+             }
+             let cause: Error = request.connection.connectorTransport == .codexDesktop && flow.hasUnconfirmedTurn
+@@ -116,9 +117,17 @@
+     private var lastTotal: RelayTokenUsage?
+     private var receivedItems: Set<String> = []
+     private var receivedImage = false
++    private var turnActivity = false
++    private var rejected = false
+ 
+     init(request: RelayAgentRequest?, config: [String: Any]) { self.request = request; self.config = config }
+-    var result: RelayAgentResult { lock.withLock { value } }
++    var result: RelayAgentResult {
++        lock.withLock {
++            var result = value
++            result.rejectedBeforeActivity = rejected && !turnActivity && !externalBusy && earlyEvents.isEmpty
++            return result
++        }
++    }
+     var models: [String] { lock.withLock { modelIDs } }
+     var reasoningModels: [RelayReasoningModel] { lock.withLock { nativeReasoningModels } }
+     var hasUnconfirmedTurn: Bool { lock.withLock { externalBusy || (turnRequested && !completed) } }
+@@ -192,6 +201,7 @@
+     private func response(_ id: Int, message: [String: Any]) throws {
+         guard pendingResponses.remove(id) != nil else { return }
+         if let error = message["error"] as? [String: Any] {
++            if id == 1 || id == 2 { rejected = true }
+             if id == 2 { turnRequested = false }
+             throw RelayError.executor(error["message"] as? String ?? "Codex RPC \(id) 失败。")
+         }
+@@ -268,6 +278,12 @@
+         }
+         let eventTurnID = params["turnId"] as? String ?? (params["turn"] as? [String: Any])?["id"] as? String
+         guard eventTurnID == turnID else { return }
++        if ["item/started", "item/completed"].contains(method) {
++            let type = (params["item"] as? [String: Any])?["type"] as? String ?? ""
++            if !["userMessage", "error"].contains(type) { turnActivity = true }
++        } else if !["turn/started", "turn/completed", "thread/tokenUsage/updated", "error"].contains(method) {
++            turnActivity = true
++        }
+         switch method {
+         case "turn/started":
+             onSignal?(.event(.status, "Codex 已开始本次调用"))
+@@ -320,6 +336,7 @@
+             guard let turn = params["turn"] as? [String: Any], let id = turn["id"] as? String, id == turnID else { return }
+             completed = true
+             let status = turn["status"] as? String
++            rejected = status == "failed"
+             if status != "completed", value.question == nil, failure == nil {
+                 let error = turn["error"] as? [String: Any]
+                 failure = status == "interrupted" ? RelayError.cancelled : RelayError.executor(error?["message"] as? String ?? "Codex 调用失败。")
+@@ -348,6 +365,7 @@
+             earlyEvents.append((id, method, params)); return
+         }
+         guard params["turnId"] as? String == turnID else { return }
++        turnActivity = true
+         switch method {
+         case "item/tool/requestUserInput":
+             value.question = try RelayUserQuestion.fromToolInput(params)
+--- a/platforms/desktop/Sources/RelayCore/Workforce/WorkforceModels.swift
++++ b/platforms/desktop/Sources/RelayCore/Workforce/WorkforceModels.swift
+@@ -183,6 +183,8 @@
+     /// Hash of the “相关知识” block last attached to this thread (K4). nil for old rows and when no block was sent;
+     /// a continued session with the same hash skips it, a new session attaches it again.
+     public var knowledgeHash: String?
++    /// Native history was rejected. Carry bounded local conversation context until a new turn succeeds.
++    public var needsRecoveryContext: Bool?
+     public var turns = 0
+     public var updatedAt = Date()
+     public static func key(_ employeeID: String, _ kind: Kind, _ scope: String) -> String { "\(employeeID)|\(kind.rawValue)|\(scope)" }
+@@ -205,6 +207,8 @@
+     public var result: RelayResultProjection
+     public var attemptID: String?
+     public var attempts = 0
++    /// Durable per-request limit; requeueing or restarting the app must not repeat automatic recovery.
++    public var sessionRecoveryAttempted: Bool?
+     public var callState: CallState = .idle
+     public var threadID: String
+     public var checkpointIDs: [String] = []
+--- a/platforms/desktop/Sources/RelayCore/Workforce/PersonalAssistant.swift
++++ b/platforms/desktop/Sources/RelayCore/Workforce/PersonalAssistant.swift
+@@ -24,15 +24,8 @@
+                              projects: [RelayProject], selectedProject: RelayProject?, runs: [RelayRun],
+                              agentMemory: [RelayAgentMemorySnippet] = []) throws -> Self {
+         var parts: [String] = [], memoryIDs: [String] = [], knowledgeIDs: [String] = []
+-        let recent = history.filter { $0.authorKind != .system }.suffix(10)
+-        var historyLines: [String] = []
+-        var historyRoom = historyTokens - 30
+-        for message in recent.reversed() {
+-            let line = clip("\(message.authorKind == .user ? "用户" : "管家")：\(message.text)", tokens: min(400, historyRoom))
+-            if line.isEmpty { break }
+-            historyLines.insert(line, at: 0); historyRoom -= RelayKnowledgeRecall.estimatedTokens(line) + 2
+-        }
+-        if !historyLines.isEmpty { parts.append("【近期聊天，仅作背景】\n" + historyLines.joined(separator: "\n")) }
++        let recent = recentHistory(history, employeeName: "管家")
++        if !recent.isEmpty { parts.append(recent) }
+ 
+         let relevant = try knowledge.recall(query, personal: true, limit: 12).map(\.card)
+         let standing = knowledge.cards(type: .memory, limit: 2_000).filter {
+@@ -76,6 +69,17 @@
+         let text = parts.joined(separator: "\n\n")
+         return .init(text: text, estimatedTokens: RelayKnowledgeRecall.estimatedTokens(text), memoryIDs: memoryIDs, knowledgeIDs: knowledgeIDs,
+                      agentMemoryPaths: agentPaths)
++    }
++
++    public static func recentHistory(_ history: [RelayChannelMessage], employeeName: String) -> String {
++        let recent = history.filter { $0.authorKind != .system }.suffix(10)
++        var lines: [String] = [], room = historyTokens - 30
++        for message in recent.reversed() {
++            let line = clip("\(message.authorKind == .user ? "用户" : employeeName)：\(message.text)", tokens: min(400, room))
++            if line.isEmpty { break }
++            lines.insert(line, at: 0); room -= RelayKnowledgeRecall.estimatedTokens(line) + 2
++        }
++        return lines.isEmpty ? "" : "【近期聊天，仅作背景】\n" + lines.joined(separator: "\n")
+     }
+ 
+     public static func clip(_ text: String, tokens: Int) -> String {
+--- a/platforms/desktop/Tests/RelayCoreTests/RelayCodexTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/RelayCodexTests.swift
+@@ -5,6 +5,23 @@
+ /// Local JSONL peer: exercises the actual pipes, RPC messages and shutdown without calling a model.
+ @Suite(.serialized) @MainActor
+ struct RelayCodexTests {
++    @Test(arguments: ["encrypted-reject", "encrypted-warning", "encrypted-tool", "encrypted-answer", "encrypted-reasoning",
++                      "encrypted-unknown", "encrypted-unfinished", "encrypted-resume-error", "encrypted-turn-error"])
++    func encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode: String) async throws {
++        let fixture = try CodexFixture(mode: mode); defer { fixture.remove() }
++        do {
++            _ = try await RelayCodexConnector().execute(fixture.request(sessionID: "existing-thread"), command: fixture.executable.path,
++                config: [:], emit: { _, _ in }, session: { _ in })
++            Issue.record("Rejected history succeeded")
++        } catch let failure as RelayExecutionFailure {
++            #expect(RelayRecovery.isEncryptedSessionFailure(failure.cause.localizedDescription))
++            #expect(failure.result.rejectedBeforeActivity == ["encrypted-reject", "encrypted-warning", "encrypted-resume-error", "encrypted-turn-error"].contains(mode))
++        } catch {
++            Issue.record("A history rejection must retain its evidence, without CLI fallback: \(error)")
++        }
++        #expect(try fixture.methods().filter { $0 == "turn/start" }.count == (mode == "encrypted-resume-error" ? 0 : 1))
++    }
++
+     @Test(arguments: [false, true])
+     func mediaConfigurationReachesNewAndResumedAppServer(resumed: Bool) async throws {
+         let fixture = try CodexFixture(); defer { fixture.remove() }
+@@ -361,6 +378,7 @@
+     if mode == "dead": sys.exit(3)
+     thread = "fixture-thread"
+     turn = "fixture-turn"
++    encrypted_error = {"message": "The encrypted content for item rs_fixture could not be verified. Reason: Encrypted content could not be decrypted or parsed."}
+     def send(value):
+         print(json.dumps(value), flush=True)
+     def response(id, value):
+@@ -384,11 +402,31 @@
+                     response(id, {"data": [{"id": "second" if second else "first", "supportedReasoningEfforts": [{"reasoningEffort": x} for x in levels]}], "nextCursor": None if second else "page-2"})
+                 else: response(id, {"data": [{"id": "fixture-model"}]})
+             elif method in ("thread/start", "thread/resume"):
++                if mode == "encrypted-resume-error":
++                    send({"id": id, "error": encrypted_error})
++                    continue
+                 thread = params.get("threadId", thread)
+                 effort = "high" if mode == "effort-mismatch" else params.get("config", {}).get("model_reasoning_effort", "high")
+                 response(id, {"thread": {"id": thread, "status": {"type": "active" if mode == "busy" else "idle"}}, "model": "fixture-model", "reasoningEffort": None if mode == "effort-missing" else effort})
+                 response(id, {"thread": {"id": thread}, "model": "fixture-model"})
+             elif method == "turn/start":
++                if mode.startswith("encrypted-"):
++                    if mode == "encrypted-turn-error":
++                        send({"id": id, "error": encrypted_error})
++                        continue
++                    response(id, {"turn": {"id": turn}})
++                    event("turn/started", {"turn": {"id": turn}})
++                    send({"method": "item/agentMessage/delta", "params": {"threadId": "foreign", "turnId": turn, "delta": "unrelated"}})
++                    if mode == "encrypted-warning": event("item/completed", {"item": {"type": "error", "message": "Codex is ignoring 1 unrecognized configuration setting."}})
++                    if mode == "encrypted-tool": event("item/started", {"item": {"type": "commandExecution", "id": "command", "command": "true"}})
++                    if mode == "encrypted-answer": event("item/agentMessage/delta", {"delta": "partial answer"})
++                    if mode == "encrypted-reasoning": event("item/started", {"item": {"type": "reasoning", "id": "thinking"}})
++                    if mode == "encrypted-unknown": event("item/future/delta", {"delta": "unknown activity"})
++                    if mode == "encrypted-unfinished":
++                        event("error", {"willRetry": False, "error": encrypted_error})
++                        sys.exit(0)
++                    event("turn/completed", {"turn": {"id": turn, "status": "failed", "error": encrypted_error}})
++                    continue
+                 event("item/agentMessage/delta", {"delta": "early output"})
+                 send({"id": "foreign-thread", "method": "item/commandExecution/requestApproval", "params": {"threadId": "foreign", "turnId": turn}})
+                 send({"id": "foreign-turn", "method": "item/tool/requestUserInput", "params": {"threadId": thread, "turnId": "foreign", "questions": [{"question": "Unrelated question"}]}})
+--- a/platforms/desktop/Tests/RelayCoreTests/CodexCLITests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/CodexCLITests.swift
+@@ -5,6 +5,31 @@
+ /// The local CLI parses real argv and exchanges JSONL over pipes; no account or model is used.
+ @Suite("Codex CLI permissions and startup", .serialized) @MainActor
+ struct CodexCLITests {
++    @Test(arguments: ["none", "warning", "tool", "answer", "reasoning", "unknown", "unfinished"])
++    func encryptedRejectionNeedsTerminalEvidenceWithoutTurnActivity(activity: String) async throws {
++        let fixture = try CodexCLIFixture(); defer { fixture.remove() }
++        let reason = "The encrypted content for item rs_fixture could not be verified. Reason: Encrypted content could not be decrypted or parsed."
++        var events: [[String: Any]] = [["type": "thread.started", "thread_id": "existing-thread"], ["type": "turn.started"]]
++        switch activity {
++        case "warning": events.append(["type": "item.completed", "item": ["type": "error", "message": "Codex is ignoring 1 unrecognized configuration setting."]])
++        case "tool": events.append(["type": "item.started", "item": ["type": "command_execution", "command": "true"]])
++        case "answer": events.append(["type": "item.completed", "item": ["type": "agent_message", "text": "partial answer"]])
++        case "reasoning": events.append(["type": "item.started", "item": ["type": "reasoning"]])
++        case "unknown": events.append(["type": "future.activity"])
++        default: break
++        }
++        events.append(activity == "unfinished" ? ["type": "error", "message": reason] : ["type": "turn.failed", "error": ["message": reason]])
++        try fixture.configure(["streamEvents": events, "exitCode": 1])
++        do {
++            _ = try await fixture.execute(fixture.request(sessionID: "existing-thread"))
++            Issue.record("Rejected history succeeded")
++        } catch let failure as RelayExecutionFailure {
++            #expect(failure.cause.localizedDescription == reason)
++            #expect(failure.result.rejectedBeforeActivity == ["none", "warning"].contains(activity))
++        }
++        #expect(try fixture.invocations().filter { $0.contains("exec") }.count == 1)
++    }
++
+     @Test(arguments: [false, true], [false, true])
+     func mediaInjectionHonorsTheExplicitAllowlistAndResume(resumed: Bool, limited: Bool) async throws {
+         let fixture = try CodexCLIFixture(); defer { fixture.remove() }

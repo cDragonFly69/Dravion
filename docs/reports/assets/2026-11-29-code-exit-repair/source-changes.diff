@@ -1,0 +1,295 @@
+--- a/src/main/code-workbench/code-server-extension-bridge.test.ts
++++ b/src/main/code-workbench/code-server-extension-bridge.test.ts
+@@ -4,6 +4,46 @@
+ import { acceptsCodeBridgeUpgrade, createCodeExtensionBridge } from './code-server-extension-bridge'
+ 
+ describe('Code extension bridge', () => {
++  it('reports missing activation without declaring drafts clean, then accepts a late connection', async () => {
++    const state = vi.fn()
++    const bridge = await createCodeExtensionBridge('/project', state, vi.fn())
++    let socket: WebSocket | undefined
++    try {
++      vi.useFakeTimers()
++      bridge.expectConnection()
++      bridge.expectConnection()
++      await vi.advanceTimersByTimeAsync(30_000)
++      expect(state).toHaveBeenCalledExactlyOnceWith({
++        dirtyCount: null,
++        error:
++          'The Code extension did not connect. Unsaved state is unknown. Restart Code to reconnect.'
++      })
++      await expect(bridge.command({ kind: 'assertClean' })).rejects.toThrow('not ready')
++      vi.useRealTimers()
++      socket = new WebSocket(bridge.url)
++      await once(socket, 'open')
++      socket.send(JSON.stringify({ type: 'state', root: '/project', dirtyCount: 2 }))
++      await vi.waitFor(() => expect(state).toHaveBeenLastCalledWith({ dirtyCount: 2 }))
++      const message = once(socket, 'message')
++      const command = bridge.command({ kind: 'assertClean' })
++      const failed = expect(command).rejects.toThrow('Save your draft')
++      const [raw] = await message
++      socket.send(
++        JSON.stringify({
++          type: 'reply',
++          id: JSON.parse(raw.toString()).id,
++          ok: false,
++          error: 'Save your draft'
++        })
++      )
++      await failed
++    } finally {
++      vi.useRealTimers()
++      socket?.terminate()
++      await bridge.close()
++    }
++  })
++
+   it('rejects browser origins, wrong tokens and additional URL components', () => {
+     expect(acceptsCodeBridgeUpgrade('/secret', undefined, 'secret')).toBe(true)
+     expect(acceptsCodeBridgeUpgrade('/secret', 'http://127.0.0.1', 'secret')).toBe(false)
+--- a/src/main/code-workbench/code-server-extension-bridge.ts
++++ b/src/main/code-workbench/code-server-extension-bridge.ts
+@@ -6,6 +6,7 @@
+ import { isCodeServerRecord } from './code-server-validation'
+ 
+ const COMMAND_TIMEOUT_MS = 30_000
++const CONNECTION_TIMEOUT_MS = 30_000
+ const MAX_BRIDGE_MESSAGE_BYTES = 16_384
+ const MAX_FOLDER_PATH_LENGTH = 8_192
+ 
+@@ -13,6 +14,7 @@
+ export type CodeExtensionBridge = {
+   url: string
+   command: (command: CodeServerCommand) => Promise<void>
++  expectConnection: () => void
+   close: () => Promise<void>
+ }
+ 
+@@ -47,6 +49,7 @@
+   let ready = false
+   let closing = false
+   let closePromise: Promise<void> | undefined
++  let connectionTimer: ReturnType<typeof setTimeout> | undefined
+   const rejectPending = (message: string): void => {
+     for (const item of pending.values()) {
+       clearTimeout(item.timer)
+@@ -58,6 +61,17 @@
+     ready = false
+     rejectPending(message)
+     onState({ dirtyCount: null, error: message })
++  }
++  const expectConnection = (): void => {
++    if (ready || closing || connectionTimer) {
++      return
++    }
++    connectionTimer = setTimeout(() => {
++      connectionTimer = undefined
++      unknown(
++        'The Code extension did not connect. Unsaved state is unknown. Restart Code to reconnect.'
++      )
++    }, CONNECTION_TIMEOUT_MS)
+   }
+   sockets.on('connection', (socket) => {
+     current = socket
+@@ -99,6 +113,10 @@
+           return
+         }
+         ready = dirtyCount !== null
++        if (ready) {
++          clearTimeout(connectionTimer)
++          connectionTimer = undefined
++        }
+         onState({ dirtyCount })
+       } else if (message.type === 'error') {
+         unknown(
+@@ -169,6 +187,7 @@
+   server.on('error', () => unknown('The local Code extension bridge failed.'))
+   return {
+     url: `ws://127.0.0.1:${address.port}/${token}`,
++    expectConnection,
+     command(command) {
+       if (!ready || current?.readyState !== WebSocket.OPEN || closing) {
+         return Promise.reject(new Error('The Code extension is not ready.'))
+@@ -192,6 +211,7 @@
+     close() {
+       return (closePromise ??= new Promise<void>((resolve, reject) => {
+         closing = true
++        clearTimeout(connectionTimer)
+         ready = false
+         rejectPending('The Code workspace closed.')
+         for (const socket of sockets.clients) {
+--- a/src/main/code-workbench/code-server-manager.test.ts
++++ b/src/main/code-workbench/code-server-manager.test.ts
+@@ -155,19 +155,23 @@
+     await owner.retire()
+   })
+ 
+-  it('recovers only a failed session at the same authorized root without treating unknown drafts as clean', async () => {
+-    const { owner, sessions, create } = fixture()
+-    await owner.open(input())
+-    await expect(owner.recover('first')).rejects.toThrow('failed')
+-    sessions[0].state = { ...sessions[0].state, phase: 'failed', dirtyCount: null }
+-    const recovered = await Promise.all([owner.recover('first'), owner.recover('first')])
+-    expect(recovered[0]).toEqual(recovered[1])
+-    expect(create).toHaveBeenCalledTimes(2)
+-    expect(sessions[0].close).toHaveBeenCalledOnce()
+-    expect(sessions[0].assertClean).not.toHaveBeenCalled()
+-    expect(sessions[1].input).toEqual(sessions[0].input)
+-    await owner.retire()
+-  })
++  it.each(['failed', 'unresponsive'] as const)(
++    'recovers a %s session at the same authorized root without treating unknown drafts as clean',
++    async (phase) => {
++      const { owner, sessions, create } = fixture()
++      await owner.open(input())
++      await expect(owner.recover('first')).rejects.toThrow('failed')
++      sessions[0].state = { ...sessions[0].state, phase, dirtyCount: null }
++      await expect(owner.close('first')).rejects.toThrow('Unsaved state must be known')
++      const recovered = await Promise.all([owner.recover('first'), owner.recover('first')])
++      expect(recovered[0]).toEqual(recovered[1])
++      expect(create).toHaveBeenCalledTimes(2)
++      expect(sessions[0].close).toHaveBeenCalledOnce()
++      expect(sessions[0].assertClean).not.toHaveBeenCalled()
++      expect(sessions[1].input).toEqual(sessions[0].input)
++      await owner.retire()
++    }
++  )
+ 
+   it('refuses recovery when the catalog now resolves a different root', async () => {
+     const { owner, sessions, authorize } = fixture()
+--- a/src/main/code-workbench/code-server-manager.ts
++++ b/src/main/code-workbench/code-server-manager.ts
+@@ -110,8 +110,12 @@
+     const result = this.enqueue(async () => {
+       this.assertCurrent(sessionId)
+       const failed = this.current
+-      if (!failed || failed.input.sessionId !== sessionId || failed.state.phase !== 'failed') {
+-        throw new Error('Only a failed Code workspace can be recovered.')
++      if (
++        !failed ||
++        failed.input.sessionId !== sessionId ||
++        (failed.state.phase !== 'failed' && failed.state.phase !== 'unresponsive')
++      ) {
++        throw new Error('Only a failed or unresponsive Code workspace can be recovered.')
+       }
+       const authorized = await this.dependencies.authorize(failed.input)
+       this.assertCurrent(sessionId)
+--- a/src/main/code-workbench/code-server-session.ts
++++ b/src/main/code-workbench/code-server-session.ts
+@@ -77,7 +77,11 @@
+       this.input.root,
+       (state) => {
+         if (!signal.aborted && this.state.phase !== 'failed') {
+-          this.update({ phase: 'ready', dirtyCount: state.dirtyCount, error: state.error })
++          this.update({
++            phase: state.dirtyCount === null ? 'unresponsive' : 'ready',
++            dirtyCount: state.dirtyCount,
++            error: state.error
++          })
+         }
+       },
+       (path) => {
+@@ -117,6 +121,7 @@
+     const url = new URL('/', this.origin)
+     url.searchParams.set('folder', this.input.root)
+     this.exposed = true
++    this.bridge.expectConnection()
+     return {
+       sessionId: this.input.sessionId,
+       root: this.input.root,
+--- a/src/renderer/src/components/code-mode/CodeModeHost.tsx
++++ b/src/renderer/src/components/code-mode/CodeModeHost.tsx
+@@ -186,8 +186,15 @@
+           role="alert"
+           className="flex items-center justify-between gap-3 border-b border-border bg-muted px-4 py-2 text-xs text-destructive"
+         >
+-          <span>{error}</span>
+-          {phase === 'failed' && recover ? (
++          <span>
++            {phase === 'unresponsive'
++              ? t(
++                  'codeMode.bridgeUnavailable',
++                  'Code is not connected, so unsaved files cannot be checked. Save your edits in the editor, then restart Code to reconnect.'
++                )
++              : error}
++          </span>
++          {(phase === 'failed' || phase === 'unresponsive') && recover ? (
+             <Button
+               variant="ghost"
+               size="sm"
+--- a/src/renderer/src/components/code-mode/code-project-session.ts
++++ b/src/renderer/src/components/code-mode/code-project-session.ts
+@@ -138,7 +138,7 @@
+     useCodeMode.getState().dirtyCount === null
+       ? translate(
+           'codeMode.unknownDrafts',
+-          'Waiting for Code to confirm unsaved files. Keep the workbench open until it reconnects.'
++          'Code has not confirmed unsaved files. Keep the editor open; if the connection does not recover, save your edits and use Restart Code above.'
+         )
+       : translate(
+           'codeMode.unsavedSwitch',
+--- a/src/renderer/src/components/code-mode/use-code-project-guards.ts
++++ b/src/renderer/src/components/code-mode/use-code-project-guards.ts
+@@ -22,7 +22,7 @@
+         useCodeMode.getState().dirtyCount === null
+           ? t(
+               'codeMode.unknownDrafts',
+-              'Waiting for Code to confirm unsaved files. Keep the workbench open until it reconnects.'
++              'Code has not confirmed unsaved files. Keep the editor open; if the connection does not recover, save your edits and use Restart Code above.'
+             )
+           : t(
+               'codeMode.unsavedClose',
+@@ -67,7 +67,7 @@
+       title: t('codeMode.recoverTitle', 'Restart Code in this folder?'),
+       description: t(
+         'codeMode.recoverDescription',
+-        'Code stopped unexpectedly. Restarting reopens the same folder and its saved backups. Recent edits that were not backed up may be lost.'
++        'Code is unavailable or disconnected. Save any edits you can before restarting. The same folder and saved backups will reopen; recent edits that were not backed up may be lost.'
+       ),
+       confirmLabel: t('codeMode.recover', 'Restart Code'),
+       initialFocus: 'cancel'
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -10,11 +10,12 @@
+     "returnToConversations": "Return to Dravion to choose conversations",
+     "returnToProject": "Show this project’s conversations",
+     "recoverTitle": "Restart Code in this folder?",
+-    "recoverDescription": "Code stopped unexpectedly. Restarting reopens the same folder and its saved backups. Recent edits that were not backed up may be lost.",
++    "recoverDescription": "Code is unavailable or disconnected. Save any edits you can before restarting. The same folder and saved backups will reopen; recent edits that were not backed up may be lost.",
++    "bridgeUnavailable": "Code is not connected, so unsaved files cannot be checked. Save your edits in the editor, then restart Code to reconnect.",
+     "recover": "Restart Code",
+     "desktopRequired": "The full Code workbench requires the desktop app.",
+     "remoteFilesOnly": "Remote file editing. The full terminal, extensions and debugger are available for local projects.",
+-    "unknownDrafts": "Waiting for Code to confirm unsaved files. Keep the workbench open until it reconnects.",
++    "unknownDrafts": "Code has not confirmed unsaved files. Keep the editor open; if the connection does not recover, save your edits and use Restart Code above.",
+     "collaboration": "Dravion mode",
+     "openFolder": "Open folder…",
+     "currentWorkspace": "Current workspace",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -10,11 +10,12 @@
+     "returnToConversations": "返回 Dravion 选择会话",
+     "returnToProject": "显示此项目的会话",
+     "recoverTitle": "在当前文件夹重启 Code？",
+-    "recoverDescription": "Code 意外停止。重启后会重新打开当前文件夹并读取已保存的备份；尚未备份的最近编辑可能丢失。",
++    "recoverDescription": "Code 已停止或连接异常。重启前先在编辑器中保存能够保存的修改。重启后会重新打开当前文件夹并读取已保存的备份；尚未备份的最近编辑可能丢失。",
++    "bridgeUnavailable": "Code 工作台未连接，无法确认未保存文件。请先在编辑器中保存修改，再重启 Code 恢复连接。",
+     "recover": "重启 Code",
+     "desktopRequired": "完整 Code 工作台需要在桌面应用中运行。",
+     "remoteFilesOnly": "当前为远程文件编辑。本机项目可使用完整终端、扩展和调试器。",
+-    "unknownDrafts": "正在确认 Code 中的未保存文件，请保持工作台打开并等待重新连接。",
++    "unknownDrafts": "Code 尚未确认未保存文件，请保持编辑器打开；若连接未恢复，先保存修改，再使用上方的“重启 Code”。",
+     "collaboration": "Dravion 协作",
+     "openFolder": "打开文件夹…",
+     "currentWorkspace": "当前工作区",
+--- a/src/shared/code-workbench/code-server-api.ts
++++ b/src/shared/code-workbench/code-server-api.ts
+@@ -20,7 +20,7 @@
+ export type CodeServerState = {
+   sessionId: string
+   root: string
+-  phase: 'starting' | 'ready' | 'stopped' | 'failed'
++  phase: 'starting' | 'ready' | 'unresponsive' | 'stopped' | 'failed'
+   dirtyCount: number | null
+   error?: string
+ }

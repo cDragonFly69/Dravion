@@ -1,0 +1,89 @@
+{
+  "batch": "QR6",
+  "recorded_at": "2026-11-03T14:00+08:00",
+  "files": [
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Workforce/Duty.swift",
+      "sha256": "54a6a3b6949e114916443da987a0cb4c248b2b0ad9001436ae8bcbc8ddfb2e3e",
+      "lines": 124
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift",
+      "sha256": "2b19b2a720c652ab6c00af3274432cb7fb6a354e20369819744483a94a825a84",
+      "lines": 1151
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Workforce/WorkforceDatabase.swift",
+      "sha256": "fddc069e04e6dfb17f2116dd8376a7553d225b2abfaf832be1836fd2f480dc42",
+      "lines": 297
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Models.swift",
+      "sha256": "28433e5c4c0959d9319be8392e64bb42e66f05a072315f45880fb2f19d8bf89e",
+      "lines": 795
+    },
+    {
+      "path": "platforms/desktop/Tests/RelayCoreTests/DutyBudgetTests.swift",
+      "sha256": "c533b4f9d2c2eeb309135248b7a0deed4ba6fdabb22152d457efc9d2202ff752",
+      "lines": 235
+    }
+  ],
+  "tests": {
+    "suite": "Relay duty budget and initiative overlap",
+    "count": 14,
+    "names": [
+      "occurrenceIsStableForTheSameSlotAndDiffersPerSlot",
+      "scheduleVersionFollowsTheRuleAndNotTheProcess",
+      "budgetRefusesPastTheDailyLimitAndSaysWhy",
+      "dayKeyUsesTheExplicitTimeZoneAndRecordsIt",
+      "duplicateTitlesAreCaughtAcrossPendingAndExecutingWork",
+      "theSameDutyCycleNeverProposesTwice",
+      "titleNormalizationIgnoresSpacingAndCase",
+      "aFiredSlotDoesNotRunTwiceAcrossRestarts",
+      "heartbeatDoesNotBypassDisabledHoursOrCapacity",
+      "exhaustedBudgetSkipsBeforeCallingTheModel",
+      "usageIsWrittenBackOnceAndUnknownUsageIsNotZero",
+      "heartbeatWaitsWhenTheConnectionHasNoFreeSlot",
+      "overlapRefusalIsRecordedAsASkip"
+    ]
+  },
+  "runs": [
+    {
+      "command": "python3 platforms/desktop/Scripts/test.py",
+      "exit_code": 0,
+      "result": "313 tests / 26 suites 通过"
+    },
+    {
+      "command": "npm run verify",
+      "exit_code": 0,
+      "result": "206 tests / 23 files 通过"
+    },
+    {
+      "command": "npm run check:licenses",
+      "exit_code": 0,
+      "result": "33 registered sources"
+    }
+  ],
+  "design_reference": {
+    "source": "EvovexAI/EvoFlow 0b012105fda3ea73443d299d3067391b043932d7",
+    "imported": false,
+    "borrowed": [
+      "proactive/overlap.py：重复与重叠判断参与「已执行中」与「未决」两类事实。",
+      "proactive/decision_gate.py：预算与闸门分开，闸门不过就不发。",
+      "collab/task_reclaim.py：周期身份稳定，回收不重复计入。"
+    ],
+    "not_borrowed": [
+      "步数或时间上限即写 completed 的语义（Dravion 仍按 R46 明确暂停/停止）",
+      "EvoFlow 的员工档位枚举与 critical 审批矩阵",
+      "LangGraph 与任何 Python 运行时"
+    ]
+  },
+  "unverified": [
+    "真实评测每个模式各跑一轮，没有多轮稳定性；成功样本每个客户端各一次，不能推出「稳定」"
+  ],
+  "real_model_eval": {
+    "report": "docs/reports/2026-11-03-qr-real-model-eval.md",
+    "evidence": "docs/reports/assets/2026-11-03-qr6-real-model/",
+    "end_to_end": "连接冒烟 2 轮、值班 2 轮、完整任务 2 轮、心跳→派发→执行 3 轮（Codex 限流一轮＋恢复后成功一轮），报告在 docs/reports/2026-11-03-qr-real-model-eval.md"
+  }
+}

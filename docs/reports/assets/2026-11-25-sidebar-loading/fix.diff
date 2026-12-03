@@ -1,0 +1,92 @@
+--- a/third_party/openmausbot-ui/src/components/Sidebar.tsx
++++ b/third_party/openmausbot-ui/src/components/Sidebar.tsx
+@@ -11,7 +11,7 @@
+ import { llmThreadTitlesEnabled } from "@/lib/feature-flags";
+ 
+ import { BotAvatar } from "./Avatar";
+-import { BotEngineMark, BotModelBadge, botTooltip } from "./BotModelBadge"; import { SidebarBotRole } from "./BotRole";
++import { BotModelBadge, botTooltip } from "./BotModelBadge"; import { SidebarBotRole } from "./BotRole";
+ import { stateForBot } from "@/lib/mascot";
+ import { cn } from "@/lib/cn";
+ import { searchMatchesThreads, useSearchDisclosure } from "@/lib/search-disclosure";
+@@ -853,7 +853,6 @@
+               )}</EmployeeActivity>
+             </span>
+           )}
+-          {simpleRow && <BotEngineMark bot={bot} instances={instances} className="ms-auto" />}
+           {!simpleRow && unread && <span className="size-2 shrink-0 rounded-full bg-accent" aria-label={t("task.unreadMany")} />}
+         </div>}
+         {simpleRow && <RowStatusText working={working} unread={unread} />}
+--- a/third_party/openmausbot-ui/src/components/BotModelBadge.tsx
++++ b/third_party/openmausbot-ui/src/components/BotModelBadge.tsx
+@@ -1,5 +1,4 @@
+ import type { Bot, InstanceInfo } from "@/state/store";
+-import { cn } from "@/lib/cn";
+ import { t } from "@/lib/i18n";
+ import { engineDisplayName } from "@/lib/engine-name";
+ import { InstanceProviderMark } from "./ProviderIcons";
+@@ -40,14 +39,3 @@
+   );
+ }
+ 
+-/** Simple mode's faded engine mark. It has no title of its own, so hovering it still shows the row's tooltip with the model and engine. */
+-export function BotEngineMark({ bot, instances, className }: { bot: Pick<Bot, "modelSelection">; instances: InstanceInfo[]; className?: string }) {
+-  const model = botModel(bot, instances);
+-  if (!model) return null;
+-  return (
+-    <span data-testid="model-badge" role="img" aria-label={t("sidebar.bot.modelBadge", { model: model.label, engine: model.instance.displayName })}
+-      className={cn("flex shrink-0", className)}>
+-      <InstanceProviderMark instance={model.instance} size={14} subtle />
+-    </span>
+-  );
+-}
+--- a/apps/desktop-client/renderer/EmployeeActivity.tsx
++++ b/apps/desktop-client/renderer/EmployeeActivity.tsx
+@@ -15,7 +15,7 @@
+     title={error || `${activity.label} · ${activity.latest}`}>
+     <i aria-hidden="true" /><span>{stateLabel}{detail && ` · ${detail}`}</span>
+     {!error && activity.active.length > 1 && <small>{activity.active.length}</small>}
+-    {!compact && running && <Loader2 size={14} aria-hidden="true" data-employee-running={employeeID}
++    {!compact && running && <Loader2 size={18} strokeWidth={2.75} aria-hidden="true" data-employee-running={employeeID}
+       data-dv-effect="employee-working" className="dv-employee-working" />}
+   </span>;
+ }
+--- a/apps/desktop-client/renderer/employee-workbench.css
++++ b/apps/desktop-client/renderer/employee-workbench.css
+@@ -6,7 +6,7 @@
+ @container chathead (max-width:46rem) { [data-employee-workbench] .dv-conversation-trigger[aria-label="新建会话"] > span { display:none; } }
+ .dv-employee-status-line { width:100%; font-size:12px; line-height:18px; }
+ .dv-employee-status-line > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+-.dv-employee-working { flex-shrink:0; margin-inline-start:auto; animation:dv-work-ring 1s linear infinite; }
++.dv-employee-working { flex-shrink:0; margin-inline-start:auto; color:var(--color-ink); animation:dv-work-ring 1s linear infinite; }
+ .dv-employee-status-line i, .dv-employee-status-compact i { width:5px; height:5px; border-radius:50%; background:currentColor; flex-shrink:0; }
+ .dv-employee-status-compact { height:28px; padding:0 9px; font-size:12px; white-space:nowrap; }
+ [data-employee-state="running"] > i { background:var(--color-success); }
+--- a/apps/desktop-client/scripts/smoke-employee-conversations.mjs
++++ b/apps/desktop-client/scripts/smoke-employee-conversations.mjs
+@@ -179,6 +179,7 @@
+   const status = row.locator('[data-employee-status="engineer"]');
+   const spinner = row.locator('[data-employee-running="engineer"]');
+   await until(() => status.textContent(), text => text === "空闲", "完成后侧栏只显示空闲");
++  assert.equal(await page.locator('[data-sidebar-bot-row] [data-testid="model-badge"]').count(), 0, "员工行不再显示客户端首字母");
+   for (const [appearance, suffix] of [["浅色", "light"], ["深色", "dark"]]) {
+     await openAccountMenu(page);
+     await page.getByRole("menuitem", { name: "设置", exact: true }).click();
+@@ -196,9 +197,16 @@
+     const bounds = await spinner.evaluate(element => {
+       const icon = element.getBoundingClientRect(), text = element.parentElement.querySelector("span").getBoundingClientRect();
+       const row = element.closest("[data-sidebar-bot-row]").getBoundingClientRect();
+-      return { icon: { left: icon.left, right: icon.right, width: icon.width }, textRight: text.right, rowRight: row.right };
++      const style = getComputedStyle(element);
++      const name = element.closest("[data-sidebar-bot-row]").querySelector('[data-sidebar-bot-avatar] + div > div > span');
++      return { icon: { left: icon.left, right: icon.right, width: icon.width }, textRight: text.right, rowRight: row.right,
++        size: parseFloat(style.width), strokeWidth: parseFloat(style.strokeWidth), color: style.color,
++        nameColor: getComputedStyle(name).color, background: style.backgroundColor };
+     });
+     assert.ok(bounds.icon.left >= bounds.textRight && bounds.icon.right <= bounds.rowRight);
++    assert.ok(bounds.size >= 18 && bounds.strokeWidth >= 2.5, "加载圈足够大且线条清晰");
++    assert.equal(bounds.color, bounds.nameColor, "加载圈采用当前主题的主要文字色");
++    assert.equal(bounds.background, "rgba(0, 0, 0, 0)", "加载圈无底色框");
+     geometry.push({ sidebarSpinner: suffix, ...bounds });
+     await page.screenshot({ path: join(output, `sidebar-running-${suffix}.png`) });
+     await page.emulateMedia({ reducedMotion: "reduce" });

@@ -1,0 +1,22 @@
+首次包核验结论（历史证据，不能代替重建后的验收）
+
+首次构建版本为 1.4.214-local.1795805479114.c276d0b22a8a，提交标识 c276d0b22a8a。
+签名完整性在提升权限的只读 codesign --verify --deep --strict 检查中通过。
+同一命令在沙箱内报告签名无效，在提升环境通过；对照前后包身份哈希相同。
+该结论不包含 Gatekeeper 或公证评估，详细记录见 package-codesign-review.txt。
+
+首次包的 457 个 main/preload JavaScript、桥接扩展和当时的 7 个关键源码映射一致。
+这只是 package-compiled-provenance.json 记录时的快照。其后 Open Folder 修改及重建
+必须重新核验，不能把该快照描述为最终源码或最终包通过。
+
+运行时来源核验实际失败：固定归档包含 6093 个普通文件和 12 个符号链接，原始安装目录
+与归档一致；首次包缺失 1585 个普通文件，12 个符号链接缺失或不同，均属于运行时根
+node_modules。缺失项包含真实运行依赖，因此不能将首次 runtime provenance 记为通过。
+原始失败结果保留在 package-runtime-provenance.json 与其执行记录中。
+
+包内另有 26 个 Mach-O 文件与归档哈希不同。逐 slice 内存归一化仅排除尾部签名区、
+LC_CODE_SIGNATURE、相应头部计数和 __LINKEDIT 大小字段后，其余字节全部相同。
+此项证明这些差异来自签名，不抵消缺失依赖造成的失败。
+
+最终包使用 final-package-* 独立证据标签。核验脚本现在要求 --app 和 --label，拒绝
+覆盖已有 provenance JSON，以保留首次失败与最终结果的对应关系。

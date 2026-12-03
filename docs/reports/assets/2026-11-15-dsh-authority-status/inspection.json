@@ -1,0 +1,198 @@
+{
+  "clientDate": "2026-11-15",
+  "scope": "Read-only local architecture inspection; no API requests, state writes, model calls or builds.",
+  "git": {
+    "branch": "desktop/scheduler-visuals",
+    "head": "c83bdab4650eb18945bff7893c8540d0c3bbb83a",
+    "workingTreeHasChanges": true
+  },
+  "sourceCounts": {
+    "RelayCore": 126,
+    "Relay": 506
+  },
+  "legacyBinaryDirectoryExists": false,
+  "sourceEvidence": [
+    {
+      "path": "apps/desktop-client/electron/main.ts",
+      "sha256": "c5bc827b14cd6471af7709de41d8519212069c57c99140e41ab4e3640ff62c9f",
+      "matches": [
+        {
+          "line": 120,
+          "text": "const native = new NativeRuntime({ executable: app.isPackaged ? join(process.resourcesPath, \"dravion/Dravion Desktop Host.app/Contents/MacOS/DravionDesktopHost\")"
+        },
+        {
+          "line": 124,
+          "text": "runtime = native;"
+        },
+        {
+          "line": 155,
+          "text": "runtime = new PortableRuntime({ root, appRoot: repository, sidecars: app.isPackaged ? join(process.resourcesPath, \"dravion/sidecars\") : join(repository, \"platforms/desktop-windows/sidecars\"), fixture, ...(fixture ? { runner: new PortableFixtureRunner() } : {}),"
+        },
+        {
+          "line": 160,
+          "text": "...(process.platform === \"darwin\" ? { dshPlugins: new DSHPlugins({ root,"
+        }
+      ]
+    },
+    {
+      "path": "apps/desktop-client/native/Package.swift",
+      "sha256": "ed33478f4dfa22d869b6b7b8e64055e46ab50c14ea7d80b3933466003c172517",
+      "matches": [
+        {
+          "line": 8,
+          "text": "dependencies: [.package(path: \"../../../platforms/desktop\")],"
+        },
+        {
+          "line": 10,
+          "text": ".executableTarget(name: \"DravionDesktopHost\", dependencies: [.product(name: \"RelayCore\", package: \"desktop\"),"
+        },
+        {
+          "line": 11,
+          "text": ".product(name: \"RelayDesktop\", package: \"desktop\")],"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Package.swift",
+      "sha256": "4c0e80ecdaa51696d74c0057dd70065dc18ace979b03d526be6ad032ad66dd7e",
+      "matches": [
+        {
+          "line": 8,
+          "text": "products: [.library(name: \"RelayCore\", targets: [\"RelayCore\"]),"
+        },
+        {
+          "line": 17,
+          "text": ".target(name: \"RelayCore\", resources: [.copy(\"Resources/relay-dsh-boundary.mjs\"), .copy(\"Resources/relay-dsh-tools.mjs\"), .copy(\"Resources/CodexAgents\")], swiftSettings: [.swiftLanguageMode(.v5)]),"
+        }
+      ]
+    },
+    {
+      "path": "apps/desktop-client/native/Sources/DravionDesktopHost/DesktopAuthority.swift",
+      "sha256": "0bb9790da3f851489fca0e11851232c0ca2ccd82f47f2e060b16641b0772182b",
+      "matches": [
+        {
+          "line": 20,
+          "text": "let store: RelayStore"
+        },
+        {
+          "line": 22,
+          "text": "let scheduler: RelayScheduler"
+        },
+        {
+          "line": 23,
+          "text": "let workforce: RelayWorkforceHost"
+        },
+        {
+          "line": 24,
+          "text": "let knowledge: RelayKnowledgeStore"
+        },
+        {
+          "line": 25,
+          "text": "let automations: RelayAutomationHost"
+        },
+        {
+          "line": 44,
+          "text": "let database = try RelayWorkforceDatabase(directory: root.appendingPathComponent(\"workforce\"))"
+        },
+        {
+          "line": 48,
+          "text": "store = try RelayStore(directory: root, secrets: fixture ? DesktopFixtureSecrets() : RelayKeychain(), modelSources: sources)"
+        },
+        {
+          "line": 52,
+          "text": "scheduler = RelayScheduler(store: store, executor: execution)"
+        },
+        {
+          "line": 53,
+          "text": "workforce = try RelayWorkforceHost(store: store, scheduler: scheduler, executor: execution, database: database)"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/LocalDSH.swift",
+      "sha256": "198214bc974c52d1ebf718b79f9ca0da45047984f322bde10c8fbeec581dcc6f",
+      "matches": [
+        {
+          "line": 8,
+          "text": "/// Adapts the source-built DSH protocol to the existing business authority. No task state is stored here."
+        },
+        {
+          "line": 25,
+          "text": "bridge: directory.appendingPathComponent(\"bridge/desktop-bridge.mjs\"),"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Providers.swift",
+      "sha256": "fe343efc3e6101acce3c7271e376b59e065e501a84d22006d4c6d99b314c1953",
+      "matches": [
+        {
+          "line": 676,
+          "text": "if request.connection.connectorTransport == .dshLocal {"
+        },
+        {
+          "line": 677,
+          "text": "return try await localDSH.execute(request, key: store.secret(for: request.connection), emit: emit, session: session)"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Connectors.swift",
+      "sha256": "93650078780781dabc8f265dfa3020db9fd867dadda7fbe81be8ff07d6c94c9f",
+      "matches": [
+        {
+          "line": 27,
+          "text": "public var connectorTransport: RelayConnectorTransport {"
+        },
+        {
+          "line": 28,
+          "text": "transport ?? (kind == .codex ? .codexAppServer : kind == .workbuddy ? .workbuddyApp : .cli)"
+        },
+        {
+          "line": 36,
+          "text": "case .deepseekHarness: return [.dshLocal, .cli]"
+        }
+      ]
+    }
+  ],
+  "packages": [
+    {
+      "label": "latest",
+      "path": "apps/desktop-client/release/mac-arm64/Dravion.app",
+      "version": "0.1.0",
+      "build": "20261115154834"
+    },
+    {
+      "label": "installed",
+      "path": "/Applications/Dravion.app",
+      "version": "0.1.0",
+      "build": "20261114181013"
+    }
+  ],
+  "latestDSHResources": {
+    "node": true,
+    "bridge/desktop-bridge.mjs": true,
+    "runtime/DRAVION-UPSTREAM.json": true
+  },
+  "runningProductProcesses": [
+    "40988 /Users/dragonfly/codeproject/Dravion/apps/desktop-client/release/mac-arm64/Dravion.app/Contents/MacOS/Dravion",
+    "41030 /Users/dragonfly/codeproject/Dravion/apps/desktop-client/release/mac-arm64/Dravion.app/Contents/Resources/dravion/Dravion Desktop Host.app/Contents/MacOS/DravionDesktopHost"
+  ],
+  "localSelectionSummary": {
+    "personalBotDSHSelections": [
+      {
+        "kind": "deepseek-harness",
+        "configuredTransport": null,
+        "effectiveTransport": "cli"
+      }
+    ],
+    "dshConnectionCount": 1,
+    "bundledDSHConnectionCount": 0,
+    "redaction": "Only connector kind and transport values were retained. No account IDs, connection names, credentials, messages or databases were copied."
+  },
+  "conclusion": {
+    "businessAuthority": "Swift DesktopAuthority / RelayCore",
+    "bundledDSH": "Selectable execution and plugin runtime",
+    "workspaceAuthorityMigrationComplete": false
+  }
+}

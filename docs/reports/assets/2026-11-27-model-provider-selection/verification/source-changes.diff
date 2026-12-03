@@ -1,0 +1,1638 @@
+diff --git a/config/dravion-migration-sources.json b/config/dravion-migration-sources.json
+index a17b6f5..a4b0f41 100644
+--- a/config/dravion-migration-sources.json
++++ b/config/dravion-migration-sources.json
+@@ -14,7 +14,9 @@
+     "src/main/cc-switch/cc-switch-ipc.ts",
+     "src/main/cc-switch/cc-switch-provider.test.ts",
+     "src/main/cc-switch/cc-switch-provider.ts",
++    "src/main/cc-switch/cc-switch-session-change.test.ts",
+     "src/main/cc-switch/cc-switch-session-policy.ts",
++    "src/main/cc-switch/cc-switch-session-selection.ts",
+     "src/main/cc-switch/cc-switch-session-route.ts",
+     "src/main/cc-switch/cc-switch-settings.ts",
+     "src/main/claude-accounts/sign-in/claude-command-process.ts",
+@@ -75,10 +77,14 @@
+     "src/main/ipc/settings/settings.ts",
+     "src/main/ipc/telemetry.ts",
+     "src/main/menu/register-app-menu.ts",
++    "src/main/native-chat/agent-session-wire/delivery/structured-agent-session-host-delivery.ts",
++    "src/main/native-chat/agent-session-wire/host/structured-agent-session-host.ts",
+     "src/main/native-chat/agent-session-wire/operations/structured-agent-session-mutation-turn-context.ts",
+     "src/main/native-chat/agent-session-wire/operations/structured-agent-session-turns.ts",
+     "src/main/native-chat/agent-session-wire/options/structured-agent-session-execution-options.ts",
++    "src/main/native-chat/agent-session-wire/options/structured-agent-session-launch-change.ts",
+     "src/main/native-chat/agent-session-wire/options/structured-agent-session-option-intent.ts",
++    "src/main/native-chat/agent-session-wire/recovery/structured-agent-session-outgrown-child.ts",
+     "src/main/network/http-client.ts",
+     "src/main/network/managed/claude-network-environment.ts",
+     "src/main/network/managed/managed-executor-launch.ts",
+diff --git a/src/main/cc-switch/cc-switch-codex-launch.ts b/src/main/cc-switch/cc-switch-codex-launch.ts
+index 35f7043..9ae4125 100644
+--- a/src/main/cc-switch/cc-switch-codex-launch.ts
++++ b/src/main/cc-switch/cc-switch-codex-launch.ts
+@@ -4,7 +4,7 @@ import { managedProxyEnvironment } from '../network/managed/proxy-environment'
+ import { resolveBoundCcSwitchCliRoute } from './cc-switch-session-route'
+ 
+ const AUTH_ENV = 'ORCA_CC_SWITCH_API_KEY'
+-const ROUTE_ID = 'orca_cc_switch'
++export const CC_SWITCH_CODEX_PROVIDER_ID = 'orca_cc_switch'
+ 
+ export function buildCcSwitchCodexLaunch(
+   binding: CcSwitchRouteBinding,
+@@ -24,9 +24,9 @@ export function buildCcSwitchCodexLaunch(
+   }
+   const args = [
+     '-c',
+-    `model_provider=${JSON.stringify(ROUTE_ID)}`,
++    `model_provider=${JSON.stringify(CC_SWITCH_CODEX_PROVIDER_ID)}`,
+     '-c',
+-    `model_providers.${ROUTE_ID}={ name="CC Switch", base_url=${JSON.stringify(provider.baseURL)}, wire_api="responses", env_key="${AUTH_ENV}", requires_openai_auth=false }`,
++    `model_providers.${CC_SWITCH_CODEX_PROVIDER_ID}={ name="CC Switch", base_url=${JSON.stringify(provider.baseURL)}, wire_api="responses", env_key="${AUTH_ENV}", requires_openai_auth=false }`,
+     '-c',
+     `model=${JSON.stringify(provider.model)}`
+   ]
+@@ -42,6 +42,6 @@ export function buildCcSwitchCodexLaunch(
+   return {
+     env: { ...(endpoint ? managedProxyEnvironment(env, endpoint) : env), [AUTH_ENV]: provider.key },
+     args,
+-    modelProvider: ROUTE_ID
++    modelProvider: CC_SWITCH_CODEX_PROVIDER_ID
+   }
+ }
+diff --git a/src/main/cc-switch/cc-switch-ipc.ts b/src/main/cc-switch/cc-switch-ipc.ts
+index 9818597..3b1c162 100644
+--- a/src/main/cc-switch/cc-switch-ipc.ts
++++ b/src/main/cc-switch/cc-switch-ipc.ts
+@@ -1,11 +1,19 @@
+ import { ipcMain, type IpcMainInvokeEvent } from 'electron'
+ import { isAgentSessionId } from '../../shared/agent-session/lifecycle/agent-session-record'
+-import { isCcSwitchApp, isCcSwitchRoute } from '../../shared/cc-switch/cc-switch-types'
++import {
++  isCcSwitchApp,
++  isCcSwitchRoute,
++  isCcSwitchModelId
++} from '../../shared/cc-switch/cc-switch-types'
+ import { isTrustedUIRenderer } from '../ipc/ui'
+ import { getStructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-registry'
+ import { listCcSwitchProviders } from './cc-switch-provider'
+-import { CCS_ROUTE_LOCKED, sessionCcSwitchSelection } from './cc-switch-session-policy'
++import { sessionCcSwitchSelection } from './cc-switch-session-policy'
+ import { bindCcSwitchCliRoute } from './cc-switch-session-route'
++import {
++  changeCcSwitchSessionRoute,
++  readCcSwitchSessionSelection
++} from './cc-switch-session-selection'
+ 
+ function assertMainFrame(event: IpcMainInvokeEvent): void {
+   if (!isTrustedUIRenderer(event.sender) || event.senderFrame !== event.sender.mainFrame) {
+@@ -17,12 +25,13 @@ function localStore(sessionId: unknown) {
+   if (!isAgentSessionId(sessionId)) {
+     throw new Error('Invalid chat identifier.')
+   }
+-  const store = getStructuredAgentSessionHost()?.deps.store
++  const host = getStructuredAgentSessionHost()
++  const store = host?.deps.store
+   const record = store?.getRecord(sessionId)
+-  if (!store || !record) {
++  if (!host || !store || !record) {
+     throw new Error('This chat is unavailable on the local Orca host.')
+   }
+-  return { store, record }
++  return { host, store, record }
+ }
+ 
+ export function registerCcSwitchHandlers(): void {
+@@ -33,16 +42,29 @@ export function registerCcSwitchHandlers(): void {
+     }
+     return listCcSwitchProviders(app)
+   })
+-  ipcMain.handle('ccSwitch:selection', (event, sessionId: unknown) => {
++  ipcMain.handle('ccSwitch:selection', async (event, sessionId: unknown) => {
+     assertMainFrame(event)
+-    const { store, record } = localStore(sessionId)
+-    return store.readOnly
+-      ? {
+-          route: record.ccSwitch?.route ?? null,
+-          canChange: false,
+-          reason: 'This chat store is read-only.'
+-        }
+-      : sessionCcSwitchSelection(record, store.admittedSendCount(record.sessionId) > 0)
++    const { host, store, record } = localStore(sessionId)
++    if (store.readOnly) {
++      return {
++        route: record.ccSwitch?.route ?? null,
++        canChange: false,
++        reason: 'This chat store is read-only.'
++      }
++    }
++    const available = sessionCcSwitchSelection(record, false)
++    if (!available.canChange) {
++      return available
++    }
++    const session = await host.conversation(record.sessionId)
++    return host.serialize(record.sessionId, async () => {
++      const current = store.requireWritableRecord(record.sessionId)
++      return readCcSwitchSessionSelection(
++        current,
++        !(await host.launchChanges().canChange(record.sessionId)),
++        session.journal.reads
++      )
++    })
+   })
+   ipcMain.handle('ccSwitch:select', async (event, raw: unknown) => {
+     assertMainFrame(event)
+@@ -51,16 +73,19 @@ export function registerCcSwitchHandlers(): void {
+       typeof raw !== 'object' ||
+       !('sessionId' in raw) ||
+       !('route' in raw) ||
+-      (raw.route !== null && !isCcSwitchRoute(raw.route))
++      (raw.route !== null && !isCcSwitchRoute(raw.route)) ||
++      ('nativeModel' in raw &&
++        raw.nativeModel !== undefined &&
++        (raw.route !== null || !isCcSwitchModelId(raw.nativeModel)))
+     ) {
+       throw new Error('Invalid CC Switch route.')
+     }
+-    const { store, record } = localStore(raw.sessionId)
++    const { host, store, record } = localStore(raw.sessionId)
+     if (store.readOnly) {
+       throw new Error('This chat store is read-only.')
+     }
+     const { sessionId } = record
+-    const availability = sessionCcSwitchSelection(record, store.admittedSendCount(sessionId) > 0)
++    const availability = sessionCcSwitchSelection(record, false)
+     if (!availability.canChange) {
+       throw new Error(availability.reason)
+     }
+@@ -68,15 +93,8 @@ export function registerCcSwitchHandlers(): void {
+       throw new Error('The selected CC Switch provider belongs to another CLI.')
+     }
+     const binding = raw.route && bindCcSwitchCliRoute(raw.route)
+-    const next = await store.updateRecord(
+-      sessionId,
+-      { kind: 'cc-switch-route', binding, now: Date.now() },
+-      () => {
+-        if (store.admittedSendCount(sessionId) > 0) {
+-          throw new Error(CCS_ROUTE_LOCKED)
+-        }
+-      }
+-    )
+-    return sessionCcSwitchSelection(next)
++    const nativeModel =
++      'nativeModel' in raw && typeof raw.nativeModel === 'string' ? raw.nativeModel : undefined
++    return changeCcSwitchSessionRoute(host, sessionId, binding, nativeModel)
+   })
+ }
+diff --git a/src/main/cc-switch/cc-switch-session-change.test.ts b/src/main/cc-switch/cc-switch-session-change.test.ts
+new file mode 100644
+index 0000000..c367d17
+--- /dev/null
++++ b/src/main/cc-switch/cc-switch-session-change.test.ts
+@@ -0,0 +1,204 @@
++import { afterEach, expect, test, vi } from 'vitest'
++import type { CcSwitchApp, CcSwitchRouteBinding } from '../../shared/cc-switch/cc-switch-types'
++import { encodeAgentSessionRecord } from '../../shared/agent-session/lifecycle/records/agent-session-record-stored-form'
++import { isPersistedAgentSessionObservationRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
++import { AGENT_JOURNAL_THREAD_SCOPE } from '../../shared/agent-session/journal/agent-session-journal-types'
++import {
++  createQueuedMessageTestRig,
++  type QueuedMessageTestRig
++} from '../native-chat/agent-session-wire/host/testing/structured-agent-session-queued-message-rig.test-fixture'
++import { HOST_TEST_SESSION as SESSION } from '../native-chat/agent-session-wire/host/testing/structured-agent-session-host-test-data.test-fixture'
++import { eventually } from '../native-chat/agent-session-wire/host/testing/structured-agent-session-queued-message-rig-provider.test-fixture'
++import { sessionCcSwitchSelection } from './cc-switch-session-policy'
++import {
++  changeCcSwitchSessionRoute,
++  readCcSwitchSessionSelection,
++  CODEX_SAVED_SOURCE_LOCKED
++} from './cc-switch-session-selection'
++
++let rig: QueuedMessageTestRig | undefined
++afterEach(async () => rig?.dispose())
++
++function binding(app: CcSwitchApp, suffix = 'a'): CcSwitchRouteBinding {
++  return {
++    route: { app, providerId: `ccs-${suffix.repeat(64)}`, model: 'chosen-model', effort: 'high' },
++    endpointIdentity: 'f'.repeat(64)
++  }
++}
++
++async function chat(app: CcSwitchApp, history = true, routed = false) {
++  rig = await createQueuedMessageTestRig({
++    ...(app === 'claude' ? { agent: app } : {}),
++    restartable: true
++  })
++  const current = rig
++  const idle = () =>
++    eventually(() => {
++      expect(current.host.collaboratorsForTests().sessions.get(SESSION)?.child?.phase).toBe('ready')
++      expect(
++        current.host.collaboratorsForTests().conversationDelivery.loop.isRunning(SESSION)
++      ).toBe(false)
++    })
++  await idle()
++  if (routed) {
++    await select(current, binding(app, 'b'))
++  }
++  if (history) {
++    await current.settleAccepted(await current.workingSend(), 'first')
++    await idle()
++  }
++  return current
++}
++
++async function select(
++  current: QueuedMessageTestRig,
++  next: CcSwitchRouteBinding | null,
++  nativeModel?: string
++) {
++  await changeCcSwitchSessionRoute(current.host, SESSION, next, nativeModel)
++  return current.store.requireWritableRecord(SESSION)
++}
++
++test.each(['claude', 'codex'] as const)(
++  'an idle %s history keeps its identity while the next send uses the new route',
++  async (app) => {
++    const current = await chat(app, true, true)
++    const before = current.store.getRecord(SESSION)!
++    expect(current.store.admittedSendCount(SESSION)).toBeGreaterThan(0)
++    expect(
++      sessionCcSwitchSelection(before, !(await current.host.launchChanges().canChange(SESSION)))
++        .canChange
++    ).toBe(true)
++    const changed = await select(current, binding(app))
++    expect(changed.providerHandleChain).toEqual(before.providerHandleChain)
++    expect(changed.lease.claimStatus).toBe('released')
++    expect(changed.options).toMatchObject({ model: 'chosen-model', effort: 'high' })
++    expect(current.host.collaboratorsForTests().sessions.get(SESSION)?.child).toBeNull()
++    const { id, result } = current.send('continue with the new provider', undefined, {
++      fence: changed.lease.runtimeFence
++    })
++    expect(await result).toMatchObject({ ok: true })
++    await eventually(async () => expect((await current.submission(id))?.handedOverAt).toBeDefined())
++    expect(current.store.getRecord(SESSION)?.providerHandleChain.at(-1)?.handle).toEqual(
++      before.providerHandleChain.at(-1)?.handle
++    )
++    expect((await current.submission(id))?.options).toMatchObject({
++      model: 'chosen-model',
++      effort: 'high'
++    })
++  }
++)
++
++test.each(['native', 'cc-switch'] as const)(
++  'a saved Codex %s chat refuses a cross-source switch before saving',
++  async (source) => {
++    const current = await chat('codex', true, source === 'cc-switch')
++    const before = current.store.requireWritableRecord(SESSION)
++    const session = await current.host.conversation(SESSION)
++    expect(await readCcSwitchSessionSelection(before, false, session.journal.reads)).toMatchObject({
++      canChange: true,
++      sourceRestriction: source
++    })
++    await expect(select(current, source === 'native' ? binding('codex') : null)).rejects.toThrow(
++      CODEX_SAVED_SOURCE_LOCKED
++    )
++    const after = current.store.requireWritableRecord(SESSION)
++    expect(after.ccSwitch).toEqual(before.ccSwitch)
++    expect(after.ccSwitchReset).toEqual(before.ccSwitchReset)
++    expect(after.options).toEqual(before.options)
++    expect(after.providerHandleChain).toEqual(before.providerHandleChain)
++  }
++)
++
++test('an idle Claude client history can change to CC Switch and restore the client model', async () => {
++  const current = await chat('claude')
++  await select(current, binding('claude'))
++  const restored = await select(current, null, 'client-model')
++  expect(restored.ccSwitch).toBeUndefined()
++  expect(restored.options?.model).toBe('client-model')
++})
++
++test('a prewarmed chat can select an API and return to client configuration without discarding its handle', async () => {
++  const current = await chat('codex', false)
++  const before = current.store.getRecord(SESSION)!
++  expect(before.providerHandleChain.length).toBeGreaterThan(0)
++  await select(current, binding('codex'))
++  const reset = await select(current, null, 'client-model')
++  expect(reset.ccSwitch).toBeUndefined()
++  expect(reset.ccSwitchReset).toBe(true)
++  expect(reset.options?.model).toBe('client-model')
++  expect(reset.providerHandleChain).toEqual(before.providerHandleChain)
++  expect(encodeAgentSessionRecord(reset).ccSwitchReset).toBe(true)
++  expect(isPersistedAgentSessionObservationRecord(encodeAgentSessionRecord(reset))).toBe(true)
++  expect(
++    isPersistedAgentSessionObservationRecord({
++      ...encodeAgentSessionRecord(reset),
++      ccSwitchReset: false
++    })
++  ).toBe(false)
++  expect(
++    isPersistedAgentSessionObservationRecord({
++      ...encodeAgentSessionRecord(reset),
++      ccSwitch: binding('codex')
++    })
++  ).toBe(false)
++  const reselected = await select(current, binding('codex', 'b'))
++  expect(reselected.ccSwitchReset).toBeUndefined()
++  expect(reselected.ccSwitch).toEqual(binding('codex', 'b'))
++})
++
++test('a running or queued send keeps its process and route until it is finished', async () => {
++  const current = await chat('claude')
++  await current.workingSend()
++  const before = current.store.getRecord(SESSION)!
++  const child = current.host.collaboratorsForTests().sessions.get(SESSION)?.child
++  const queued = current.send('queued follow-up', 'queue-if-active')
++  expect(await queued.result).toMatchObject({ ok: true })
++  expect(await current.host.launchChanges().canChange(SESSION)).toBe(false)
++  await expect(select(current, binding('claude'))).rejects.toThrow(
++    'current work and queued messages'
++  )
++  expect(current.store.getRecord(SESSION)?.ccSwitch).toEqual(before.ccSwitch)
++  expect(current.host.collaboratorsForTests().sessions.get(SESSION)?.child).toBe(child)
++  expect(child?.close).toBeUndefined()
++})
++
++test('unproven child exit cannot commit a new API route', async () => {
++  const current = await chat('codex')
++  current.closeSession.mockResolvedValue(false)
++  current.releaseAcquisition.mockResolvedValue(false)
++  await expect(select(current, binding('codex'))).rejects.toThrow()
++  expect(current.store.getRecord(SESSION)?.ccSwitch).toBeUndefined()
++  current.closeSession.mockResolvedValue(true)
++  current.releaseAcquisition.mockResolvedValue(true)
++})
++
++test('provider work arriving during the idle check keeps the old process and route', async () => {
++  const current = await chat('codex')
++  const session = current.host.collaboratorsForTests().sessions.get(SESSION)!
++  const child = session.child
++  const read = session.journal.reads.work.bind(session.journal.reads)
++  let injected = false
++  vi.spyOn(session.journal.reads, 'work').mockImplementation(async (request) => {
++    const answer = await read(request)
++    if (!injected && request.operation.kind === 'child-work') {
++      injected = true
++      current
++        .providerEvents()
++        .appendItem(
++          { provider: 'codex', threadId: 'thread-alpha', turnId: 'autonomous', ordinal: 0 },
++          { kind: 'turn', turnId: 'autonomous', state: 'running' },
++          { turnScope: AGENT_JOURNAL_THREAD_SCOPE }
++        )
++      await current.host.flushStreamedEvents(SESSION)
++    }
++    return answer
++  })
++  await expect(select(current, binding('codex'))).rejects.toThrow(
++    'current work and queued messages'
++  )
++  expect(injected).toBe(true)
++  expect(session.child).toBe(child)
++  expect(child?.close).toBeUndefined()
++  expect(current.store.getRecord(SESSION)?.ccSwitch).toBeUndefined()
++})
+diff --git a/src/main/cc-switch/cc-switch-session-policy.ts b/src/main/cc-switch/cc-switch-session-policy.ts
+index 1a10b44..f71c006 100644
+--- a/src/main/cc-switch/cc-switch-session-policy.ts
++++ b/src/main/cc-switch/cc-switch-session-policy.ts
+@@ -1,19 +1,21 @@
+ import type { AgentSessionRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
+ import {
+   isCcSwitchApp,
++  isCcSwitchModelId,
+   type CcSwitchRoute,
+   type CcSwitchRouteBinding,
+   type CcSwitchSelection
+ } from '../../shared/cc-switch/cc-switch-types'
+ import { isNativeLocalLocation } from '../../shared/execution-host/execution-host'
+ 
+-export const CCS_ROUTE_LOCKED =
+-  'This chat has already started. Open a new chat to change its CC Switch route.'
++import { AGENT_LAUNCH_CHANGE_BUSY } from '../native-chat/agent-session-wire/options/structured-agent-session-launch-change'
++
++export const CCS_ROUTE_LOCKED = AGENT_LAUNCH_CHANGE_BUSY
+ export const CCS_OPTIONS_LOCKED = 'Use this chat’s saved CC Switch model and reasoning level.'
+ 
+ export function sessionCcSwitchSelection(
+   record: AgentSessionRecord,
+-  hasAdmittedSend = false
++  hasCurrentWork = record.lease.claimStatus !== 'released' || record.lease.ownerProcess !== null
+ ): CcSwitchSelection {
+   const route = record.ccSwitch?.route ?? null
+   if (!isCcSwitchApp(record.provider) || !isNativeLocalLocation(record.location)) {
+@@ -23,16 +25,7 @@ export function sessionCcSwitchSelection(
+       reason: 'CC Switch is available in local Claude and Codex chats.'
+     }
+   }
+-  const { lease } = record
+-  if (
+-    lease.claimStatus !== 'released' ||
+-    lease.ownerProcess !== null ||
+-    lease.unreconciled ||
+-    record.providerHandleChain.length > 0 ||
+-    record.forkedFrom ||
+-    record.lastTurn ||
+-    hasAdmittedSend
+-  ) {
++  if (record.lease.unreconciled || hasCurrentWork) {
+     return { route, canChange: false, reason: CCS_ROUTE_LOCKED }
+   }
+   return { route, canChange: true }
+@@ -41,7 +34,8 @@ export function sessionCcSwitchSelection(
+ export function applySessionCcSwitchRoute(
+   record: AgentSessionRecord,
+   binding: CcSwitchRouteBinding | null,
+-  now: number
++  now: number,
++  nativeModel?: string
+ ): AgentSessionRecord {
+   const selection = sessionCcSwitchSelection(record)
+   if (!selection.canChange) {
+@@ -50,14 +44,20 @@ export function applySessionCcSwitchRoute(
+   if (binding && binding.route.app !== record.provider) {
+     throw new Error('The selected CC Switch provider belongs to another CLI.')
+   }
+-  const { ccSwitch: previous, options: previousOptions, ...rest } = record
++  if (nativeModel !== undefined && (binding || !isCcSwitchModelId(nativeModel))) {
++    throw new Error('Invalid client model selection.')
++  }
++  const { ccSwitch: previous, ccSwitchReset: _reset, options: previousOptions, ...rest } = record
+   const options = { ...previousOptions }
+   if (previous) {
+     delete options.model
+     delete options.effort
+   }
+   if (!binding) {
+-    return { ...rest, options, updatedAt: now }
++    if (nativeModel !== undefined) {
++      options.model = nativeModel
++    }
++    return { ...rest, ccSwitchReset: true, options, updatedAt: now }
+   }
+   options.model = binding.route.model
+   if (binding.route.effort) {
+diff --git a/src/main/cc-switch/cc-switch-session-selection.ts b/src/main/cc-switch/cc-switch-session-selection.ts
+new file mode 100644
+index 0000000..f10c939
+--- /dev/null
++++ b/src/main/cc-switch/cc-switch-session-selection.ts
+@@ -0,0 +1,65 @@
++import type { AgentSessionRecord } from '../../shared/agent-session/lifecycle/agent-session-record'
++import type {
++  CcSwitchRouteBinding,
++  CcSwitchSelection
++} from '../../shared/cc-switch/cc-switch-types'
++import type { StructuredAgentSessionHost } from '../native-chat/agent-session-wire/host/structured-agent-session-host'
++import type { JournalSqlReads } from '../native-chat/agent-session-journal/journal-sql-reads'
++import { nothingExchangedOn } from '../native-chat/agent-session-journal/journal-provider-turn-saved'
++import { sessionCcSwitchSelection } from './cc-switch-session-policy'
++
++export const CODEX_SAVED_SOURCE_LOCKED =
++  'Codex requires a new chat to switch between client configuration and CC Switch after a conversation has been saved.'
++
++/** Codex permits new endpoints under one provider ID, but saved threads cannot change that ID. */
++export async function readCcSwitchSessionSelection(
++  record: AgentSessionRecord,
++  hasCurrentWork: boolean,
++  reads: Pick<JournalSqlReads, 'hasProviderTurn'>
++): Promise<CcSwitchSelection> {
++  const selection = sessionCcSwitchSelection(record, hasCurrentWork)
++  const head = record.providerHandleChain.at(-1)
++  if (!selection.canChange || record.provider !== 'codex' || !head) {
++    return selection
++  }
++  const unsaved =
++    head.origin === 'created' &&
++    (await nothingExchangedOn(
++      { hasProviderTurn: (_id, nativeId, fence) => reads.hasProviderTurn(nativeId, fence) },
++      record.sessionId,
++      head.handle.nativeId,
++      head.mintedAtFence
++    ))
++  return unsaved
++    ? selection
++    : { ...selection, sourceRestriction: record.ccSwitch ? 'cc-switch' : 'native' }
++}
++
++export async function changeCcSwitchSessionRoute(
++  host: StructuredAgentSessionHost,
++  sessionId: string,
++  binding: CcSwitchRouteBinding | null,
++  nativeModel?: string
++): Promise<CcSwitchSelection> {
++  const session = await host.conversation(sessionId)
++  return host.launchChanges().change(sessionId, async (assertCurrent) => {
++    const { store } = host.deps
++    const selection = await readCcSwitchSessionSelection(
++      store.requireWritableRecord(sessionId),
++      false,
++      session.journal.reads
++    )
++    if (
++      (selection.sourceRestriction === 'native' && binding) ||
++      (selection.sourceRestriction === 'cc-switch' && !binding)
++    ) {
++      throw new Error(CODEX_SAVED_SOURCE_LOCKED)
++    }
++    const next = await store.updateRecord(
++      sessionId,
++      { kind: 'cc-switch-route', binding, nativeModel, now: Date.now() },
++      assertCurrent
++    )
++    return { ...sessionCcSwitchSelection(next), sourceRestriction: selection.sourceRestriction }
++  })
++}
+diff --git a/src/main/codex/structured/launch/codex-configured-launch-defaults.ts b/src/main/codex/structured/launch/codex-configured-launch-defaults.ts
+index 48abc96..7c6466c 100644
+--- a/src/main/codex/structured/launch/codex-configured-launch-defaults.ts
++++ b/src/main/codex/structured/launch/codex-configured-launch-defaults.ts
+@@ -3,10 +3,12 @@ import type { CodexAppServerConnection } from '../../app-server/codex-app-server
+ 
+ // Bound config reads so a slow app-server cannot hold the model listing.
+ const CONFIG_READ_TIMEOUT_MS = 3_000
++const DEFAULT_MODEL_PROVIDER = 'openai'
+ 
+ export type CodexConfiguredLaunchDefaults = {
+   model: string | null
+   effort: string | null
++  modelProvider: string
+   personality?: string
+   serviceTier?: string
+ }
+@@ -28,7 +30,13 @@ export function codexConfiguredLaunchDefaults(
+   if (
+     Object.entries(config).some(
+       ([key, value]) =>
+-        ['model', 'model_reasoning_effort', 'personality', 'service_tier'].includes(key) &&
++        [
++          'model',
++          'model_provider',
++          'model_reasoning_effort',
++          'personality',
++          'service_tier'
++        ].includes(key) &&
+         value != null &&
+         typeof value !== 'string'
+     )
+@@ -37,7 +45,12 @@ export function codexConfiguredLaunchDefaults(
+   }
+   const personality = 'personality' in config ? configuredText(config.personality) : null
+   const serviceTier = 'service_tier' in config ? configuredText(config.service_tier) : null
++  const provider = 'model_provider' in config ? config.model_provider : null
++  if (provider != null && !configuredText(provider)) {
++    return null
++  }
+   return {
++    modelProvider: configuredText(provider) ?? DEFAULT_MODEL_PROVIDER,
+     ...(personality ? { personality } : {}),
+     ...(serviceTier ? { serviceTier } : {}),
+     model: 'model' in config ? configuredText(config.model) : null,
+@@ -65,7 +78,7 @@ export async function readCodexConfiguredLaunchDefaults(
+ /** Launches follow configured model/effort; model/list marks only Codex's recommendation. */
+ export function applyCodexConfiguredLaunchDefaults(
+   models: AgentSessionModelOption[],
+-  configured: CodexConfiguredLaunchDefaults | null
++  configured: Pick<CodexConfiguredLaunchDefaults, 'model' | 'effort'> | null
+ ): AgentSessionModelOption[] {
+   const configuredModel = configured?.model
+     ? models.find((model) => model.id === configured.model)
+diff --git a/src/main/codex/structured/launch/codex-structured-launch-resolution.ts b/src/main/codex/structured/launch/codex-structured-launch-resolution.ts
+index fc9a7dc..4523ecc 100644
+--- a/src/main/codex/structured/launch/codex-structured-launch-resolution.ts
++++ b/src/main/codex/structured/launch/codex-structured-launch-resolution.ts
+@@ -220,6 +220,8 @@ export function codexStructuredLaunchPart(
+         // A custom command may be a wrapper that depends on its folder; it never shares a server.
+         ...(configuredProgram ? { customCommand: true } : {}),
+         ...(ccSwitch ? { dedicatedServer: true, modelProvider: ccSwitch.modelProvider } : {}),
++        ...(record.ccSwitchReset ? { restoreClientProvider: true } : {}),
++        ...(record.ccSwitch?.route.effort ? { effort: record.ccSwitch.route.effort } : {}),
+         // Before the user's args: a later -c table replaces this one, so their hooks.state wins.
+         args: [
+           ...prefixArgs,
+diff --git a/src/main/codex/structured/session-lifecycle/codex-structured-session-start.ts b/src/main/codex/structured/session-lifecycle/codex-structured-session-start.ts
+index 72211d6..a1685fa 100644
+--- a/src/main/codex/structured/session-lifecycle/codex-structured-session-start.ts
++++ b/src/main/codex/structured/session-lifecycle/codex-structured-session-start.ts
+@@ -36,6 +36,7 @@ import {
+   reportedCodexThreadOptions
+ } from '../catalog/codex-structured-service-tier'
+ import { readCodexConfiguredLaunchDefaults } from '../launch/codex-configured-launch-defaults'
++import { CC_SWITCH_CODEX_PROVIDER_ID } from '../../../cc-switch/cc-switch-codex-launch'
+ import {
+   assertCodexConnectionOpen,
+   codexSessionLifecycle,
+@@ -111,6 +112,22 @@ export async function openCodexStructuredSession(
+     openInput.signal
+   )
+   current()
++  const clientDefaults = launch.restoreClientProvider
++    ? (prepared.configuredDefaults ??
++      (await waitForPromiseWithSignal(
++        readCodexConfiguredLaunchDefaults(connection, deps.requestTimeoutMs, launch.cwd),
++        openInput.signal
++      )))
++    : null
++  if (
++    launch.restoreClientProvider &&
++    (!clientDefaults || clientDefaults.modelProvider === CC_SWITCH_CODEX_PROVIDER_ID)
++  ) {
++    throw new Error(
++      'Codex client API provider could not be read. Check the client configuration before retrying.'
++    )
++  }
++  current()
+   const commandEnv = {
+     ...launch.commandEnv,
+     ...(launch.visuals ? { [NATIVE_CHAT_SCRATCH_DIR_ENV]: launch.visuals.folder } : {})
+@@ -118,7 +135,11 @@ export async function openCodexStructuredSession(
+   const opened = await waitForPromiseWithSignal(
+     openCodexThread(
+       connection,
+-      { ...prepared.launch, commandEnv },
++      {
++        ...prepared.launch,
++        commandEnv,
++        ...(clientDefaults ? { modelProvider: clientDefaults.modelProvider } : {})
++      },
+       // Long rollout/MCP setup relies on the host ceiling and cancellation unless a timeout is supplied.
+       deps.requestTimeoutMs ?? null,
+       openInput.signal
+@@ -159,7 +180,8 @@ export async function openCodexStructuredSession(
+   }
+   const configured =
+     opened.serviceTier === undefined
+-      ? (prepared.configuredDefaults ??
++      ? (clientDefaults ??
++        prepared.configuredDefaults ??
+         (await waitForPromiseWithSignal(
+           readCodexConfiguredLaunchDefaults(connection, deps.requestTimeoutMs, launch.cwd),
+           openInput.signal
+diff --git a/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts b/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts
+index 0db54e3..10d3aae 100644
+--- a/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts
++++ b/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts
+@@ -46,6 +46,8 @@ export type CodexStructuredLaunch = CodexBotLaunchOptions & {
+   /** Open on the chosen model to avoid a first-turn switch. */
+   model?: string
+   modelProvider?: string
++  restoreClientProvider?: boolean
++  effort?: string
+   dedicatedServer?: boolean
+   /** Sealed child environment; envToDelete removes inherited keys. */
+   env?: Record<string, string>
+diff --git a/src/main/codex/structured/threads/codex-structured-thread-open.ts b/src/main/codex/structured/threads/codex-structured-thread-open.ts
+index dae01c9..c4a8e5a 100644
+--- a/src/main/codex/structured/threads/codex-structured-thread-open.ts
++++ b/src/main/codex/structured/threads/codex-structured-thread-open.ts
+@@ -79,6 +79,7 @@ export async function openCodexThread(
+     /** Avoid a duplicate base prompt caused by switching models on the first turn. */
+     model?: string
+     modelProvider?: string
++    effort?: string
+     threadConfig?: Record<string, unknown>
+     commandEnv?: Record<string, string>
+     developerInstructions?: string
+@@ -88,7 +89,11 @@ export async function openCodexThread(
+   signal?: AbortSignal
+ ): Promise<CodexOpenedThread> {
+   const resumeThreadId = launch.resumeThreadId
+-  const config = { ...launch.threadConfig, ...shellEnvironmentSetConfig(launch.commandEnv) }
++  const config = {
++    ...launch.threadConfig,
++    ...shellEnvironmentSetConfig(launch.commandEnv),
++    ...(launch.effort ? { model_reasoning_effort: launch.effort } : {})
++  }
+   const threadSettings = {
+     cwd: launch.cwd,
+     ...launch.permissionPolicy,
+@@ -117,10 +122,16 @@ export async function openCodexThread(
+   if (!resumeThreadId) {
+     opened = await startThread()
+   } else {
+-    // Omitting model preserves the resumed thread's model, provider and effort.
++    // Saved threads keep their provider ID; CC Switch endpoints share one ID.
+     const resumeParams = {
+       threadId: resumeThreadId,
+-      ...threadSettings
++      ...threadSettings,
++      ...(launch.modelProvider
++        ? {
++            modelProvider: launch.modelProvider,
++            ...(launch.model ? { model: launch.model } : {})
++          }
++        : {})
+     }
+     const resume = (): Promise<unknown> => {
+       throwIfSignalAborted(signal)
+@@ -193,6 +204,9 @@ export async function openCodexThread(
+     throw new Error(`codex app-server resumed ${threadId} instead of ${resumeThreadId}`)
+   }
+   const result = opened as Record<string, unknown>
++  if (launch.modelProvider && result.modelProvider !== launch.modelProvider) {
++    throw new Error('Codex did not apply the selected API provider. No message was sent.')
++  }
+   const thread =
+     typeof result.thread === 'object' && result.thread !== null
+       ? (result.thread as Record<string, unknown>)
+diff --git a/src/main/native-chat/agent-session-wire/delivery/structured-agent-session-host-delivery.ts b/src/main/native-chat/agent-session-wire/delivery/structured-agent-session-host-delivery.ts
+index da18623..e316771 100644
+--- a/src/main/native-chat/agent-session-wire/delivery/structured-agent-session-host-delivery.ts
++++ b/src/main/native-chat/agent-session-wire/delivery/structured-agent-session-host-delivery.ts
+@@ -42,6 +42,7 @@ import type { StructuredAgentSessionAcquireAborts } from '../startup/structured-
+ import type { StructuredAgentSessionStopEnding } from '../termination/structured-agent-session-host-stop-event'
+ import { settleStructuredAgentSessionLeftovers } from '../termination/structured-agent-session-leftover-settlement'
+ import { createStructuredAgentSessionRanRecorder } from '../options/structured-agent-session-ran-options'
++import { createStructuredAgentSessionLaunchChanges } from '../options/structured-agent-session-launch-change'
+ 
+ export type StructuredAgentSessionConversationDelivery = {
+   loop: StructuredAgentSessionDeliveryLoop
+@@ -56,6 +57,7 @@ export type StructuredAgentSessionConversationDelivery = {
+   dispose: () => void
+   /** After an account switch; see `retireStructuredAgentSessionChildOnOtherAccount`. */
+   offAccount: (sessionId: string, committed: () => boolean) => Promise<void>
++  launchChanges: ReturnType<typeof createStructuredAgentSessionLaunchChanges>
+   adoptOpened: (
+     sessionId: string,
+     opened: OpenedStructuredAgentSessionConversation
+@@ -264,6 +266,15 @@ export function createStructuredAgentSessionConversationDelivery(input: {
+   })
+   return {
+     loop,
++    launchChanges: createStructuredAgentSessionLaunchChanges({
++      store: deps.store,
++      sessions,
++      serialize: input.serialize,
++      delivering: (id) => loop.isRunning(id) || input.startFlights?.get(id) !== undefined,
++      retainedWork,
++      stopAgent: (id, onlyIf) => input.stopAgent(id, { cause: 'evict', resting: true, onlyIf }),
++      publish: input.clientDelivery.publishStatusAndSettlement
++    }),
+     afterCommit,
+     afterSettleEdge: (sessionId, journal) => {
+       input.clientDelivery.publishStatusAndSettlement(sessionId)
+diff --git a/src/main/native-chat/agent-session-wire/host/structured-agent-session-host.ts b/src/main/native-chat/agent-session-wire/host/structured-agent-session-host.ts
+index adc45e4..05c906b 100644
+--- a/src/main/native-chat/agent-session-wire/host/structured-agent-session-host.ts
++++ b/src/main/native-chat/agent-session-wire/host/structured-agent-session-host.ts
+@@ -154,6 +154,7 @@ export class StructuredAgentSessionHost {
+   readModelCatalog = this.reads.readModelCatalog
+   childAccountHome = this.reads.childAccountHome
+   releaseOffAccount = (...a: [string, () => boolean]) => this.conversationDelivery.offAccount(...a)
++  launchChanges = () => this.conversationDelivery.launchChanges
+ 
+   handleAdapterEvent = (e: Parameters<EventRecovery['handle']>[0]) => this.eventRecovery.handle(e)
+ 
+diff --git a/src/main/native-chat/agent-session-wire/options/structured-agent-session-launch-change.ts b/src/main/native-chat/agent-session-wire/options/structured-agent-session-launch-change.ts
+new file mode 100644
+index 0000000..471e55e
+--- /dev/null
++++ b/src/main/native-chat/agent-session-wire/options/structured-agent-session-launch-change.ts
+@@ -0,0 +1,86 @@
++import type { AgentSessionRecordStore } from '../../../runtime/agent-session/records/agent-session-record-store'
++import type { StructuredAgentSessionHostSession } from '../host/structured-agent-session-host-types'
++import {
++  stopIdleStructuredAgentSessionChild,
++  structuredAgentSessionChildOwesWork
++} from '../recovery/structured-agent-session-outgrown-child'
++import { captureHostStructuredAgentSessionWork } from '../observations/structured-agent-session-read-work'
++import { readJournalSqlWorkAnswerOnce } from '../../agent-session-journal/journal-sql-work-answer'
++
++export const AGENT_LAUNCH_CHANGE_BUSY =
++  'Wait for this chat’s current work and queued messages to finish before changing its API provider.'
++
++type IdleStop = Parameters<typeof stopIdleStructuredAgentSessionChild>[2]
++
++export function createStructuredAgentSessionLaunchChanges(input: {
++  store: AgentSessionRecordStore
++  sessions: ReadonlyMap<string, StructuredAgentSessionHostSession>
++  serialize: <T>(id: string, task: () => Promise<T>) => Promise<T>
++  delivering: (id: string) => boolean
++  retainedWork: (id: string) => IdleStop['work']
++  stopAgent: IdleStop['stopAgent']
++  publish: (id: string) => void
++}) {
++  const { store, sessions } = input
++  const canChange = async (id: string): Promise<boolean> => {
++    const session = sessions.get(id)
++    const record = store.getRecord(id)
++    if (
++      !session ||
++      !record ||
++      store.readOnly ||
++      record.lease.unreconciled ||
++      input.delivering(id) ||
++      session.child?.phase === 'starting' ||
++      session.child?.close ||
++      (!session.child && (record.lease.claimStatus !== 'released' || record.lease.ownerProcess))
++    ) {
++      return false
++    }
++    const queued = await session.journal.reads.input({ kind: 'first-queued' })
++    return (
++      !queued.submission &&
++      (await session.journal.reads.pendingSubmissions()).length === 0 &&
++      !(await structuredAgentSessionChildOwesWork(input.retainedWork(id)))
++    )
++  }
++  return {
++    canChange,
++    change: <T>(id: string, commit: (assertCurrent: () => void) => Promise<T>): Promise<T> =>
++      input.serialize(id, async () => {
++        store.requireWritableRecord(id)
++        const admitted = store.admittedSendCount(id)
++        const current = () => store.admittedSendCount(id) === admitted && !input.delivering(id)
++        const refuse = () => {
++          throw new Error(AGENT_LAUNCH_CHANGE_BUSY)
++        }
++        if (!(await canChange(id)) || !current()) {
++          return refuse()
++        }
++        const session = sessions.get(id)!
++        await stopIdleStructuredAgentSessionChild(id, session, {
++          work: input.retainedWork(id),
++          committed: current,
++          stopAgent: input.stopAgent,
++          currentWorkOnce: () =>
++            readJournalSqlWorkAnswerOnce(
++              session.journal,
++              () => captureHostStructuredAgentSessionWork({ store, sessions }, id, session.journal),
++              { kind: 'child-work' }
++            )
++        })
++        if (session.child || !(await canChange(id))) {
++          return refuse()
++        }
++        const assertCurrent = () => {
++          if (!current() || sessions.get(id) !== session || session.child) {
++            refuse()
++          }
++        }
++        assertCurrent()
++        const result = await commit(assertCurrent)
++        input.publish(id)
++        return result
++      })
++  }
++}
+diff --git a/src/main/native-chat/agent-session-wire/recovery/structured-agent-session-outgrown-child.ts b/src/main/native-chat/agent-session-wire/recovery/structured-agent-session-outgrown-child.ts
+index 9fc0e18..5ff9f5c 100644
+--- a/src/main/native-chat/agent-session-wire/recovery/structured-agent-session-outgrown-child.ts
++++ b/src/main/native-chat/agent-session-wire/recovery/structured-agent-session-outgrown-child.ts
+@@ -131,32 +131,11 @@ export async function retireOutgrownStructuredAgentSessionChild(
+     if (!(await launchedUnderOtherAccount(child, deps.launchAccountHome))) {
+       return
+     }
+-    const { journal } = session
+-    const cursor = journal.cursor()
+-    const physical = journal.physicalCursor()
+-    const revision = session.operationalRevision
+-    const work = await accountSwitch.currentWorkOnce()
+-    // Uncertain or owed (a lead's wake-up for a finished background task included): keep it.
+-    // Child work and held sends change without a journal row, so the stop asks again at the end.
+-    const owes = (answer: JournalWorkAnswer<'child-work'>) =>
+-      structuredAgentSessionChildHasOpenWork(deps.work, answer) ||
+-      owesWakeUp(answer.newestTurnCompletedAt, deps.work.childWork())
+-    if (!work || owes(work)) {
+-      return
+-    }
+-    // Anything written since that read, owed since, or the selection moving on keeps the agent.
+-    await stopOutgrown(
+-      sessionId,
+-      deps,
+-      () =>
+-        session.child === child &&
+-        !child.close &&
+-        sameJournalCursor(cursor, journal.cursor()) &&
+-        sameJournalCursor(physical, journal.physicalCursor()) &&
+-        revision === session.operationalRevision &&
+-        !owes(work) &&
+-        accountSwitch.committed()
+-    )
++    await stopIdleStructuredAgentSessionChild(sessionId, session, {
++      ...accountSwitch,
++      work: deps.work,
++      stopAgent: (id, onlyIf) => stopOutgrown(id, deps, onlyIf)
++    })
+     return
+   }
+   const facts = await session.journal.reads.outgrownChild({
+@@ -183,6 +162,46 @@ export async function retireOutgrownStructuredAgentSessionChild(
+   await stopOutgrown(sessionId, deps)
+ }
+ 
++/** Recheck live work at the instant of stopping; callers decide whether a refused stop is an error. */
++export async function stopIdleStructuredAgentSessionChild(
++  sessionId: string,
++  session: OutgrownChildReading,
++  deps: {
++    work: StructuredAgentSessionChildWorkReads & {
++      childWork: () => readonly AgentChildWorkView[] | undefined
++    }
++    currentWorkOnce: () => Promise<JournalWorkAnswer<'child-work'> | null>
++    committed: () => boolean
++    stopAgent: (sessionId: string, onlyIf: () => boolean) => Promise<void>
++  }
++): Promise<void> {
++  const { child, journal } = session
++  if (!child || child.phase === 'starting' || child.close) {
++    return
++  }
++  const cursor = journal.cursor()
++  const physical = journal.physicalCursor()
++  const revision = session.operationalRevision
++  const work = await deps.currentWorkOnce()
++  const owes = (answer: JournalWorkAnswer<'child-work'>) =>
++    structuredAgentSessionChildHasOpenWork(deps.work, answer) ||
++    owesWakeUp(answer.newestTurnCompletedAt, deps.work.childWork())
++  if (!work || owes(work)) {
++    return
++  }
++  await deps.stopAgent(
++    sessionId,
++    () =>
++      session.child === child &&
++      !child.close &&
++      sameJournalCursor(cursor, journal.cursor()) &&
++      sameJournalCursor(physical, journal.physicalCursor()) &&
++      revision === session.operationalRevision &&
++      !owes(work) &&
++      deps.committed()
++  )
++}
++
+ function stopOutgrown(
+   sessionId: string,
+   deps: Pick<
+diff --git a/src/main/runtime/agent-session/records/agent-session-record-command.ts b/src/main/runtime/agent-session/records/agent-session-record-command.ts
+index 7984e1e..93a3083 100644
+--- a/src/main/runtime/agent-session/records/agent-session-record-command.ts
++++ b/src/main/runtime/agent-session/records/agent-session-record-command.ts
+@@ -57,7 +57,12 @@ export type AgentSessionRecordCommand =
+       now: number
+     }
+   | { kind: 'launch-directory'; launchDirectory: string; now: number }
+-  | { kind: 'cc-switch-route'; binding: CcSwitchRouteBinding | null; now: number }
++  | {
++      kind: 'cc-switch-route'
++      binding: CcSwitchRouteBinding | null
++      nativeModel?: string
++      now: number
++    }
+   | { kind: 'options'; args: AgentSessionOptionsReplacement }
+   | { kind: 'pick-option'; args: AgentSessionOptionPick }
+   | { kind: 'ran-options'; args: AgentSessionRanOptions }
+@@ -133,7 +138,7 @@ export function applyAgentSessionRecordCommand(
+       next = pinAgentSessionRecordLaunchDirectory(record, command.launchDirectory, command.now)
+       break
+     case 'cc-switch-route':
+-      next = applySessionCcSwitchRoute(record, command.binding, command.now)
++      next = applySessionCcSwitchRoute(record, command.binding, command.now, command.nativeModel)
+       break
+     case 'options':
+       next = replaceAgentSessionRecordOptions(record, command.args)
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+index 2ca877c..22682f3 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+@@ -30,7 +30,7 @@ type NativeChatModelComboboxProps = {
+   readOnlyReason: string | null
+   /** A write is in flight; the rows take no pick until it settles, and the search stays usable. */
+   busy: boolean
+-  /** Called for a model other than the current one; the list stays as it is. */
++  /** Selecting the current model opens its settings without changing the route. */
+   onSelect: (value: string) => void
+   /** The chat host's own CLI, too old for models on Orca's list. */
+   cliUpdate?: SessionOptionsCliUpdate
+@@ -80,13 +80,9 @@ export function NativeChatModelCombobox({
+         value={choice.value}
+         keywords={[label, choice.description ?? '']}
+         selection="palette"
+-        disabled={readOnly}
++        disabled={busy || (readOnly && !current)}
+         aria-current={current || undefined}
+-        onSelect={() => {
+-          if (!current) {
+-            onSelect(choice.value)
+-          }
+-        }}
++        onSelect={() => onSelect(choice.value)}
+       >
+         <NativeChatSessionOptionChoiceBody
+           label={label}
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
+index 6214603..dae5709 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
+@@ -2,7 +2,10 @@ import { useState } from 'react'
+ import { defineFixture } from '../../../../../component-fixtures/component-fixture'
+ import { NativeChatSessionOptionPopover } from './NativeChatSessionOptionPopover'
+ import type { SessionOptionDescriptor } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+-import type { CcSwitchRoute } from '../../../../../../../shared/cc-switch/cc-switch-types'
++import type {
++  CcSwitchRoute,
++  CcSwitchSelection
++} from '../../../../../../../shared/cc-switch/cc-switch-types'
+ 
+ const choices = [
+   { value: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' },
+@@ -11,15 +14,36 @@ const choices = [
+   { value: 'gpt-5.5', label: 'GPT-5.5' }
+ ]
+ const levels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+-const providers = ['开发 API', '备用 API'].map((name, index) => ({
++const providers = ['开发 API', '备用 API', '不兼容 API'].map((name, index) => ({
+   id: `fixture-${index}`,
+   name,
+   current: index === 0,
+-  models: choices.map(({ value, label }) => ({ id: value, label, reasoningLevels: levels }))
++  models: (index === 1
++    ? [
++        { value: 'gpt-5.5', label: 'GPT-5.5' },
++        { value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' }
++      ]
++    : choices
++  ).map(({ value, label }) => ({ id: value, label, reasoningLevels: levels })),
++  ...(index === 2
++    ? { cliUnavailableReason: '该 API 仅支持 Chat Completions，Codex 需要 Responses API。' }
++    : {})
+ }))
+ 
+-function Picker() {
+-  const [route, setRoute] = useState<CcSwitchRoute | null>(null)
++function Picker({
++  locked = false,
++  fail = false,
++  sourceRestriction
++}: {
++  locked?: boolean
++  fail?: boolean
++  sourceRestriction?: CcSwitchSelection['sourceRestriction']
++}) {
++  const [route, setRoute] = useState<CcSwitchRoute | null>(
++    sourceRestriction === 'cc-switch'
++      ? { app: 'codex', providerId: 'fixture-0', model: 'gpt-5.6-sol', effort: 'high' }
++      : null
++  )
+   const [value, setValue] = useState('gpt-5.6-sol')
+   const [effort, setEffort] = useState('high')
+   const model: SessionOptionDescriptor = {
+@@ -61,10 +85,24 @@ function Picker() {
+           app: 'codex',
+           available: true,
+           providers,
+-          selection: { route, canChange: true },
++          selection: {
++            route,
++            canChange: !locked,
++            sourceRestriction,
++            ...(locked ? { reason: '会话正在处理消息，完成后可以切换 API 供应商。' } : {})
++          },
+           error: null,
+           busy: false,
+-          select: async (next) => setRoute(next)
++          refresh: () => {},
++          select: async (next, nativeModel) => {
++            if (fail) {
++              throw new Error('API 供应商配置已更改，请重新选择。')
++            }
++            setRoute(next)
++            if (nativeModel) {
++              setValue(nativeModel)
++            }
++          }
+         }}
+       />
+     </div>
+@@ -78,6 +116,18 @@ async function open(frame: HTMLElement) {
+ 
+ export const catalog = defineFixture({ width: 600, render: () => <Picker />, interact: open })
+ export const narrow = defineFixture({ width: 360, render: () => <Picker />, interact: open })
++export const locked = defineFixture({ width: 600, render: () => <Picker locked />, interact: open })
++export const failed = defineFixture({ width: 600, render: () => <Picker fail />, interact: open })
++export const savedNative = defineFixture({
++  width: 600,
++  render: () => <Picker sourceRestriction="native" />,
++  interact: open
++})
++export const savedCcSwitch = defineFixture({
++  width: 600,
++  render: () => <Picker sourceRestriction="cc-switch" />,
++  interact: open
++})
+ export const reasoning = defineFixture({
+   width: 600,
+   render: () => <Picker />,
+@@ -91,5 +141,11 @@ export const reasoning = defineFixture({
+     }
+     supplier.click()
+     await new Promise((resolve) => requestAnimationFrame(resolve))
++    const model = document.querySelector<HTMLElement>('[cmdk-item][data-value="gpt-5.6-terra"]')
++    if (!model) {
++      throw new Error('Fixture model was not rendered')
++    }
++    model.click()
++    await new Promise((resolve) => requestAnimationFrame(resolve))
+   }
+ })
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+index 23ce3e0..35852ed 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+@@ -8,7 +8,10 @@ import type {
+   SessionOptionSelectChoice,
+   SessionOptionsCliUpdate
+ } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+-import type { CcSwitchProvider } from '../../../../../../../shared/cc-switch/cc-switch-types'
++import type {
++  CcSwitchProvider,
++  CcSwitchSelection
++} from '../../../../../../../shared/cc-switch/cc-switch-types'
+ import { NativeChatModelCombobox } from './NativeChatModelCombobox'
+ 
+ type Brand = 'all' | 'openai' | 'anthropic' | 'other'
+@@ -30,6 +33,7 @@ export function NativeChatModelRoutePicker(props: {
+   providers: readonly CcSwitchProvider[]
+   canUseNative: boolean
+   canChangeRoute: boolean
++  sourceRestriction?: CcSwitchSelection['sourceRestriction']
+   readOnlyReason: string | null
+   sourceError?: string | null
+   busy: boolean
+@@ -44,7 +48,7 @@ export function NativeChatModelRoutePicker(props: {
+     { id: 'other', label: t('modelRoute.otherBrands', 'Other AI providers') }
+   ]
+   const [brand, setBrand] = useState<Brand>('all')
+-  const [model, setModel] = useState(props.currentValue)
++  const [providerId, setProviderId] = useState<string | null | undefined>(props.currentProvider)
+   const [error, setError] = useState<string | null>(null)
+   const [saving, setSaving] = useState(false)
+   const choices = new Map(props.choices.map((choice) => [choice.value, choice]))
+@@ -55,27 +59,47 @@ export function NativeChatModelRoutePicker(props: {
+       }
+     }
+   }
+-  const listed = [...choices.values()].filter(
+-    (choice) => brand === 'all' || brandOf(choice.value) === brand
+-  )
++  const matchesBrand = (model: string, selected = brand): boolean =>
++    selected === 'all' || brandOf(model) === selected
+   const suppliers = props.providers.filter((provider) =>
+-    provider.models.some((entry) => entry.id === model)
++    provider.models.some((entry) => matchesBrand(entry.id))
+   )
+-  const nativeModel = props.choices.some((choice) => choice.value === model)
++  const nativeChoices = props.choices.filter((choice) => matchesBrand(choice.value))
++  const provider = props.providers.find((entry) => entry.id === providerId)
++  const providerChoices = provider
++    ? provider.models.map((entry) => ({ value: entry.id, label: entry.label }))
++    : providerId === undefined
++      ? props.choices
++      : []
++  const listed = providerChoices.filter((entry) => matchesBrand(entry.value))
++  const selected = providerId === undefined || provider !== undefined
++  const sourceRestricted = provider
++    ? props.sourceRestriction === 'native'
++    : props.sourceRestriction === 'cc-switch'
++  const unavailableReason =
++    provider?.unavailableReason ??
++    provider?.cliUnavailableReason ??
++    (sourceRestricted
++      ? t(
++          'modelRoute.codexSavedSource',
++          'Start a new Codex chat to switch between client configuration and CC Switch. This chat keeps its history and can use another model or API provider within its current source.'
++        )
++      : undefined)
++  const canSelect = provider ? props.canChangeRoute : props.canUseNative
+   const busy = saving || props.busy
+-  const choose = async (provider?: CcSwitchProvider): Promise<void> => {
+-    if (!model || busy) {
++  const choose = (model: string): void => {
++    const current = providerId === props.currentProvider && model === props.currentValue
++    if (!selected || busy || (!current && (!canSelect || unavailableReason))) {
+       return
+     }
+     setSaving(true)
+     setError(null)
+-    try {
+-      await props.onSelect(model, provider)
+-    } catch (cause) {
+-      setError(cause instanceof Error ? cause.message : String(cause))
+-    } finally {
+-      setSaving(false)
+-    }
++    void Promise.resolve()
++      .then(() => props.onSelect(model, provider))
++      .catch((cause: unknown) => {
++        setError(cause instanceof Error ? cause.message : String(cause))
++      })
++      .finally(() => setSaving(false))
+   }
+ 
+   return (
+@@ -104,7 +128,14 @@ export function NativeChatModelRoutePicker(props: {
+                     aria-label={entry.label}
+                     aria-pressed={brand === entry.id}
+                     data-current={brand === entry.id || undefined}
+-                    onClick={() => setBrand(entry.id)}
++                    disabled={busy}
++                    onClick={() => {
++                      setBrand(entry.id)
++                      setError(null)
++                      if (!providerChoices.some((choice) => matchesBrand(choice.value, entry.id))) {
++                        setProviderId(null)
++                      }
++                    }}
+                   >
+                     {entry.id === 'openai' ? (
+                       <OpenAIIcon size={18} />
+@@ -121,86 +152,78 @@ export function NativeChatModelRoutePicker(props: {
+               </Tooltip>
+             ))}
+         </div>
+-        <div className="min-w-0 flex-1">
+-          <NativeChatModelCombobox
+-            choices={listed}
+-            currentValue={model}
+-            readOnly={busy}
+-            readOnlyReason={null}
+-            busy={busy}
+-            onSelect={setModel}
+-            cliUpdate={props.cliUpdate}
+-          />
+-        </div>
+         <div
+           className="w-1/3 min-w-28 max-w-44 shrink-0 overflow-y-auto p-2 scrollbar-sleek"
++          role="group"
+           aria-label={t('modelRoute.suppliers', 'API providers')}
+         >
+           <div className="mb-2 text-2xs font-semibold text-muted-foreground">
+             {t('modelRoute.suppliers', 'API providers')}
+           </div>
+-          <p className="mb-2 text-2xs text-muted-foreground">
+-            {t(
+-              'modelRoute.catalogHint',
+-              'Local model catalog. Availability depends on the provider.'
+-            )}
+-          </p>
+-          {nativeModel ? (
++          {nativeChoices.length > 0 ? (
+             <Button
+-              variant="ghost"
++              variant={providerId === undefined ? 'secondary' : 'ghost-inset'}
+               size="sm"
+               className="h-auto min-h-8 w-full justify-start whitespace-normal text-left"
+-              disabled={
+-                busy ||
+-                (!props.canUseNative &&
+-                  Boolean(props.currentProvider || props.currentValue !== model))
+-              }
+-              onClick={() => void choose()}
++              data-current={providerId === undefined || undefined}
++              aria-pressed={providerId === undefined}
++              disabled={busy}
++              onClick={() => {
++                setProviderId(undefined)
++                setError(null)
++              }}
+             >
+               <span className="flex-1">
+                 {t('modelRoute.nativeSource', 'Official / client configuration')}
+               </span>
+-              {!props.currentProvider && props.currentValue === model ? (
+-                <Check className="size-3.5 shrink-0" />
+-              ) : null}
++              {!props.currentProvider ? <Check className="size-3.5 shrink-0" /> : null}
+             </Button>
+           ) : null}
+           {suppliers.map((provider) => (
+             <div key={provider.id}>
+               <Button
+-                variant="ghost"
++                variant={providerId === provider.id ? 'secondary' : 'ghost-inset'}
+                 size="sm"
+                 className="h-auto min-h-8 w-full justify-start whitespace-normal break-words text-left"
+-                disabled={
+-                  busy ||
+-                  (!props.canChangeRoute &&
+-                    (props.currentProvider !== provider.id || props.currentValue !== model)) ||
+-                  Boolean(provider.unavailableReason || provider.cliUnavailableReason)
+-                }
+-                onClick={() => void choose(provider)}
++                data-current={providerId === provider.id || undefined}
++                aria-pressed={providerId === provider.id}
++                disabled={busy}
++                onClick={() => {
++                  setProviderId(provider.id)
++                  setError(null)
++                }}
+               >
+                 <span className="min-w-0 flex-1">{provider.name}</span>
+-                {props.currentProvider === provider.id && props.currentValue === model ? (
++                {props.currentProvider === provider.id ? (
+                   <Check className="size-3.5 shrink-0" />
+                 ) : null}
+               </Button>
+-              {provider.unavailableReason || provider.cliUnavailableReason ? (
+-                <p className="px-2 text-2xs text-muted-foreground">
+-                  {provider.unavailableReason ?? provider.cliUnavailableReason}
+-                </p>
+-              ) : null}
+             </div>
+           ))}
+-          {!model ? (
+-            <p className="text-xs text-muted-foreground">
+-              {t('modelRoute.chooseModel', 'Choose a model first')}
+-            </p>
+-          ) : !nativeModel && suppliers.length === 0 ? (
++          {nativeChoices.length === 0 && suppliers.length === 0 ? (
+             <p className="text-xs text-muted-foreground">
+               {t('modelRoute.noSupplier', 'No API provider is configured')}
+             </p>
+           ) : null}
+         </div>
++        <div className="min-w-0 flex-1">
++          {selected ? (
++            <NativeChatModelCombobox
++              key={providerId ?? 'native'}
++              choices={listed}
++              currentValue={providerId === props.currentProvider ? props.currentValue : undefined}
++              readOnly={busy || !canSelect || Boolean(unavailableReason)}
++              readOnlyReason={unavailableReason ?? null}
++              busy={busy}
++              onSelect={(model) => void choose(model)}
++              cliUpdate={providerId === undefined ? props.cliUpdate : undefined}
++            />
++          ) : (
++            <p className="px-3 py-4 text-xs text-muted-foreground">
++              {t('modelRoute.chooseProvider', 'Choose an API provider')}
++            </p>
++          )}
++        </div>
+       </div>
+       {props.readOnlyReason || props.sourceError || error ? (
+         <div className="space-y-1 border-t border-border px-3 py-2 text-xs text-muted-foreground">
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+index 871d200..9f0c7f0 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from 'react'
++import { useEffect, useState } from 'react'
+ import { Button } from '@/components/ui/button'
+ import { Popover, PopoverContent } from '@/components/ui/popover'
+ import { translate } from '@/i18n/i18n'
+@@ -67,6 +67,12 @@ export function NativeChatSessionOptionPopover(props: {
+   // Why here: this unmounts with the pill, so a picker that went away comes back closed.
+   const [open, setOpen] = useState(false)
+   const [view, setView] = useState<'models' | 'reasoning'>('models')
++  const { refresh } = ccSwitch
++  useEffect(() => {
++    if (open) {
++      refresh()
++    }
++  }, [open, props.isWorking, refresh])
+   const [seenRequest, setSeenRequest] = useState<NativeChatOptionPickerRequest | null>(null)
+   // The option a slash command asked for, focused in place of the search by that opening only.
+   const [requestedOptionId, setRequestedOptionId] = useState<string | null>(null)
+@@ -244,13 +250,15 @@ export function NativeChatSessionOptionPopover(props: {
+           />
+         ) : model.kind.type === 'select' && !model.action ? (
+           <NativeChatModelRoutePicker
++            key={route?.providerId ?? 'native'}
+             choices={model.kind.choices}
+             currentValue={route?.model ?? model.fallbackModel ?? model.kind.currentValue}
+             currentProvider={route?.providerId}
+             providers={ccSwitch.providers}
+             canUseNative={model.settable && (!route || ccSwitch.selection?.canChange === true)}
+             canChangeRoute={ccSwitch.selection?.canChange === true}
+-            readOnlyReason={route ? (ccSwitch.selection?.reason ?? null) : modelReason}
++            sourceRestriction={ccSwitch.selection?.sourceRestriction}
++            readOnlyReason={ccSwitch.selection?.reason ?? modelReason}
+             sourceError={ccSwitch.error}
+             busy={pendingIds.has(model.id) || ccSwitch.busy}
+             onSelect={async (value, supplier) => {
+@@ -276,10 +284,7 @@ export function NativeChatSessionOptionPopover(props: {
+                     : {})
+                 })
+               } else {
+-                if (route) {
+-                  await ccSwitch.select(null)
+-                }
+-                await props.onPickModel(value)
++                await (route ? ccSwitch.select(null, value) : props.onPickModel(value))
+               }
+               focusReturn.notePick()
+               setView('reasoning')
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts b/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts
+index 6f5022d..7a1cf28 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts
++++ b/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts
+@@ -1,4 +1,4 @@
+-import { useEffect, useRef, useState } from 'react'
++import { useCallback, useEffect, useRef, useState } from 'react'
+ import {
+   isCcSwitchApp,
+   type CcSwitchProvider,
+@@ -21,6 +21,8 @@ export function useNativeChatCcSwitch(sessionId: string | undefined, agent: stri
+   const current = useRef(sessionId)
+   const writing = useRef(false)
+   const revision = useRef(0)
++  const refreshCurrent = useRef<() => void>(() => {})
++  const refresh = useCallback(() => refreshCurrent.current(), [])
+ 
+   useEffect(() => {
+     let disposed = false
+@@ -32,7 +34,7 @@ export function useNativeChatCcSwitch(sessionId: string | undefined, agent: stri
+     if (!api || !app || !sessionId) {
+       return
+     }
+-    const refresh = (): void => {
++    const read = (): void => {
+       if (writing.current) {
+         return
+       }
+@@ -54,43 +56,54 @@ export function useNativeChatCcSwitch(sessionId: string | undefined, agent: stri
+         .list(app)
+         .then((next) => {
+           catalogs.set(app, next)
+-          if (!disposed) {
++          if (!disposed && requestedRevision === revision.current) {
+             setProviders(next)
+             setCatalogError(null)
+           }
+         })
+         .catch((cause: unknown) => {
+-          if (!disposed) {
++          if (!disposed && requestedRevision === revision.current) {
+             setCatalogError(message(cause))
+           }
+         })
+     }
+-    refresh()
+-    window.addEventListener('focus', refresh)
++    refreshCurrent.current = read
++    read()
++    window.addEventListener('focus', read)
+     return () => {
+       disposed = true
+-      window.removeEventListener('focus', refresh)
++      refreshCurrent.current = () => {}
++      window.removeEventListener('focus', read)
+     }
+   }, [api, app, sessionId])
+ 
+-  const select = async (route: CcSwitchRoute | null): Promise<void> => {
++  const select = (route: CcSwitchRoute | null, nativeModel?: string): Promise<void> => {
+     if (!api || !sessionId || writing.current) {
+-      throw new Error('当前会话暂时不能修改 API 来源。')
++      return Promise.reject(new Error('当前会话暂时不能修改 API 来源。'))
+     }
+     writing.current = true
+     revision.current++
+     setBusy(true)
+-    try {
+-      const next = await api.select({ sessionId, route })
+-      if (current.current !== sessionId) {
+-        throw new Error('会话已经切换，请在原会话检查选择。')
+-      }
+-      setSelection(next)
+-      setSelectionError(null)
+-    } finally {
+-      writing.current = false
+-      setBusy(false)
+-    }
++    return Promise.resolve()
++      .then(() => api.select({ sessionId, route, ...(nativeModel ? { nativeModel } : {}) }))
++      .then((next) => {
++        if (current.current !== sessionId) {
++          throw new Error('会话已经切换，请在原会话检查选择。')
++        }
++        setSelection(next)
++        setSelectionError(null)
++      })
++      .catch((cause: unknown) => {
++        const error = message(cause)
++        if (current.current === sessionId) {
++          setSelectionError(error)
++        }
++        throw new Error(error)
++      })
++      .finally(() => {
++        writing.current = false
++        setBusy(false)
++      })
+   }
+ 
+   return {
+@@ -100,6 +113,7 @@ export function useNativeChatCcSwitch(sessionId: string | undefined, agent: stri
+     selection,
+     error: selectionError ?? catalogError,
+     busy,
++    refresh,
+     select
+   }
+ }
+diff --git a/src/renderer/src/i18n/locales/en.json b/src/renderer/src/i18n/locales/en.json
+index 5e959ba..8dc1da7 100644
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -113,9 +113,9 @@
+     "catalogLabel": "Models and API providers",
+     "brands": "AI providers",
+     "suppliers": "API providers",
+-    "catalogHint": "Local model catalog. Availability depends on the provider.",
+     "nativeSource": "Official / client configuration",
+-    "chooseModel": "Choose a model first",
++    "chooseProvider": "Choose an API provider",
++    "codexSavedSource": "Start a new Codex chat to switch between client configuration and CC Switch. This chat keeps its history and can use another model or API provider within its current source.",
+     "noSupplier": "No API provider is configured",
+     "sourceError": "CC Switch: {{error}}",
+     "defaultEffort": "Default",
+diff --git a/src/renderer/src/i18n/locales/zh.json b/src/renderer/src/i18n/locales/zh.json
+index 73ec88a..7010c86 100644
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -113,9 +113,9 @@
+     "catalogLabel": "模型和 API 供应商",
+     "brands": "AI 提供商",
+     "suppliers": "API 供应商",
+-    "catalogHint": "本地模型目录，实际可用性由供应商决定。",
+     "nativeSource": "官方／客户端配置",
+-    "chooseModel": "先选择模型",
++    "chooseProvider": "选择 API 供应商",
++    "codexSavedSource": "已有历史的 Codex 会话需要新建会话，才能在客户端配置与 CC Switch 之间切换。当前历史会保留，仍可选择同一来源下的其他模型或 API 供应商。",
+     "noSupplier": "没有已配置的 API 来源",
+     "sourceError": "CC Switch：{{error}}",
+     "defaultEffort": "默认",
+diff --git a/src/shared/agent-session/lifecycle/agent-session-record.ts b/src/shared/agent-session/lifecycle/agent-session-record.ts
+index 65d402d..977fee8 100644
+--- a/src/shared/agent-session/lifecycle/agent-session-record.ts
++++ b/src/shared/agent-session/lifecycle/agent-session-record.ts
+@@ -1,6 +1,6 @@
+ import { isOptionalUsageLimitContinueCancel } from './stopping/agent-session-usage-limit-continue'
+ import type { AgentSessionDeathEvidence } from './leases/agent-session-death-evidence'
+-import { isCcSwitchRouteBinding, type CcSwitchRouteBinding } from '../../cc-switch/cc-switch-types'
++import { isCcSwitchSessionRoute, type CcSwitchRouteBinding } from '../../cc-switch/cc-switch-types'
+ import { isAgentSessionRewindRecord } from './rewind/agent-session-rewind'
+ import type { AgentSessionRewindRecord } from './rewind/agent-session-rewind'
+ import { isAgentSessionLaunchArgs } from './records/agent-session-launch-args'
+@@ -124,6 +124,8 @@ export type AgentSessionRecord = {
+   /** Provider options the user chose, replayed whenever a new owner starts the session. */
+   options?: Record<string, string>
+   ccSwitch?: CcSwitchRouteBinding
++  /** Explicitly restore client configuration when resuming a previously routed thread. */
++  ccSwitchReset?: true
+   /** The permission mode the user chose; Orca's, so a provider's options answer never replaces it. */
+   permissionMode?: string
+   usageLimitContinueCancel?: { turnItemId: string; resetsAt: number }
+@@ -319,7 +321,7 @@ export function isPersistedAgentSessionObservationRecord(
+       (record.launchDirectory === undefined ||
+         isBoundedString(record.launchDirectory, MAX_PATH_LENGTH)) &&
+       (record.options === undefined || isAgentSessionOptions(record.options)) &&
+-      (record.ccSwitch === undefined || isCcSwitchRouteBinding(record.ccSwitch, record.provider)) &&
++      isCcSwitchSessionRoute(record.ccSwitch, record.ccSwitchReset, record.provider) &&
+       (record.permissionMode === undefined ||
+         isBoundedString(record.permissionMode, MAX_ID_LENGTH)) &&
+       isOptionalUsageLimitContinueCancel(record.usageLimitContinueCancel) &&
+diff --git a/src/shared/cc-switch/cc-switch-types.ts b/src/shared/cc-switch/cc-switch-types.ts
+index 04269df..8d70164 100644
+--- a/src/shared/cc-switch/cc-switch-types.ts
++++ b/src/shared/cc-switch/cc-switch-types.ts
+@@ -31,12 +31,18 @@ export type CcSwitchSelection = {
+   route: CcSwitchRoute | null
+   canChange: boolean
+   reason?: string
++  /** Saved Codex threads retain their provider ID; CC Switch endpoints share one ID. */
++  sourceRestriction?: 'native' | 'cc-switch'
+ }
+ 
+ export type CcSwitchApi = {
+   list(app: CcSwitchApp): Promise<CcSwitchProvider[]>
+   selection(sessionId: string): Promise<CcSwitchSelection>
+-  select(input: { sessionId: string; route: CcSwitchRoute | null }): Promise<CcSwitchSelection>
++  select(input: {
++    sessionId: string
++    route: CcSwitchRoute | null
++    nativeModel?: string
++  }): Promise<CcSwitchSelection>
+ }
+ 
+ export function isCcSwitchApp(value: unknown): value is CcSwitchApp {
+@@ -95,3 +101,14 @@ export function isCcSwitchRouteBinding(
+     Object.keys(value).length === 2
+   )
+ }
++
++export function isCcSwitchSessionRoute(
++  binding: unknown,
++  reset: unknown,
++  provider: string
++): boolean {
++  return (
++    (binding === undefined || isCcSwitchRouteBinding(binding, provider)) &&
++    (reset === undefined || (reset === true && binding === undefined))
++  )
++}

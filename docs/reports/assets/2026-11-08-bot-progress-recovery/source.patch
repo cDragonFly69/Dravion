@@ -1,0 +1,318 @@
+--- a/platforms/desktop/Sources/RelayCore/Providers.swift
++++ b/platforms/desktop/Sources/RelayCore/Providers.swift
+@@ -647,8 +647,14 @@
+     private let kind: RelayProviderKind
+     private var value = Result()
+     private var claudeMessages: [String: RelayTokenUsage] = [:]
++    private var codexStreamError: String?
+     public init(kind: RelayProviderKind) { self.kind = kind }
+-    public func result() -> Result { lock.lock(); defer { lock.unlock() }; return value }
++    public func result() -> Result {
++        lock.lock(); defer { lock.unlock() }
++        var result = value
++        if result.error.isEmpty { result.error = codexStreamError ?? "" }
++        return result
++    }
+     public func consume(_ line: String, stderr: Bool) -> [Signal] {
+         lock.lock(); defer { lock.unlock() }
+         if stderr { return [.event(.text, line)] }
+@@ -721,6 +727,9 @@
+                 }
+             }
+             if type == "turn.completed" {
++                // CLI error events also report reconnect attempts. Only an explicit completed turn resolves
++                // those diagnostics; terminal failures and invalid usage remain errors, as does a nonzero exit.
++                codexStreamError = nil
+                 value.completed = true
+                 if let usage = row["usage"] as? [String: Any], !usage.isEmpty {
+                     let input = count(usage, "input_tokens")
+@@ -729,8 +738,13 @@
+                     addUsage(.init(input: input - cached, cacheRead: cached, output: count(usage, "output_tokens")))
+                 }
+             }
+-            if type == "turn.failed" || type == "error" {
++            if type == "turn.failed" {
+                 value.error = (row["error"] as? [String: Any])?["message"] as? String ?? row["message"] as? String ?? serialized(row)
++            }
++            if type == "error" {
++                let message = (row["error"] as? [String: Any])?["message"] as? String ?? row["message"] as? String ?? serialized(row)
++                codexStreamError = message
++                signals.append(.event(.status, message))
+             }
+         case .deepseekHarness:
+             if type == "text", let message = row["text"] as? String { signals.append(.event(.text, message)) }
+--- a/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift
++++ b/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift
+@@ -1118,8 +1118,9 @@
+                         event: message, root: folder, scope: assignmentID + ":")
+                     if !records.isEmpty { self.imageGenerations[assignmentID] = records }
+                 }
+-                let line = message.split(separator: "\n").first.map(String.init) ?? ""
+-                if !line.isEmpty { self?.liveNotes[assignmentID] = String(line.prefix(120)) }
++                if let note = RelayWorkforceProgress.note(kind: kind, message: message) {
++                    self?.liveNotes[assignmentID] = note
++                }
+             }, session: { [weak self] id in
+                 thread.sessionID = id; self?.save("thread", thread.id, thread)
+             })
+--- /dev/null
++++ b/platforms/desktop/Sources/RelayCore/Workforce/WorkforceProgress.swift
+@@ -0,0 +1,45 @@
++import Foundation
++
++/// User-facing progress only. The original events still drive execution and image results.
++public enum RelayWorkforceProgress {
++    private static let noteLimit = 120
++
++    public static func note(kind: RelayEventKind, message: String) -> String? {
++        guard kind == .tool || kind == .status || kind == .text else { return nil }
++        guard kind == .tool else {
++            let line = message.split(separator: "\n").first.map(String.init)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
++            if line.hasPrefix("Reconnecting...") { return "连接暂时中断，正在重连…" }
++            return line.isEmpty ? nil : String(line.prefix(noteLimit))
++        }
++        guard let object = try? JSONSerialization.jsonObject(with: Data(message.utf8)) as? [String: Any] else {
++            return "正在处理工具返回的信息…"
++        }
++        let item = object["item"] as? [String: Any] ?? object
++        let state = item["state"] as? [String: Any] ?? [:]
++        let result = item["result"] as? [String: Any] ?? [:]
++        let status = (item["status"] ?? state["status"]) as? String ?? ""
++        let error = item["error"]
++        let exitCode = (item["exit_code"] ?? item["exitCode"]) as? Int
++        if item["is_error"] as? Bool == true || item["isError"] as? Bool == true || result["isError"] as? Bool == true
++            || (error != nil && !(error is NSNull)) || ["failed", "error"].contains(status)
++            || (exitCode.map { $0 != 0 } ?? false) {
++            return "工具返回错误，正在处理…"
++        }
++        if ["cancelled", "canceled", "interrupted"].contains(status) { return "工具步骤已中断，等待后续处理…" }
++        let type = item["type"] as? String ?? ""
++        let ended = item["dravionCompleted"] as? Bool == true || ["tool_result", "tool_output"].contains(type)
++            || ["completed", "succeeded", "success"].contains(status)
++        let name = ((item["tool"] ?? item["name"]) as? String ?? "").components(separatedBy: "__").last ?? ""
++        if ["list_mcp_resource_templates", "list_mcp_resources"].contains(name) {
++            return ended ? "资料来源列表已读取，继续整理回答…" : "正在查找可用的资料来源…"
++        }
++        if name == "read_mcp_resource" { return ended ? "资料已读取，继续整理回答…" : "正在读取资料…" }
++        if ["command_execution", "commandExecution"].contains(type) {
++            return ended ? "命令已结束，继续整理回答…" : "正在执行命令…"
++        }
++        if ["file_change", "fileChange"].contains(type) {
++            return ended ? "文件处理已结束，继续整理回答…" : "正在处理文件…"
++        }
++        return ended ? "工具步骤已结束，继续整理回答…" : "正在调用工具…"
++    }
++}
+--- a/platforms/desktop/Sources/Relay/RelayAssistantView.swift
++++ b/platforms/desktop/Sources/Relay/RelayAssistantView.swift
+@@ -183,14 +183,13 @@
+                 HStack(alignment: .top, spacing: 12) {
+                     DravionIcon(name: "sparkle", size: 18).foregroundStyle(.secondary).padding(.top, 2)
+                     VStack(alignment: .leading, spacing: 6) {
+-                        RelayShimmerLabel((assignment.callState == .unconfirmed ? "等待确认" : host.running.contains(assignment.id) ? "正在回复" : "等待回复")
+-                                          + (assignment.assistantMessageCount > 1 ? " · \(assignment.assistantMessageCount) 条消息" : ""),
+-                                          active: host.running.contains(assignment.id))
+-                            .font(.system(size: 13, weight: .medium))
+-                        Text(host.running.contains(assignment.id)
+-                             ? (host.liveNotes[assignment.id] ?? "正在结合相关记忆和资料整理回答…")
+-                             : "\(host.name(assignment.ownerID)) · \(host.waitReason(assignment))")
+-                            .font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
++                        RelayAssistantProgressText(
++                            title: (assignment.callState == .unconfirmed ? "等待确认" : host.running.contains(assignment.id) ? "正在回复" : "等待回复")
++                                + (assignment.assistantMessageCount > 1 ? " · \(assignment.assistantMessageCount) 条消息" : ""),
++                            note: host.running.contains(assignment.id)
++                                ? (host.liveNotes[assignment.id] ?? "正在结合相关记忆和资料整理回答…")
++                                : "\(host.name(assignment.ownerID)) · \(host.waitReason(assignment))",
++                            active: host.running.contains(assignment.id))
+                         if host.canChangeQueuedAssistant(assignment) {
+                             queuedReplyActions(assignment, host: host)
+                         }
+@@ -375,6 +374,18 @@
+             inputFocused = true
+             return true
+         } catch { failure = error.localizedDescription; return false }
++    }
++}
++
++struct RelayAssistantProgressText: View {
++    let title: String
++    let note: String
++    var active = true
++    var body: some View {
++        VStack(alignment: .leading, spacing: 6) {
++            RelayShimmerLabel(title, active: active).font(.system(size: 13, weight: .medium))
++            Text(note).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
++        }
+     }
+ }
+ 
+--- a/platforms/desktop/Sources/Relay/RelayFixtureRenderer.swift
++++ b/platforms/desktop/Sources/Relay/RelayFixtureRenderer.swift
+@@ -18,6 +18,7 @@
+             throw RelayError.invalid("Only inert UI fixture data may be rendered.")
+         }
+         try FileManager.default.createDirectory(atPath: destination, withIntermediateDirectories: true)
++        if env["RELAY_RENDER_BOT_PROGRESS"] != nil { return try renderBotProgress(to: destination) }
+         if env["RELAY_RENDER_IMAGE_GENERATION"] != nil { return try renderImageGeneration(model, to: destination) }
+         if env["RELAY_RENDER_TASK_CHAT"] != nil { return try renderTaskChat(model, to: destination) }
+         if env["RELAY_RENDER_CHAT_CONTROLS"] != nil { return try renderChatControls(model, to: destination) }
+@@ -455,6 +456,32 @@
+         }
+     }
+ 
++    /// Uses production progress text and the same formatter, with inert protocol fixtures.
++    private static func renderBotProgress(to destination: String) throws {
++        let messages: [(RelayEventKind, String)] = [
++            (.tool, #"{"type":"mcp_tool_call","tool":"list_mcp_resource_templates","dravionCompleted":true,"error":null,"result":{"content":[]}}"#),
++            (.status, "Reconnecting... 1/5 (Concurrency limit exceeded for user, please retry later)")
++        ]
++        let size = NSSize(width: 760, height: 240)
++        for dark in [false, true] {
++            let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
++            NSApp.appearance = appearance
++            let view = VStack(spacing: 18) {
++                ForEach(messages.indices, id: \.self) { index in
++                    HStack(alignment: .top, spacing: 12) {
++                        DravionIcon(name: "sparkle", size: 18).foregroundStyle(.secondary).padding(.top, 2)
++                        RelayAssistantProgressText(title: "正在回复", note: RelayWorkforceProgress.note(
++                            kind: messages[index].0, message: messages[index].1) ?? "", active: false)
++                        Spacer(minLength: 0)
++                    }.padding(16).background(RelayStyle.sunken, in: RoundedRectangle(cornerRadius: 14))
++                }
++            }.padding(28).frame(width: size.width, height: size.height)
++                .background(RelayStyle.canvas).environment(\.colorScheme, dark ? .dark : .light)
++            try snapshot(view, size: size, appearance: appearance,
++                to: URL(fileURLWithPath: destination).appendingPathComponent("\(dark ? "dark" : "light")-bot-progress.png"))
++        }
++    }
++
+     /// Persisted, unconfirmed batch projection only; executor behavior is covered by AssistantInboxTests.
+     private static func renderBotBatch(_ app: RelayAppModel, to destination: String) throws {
+         try settlePendingQuestion(app)
+--- a/platforms/desktop/Tests/RelayCoreTests/CodexCLITests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/CodexCLITests.swift
+@@ -5,6 +5,43 @@
+ /// The local CLI parses real argv and exchanges JSONL over pipes; no account or model is used.
+ @Suite("Codex CLI permissions and startup", .serialized) @MainActor
+ struct CodexCLITests {
++    @Test func reconnectDiagnosticsDoNotDiscardACompletedReply() async throws {
++        let fixture = try CodexCLIFixture(); defer { fixture.remove() }
++        try fixture.configure(["streamEvents": [
++            ["type": "thread.started", "thread_id": "fixture-thread"],
++            ["type": "error", "message": "Reconnecting... 1/5 (Concurrency limit exceeded for user, please retry later)"],
++            ["type": "error", "message": "Reconnecting... 2/5 (stream disconnected before completion)"],
++            ["type": "item.completed", "item": ["type": "agent_message", "text": "recovered answer"]],
++            ["type": "turn.completed", "usage": ["input_tokens": 12, "cached_input_tokens": 8, "output_tokens": 3]]
++        ]])
++        let result = try await fixture.execute(fixture.request())
++        #expect(result.text == "recovered answer")
++        #expect(result.inputTokens == 4 && result.cachedInputTokens == 8 && result.outputTokens == 3)
++        #expect(try fixture.invocations().filter { $0.contains("exec") }.count == 1)
++    }
++
++    @Test(arguments: ["unfinished", "failed", "exit", "invalid-usage"])
++    func reconnectDoesNotHideActualFailure(mode: String) async throws {
++        let fixture = try CodexCLIFixture(); defer { fixture.remove() }
++        var events: [[String: Any]] = [["type": "thread.started", "thread_id": "fixture-thread"],
++            ["type": "error", "message": "Reconnecting... 1/5 (stream disconnected)"]]
++        events.append(["type": "item.completed", "item": ["type": "agent_message", "text": "partial answer"]])
++        if mode == "failed" { events.append(["type": "turn.failed", "error": ["message": "retries exhausted"]]) }
++        if mode == "exit" || mode == "invalid-usage" {
++            events.append(["type": "turn.completed", "usage": ["input_tokens": 2, "cached_input_tokens": mode == "invalid-usage" ? 3 : 0]])
++        }
++        try fixture.configure(["streamEvents": events, "exitCode": mode == "exit" ? 7 : 0])
++        do {
++            _ = try await fixture.execute(fixture.request())
++            Issue.record("An incomplete or failed call became successful")
++        } catch let failure as RelayExecutionFailure {
++            #expect(failure.result.text == "partial answer")
++            let expected = ["unfinished": "Reconnecting", "failed": "retries exhausted", "exit": "7", "invalid-usage": "缓存用量"]
++            #expect(failure.cause.localizedDescription.contains(expected[mode]!))
++        }
++        #expect(try fixture.invocations().filter { $0.contains("exec") }.count == 1)
++    }
++
+     @Test(arguments: ["default", "none", "low", "medium", "high", "xhigh", "max", "ultra"], [false, true])
+     func nativeEffortSurvivesNewAndResumedCLIArguments(effort: String, resumed: Bool) async throws {
+         let fixture = try CodexCLIFixture(); defer { fixture.remove() }
+@@ -267,11 +304,12 @@
+                 "effort": next((json.loads(value.split("=", 1)[1]) for value in selected_config if value.startswith("model_reasoning_effort=")), None)}
+     (root / "observed.json").write_text(json.dumps(observed))
+     assert sys.stdin.read() == "Local fixture"
+-    for event in [
++    for event in settings.get("streamEvents", [
+         {"type": "thread.started", "thread_id": session or "fixture-thread"},
+         {"type": "item.completed", "item": {"type": "agent_message", "text": "fixture done"}},
+         {"type": "turn.completed", "usage": {"input_tokens": 2, "output_tokens": 1}}
+-    ]:
++    ]):
+         print(json.dumps(event), flush=True)
++    sys.exit(settings.get("exitCode", 0))
+     """#
+ }
+--- /dev/null
++++ b/platforms/desktop/Tests/RelayCoreTests/WorkforceProgressTests.swift
+@@ -0,0 +1,63 @@
++import Foundation
++import Testing
++@testable import RelayCore
++
++struct WorkforceProgressTests {
++    @Test func resourceResultShowsProgressWithoutItsPayload() {
++        let raw = #"{"arguments":{},"dravionCompleted":true,"error":null,"id":"item_4","tool":"list_mcp_resource_templates","type":"mcp_tool_call","result":{"content":[{"text":"{\"resourceTemplates\":[\"private-result\"]}"}]}}"#
++        #expect(RelayWorkforceProgress.note(kind: .tool, message: raw) == "资料来源列表已读取，继续整理回答…")
++    }
++
++    @Test(arguments: [
++        #"{"type":"mcpToolCall","status":"failed","error":{"message":"private-error"}}"#,
++        #"{"type":"tool_result","is_error":true,"content":"private-error"}"#,
++        #"{"type":"mcp_tool_call","dravionCompleted":true,"error":null,"result":{"isError":true}}"#,
++        #"{"type":"command_execution","dravionCompleted":true,"exit_code":1}"#
++    ])
++    func toolErrorsRemainVisible(raw: String) {
++        #expect(RelayWorkforceProgress.note(kind: .tool, message: raw) == "工具返回错误，正在处理…")
++    }
++
++    @Test func stepCompletionIsNeverACompletedReply() {
++        #expect(RelayWorkforceProgress.note(kind: .tool, message: #"{"type":"command_execution","status":"in_progress"}"#) == "正在执行命令…")
++        #expect(RelayWorkforceProgress.note(kind: .tool, message: #"{"item":{"type":"command_execution","dravionCompleted":true,"exit_code":0}}"#) == "命令已结束，继续整理回答…")
++        #expect(RelayWorkforceProgress.note(kind: .tool, message: #"{"type":"unknown","dravionCompleted":true,"result":"private-result"}"#) == "工具步骤已结束，继续整理回答…")
++        #expect(RelayWorkforceProgress.note(kind: .tool, message: "malformed tool payload") == "正在处理工具返回的信息…")
++        #expect(RelayWorkforceProgress.note(kind: .tool, message: #"{"type":"mcp_tool_call","status":"cancelled"}"#) == "工具步骤已中断，等待后续处理…")
++    }
++
++    @Test func normalProgressRemainsBoundedAndReconnectsAreReadable() {
++        #expect(RelayWorkforceProgress.note(kind: .text, message: "正在核对资料\n第二行") == "正在核对资料")
++        #expect(RelayWorkforceProgress.note(kind: .text, message: String(repeating: "字", count: 200))?.count == 120)
++        #expect(RelayWorkforceProgress.note(kind: .status, message: "Reconnecting... 1/5 (Concurrency limit exceeded)") == "连接暂时中断，正在重连…")
++        #expect(RelayWorkforceProgress.note(kind: .text, message: " \n") == nil)
++        #expect(RelayWorkforceProgress.note(kind: .usage, message: "123") == nil)
++    }
++
++    @Test func onlyACompletedTurnResolvesStreamDiagnostics() {
++        let collector = RelayEventCollector(kind: .codex)
++        let diagnostic = "Reconnecting... 1/5 (stream disconnected)"
++        let signals = collector.consume(#"{"type":"error","message":"Reconnecting... 1/5 (stream disconnected)"}"#, stderr: false)
++        #expect(collector.result().error == diagnostic)
++        if case .event(.status, let message) = signals.first { #expect(message == diagnostic) }
++        else { Issue.record("Reconnect diagnostic was hidden") }
++        _ = collector.consume(#"{"type":"item.completed","item":{"type":"agent_message","text":"answer"}}"#, stderr: false)
++        #expect(!collector.result().completed && collector.result().error == diagnostic)
++        _ = collector.consume(#"{"type":"turn.completed"}"#, stderr: false)
++        #expect(collector.result().completed && collector.result().error.isEmpty)
++    }
++
++    @Test(arguments: [
++        #"{"type":"turn.failed","error":{"message":"terminal failure"}}"#,
++        #"{"type":"turn.completed","usage":{"input_tokens":-1}}"#
++    ])
++    func successCannotClearTerminalOrValidationErrors(raw: String) {
++        let collector = RelayEventCollector(kind: .codex)
++        _ = collector.consume(raw, stderr: false)
++        let original = collector.result().error
++        #expect(!original.isEmpty)
++        _ = collector.consume(#"{"type":"error","message":"temporary diagnostic"}"#, stderr: false)
++        _ = collector.consume(#"{"type":"turn.completed"}"#, stderr: false)
++        #expect(collector.result().error == original)
++    }
++}

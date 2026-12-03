@@ -1,0 +1,854 @@
+--- before/config/code-default-extensions.json
++++ /dev/null
+@@ -1,28 +0,0 @@
+-[
+-  {
+-    "id": "anthropic.claude-code",
+-    "name": "Claude Code",
+-    "version": "2.1.332",
+-    "source": "https://open-vsx.org/extension/Anthropic/claude-code",
+-    "archives": {
+-      "darwin-arm64": {
+-        "url": "https://open-vsx.org/api/Anthropic/claude-code/darwin-arm64/2.1.332/file/Anthropic.claude-code-2.1.332@darwin-arm64.vsix",
+-        "size": 178959772,
+-        "sha256": "645e165b192893f507215cb9a5bfbd628162f28bbdfcc94e483f2a0c5535e9a5"
+-      }
+-    }
+-  },
+-  {
+-    "id": "openai.chatgpt",
+-    "name": "Codex",
+-    "version": "26.1120.50957",
+-    "source": "https://open-vsx.org/extension/openai/chatgpt",
+-    "archives": {
+-      "darwin-arm64": {
+-        "url": "https://open-vsx.org/api/openai/chatgpt/darwin-arm64/26.1120.50957/file/openai.chatgpt-26.1120.50957@darwin-arm64.vsix",
+-        "size": 351721692,
+-        "sha256": "77aea6f6928536d59f7e4c89c4f4027a74831cacffa7d510905bc10a0b2e9afc"
+-      }
+-    }
+-  }
+-]
+--- before/src/main/code-workbench/code-default-extensions.ts
++++ /dev/null
+@@ -1,148 +0,0 @@
+-import { readFile } from 'node:fs/promises'
+-import { dirname, join } from 'node:path'
+-import defaultExtensions from '../../../config/code-default-extensions.json'
+-import type { CodeDefaultExtensionsState } from '../../shared/code-workbench/code-server-api'
+-import { writeFileAtomically } from '../filesystem/atomic-file-publication'
+-import type { VerifiedArchive } from '../network/verified-archive-download.mjs'
+-import { downloadDefaultCodeExtension } from './code-default-extension-download'
+-import {
+-  listCodeExtensions,
+-  runCodeExtensionCli,
+-  withCodeExtensionLock
+-} from './code-server-extension-cli'
+-import type { PreparedCodeRuntime } from './code-server-runtime'
+-import { isCodeServerRecord } from './code-server-validation'
+-
+-type DefaultCodeExtension = {
+-  id: string
+-  name: string
+-  version: string
+-  archives?: Readonly<Record<string, VerifiedArchive>>
+-}
+-type ExtensionInstaller = {
+-  list: () => Promise<ReadonlyMap<string, string>>
+-  install: (
+-    extension: DefaultCodeExtension,
+-    onDownloadProgress: (percent: number) => void
+-  ) => Promise<void>
+-}
+-
+-async function readCompletedExtensions(file: string): Promise<string[]> {
+-  let contents: string
+-  try {
+-    contents = await readFile(file, 'utf8')
+-  } catch (error) {
+-    if (isCodeServerRecord(error) && error.code === 'ENOENT') {
+-      return []
+-    }
+-    throw error
+-  }
+-  const record: unknown = JSON.parse(contents)
+-  if (
+-    !isCodeServerRecord(record) ||
+-    record.version !== 1 ||
+-    !Array.isArray(record.completed) ||
+-    !record.completed.every((id) => typeof id === 'string' && /^[a-z0-9-]+\.[a-z0-9-]+$/.test(id))
+-  ) {
+-    throw new Error('The default extension installation record is invalid.')
+-  }
+-  return record.completed
+-}
+-
+-export async function prepareDefaultCodeExtensions(input: {
+-  recordPath: string
+-  extensions: readonly DefaultCodeExtension[]
+-  installer: ExtensionInstaller
+-  signal: AbortSignal
+-  publish: (state: CodeDefaultExtensionsState) => void
+-}): Promise<void> {
+-  const { recordPath, extensions, installer, signal, publish } = input
+-  for (const extension of extensions) {
+-    if (
+-      !/^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*$/.test(extension.id) ||
+-      !/^\d+\.\d+\.\d+$/.test(extension.version)
+-    ) {
+-      throw new Error('The default Code extension manifest is invalid.')
+-    }
+-  }
+-  signal.throwIfAborted()
+-  const completed = new Set(await readCompletedExtensions(recordPath))
+-  const pending = extensions.filter((extension) => !completed.has(extension.id))
+-  const total = extensions.length
+-  let count = total - pending.length
+-  publish({ phase: 'checking', completed: count, total })
+-  if (pending.length) {
+-    const installed = await installer.list()
+-    for (const extension of pending) {
+-      signal.throwIfAborted()
+-      if (!installed.has(extension.id)) {
+-        publish({ phase: 'installing', completed: count, total, name: extension.name })
+-        await installer.install(extension, (downloadPercent) =>
+-          publish({
+-            phase: 'installing',
+-            completed: count,
+-            total,
+-            name: extension.name,
+-            downloadPercent
+-          })
+-        )
+-        const actual = await installer.list()
+-        if (actual.get(extension.id) !== extension.version) {
+-          throw new Error(
+-            `${extension.name} ${extension.version} was not found after installation.`
+-          )
+-        }
+-      }
+-      signal.throwIfAborted()
+-      // Remember successful setup, including existing versions, so a later uninstall stays removed.
+-      completed.add(extension.id)
+-      writeFileAtomically(
+-        recordPath,
+-        `${JSON.stringify({ version: 1, completed: [...completed] })}\n`,
+-        {
+-          mode: 0o600
+-        }
+-      )
+-      count += 1
+-    }
+-  }
+-  publish({ phase: 'ready', completed: count, total })
+-}
+-
+-export function installDefaultCodeExtensions(
+-  runtime: PreparedCodeRuntime,
+-  signal: AbortSignal,
+-  publish: (state: CodeDefaultExtensionsState) => void,
+-  download: { cacheDirectory: string; fetcher?: typeof fetch }
+-): Promise<void> {
+-  return withCodeExtensionLock(runtime, signal, () =>
+-    prepareDefaultCodeExtensions({
+-      recordPath: join(dirname(runtime.configPath), 'default-extensions.json'),
+-      extensions: defaultExtensions,
+-      installer: {
+-        list: () => listCodeExtensions(runtime, signal),
+-        install: async (extension, onProgress) => {
+-          const target = `${process.platform}-${process.arch}`
+-          const asset = extension.archives?.[target]
+-          const source = asset
+-            ? await downloadDefaultCodeExtension({
+-                asset,
+-                cacheDirectory: download.cacheDirectory,
+-                signal,
+-                fetcher: download.fetcher,
+-                onProgress
+-              })
+-            : `${extension.id}@${extension.version}`
+-          // Automatic setup installs only reviewed entries, not optional extension packs.
+-          await runCodeExtensionCli(
+-            runtime,
+-            ['--install-extension', source, '--vscode-option', 'do-not-include-pack-dependencies'],
+-            signal
+-          )
+-        }
+-      },
+-      signal,
+-      publish
+-    })
+-  )
+-}
+--- before/src/main/code-workbench/code-default-extensions.test.ts
++++ /dev/null
+@@ -1,131 +0,0 @@
+-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+-import { tmpdir } from 'node:os'
+-import { join } from 'node:path'
+-import { afterEach, expect, it } from 'vitest'
+-import { prepareDefaultCodeExtensions } from './code-default-extensions'
+-
+-const directories: string[] = []
+-const extensions = [
+-  { id: 'fixture.first', name: 'First', version: '1.0.0' },
+-  { id: 'fixture.second', name: 'Second', version: '2.0.0' }
+-]
+-
+-afterEach(async () => {
+-  await Promise.all(
+-    directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))
+-  )
+-})
+-
+-async function fixture() {
+-  const directory = await mkdtemp(join(tmpdir(), 'code-default-extensions-'))
+-  directories.push(directory)
+-  const installed = new Map<string, string>()
+-  const attempts: string[] = []
+-  const input = {
+-    recordPath: join(directory, 'default-extensions.json'),
+-    extensions,
+-    signal: new AbortController().signal,
+-    publish: () => {},
+-    installer: {
+-      list: async () => new Map(installed),
+-      install: async (extension: (typeof extensions)[number]) => {
+-        attempts.push(extension.id)
+-        installed.set(extension.id, extension.version)
+-      }
+-    }
+-  }
+-  return { input, installed, attempts }
+-}
+-
+-it('preserves existing versions and never reinstalls a default the user subsequently removed', async () => {
+-  const { input, installed, attempts } = await fixture()
+-  installed.set('fixture.first', '9.0.0')
+-  await prepareDefaultCodeExtensions(input)
+-  expect(attempts).toEqual(['fixture.second'])
+-  expect(installed.get('fixture.first')).toBe('9.0.0')
+-  installed.clear()
+-  await prepareDefaultCodeExtensions({
+-    ...input,
+-    installer: {
+-      ...input.installer,
+-      list: async () => {
+-        throw new Error('Completed setup must work offline')
+-      }
+-    }
+-  })
+-  expect(installed.size).toBe(0)
+-  expect(attempts).toEqual(['fixture.second'])
+-})
+-
+-it('persists partial success and retries only the failed extension', async () => {
+-  const { input, installed, attempts } = await fixture()
+-  await expect(
+-    prepareDefaultCodeExtensions({
+-      ...input,
+-      installer: {
+-        ...input.installer,
+-        install: async (extension) => {
+-          if (extension.id === 'fixture.second') {
+-            throw new Error('network unavailable')
+-          }
+-          await input.installer.install(extension)
+-        }
+-      }
+-    })
+-  ).rejects.toThrow('network unavailable')
+-  expect(JSON.parse(await readFile(input.recordPath, 'utf8'))).toEqual({
+-    version: 1,
+-    completed: ['fixture.first']
+-  })
+-  installed.delete('fixture.first')
+-  await prepareDefaultCodeExtensions(input)
+-  expect(attempts).toEqual(['fixture.first', 'fixture.second'])
+-  expect(installed.has('fixture.first')).toBe(false)
+-})
+-
+-it('adds newly introduced defaults without restoring a previously removed extension', async () => {
+-  const { input, installed, attempts } = await fixture()
+-  await prepareDefaultCodeExtensions({ ...input, extensions: extensions.slice(0, 1) })
+-  installed.delete('fixture.first')
+-  attempts.length = 0
+-
+-  await prepareDefaultCodeExtensions(input)
+-
+-  expect(attempts).toEqual(['fixture.second'])
+-  expect([...installed]).toEqual([['fixture.second', '2.0.0']])
+-  expect(JSON.parse(await readFile(input.recordPath, 'utf8'))).toEqual({
+-    version: 1,
+-    completed: ['fixture.first', 'fixture.second']
+-  })
+-})
+-
+-it('requires the installed version to be observable before recording completion', async () => {
+-  const { input } = await fixture()
+-  await expect(
+-    prepareDefaultCodeExtensions({
+-      ...input,
+-      installer: { ...input.installer, install: async () => {} }
+-    })
+-  ).rejects.toThrow('was not found after installation')
+-  await expect(readFile(input.recordPath)).rejects.toMatchObject({ code: 'ENOENT' })
+-})
+-
+-it('rejects a corrupt record without treating the profile as a fresh install', async () => {
+-  const { input, attempts } = await fixture()
+-  await writeFile(input.recordPath, '{"version":1,"completed":false}')
+-  await expect(prepareDefaultCodeExtensions(input)).rejects.toThrow('record is invalid')
+-  expect(attempts).toEqual([])
+-})
+-
+-it('stops before starting another install after cancellation', async () => {
+-  const { input, attempts } = await fixture()
+-  const controller = new AbortController()
+-  await expect(
+-    prepareDefaultCodeExtensions({
+-      ...input,
+-      signal: controller.signal,
+-      publish: () => controller.abort()
+-    })
+-  ).rejects.toThrow()
+-  expect(attempts).toEqual([])
+-})
+--- before/src/main/code-workbench/code-default-extension-download.ts
++++ /dev/null
+@@ -1,42 +0,0 @@
+-import { join } from 'node:path'
+-import { runKeyedSerializedOperation } from '../../shared/concurrency/keyed-serialized-operations'
+-import { withFileTransactionLock } from '../filesystem/file-transaction-lock'
+-import {
+-  downloadVerifiedArchive,
+-  type VerifiedArchive
+-} from '../network/verified-archive-download.mjs'
+-
+-const downloadQueues = new Map<string, Promise<void>>()
+-const DOWNLOAD_CONCURRENCY = 16
+-const DOWNLOAD_CHUNK_BYTES = 256 * 1024
+-
+-export function downloadDefaultCodeExtension(input: {
+-  asset: VerifiedArchive
+-  cacheDirectory: string
+-  signal: AbortSignal
+-  fetcher?: typeof fetch
+-  onProgress: (percent: number) => void
+-}): Promise<string> {
+-  const { asset, cacheDirectory, signal, fetcher, onProgress } = input
+-  const destination = join(cacheDirectory, `${asset.sha256}.vsix`)
+-  return runKeyedSerializedOperation(downloadQueues, destination, async () => {
+-    signal.throwIfAborted()
+-    return withFileTransactionLock(destination, async () => {
+-      signal.throwIfAborted()
+-      let previousPercent = -1
+-      return downloadVerifiedArchive(asset, destination, {
+-        concurrency: DOWNLOAD_CONCURRENCY,
+-        chunkBytes: DOWNLOAD_CHUNK_BYTES,
+-        signal,
+-        fetcher,
+-        onProgress: (received, total) => {
+-          const percent = Math.floor((received * 100) / total)
+-          if (percent !== previousPercent) {
+-            previousPercent = percent
+-            onProgress(percent)
+-          }
+-        }
+-      })
+-    })
+-  })
+-}
+--- before/src/main/code-workbench/code-server-session.ts
++++ after/src/main/code-workbench/code-server-session.ts
+@@ -2,7 +2,7 @@
+ import { mkdtemp, rm } from 'node:fs/promises'
+ import { tmpdir } from 'node:os'
+ import { join } from 'node:path'
+-import { net, type Cookies } from 'electron'
++import type { Cookies } from 'electron'
+ import type {
+   CodeServerCommand,
+   CodeServerOpenRequest,
+@@ -14,13 +14,11 @@
+   CODE_SERVER_VERSION,
+   codeServerEnvironment,
+   prepareCodeRuntime,
+-  type CodeRuntimePaths,
+-  type PreparedCodeRuntime
++  type CodeRuntimePaths
+ } from './code-server-runtime'
+ import { installCodeAuthCookie, loginCodeServer } from './code-server-auth'
+ import { startCodeServerProcess, type CodeServerProcess } from './code-server-process'
+ import { installCodeBridge } from './code-server-install-bridge'
+-import { installDefaultCodeExtensions } from './code-default-extensions'
+ 
+ export class ManagedCodeSession {
+   readonly controller = new AbortController()
+@@ -33,8 +31,6 @@
+   private removeCookie: (() => Promise<void>) | undefined
+   private shutdown: Promise<void> | undefined
+   private socketDirectory: string | undefined
+-  private runtime: PreparedCodeRuntime | undefined
+-  private extensionsSetup: Promise<void> | undefined
+ 
+   constructor(
+     readonly input: CodeServerOpenRequest,
+@@ -73,7 +69,6 @@
+   private async start(): Promise<CodeServerSession> {
+     const { signal } = this.controller
+     const runtime = await prepareCodeRuntime(this.paths, this.input.root, this.input.dark)
+-    this.runtime = runtime
+     signal.throwIfAborted()
+     await installCodeBridge(runtime, this.paths.extensionDirectory, signal)
+     this.socketDirectory = await mkdtemp(join(tmpdir(), 'dravion-code-'))
+@@ -122,7 +117,6 @@
+     const url = new URL('/', this.origin)
+     url.searchParams.set('folder', this.input.root)
+     this.exposed = true
+-    void this.prepareExtensions()
+     return {
+       sessionId: this.input.sessionId,
+       root: this.input.root,
+@@ -135,52 +129,7 @@
+     if (!this.bridge || this.controller.signal.aborted) {
+       return Promise.reject(new Error('The Code workspace is unavailable.'))
+     }
+-    if (command.kind === 'retryDefaultExtensions') {
+-      return this.prepareExtensions()
+-    }
+     return this.bridge.command(command)
+-  }
+-
+-  private prepareExtensions(): Promise<void> {
+-    if (this.extensionsSetup) {
+-      return this.extensionsSetup
+-    }
+-    if (!this.runtime) {
+-      return Promise.reject(new Error('The Code runtime is not prepared.'))
+-    }
+-    const { signal } = this.controller
+-    this.extensionsSetup = installDefaultCodeExtensions(
+-      this.runtime,
+-      signal,
+-      (defaultExtensions) => {
+-        if (!signal.aborted) {
+-          this.update({ defaultExtensions })
+-        }
+-      },
+-      {
+-        cacheDirectory: join(this.paths.profileDirectory, 'code-extension-downloads'),
+-        fetcher: (input, init) => net.fetch(input, init)
+-      }
+-    )
+-      .catch((error: unknown) => {
+-        if (signal.aborted) {
+-          return
+-        }
+-        // Optional extension failures stay visible without taking away the editor.
+-        this.update({
+-          defaultExtensions: {
+-            ...this.state.defaultExtensions,
+-            phase: 'failed',
+-            completed: this.state.defaultExtensions?.completed ?? 0,
+-            total: this.state.defaultExtensions?.total ?? 0,
+-            error: error instanceof Error ? error.message : String(error)
+-          }
+-        })
+-      })
+-      .finally(() => {
+-        this.extensionsSetup = undefined
+-      })
+-    return this.extensionsSetup
+   }
+ 
+   canReplace(): boolean {
+@@ -201,11 +150,6 @@
+     this.shutdown = (async () => {
+       // Startup may still acquire resources; join it before final release.
+       await this.opened.catch(() => {})
+-      await this.extensionsSetup?.catch((error: unknown) => {
+-        if (!this.controller.signal.aborted) {
+-          throw error
+-        }
+-      })
+       await this.releaseResources()
+       this.update({ phase: 'stopped', dirtyCount: null, error: undefined })
+     })()
+--- before/src/main/code-workbench/code-server-validation.ts
++++ after/src/main/code-workbench/code-server-validation.ts
+@@ -92,7 +92,6 @@
+     case 'browseThemeExtensions':
+     case 'saveAll':
+     case 'assertClean':
+-    case 'retryDefaultExtensions':
+       return { kind: input.kind }
+     case 'openFile':
+       assertWorkbenchRelativePath(input.path)
+--- before/src/main/code-workbench/code-server-validation.test.ts
++++ after/src/main/code-workbench/code-server-validation.test.ts
+@@ -82,6 +82,9 @@
+   })
+ 
+   it('validates command paths and exact navigation roots', () => {
++    expect(() => parseCodeServerCommand({ kind: 'retryDefaultExtensions' })).toThrow(
++      'Invalid Code workspace command'
++    )
+     expect(() => parseCodeServerCommand({ kind: 'openFile', path: '../secret' })).toThrow()
+     expect(() => parseCodeServerCommand({ kind: 'openFile', path: '/etc/passwd' })).toThrow()
+     expect(parseCodeServerCommand({ kind: 'openFile', path: 'src/file.ts' })).toEqual({
+--- before/src/shared/code-workbench/code-server-api.ts
++++ after/src/shared/code-workbench/code-server-api.ts
+@@ -23,16 +23,6 @@
+   phase: 'starting' | 'ready' | 'stopped' | 'failed'
+   dirtyCount: number | null
+   error?: string
+-  defaultExtensions?: CodeDefaultExtensionsState
+-}
+-
+-export type CodeDefaultExtensionsState = {
+-  phase: 'checking' | 'installing' | 'ready' | 'failed'
+-  completed: number
+-  total: number
+-  name?: string
+-  downloadPercent?: number
+-  error?: string
+ }
+ 
+ export type CodeServerCommand =
+@@ -43,7 +33,6 @@
+   | { kind: 'browseThemeExtensions' }
+   | { kind: 'saveAll' }
+   | { kind: 'assertClean' }
+-  | { kind: 'retryDefaultExtensions' }
+ 
+ export type CodeServerApi = {
+   open: (input: CodeServerOpenRequest) => Promise<CodeServerSession>
+--- before/src/renderer/src/components/code-mode/CodeModeHost.tsx
++++ after/src/renderer/src/components/code-mode/CodeModeHost.tsx
+@@ -19,12 +19,10 @@
+ import { useCodeServerBridge } from './use-code-server-bridge'
+ import { useCodeProjectGuards } from './use-code-project-guards'
+ import { CodeThemeControls } from './CodeThemeControls'
+-import { CodeDefaultExtensionsStatus } from './CodeDefaultExtensionsStatus'
+ import { CodeConversationPanel } from './CodeConversationPanel'
+ import { ResizeHandle } from '@/components/pane-resize/PaneSplitResizeHandle'
+ import {
+   codeServerFrameName,
+-  type CodeDefaultExtensionsState,
+   type CodeServerCommand
+ } from '../../../../shared/code-workbench/code-server-api'
+ import {
+@@ -41,8 +39,7 @@
+   frame,
+   url,
+   command,
+-  recover,
+-  defaultExtensions
++  recover
+ }: {
+   session: CodeProjectSession
+   layout: AppChromeLayout
+@@ -50,7 +47,6 @@
+   url: string | null
+   command: (command: CodeServerCommand) => void
+   recover?: () => Promise<void>
+-  defaultExtensions?: CodeDefaultExtensionsState
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const visible = useCodeMode((state) => state.visible)
+@@ -185,12 +181,6 @@
+           )}
+         </div>
+       ) : null}
+-      {defaultExtensions ? (
+-        <CodeDefaultExtensionsStatus
+-          state={defaultExtensions}
+-          onRetry={() => command({ kind: 'retryDefaultExtensions' })}
+-        />
+-      ) : null}
+       {error ? (
+         <div
+           role="alert"
+@@ -267,17 +257,8 @@
+   layout: AppChromeLayout
+ }): React.JSX.Element {
+   const frame = useRef<HTMLIFrameElement>(null)
+-  const { url, command, recover, defaultExtensions } = useCodeServerBridge(props.session)
+-  return (
+-    <CodeProjectFrame
+-      {...props}
+-      frame={frame}
+-      url={url}
+-      command={command}
+-      recover={recover}
+-      defaultExtensions={defaultExtensions}
+-    />
+-  )
++  const { url, command, recover } = useCodeServerBridge(props.session)
++  return <CodeProjectFrame {...props} frame={frame} url={url} command={command} recover={recover} />
+ }
+ 
+ function RemoteCodeProjectFrame(props: {
+@@ -296,7 +277,6 @@
+           value.kind === 'saveAll' ||
+           value.kind === 'assertClean' ||
+           value.kind === 'selectTheme' ||
+-          value.kind === 'retryDefaultExtensions' ||
+           value.kind === 'browseThemeExtensions'
+         ) {
+           return
+--- before/src/renderer/src/components/code-mode/CodeDefaultExtensionsStatus.tsx
++++ /dev/null
+@@ -1,52 +0,0 @@
+-import { LoaderCircle } from 'lucide-react'
+-import { Button } from '@/components/ui/button'
+-import { useTranslate } from '@/i18n/use-translate'
+-import type { CodeDefaultExtensionsState } from '../../../../shared/code-workbench/code-server-api'
+-
+-export function CodeDefaultExtensionsStatus({
+-  state,
+-  onRetry
+-}: {
+-  state: CodeDefaultExtensionsState
+-  onRetry: () => void
+-}): React.JSX.Element | null {
+-  const t = useTranslate()
+-  if (state.phase === 'ready') {
+-    return null
+-  }
+-  const failed = state.phase === 'failed'
+-  return (
+-    <div
+-      data-code-default-extensions={state.phase}
+-      role={failed ? 'alert' : 'status'}
+-      className="flex shrink-0 items-center gap-3 border-b border-border bg-muted px-4 py-2 text-sm"
+-    >
+-      {failed ? null : (
+-        <LoaderCircle className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
+-      )}
+-      <div className="min-w-0 flex-1">
+-        <p>
+-          {failed
+-            ? t(
+-                'codeMode.extensionsFailed',
+-                'Default extensions could not be installed. You can keep editing.'
+-              )
+-            : state.phase === 'installing'
+-              ? t('codeMode.extensionsInstalling', 'Installing {{name}}…', {
+-                  name: state.name ?? ''
+-                })
+-              : t('codeMode.extensionsChecking', 'Preparing default extensions…')}
+-          {!failed && state.downloadPercent !== undefined ? ` ${state.downloadPercent}%` : null}
+-        </p>
+-        {failed && state.error ? (
+-          <p className="break-words text-xs text-muted-foreground">{state.error}</p>
+-        ) : null}
+-      </div>
+-      {failed ? (
+-        <Button variant="outline" size="sm" className="shrink-0" onClick={onRetry}>
+-          {t('codeMode.extensionsRetry', 'Retry installation')}
+-        </Button>
+-      ) : null}
+-    </div>
+-  )
+-}
+--- before/src/renderer/src/components/code-mode/use-code-server-bridge.ts
++++ after/src/renderer/src/components/code-mode/use-code-server-bridge.ts
+@@ -1,9 +1,6 @@
+ import { useCallback, useEffect, useState } from 'react'
+ import { translate } from '@/i18n/i18n'
+-import type {
+-  CodeDefaultExtensionsState,
+-  CodeServerCommand
+-} from '../../../../shared/code-workbench/code-server-api'
++import type { CodeServerCommand } from '../../../../shared/code-workbench/code-server-api'
+ import { openCodeFolder, useCodeMode, type CodeProjectSession } from './code-project-session'
+ import { useCodeProjectChanges } from './use-code-project-changes'
+ 
+@@ -33,10 +30,8 @@
+   url: string | null
+   command: (command: CodeServerCommand) => void
+   recover: () => Promise<void>
+-  defaultExtensions: CodeDefaultExtensionsState | undefined
+ } {
+   const [url, setUrl] = useState<string | null>(null)
+-  const [defaultExtensions, setDefaultExtensions] = useState<CodeDefaultExtensionsState>()
+   const { id: sessionId, worktreeId, root, executionHostId, assertCurrent } = session
+   useCodeProjectChanges(session)
+   const recover = useCallback(() => recoverCodeSession(sessionId, setUrl), [sessionId])
+@@ -72,7 +67,6 @@
+       if (disposed || state.sessionId !== sessionId) {
+         return
+       }
+-      setDefaultExtensions(state.defaultExtensions)
+       useCodeMode.setState({
+         ready: state.phase === 'ready',
+         phase: state.phase,
+@@ -125,5 +119,5 @@
+       }
+     }
+   }, [sessionId, root, worktreeId, executionHostId, assertCurrent])
+-  return { url, command, recover, defaultExtensions }
++  return { url, command, recover }
+ }
+--- before/src/renderer/src/i18n/locales/en.json
++++ after/src/renderer/src/i18n/locales/en.json
+@@ -1,9 +1,5 @@
+ {
+   "codeMode": {
+-    "extensionsChecking": "Preparing default extensions…",
+-    "extensionsInstalling": "Installing {{name}}…",
+-    "extensionsFailed": "Default extensions could not be installed. You can keep editing.",
+-    "extensionsRetry": "Retry installation",
+     "theme": "Theme",
+     "chooseTheme": "Choose color theme…",
+     "browseThemeExtensions": "Browse theme extensions…",
+@@ -22170,6 +22166,7 @@
+         "copy": "Copy message"
+       },
+       "messageUsage": {
++        "tokens": "{{value0}} tok",
+         "label": "Usage",
+         "turn": "Turn usage",
+         "lastRequest": "Latest request usage",
+--- before/src/renderer/src/i18n/locales/zh.json
++++ after/src/renderer/src/i18n/locales/zh.json
+@@ -1,9 +1,5 @@
+ {
+   "codeMode": {
+-    "extensionsChecking": "正在准备默认扩展…",
+-    "extensionsInstalling": "正在安装 {{name}}…",
+-    "extensionsFailed": "默认扩展安装失败，仍可继续编辑代码。",
+-    "extensionsRetry": "重试安装",
+     "theme": "主题",
+     "chooseTheme": "选择颜色主题…",
+     "browseThemeExtensions": "浏览并安装主题…",
+@@ -20919,6 +20915,7 @@
+         "copy": "复制消息"
+       },
+       "messageUsage": {
++        "tokens": "{{value0}} tok",
+         "label": "用量",
+         "turn": "本轮用量",
+         "lastRequest": "最近一次请求用量",
+--- before/docs/requirements.md
++++ after/docs/requirements.md
+@@ -84,11 +84,15 @@
+ 
+ <a id="r97-code-default-extensions-20261128"></a>
+ 
+-2026-11-28 用户要求将 Code 扩展默认安装好。首次打开本机 Code 项目时，按产品固定清单自动准备已核对的 Claude Code；已有版本和禁用状态保留，成功记录持久化，用户之后卸载的扩展不在该项目重开时装回。安装过程可见，失败显示原因及重试入口，不阻止编辑器继续使用。不自动安装任意项目推荐或把 Dravion 账号凭据转交扩展。实现和真实下载、安装、重试及独立包验收见[本轮报告](reports/2026-11-28-code-default-extensions.md)。
++2026-11-28 曾将“默认安装好”实施为 Claude Code 官方编辑器扩展自动安装，历史证据见[当轮报告](reports/2026-11-28-code-default-extensions.md)。2026-11-29 用户澄清需要共享 Dravion 会话，此自动安装方案已由下面的最新要求替代。
+ 
+ <a id="r97-code-default-codex-20261129"></a>
+ 
+-2026-11-29 用户追问“codex 呢”，要求 Codex 同样默认安装。将官方稳定版 `openai.chatgpt` 26.1120.50957 加入既有固定清单；新项目自动安装两项，已有 Claude 成功记录的项目增量补装 Codex，保留原扩展版本与卸载选择。自动安装只处理已核对的清单项，不自动拉取 Codex 的可选 Audio 扩展；不自动登录或复制订阅凭据。真实下载、当前项目及新 App 的验证状态见[增量报告](reports/2026-11-29-code-default-codex.md)。
++2026-11-29 用户追问“codex 呢”后，曾临时安装并核验 Codex 官方编辑器扩展；随后用户明确其理解是 Code 模式中的 Codex／Claude 应与当前聊天会话一致，不需要额外下载。前半段操作如实保存在[历史记录](reports/2026-11-29-code-default-codex.md)，该扩展默认安装构建不作为最终交付。
++
++<a id="r97-code-shared-session-20261129"></a>
++
++Code 模式直接复用 Dravion 当前会话的 Agent、账号来源、模型、历史和草稿；切换仅改变布局，能在右侧继续同一会话。移除自动下载 Claude／Codex 官方编辑器扩展的主进程流程、重试协议和安装状态栏；手动扩展市场仍可使用。共享会话不要求安装官方编辑器扩展，不复制登录凭据，也不声称官方扩展面板自动共享 Dravion 聊天。验收以会话身份、编辑器实例、历史和草稿保持一致、原生继续回复、无额外 Agent 扩展为准，见[交付报告](reports/2026-11-29-code-shared-session.md)。
+ 
+ 2026-11-28 Code 工作台继续补齐真实编辑器能力，采用固定版本 code-server 独立本机回环进程承载 Code OSS 工作台、Node 扩展宿主和原生 PTY。Orca 原有会话、账号、Agent runtime、项目身份与协作流程继续保持权威；当前验收范围为 macOS ARM64 本机普通文件夹、Git 项目和工作树。切换目录与关闭前必须由扩展宿主重新确认无未保存内容，拒绝时保留可操作的旧工作台；认证信息不得进入工作台 URL。
+ 
+--- before/docs/decisions.md
++++ after/docs/decisions.md
+@@ -46,9 +46,7 @@
+ 
+ 运行时使用固定归档、大小与 SHA256，经校验后安装并保留 MIT 许可证及第三方声明。electron-builder 单独复制运行时顶层 node_modules，在签名前逐文件比较完整 payload 与符号链接；macOS 签名会改变 Mach-O 签名区，不能将签后文件直接套用下载归档内的二进制哈希。桥接扩展通过官方 VSIX 安装器登记，避免已有扩展索引导致复制的扩展不可见。
+ 
+-默认扩展增量采用产品固定 ID／版本清单和同一官方安装器，首项为 Open VSX 的 `anthropic.claude-code` 2.1.332。首次打开项目后在后台安装；编辑器不等待下载。macOS ARM64 归档固定大小与 SHA256，复用 runtime 分段下载器、成功块续传和 profile 内跨项目缓存，校验后交给官方 VSIX 安装器。按项目保存成功处理的 ID，已有版本不覆盖，之后的手动卸载不触发重装。桥接、默认扩展和共享下载缓存分别经队列和文件事务锁串行；超时即使返回退出码 0 也视为失败，不写成功记录，显示错误及重试。不读取项目推荐清单来决定执行代码，不打包重新分发 Claude 扩展，不转换或复制订阅登录。真实验收及交付状态见[默认扩展报告](reports/2026-11-28-code-default-extensions.md)。
+-
+-2026-11-29 增加 Codex 稳定版 `openai.chatgpt` 26.1120.50957；不使用 Open VSX 当时指向预发布版的 `latest` 别名。沿用按 ID 记录的增量安装，不迁移或清空旧记录。两个默认项都没有必需扩展依赖；通过 code-server 原生 `--vscode-option do-not-include-pack-dependencies` 限定只安装已审核清单，Codex 的可选 `openai.codex-audio` 不随首次安装带入。未来依赖若需默认安装，须先独立核对并加入清单。原生工作区信任和登录仍由用户控制；不重新打包第三方 VSIX。见[Codex 增量报告](reports/2026-11-29-code-default-codex.md)。
++2026-11-29 用户澄清 Code 与协作模式必须共享现有会话，无需另装 Codex／Claude 官方编辑器扩展。沿用原生持久化会话停靠区，切换布局保持 Agent、账号来源、模型、历史与草稿；不把官方扩展面板当作同一个会话。移除此前的默认扩展清单、下载调度、成功记录写入、重试命令及安装提示，保留手动扩展市场和随 App 提供的 Dravion 工作台桥。已存在的第三方扩展由原生扩展管理器管理，不通过升级擅自删除或迁移其数据。先前自动安装只作为历史证据，不继续交付该方案。[当前报告](reports/2026-11-29-code-shared-session.md) · [先前试装记录](reports/2026-11-29-code-default-codex.md)
+ 
+ 原生 File: Open Folder 命令在扩展桥中选择目录，交给 Dravion 注册项目、确认实时脏稿并关闭旧会话，然后打开新工作台。不能等到页面导航时才切换，因为上游在导航之前已开始卸载扩展宿主；导航保护仍拒绝其他跨根入口。重启使用同一磁盘 profile，但随机回环端口使 Code 再次要求目录信任确认，不自动绕过信任。
+ 
+--- before/docs/source-provenance.md
++++ after/docs/source-provenance.md
+@@ -8,17 +8,25 @@
+ 
+ <a id="code-default-codex-20261129"></a>
+ 
+-## 2026-11-29 默认安装 Codex
+-
+-复用既有默认扩展清单、成功记录、归档下载校验、原生 code-server 安装器和隐藏验收脚本；没有引入第二套安装或账号系统。增加 `openai.chatgpt` 26.1120.50957，来自 OpenAI 已验证 namespace 的 Open VSX 发布，2026-11-29 核对 `preRelease=false`、VS Code API `^1.96.2`、无必需扩展依赖。可选扩展包 `openai.codex-audio` 不自动安装。
+-
+-macOS ARM64 包为 351,721,692 字节，SHA256 为 `77aea6f6928536d59f7e4c89c4f4027a74831cacffa7d510905bc10a0b2e9afc`。官方 README 指向 OpenAI Codex IDE 文档，许可证文件指向 OpenAI Terms of Use，按 D 类记录；应用只存来源和校验元数据，在用户本机从官方源下载，不把第三方 VSIX 或源码打进 App 或仓库。来源清单、官方原始元数据、许可和真实校验回执见[报告资产](reports/assets/2026-11-29-code-default-codex/)。
+-
+-验收复用 `2026-11-28-code-default-extensions` 资产并参数化扩展 ID、多个缓存与旧清单升级场景；旧回执保持原样。测试目录的信任只在隔离 HOME/profile 内通过原生界面确认，不改变用户项目信任或账号数据。[交付报告](reports/2026-11-29-code-default-codex.md)
++## 2026-11-29 Codex 官方扩展试装（已由共享会话方案替代）
++
++本轮前半段复用默认扩展机制试装 `openai.chatgpt` 26.1120.50957，来自 OpenAI 已验证 namespace 的 Open VSX 发布，2026-11-29 核对 `preRelease=false`、VS Code API `^1.96.2`、无必需扩展依赖。可选扩展包 `openai.codex-audio` 未安装。随后用户澄清要复用当前聊天，产品默认安装机制已移除；本段保留来源审计，不代表仍默认分发该扩展。
++
++macOS ARM64 包为 351,721,692 字节，SHA256 为 `77aea6f6928536d59f7e4c89c4f4027a74831cacffa7d510905bc10a0b2e9afc`。官方 README 指向 OpenAI Codex IDE 文档，许可证文件指向 OpenAI Terms of Use，按 D 类记录；第三方 VSIX 未打进 App 或仓库。来源清单、官方原始元数据、许可和真实校验回执见[报告资产](reports/assets/2026-11-29-code-default-codex/)。
++
++试装验收复用 `2026-11-28-code-default-extensions` 资产，旧回执保持原样；其自动安装脚本对应已退役方案，不能再用于当前源码。测试目录信任只在隔离 HOME/profile 内确认，不改变用户项目信任或账号数据。[历史记录](reports/2026-11-29-code-default-codex.md)
++
++<a id="code-shared-session-20261129"></a>
++
++## 2026-11-29 Code 复用现有 Agent 会话
++
++继续使用仓内已登记 Orca MIT 的持久化聊天、原生账号来源、模型选择和 journal，以及 CodeConversationPanel 的既有停靠方案；没有引入外部实现或额外模型执行器。移除第三方 Agent 编辑器扩展的自动安装流程，保留手动安装能力。验收复用 `2026-11-28-code-themes-conversations` 脚本，使用合成账号和本机 scripted CLI 验证切换及续聊，无真实模型请求。[当前报告](reports/2026-11-29-code-shared-session.md)
+ 
+ <a id="code-default-extensions-20261128"></a>
+ 
+ ## 2026-11-28 Code 默认扩展
++
++本节保留历史来源；该自动安装流程已由 2026-11-29 的共享会话要求替代，不再作为默认行为。
+ 
+ 复用仓内 MIT 的 Code bridge VSIX 安装流程、`runProcess`、`runKeyedSerializedOperation`、`withFileTransactionLock` 和 `writeFileAtomically`。原 `scripts/code-workbench/download-runtime-archive.mjs` 分段下载逻辑移入 `src/main/network/verified-archive-download.mjs`，构建脚本和产品共享实现，增加大小约束、取消、成功块续传与可注入 fetch。没有新增依赖、复制其他编辑器实现或另建扩展管理系统。隐藏 Electron 脚本改编自本仓 Code 主题与模型选择验收脚本，使用独立 HOME 与项目。
+ 
+--- before/src/main/code-workbench/code-server-extension-cli.ts
++++ after/src/main/code-workbench/code-server-extension-cli.ts
+@@ -7,7 +7,6 @@
+ 
+ const extensionQueues = new Map<string, Promise<void>>()
+ const EXTENSION_INSTALL_TIMEOUT_MS = 120_000
+-const EXTENSION_LIST_TIMEOUT_MS = 30_000
+ 
+ export function withCodeExtensionLock<T>(
+   runtime: PreparedCodeRuntime,
+@@ -43,16 +42,12 @@
+     ],
+     env: buildPluginWorkerEnv(process.env),
+     signal,
+-    timeoutMs: args.includes('--list-extensions')
+-      ? EXTENSION_LIST_TIMEOUT_MS
+-      : EXTENSION_INSTALL_TIMEOUT_MS,
++    timeoutMs: EXTENSION_INSTALL_TIMEOUT_MS,
+     maxOutputBytes: 16_384
+   })
+   signal.throwIfAborted()
+   if (result.timedOut) {
+-    throw new Error(
+-      'Code extension installation timed out. Retry when the download connection is available.'
+-    )
++    throw new Error('Code extension installation timed out.')
+   }
+   if (result.code !== 0) {
+     throw new Error(
+@@ -61,22 +56,3 @@
+   }
+   return result.stdout
+ }
+-
+-export async function listCodeExtensions(
+-  runtime: PreparedCodeRuntime,
+-  signal: AbortSignal
+-): Promise<ReadonlyMap<string, string>> {
+-  const output = await runCodeExtensionCli(
+-    runtime,
+-    ['--list-extensions', '--show-versions'],
+-    signal
+-  )
+-  const installed = new Map<string, string>()
+-  for (const line of output.split(/\r?\n/)) {
+-    const match = /^([a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*)@([^\s]+)$/i.exec(line.trim())
+-    if (match) {
+-      installed.set(match[1].toLowerCase(), match[2])
+-    }
+-  }
+-  return installed
+-}

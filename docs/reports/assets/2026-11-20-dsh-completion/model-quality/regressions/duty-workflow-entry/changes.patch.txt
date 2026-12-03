@@ -1,0 +1,150 @@
+--- a/apps/desktop-client/renderer/duty-work.tsx
++++ b/apps/desktop-client/renderer/duty-work.tsx
+@@ -1,7 +1,8 @@
+ import { useEffect, useRef, useState } from "react";
++import { useStore } from "@/state/store";
+ import { dutyInitiativeSchema, type DutyInitiativeView, type DutySnapshot } from "../shared/duty";
+ import type { NativeSnapshot } from "../shared/native-snapshot";
+-import { command, label, type RecordValue } from "./api";
++import { command, label, useDesktopSnapshot, type RecordValue } from "./api";
+ import { DateText, Empty, Field, Notice, button, useAction } from "./controls";
+ import "./duty.css";
+ 
+@@ -10,6 +11,20 @@
+ const riskLabels = { low: "低风险", medium: "中风险", high: "高风险" };
+ type Props = { snapshot: NativeSnapshot; employeeID?: string; projectID?: string; disabled?: boolean;
+   openRun?: (id: string, projectID: string) => void };
++
++export function DravionPendingWork() {
++  const { snapshot, error } = useDesktopSnapshot();
++  const { dispatch } = useStore();
++  return <section aria-label="待处理" className="mb-6">
++    <h2 className="mb-3 text-[15px] font-semibold text-ink">待处理</h2>
++    {error && <p role="alert" className="dv-error">{error}</p>}
++    {snapshot ? <DutyWork snapshot={snapshot} disabled={!!error} openRun={(id, projectID) => {
++      const groupId = "project:" + projectID;
++      dispatch({ type: "select", id: groupId });
++      dispatch({ type: "switchGroupTask", groupId, threadId: "task:" + id });
++    }} /> : !error && <p role="status">正在读取待处理工作…</p>}
++  </section>;
++}
+ 
+ // Wait for the owning snapshot after a successful command; a second click must not repeat it.
+ function useDutyOperation() {
+--- a/apps/desktop-client/renderer/DravionExtension.tsx
++++ b/apps/desktop-client/renderer/DravionExtension.tsx
+@@ -30,6 +30,7 @@
+ }
+ // The account 自动化 page owns automation now; the dialog mounts Dravion's modules there.
+ export { DravionAutomationModules } from "./dravion-automation-modules";
++export { DravionPendingWork } from "./duty-work";
+ export { ComposerTranslation, ReplyTranslation, SentTranslation } from "./translation";
+ export { MuseActivityRail } from "./MuseActivityRail";
+ export { DravionSidebarFooter } from "./DravionSidebarFooter";
+--- a/apps/desktop-client/renderer/duty.test.tsx
++++ b/apps/desktop-client/renderer/duty.test.tsx
+@@ -8,11 +8,23 @@
+ import { DutyWork } from "./duty-work";
+ import DravionEmployeeDetails from "./DravionEmployeeDetails";
+ import { EmployeesPage } from "./people";
+-
+-const api = vi.hoisted(() => ({ command: vi.fn(), request: vi.fn(), snapshot: undefined as ReturnType<typeof dutyUIFixture> | undefined, error: "" }));
++import { TriggersPage } from "@/components/TriggersPage";
++
++const api = vi.hoisted(() => ({ command: vi.fn(), request: vi.fn(), dispatch: vi.fn(), snapshot: undefined as ReturnType<typeof dutyUIFixture> | undefined, error: "" }));
+ vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), command: api.command, request: api.request,
+   useDesktopSnapshot: () => ({ snapshot: api.snapshot, error: api.error }) }));
+-vi.mock("@/state/store", () => ({ useStore: () => ({ state: { bots: [] }, dispatch: vi.fn() }) }));
++vi.mock("@/state/store", () => ({ useStore: () => ({ state: { bots: [], routines: [], webhooks: [], routineRuns: [], hydrated: true }, dispatch: api.dispatch }) }));
++vi.mock("@dravion/desktop-extension", async () => ({ DravionPendingWork: (await import("./duty-work")).DravionPendingWork, DravionAutomationModules: () => null }));
++vi.mock("@/components/DesktopCapabilities", () => ({ useDesktopCapabilities: () => ({ capabilities: {} }), windowFramed: () => false }));
++vi.mock("@/lib/app-triggers", () => ({ useAppTriggers: () => ({ triggers: [] }) }));
++vi.mock("@/components/automations/app-actions", () => ({ useAllAutomationActions: () => ({ busy: null, error: null }) }));
++vi.mock("@/components/automations/LimitWarnings", () => ({ LimitWarnings: () => null }));
++vi.mock("@/components/automations/AutomationPanel", () => ({ AutomationPanel: () => null }));
++vi.mock("@/components/automations/AutomationsCalendar", () => ({ AutomationsCalendar: () => null }));
++vi.mock("@/components/automations/NewAutomation", () => ({ NewAutomation: () => null }));
++vi.mock("@/components/automations/AppEventEditor", () => ({ AppEventEditor: () => null }));
++vi.mock("@/components/RoutineCalendarPage", () => ({ RoutineEditor: () => null }));
++vi.mock("@/components/WebhookTrigger", () => ({ WebhookEditor: () => null }));
+ vi.mock("@/components/Avatar", () => ({ BotAvatar: () => null }));
+ vi.mock("./project-specifications", () => ({ ProjectSpecifications: () => null }));
+ 
+@@ -37,6 +49,7 @@
+   vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) { this.open = true; });
+   vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) { this.open = false; });
+   snapshot = dutyUIFixture(); api.snapshot = snapshot; api.error = ""; api.command.mockReset().mockResolvedValue({ ok: true }); api.request.mockReset();
++  api.dispatch.mockReset();
+   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+ });
+ afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+@@ -188,3 +201,50 @@
+     await click(button("打开任务")); expect(chat).toHaveBeenCalledWith("project:project", "task:run-1");
+   });
+ });
++
++describe("workflow pending entry", () => {
++  const workflow = () => draw(<TriggersPage onBack={vi.fn()} onOpenRoom={vi.fn()} />);
++  it("mounts one shared duty surface in the real workflow list and submits approval once", async () => {
++    await workflow();
++    const pending = container.querySelector('section[aria-label="待处理"]')!;
++    expect(pending).not.toBeNull();
++    expect(pending.querySelectorAll('section[aria-label="值班与倡议"]')).toHaveLength(1);
++    expect(pending.querySelectorAll('[data-initiative-id="initiative-1"]')).toHaveLength(1);
++    expect([...container.querySelectorAll("button")].filter(item => item.textContent === "批准倡议")).toHaveLength(1);
++    expect(api.command).not.toHaveBeenCalled();
++    await click(button("批准倡议")); await click(button("批准倡议"));
++    expect(api.command).toHaveBeenCalledExactlyOnceWith("initiative.decide", { id: "initiative-1", approve: true });
++  });
++  it("keeps unknown duty calls protected until the existing explicit confirmation", async () => {
++    snapshot.duty!.calls = [dutyUICall()]; await workflow();
++    expect(button("确认停止并解除占用").disabled).toBe(true);
++    expect(api.command).not.toHaveBeenCalled();
++    await click(container.querySelector<HTMLInputElement>("[data-duty-occurrence] input[type=checkbox]")!);
++    await click(button("确认停止并解除占用"));
++    expect(api.command).toHaveBeenCalledExactlyOnceWith("duty.confirmStopped", { occurrence: dutyUICall().occurrence, confirmedStopped: true });
++  });
++  it("opens the original project task from the workflow page", async () => {
++    snapshot.initiatives[0]!.status = "executing"; snapshot.initiatives[0]!.runIDs = ["run-1"];
++    snapshot.state.runs = [{ id: "run-1", input: { title: "已派发任务" }, project: snapshot.state.projects[0]!, roles: [snapshot.state.roles[0]!], status: "executing", createdAt: DUTY_UI_NOW }];
++    await workflow(); await click(button("打开任务"));
++    expect(api.dispatch.mock.calls).toEqual([[{ type: "select", id: "project:project" }],
++      [{ type: "switchGroupTask", groupId: "project:project", threadId: "task:run-1" }]]);
++    expect(api.command).not.toHaveBeenCalled();
++  });
++  it.each(["unsupported", "fixture", "disconnected"])("keeps the mounted entry read-only when %s", async mode => {
++    if (mode === "unsupported") snapshot.capabilities.proactiveWork = false;
++    else if (mode === "fixture") snapshot.fixture = true;
++    else api.error = "宿主连接已中断";
++    await workflow(); expect(button("批准倡议").disabled).toBe(true);
++    await click(button("批准倡议")); expect(api.command).not.toHaveBeenCalled();
++    if (mode === "disconnected") expect(container.querySelector('[role="alert"]')?.textContent).toContain(api.error);
++  });
++  it("shows loading and failure without claiming an empty pending queue", async () => {
++    api.snapshot = undefined; await workflow();
++    expect(container.querySelector('[role="status"]')?.textContent).toBe("正在读取待处理工作…");
++    expect(container.textContent).not.toContain("没有等待处理的值班或倡议");
++    api.error = "无法读取宿主状态"; await workflow();
++    expect(container.querySelector('[role="alert"]')?.textContent).toBe(api.error);
++    expect(button("批准倡议")).toBeUndefined();
++  });
++});
+--- a/third_party/openmausbot-ui/src/components/TriggersPage.tsx
++++ b/third_party/openmausbot-ui/src/components/TriggersPage.tsx
+@@ -3,7 +3,7 @@
+ 
+ // Modified by Dravion, 2026-11-12: the built-in automation modules live on this page as its first
+ // section, so the separate automation page inside the Dravion panel is gone. See DRAVION-PATCHES.md.
+-import { DravionAutomationModules } from "@dravion/desktop-extension";
++import { DravionAutomationModules, DravionPendingWork } from "@dravion/desktop-extension";
+ import { useDesktopCapabilities, windowFramed } from "@/components/DesktopCapabilities";
+ import { automationsFrom, automationSentence, automationStatus, orderAutomations, statusLine, type Automation } from "@/lib/automations";
+ import { cn } from "@/lib/cn";
+@@ -119,6 +119,7 @@
+         {view === "calendar" ? <AutomationsCalendar botFilter={botFilter} department={activeDepartment} selectedAutomationId={openId} onOpenAutomation={setOpenId} onOpenRoom={onOpenRoom} /> : (
+           <div className="min-h-0 flex-1 overflow-y-auto">
+             <div className="mx-auto w-full max-w-3xl p-4 sm:p-6">
++              <DravionPendingWork />
+               {/* Dravion's script library: one collapsed line, so this page keeps being the schedule list. */}
+               <DravionAutomationModules />
+               <LimitWarnings botFilter={showFilter ? botFilter : "all"} />

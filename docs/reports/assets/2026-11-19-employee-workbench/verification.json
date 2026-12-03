@@ -1,0 +1,97 @@
+{
+  "fixture": true,
+  "paidModelsCalled": false,
+  "testsHardTimeoutSeconds": 60,
+  "checks": [
+    {
+      "name": "targeted",
+      "command": "DRAVION_DSH_DESKTOP_INTEGRATION=1 timeout -k 5 60 npm test -w @dravion/desktop-client -- test/employee-handoff.test.ts test/employee-handoff-runtime.test.ts test/employee-quota.test.ts test/quota-account.test.ts test/employee-activity.test.ts test/desktop-snapshot-store.test.ts",
+      "exitCode": 0,
+      "results": [
+        "Test Files  6 passed (6)",
+        "Tests  77 passed (77)",
+        "Duration  7.08s (tests 95%, import 4%, transform 1%)"
+      ],
+      "fullLog": "apps/desktop-client/.build/employee-workbench-targeted.log"
+    },
+    {
+      "name": "desktop",
+      "command": "timeout -k 5 60 npm test -w @dravion/desktop-client",
+      "exitCode": 0,
+      "results": [
+        "Test Files  56 passed | 8 skipped (64)",
+        "Tests  761 passed | 29 skipped (790)",
+        "Duration  15.89s (tests 84%, import 10%, transform 6%)"
+      ],
+      "fullLog": "apps/desktop-client/.build/employee-workbench-tests.log"
+    },
+    {
+      "name": "root",
+      "command": "timeout -k 5 60 npm run verify",
+      "exitCode": 0,
+      "results": [
+        "boundaries ok (2 packs checked)",
+        "licenses ok (54 registered sources, 3 restricted, 4 authorized)",
+        "architecture inventory ok (60 routes, 88 Zod schemas)",
+        "Test Files  88 passed | 2 skipped (90)",
+        "Tests  1030 passed | 6 skipped (1036)",
+        "Duration  16.48s (tests 90%, import 8%, transform 1%)"
+      ],
+      "fullLog": "apps/desktop-client/.build/employee-workbench-root-verify.log"
+    },
+    {
+      "name": "notices",
+      "command": "timeout -k 5 60 npm run test:notices -w @dravion/desktop-client",
+      "exitCode": 0,
+      "results": [
+        "Test Files  18 passed (18)",
+        "Tests  354 passed (354)",
+        "Duration  2.41s (transform 32%, environment 26%, tests 23%, import 18%)"
+      ],
+      "fullLog": "apps/desktop-client/.build/employee-workbench-notices.log"
+    },
+    {
+      "name": "quota-dom",
+      "command": "timeout -k 5 60 npx vitest run --config apps/desktop-client/renderer/employee-account-quota.vitest.config.ts",
+      "exitCode": 0,
+      "results": [
+        "Test Files  2 passed (2)",
+        "Tests  10 passed (10)",
+        "Duration  523ms (environment 45%, import 27%, transform 18%, tests 9%, worker 1%)"
+      ],
+      "fullLog": "apps/desktop-client/.build/employee-workbench-quota-dom.log"
+    },
+    {
+      "name": "typecheck",
+      "command": "npm run typecheck -w @dravion/desktop-client",
+      "exitCode": 0,
+      "results": [
+        "> tsc --noEmit -p tsconfig.json"
+      ],
+      "fullLog": "apps/desktop-client/.build/employee-workbench-typecheck.log"
+    },
+    {
+      "name": "sidebar",
+      "command": "timeout -k 5 60 npm run test:sidebar -w @dravion/desktop-client",
+      "exitCode": 0,
+      "results": [
+        "Test Files 2 passed (2)",
+        "Tests 47 passed (47)",
+        "Duration 2.17s"
+      ],
+      "evidence": "本次工具执行输出摘要"
+    }
+  ],
+  "priorFailures": [
+    {
+      "check": "final architecture inventory",
+      "reason": "新增 schema/helper 后自动库存过期",
+      "resolution": "运行 npm run architecture:snapshot，再完整运行 npm run verify 通过"
+    },
+    {
+      "check": "visual review",
+      "reason": "打开文件栏后的会话顶部按钮与标题重叠",
+      "resolution": "按容器宽度换行，打包验收的几何检查为 overlap=false"
+    }
+  ]
+}

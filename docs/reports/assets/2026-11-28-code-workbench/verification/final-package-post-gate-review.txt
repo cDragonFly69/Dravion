@@ -1,0 +1,71 @@
+最终包独立复核（gate 修复后）
+
+签名、完整 Code 运行时、main/preload、扩展与 12 份后端源码映射通过；包内 renderer
+模块图完整且包含本轮 Code hook 修复。与后来共享 out/renderer 的全量逐字节比较失败，
+已定位为打包后的 CC Switch 并发变更，不能表述为全部 renderer 与当前构建目录一致。
+原始失败 JSON 与日志完整保留，本记录不修改或覆盖其 passed:false。
+
+核验对象为 dist/Dravion-20261128-code/mac-arm64/Dravion.app，版本
+1.4.214-local.1795808949450.c276d0b22a8a，提交标识 c276d0b22a8a，arm64。
+核验发生于 2026-11-28 03:57–04:04（Asia/Shanghai）。完整应用 17 项隐藏窗口行为
+由单独 packaged 回执验证，本记录仅提供静态来源、资源完整性及签名证据。
+
+签名完整性通过。提升环境 codesign --verify --deep --strict --verbose=4 退出码 0，
+报告 valid on disk、satisfies its Designated Requirement。Apple Development 证书链完整，
+TeamIdentifier 为 GLW4LC32UW，CDHash 为 3fb6ef2b5b6f5fd97a4a5b2416a2f75e713e4b5f。
+核验前后与后续身份读取时的三个包身份摘要均相同；未重签、未做公证或 Gatekeeper 评估。
+证据为 final-package-post-gate-codesign.* 和 final-package-post-gate-codesign-identity.*。
+
+完整运行时来源核验通过。code-server 4.146.0／Code OSS 1.146.0 固定归档为
+247022529 字节，SHA256 aaf5fc548965bf9d9142951083877ac7391e13d1b4df3d2dbcfd739231250ea3。
+归档的 6093 个普通文件、12 个符号链接与原始安装及最终包逐项比较，无缺失、额外文件
+或非签名内容差异；生成的 runtime.json 另行核对一致。
+
+27 个 Mach-O 的差异仅限于代码签名区域。逐 slice 内存归一化排除尾部签名、
+LC_CODE_SIGNATURE、对应头部计数和 __LINKEDIT 大小字段后，其余字节一致；
+universal wrapper 按 CPU/subtype 和 payload 摘要比较。证据为
+final-package-post-gate-runtime-provenance.json 及对应 run.txt／run.result.json。
+
+后端与扩展来源通过。包内 457 个 main/preload JavaScript 与当前构建目录逐字节相同，
+扩展 extension.cjs 与 package.json 与当前源文件相同。12 个后端源码映射与当前源码
+相同，包含 core 入口、supervisor、扩展桥和异步 child resolver；已删除的注册 wrapper
+没有残留在源码映射中。包内版本和构建元数据与 build-identity.json 一致。
+这些独立结果保存在 final-package-post-gate-compiled-provenance.json。
+
+renderer 的直接比较确实失败。1729 个应随包交付的文件中，1555 个同路径逐字节相同；
+171 个哈希命名资源在后来输出中改名，另有 2 个 HTML 与 Web 资源清单不同。
+构建工具专用 .vite/manifest.json 按 electron-builder 配置明确排除，单独记录其摘要。
+失败保留在 final-package-post-gate-compiled-provenance.json 及对应 run.*，不改为通过。
+
+时间线表明共享构建目录在打包复制后被改写。本轮 renderer 构建日志保存时间为
+03:44:38.579，app.asar 修改时间为 03:49:18.299；CC Switch 源文件随后在
+03:49:25.087 更新，当前 renderer 在 03:51:20.231 生成。文件 mtime 只提供时间辅助证据，
+包文件名、实际内容及构建日志共同用于归属判断。
+
+171 个改名资源均可唯一配对，包内旧名称全部出现在本轮 renderer-build-after-gate.txt。
+仅替换这些已知文件名引用后，170 个 chunk 的其他内容完全一致；唯一实际代码差异是
+NativeChatComposer 中 useNativeChatCcSwitch 后加的 sessionId 条件，该变化不属于
+本轮 Code 修复且未纳入此包。两个 HTML 只是资源引用改名，Web 清单改名后集合一致。
+
+包内 CodeModeHost-BiG_p2D7.js 与后来 CodeModeHost-DWqEQfN4.js 均为 19857 字节，
+替换已知 chunk 文件名引用后逐字节相同。实际包包含模块级 async recovery 函数、
+try/catch/finally 与当前 session 检查，hook 回调调用该函数；frame bridge 的
+effect/callback 依赖包含 frame 引用和 sessionId。本轮两个 hook 修复已进入包。
+
+包内 renderer 引用图核验通过。使用 es-module-lexer 解析全部 1320 个 JS/MJS，
+核对 10142 个静态 import 和 631 个字面量动态 import（含 615 个无插值模板字符串），
+没有缺失的本地目标或外部裸模块引用。Web 清单 1668 项唯一、路径合法且目标全部存在。
+ImageViewer／PDF worker 另有 3 个运行时变量 import，静态检查不对其实际目标作保证。
+
+差异配对、时间与源文件摘要、Code 编译片段、全部模块图统计保存在
+final-package-post-gate-complete-renderer-reconciliation.json；执行证据为
+final-package-post-gate-renderer-complete-run.txt／.result.json，退出码 0。
+此补充检查证明包内图完整与差异边界，不把后续输出的逐字节失败改写为成功。
+
+最终包身份 SHA256：
+Contents/Info.plist：f611db3325510e58088aa38409f57e5598fb4646e2422d610c9b652f2a366a01
+Contents/MacOS/Dravion：3fe400669bde008937ec3dab0003110c24bd7c4fe68d19845b9063a354401fe2
+Contents/_CodeSignature/CodeResources：a91ae4da8dfcac3528a8905e8c38caca990ea2758d9203517145812521198345
+
+本轮只读复核未修改生产源码、应用包、用户配置或 Git 状态，没有启动浏览器或应用。
+更早包的结果保留在 package-* 和 pre-gate-fix-package/，不得当作本版本验收。

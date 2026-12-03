@@ -1,0 +1,87 @@
+import { z } from 'zod'
+import { lazyZodSchema } from '../schema/lazy-zod-schema'
+
+export type NetworkSource = 'app' | 'browser' | 'claude' | 'executor' | 'system'
+export type NetworkScope = 'computer' | 'managed'
+export const NETWORK_NO_FIXED_REMOTE_HOST = '*'
+
+export const managedNetworkSettingsSchema = lazyZodSchema(() =>
+  z.strictObject({
+    strictProxy: z.boolean(),
+    proxyUrl: z.string().max(2048),
+    blockedHosts: z.array(z.string().max(253)).max(100),
+    claudeProxy: z.strictObject({
+      mode: z.enum(['auto', 'inherit', 'proxy', 'direct']),
+      url: z.string().max(2048)
+    })
+  })
+)
+export type ManagedNetworkSettings = z.infer<typeof managedNetworkSettingsSchema>
+
+export const DEFAULT_MANAGED_NETWORK_SETTINGS: ManagedNetworkSettings = {
+  strictProxy: false,
+  proxyUrl: '',
+  blockedHosts: [],
+  claudeProxy: { mode: 'auto', url: '' }
+}
+
+export const managedNetworkStateSchema = lazyZodSchema(() =>
+  z.strictObject({
+    settings: managedNetworkSettingsSchema,
+    revision: z.number().int().nonnegative()
+  })
+)
+export type ManagedNetworkState = z.infer<typeof managedNetworkStateSchema>
+export type ManagedNetworkStatus = ManagedNetworkState & {
+  protectionActive: boolean
+}
+
+export type NetworkEntry = {
+  id: string
+  host: string
+  port: string
+  protocol: string
+  source: NetworkSource
+  state: 'open' | 'completed' | 'failed' | 'blocked'
+  route: 'direct' | 'proxy' | 'blocked' | null
+  proxyEndpoint?: string
+  routeCandidates?: string[]
+  routeEvidence?: 'connection' | 'session'
+  routeError?: string
+  fromCache?: boolean
+  startedAt: number
+  endedAt?: number
+  bytesSent: number | null
+  bytesReceived: number | null
+  error?: string
+  processName?: string
+  pid?: number
+  localAddress?: string
+  localPort?: string
+  networkInterface?: string
+  socketState?: string
+}
+
+export type NetworkSnapshot = {
+  entries: NetworkEntry[]
+  scope: NetworkScope
+  totalEntries: number
+}
+
+export type ClaudeLeakHealthCheckItem = {
+  id: 'proxy' | 'tun' | 'dns' | 'ipv6'
+  status: 'ok' | 'warn' | 'error'
+  summary: string
+  detail?: string
+  fixCommand?: string
+}
+
+export type ClaudeLeakHealthReport = {
+  checkedAt: number
+  mode: ManagedNetworkSettings['claudeProxy']['mode']
+  strictProxy: boolean
+  protectionActive: boolean
+  resolvedProxy: string | null
+  proxySource: 'manual' | 'system' | 'cached' | 'none'
+  items: ClaudeLeakHealthCheckItem[]
+}

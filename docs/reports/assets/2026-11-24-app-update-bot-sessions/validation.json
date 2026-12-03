@@ -1,0 +1,54 @@
+{
+  "date": "2026-11-24",
+  "phase": "production-after-merge",
+  "testsPassed": 92,
+  "groups": [
+    {
+      "command": [
+        "node_modules/.bin/vitest",
+        "run",
+        "--config",
+        "apps/desktop-client/.build/next-settings-sessions/service-production.vitest.config.ts"
+      ],
+      "exitCode": 0,
+      "elapsedSeconds": 3.524,
+      "timeoutSeconds": 60,
+      "log": "service-tests.txt",
+      "isolatedCacheConfig": "import { defineConfig } from \"vitest/config\";\nimport { fileURLToPath } from \"node:url\";\nexport default defineConfig({\n  root: fileURLToPath(new URL(\"../../\", import.meta.url)),\n  cacheDir: fileURLToPath(new URL(\"./.test-cache/production-service\", import.meta.url)),\n  test: { include: [\"test/app-update.test.ts\", \"test/workspace-conversations.test.ts\"], testTimeout: 10_000, hookTimeout: 10_000 },\n});\n"
+    },
+    {
+      "command": [
+        "node_modules/.bin/vitest",
+        "run",
+        "--config",
+        "apps/desktop-client/.build/next-settings-sessions/renderer-production.vitest.config.ts"
+      ],
+      "exitCode": 0,
+      "elapsedSeconds": 3.355,
+      "timeoutSeconds": 60,
+      "log": "renderer-tests.txt",
+      "isolatedCacheConfig": "import { defineConfig } from \"vitest/config\";\nimport { fileURLToPath } from \"node:url\";\nimport desktopConfig from \"../../vite.config\";\nexport default defineConfig({\n  root: fileURLToPath(new URL(\"../../../../\", import.meta.url)),\n  cacheDir: fileURLToPath(new URL(\"./.test-cache/production-renderer\", import.meta.url)),\n  resolve: desktopConfig.resolve, define: desktopConfig.define, esbuild: { jsx: \"automatic\" },\n  test: { include: [\"apps/desktop-client/renderer/app-update.test.tsx\", \"apps/desktop-client/renderer/employee-conversations.test.tsx\",\n    \"third_party/openmausbot-ui/src/components/SettingsModal.simple.test.ts\", \"third_party/openmausbot-ui/src/components/SettingsModal.groups.test.ts\",\n    \"third_party/openmausbot-ui/src/components/SettingsSimplePages.member.test.ts\", \"apps/desktop-client/renderer/DravionSettingsPages.test.tsx\"],\n    environment: \"happy-dom\", testTimeout: 10_000, hookTimeout: 10_000 },\n});\n"
+    },
+    {
+      "command": [
+        "node_modules/.bin/tsc",
+        "--noEmit",
+        "-p",
+        "apps/desktop-client/tsconfig.json"
+      ],
+      "exitCode": 0,
+      "elapsedSeconds": 2.154,
+      "timeoutSeconds": 60,
+      "log": "typecheck.txt"
+    }
+  ],
+  "syntaxChecks": [
+    "electron/preload.cjs",
+    "scripts/smoke-employee-conversations.mjs",
+    "scripts/smoke-settings-consolidation.mjs"
+  ],
+  "diffCheck": "passed",
+  "networkRequests": "mocked only; no configured production update source",
+  "buildAndGui": "not run by this subtask; parent owns serial validation",
+  "sourceChangeManifest": "change-manifest.json"
+}

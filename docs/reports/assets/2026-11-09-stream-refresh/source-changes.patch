@@ -1,0 +1,410 @@
+--- before/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift
++++ after/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift
+@@ -24,7 +24,12 @@
+     public internal(set) var callConfigurations: [String: RelayCallRecord] = [:]
+     @ObservationIgnored private var progressSavedAt: [String: Date] = [:]
+     public private(set) var imageGenerations: [String: [RelayImageGeneration]] = [:]
+-    @ObservationIgnored public let database: RelayWorkforceDatabase
++    @ObservationIgnored private let databaseStorage: RelayWorkforceDatabase
++    /// Database-backed projections must observe commits even when read inside an independently rendered child view.
++    public var database: RelayWorkforceDatabase {
++        _ = revision
++        return databaseStorage
++    }
+     @ObservationIgnored public let checkpoints: RelayCheckpointStore
+     /// The personal knowledge base (K): “记下来：…” in a direct chat or channel goes here instead of to an employee.
+     @ObservationIgnored public var knowledge: RelayKnowledgeStore?
+@@ -46,7 +51,7 @@
+     public init(store: RelayStore, scheduler: RelayScheduler, executor: any RelayAgentExecuting, directory: URL? = nil) throws {
+         self.store = store; self.scheduler = scheduler; self.executor = executor
+         self.directory = directory ?? store.directory.appendingPathComponent("workforce", isDirectory: true)
+-        database = try RelayWorkforceDatabase(directory: self.directory)
++        databaseStorage = try RelayWorkforceDatabase(directory: self.directory)
+         checkpoints = RelayCheckpointStore(directory: self.directory.appendingPathComponent("checkpoints", isDirectory: true))
+         try recover()
+         for var record in try database.all(RelayCallRecord.self, "workforce-call").sorted(by: { $0.startedAt < $1.startedAt }) {
+--- before/platforms/desktop/Sources/RelayCore/Workforce/TaskChat.swift
++++ after/platforms/desktop/Sources/RelayCore/Workforce/TaskChat.swift
+@@ -55,13 +55,11 @@
+     public static func taskChannel(_ runID: String) -> String { "task:\(runID)" }
+ 
+     public func taskChatAssignments(_ runID: String) -> [RelayWorkAssignment] {
+-        let _ = revision
+-        return allAssignments().filter { $0.taskChatRunID == runID }.sorted(by: Self.taskChatPrecedes)
++        allAssignments().filter { $0.taskChatRunID == runID }.sorted(by: Self.taskChatPrecedes)
+     }
+ 
+     public func taskChatMessages(_ runID: String) -> [RelayChannelMessage] {
+-        let _ = revision
+-        return messages(Self.taskChannel(runID))
++        messages(Self.taskChannel(runID))
+     }
+ 
+     /// Posting is atomic: either the user message and all recipients are saved, or the composer keeps its draft.
+--- before/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchShared.swift
++++ after/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchShared.swift
+@@ -464,11 +464,34 @@
+ /// they scrolled). Scrolling up stops following; coming back to the bottom resumes it.
+ struct RelayFollowBottom: ViewModifier {
+     @Binding var atBottom: Bool
++    private let bottomTolerance: CGFloat = 60
++
++    // macOS 15+ has one automatic scroll driver: the native anchors below.
++    static func scrollLegacy<ID: Hashable>(_ proxy: ScrollViewProxy, to id: ID,
++                                           atBottom: Bool = true, animation: Animation? = nil) {
++        guard atBottom else { return }
++        if #unavailable(macOS 15.0) {
++            withAnimation(animation) { proxy.scrollTo(id, anchor: .bottom) }
++        }
++    }
++
+     func body(content: Content) -> some View {
+         if #available(macOS 15.0, *) {
+-            content.onScrollGeometryChange(for: Bool.self) { geometry in
+-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 60
+-            } action: { _, bottom in atBottom = bottom }
++            // Lazy rows need an initial anchor; streaming then changes existing rows' heights.
++            content.defaultScrollAnchor(.bottom, for: .initialOffset)
++                .defaultScrollAnchor(atBottom ? .bottom : .top, for: .sizeChanges)
++                .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { previous, current in
++                    let bottom = current.contentOffset.y + current.containerSize.height >= current.contentSize.height - bottomTolerance
++                    guard bottom != atBottom else { return }
++                    if bottom {
++                        atBottom = true
++                    } else if current.contentSize == previous.contentSize,
++                              current.containerSize == previous.containerSize,
++                              current.contentOffset.y < previous.contentOffset.y {
++                        // Growing content and an in-flight scroll to the end must not cancel following.
++                        atBottom = false
++                    }
++                }
+         } else { content }
+     }
+ }
+--- before/platforms/desktop/Tests/RelayCoreTests/WorkforceTests.swift
++++ after/platforms/desktop/Tests/RelayCoreTests/WorkforceTests.swift
+@@ -1,5 +1,7 @@
+ import Foundation
++import Observation
+ import Testing
++import os
+ @testable import RelayCore
+ 
+ /// Answers each call with the next scripted reply and records what it was asked.
+@@ -49,6 +51,72 @@
+ }
+ 
+ @MainActor @Suite(.serialized) struct WorkforceTests {
++    @Test(arguments: [false, true])
++    func conversationMessagesInvalidateWithoutNavigation(isGroup: Bool) async throws {
++        let rig = try Rig(["回复已到达"])
++        defer { rig.host.shutdown(); try? FileManager.default.removeItem(at: rig.root) }
++        if isGroup {
++            rig.host.createChannel(name: "实时消息", purpose: "", leadID: "engineer", memberIDs: ["engineer"],
++                                   projectID: rig.store.state.projects[0].id)
++        }
++        let channel = isGroup ? try #require(rig.host.channels().first).id : RelayWorkforceHost.directChannel("engineer")
++        let posted = OSAllocatedUnfairLock(initialState: false)
++        let initial = withObservationTracking { rig.host.messages(channel) } onChange: {
++            posted.withLock { $0 = true }
++        }
++        #expect(initial.isEmpty)
++        let accepted = isGroup ? rig.host.postAccepted(channel, text: "请回复") : rig.host.sendDirect("engineer", text: "请回复")
++        #expect(accepted)
++        #expect(posted.withLock { $0 })
++
++        let replied = OSAllocatedUnfairLock(initialState: false)
++        let pending = withObservationTracking { rig.host.messages(channel) } onChange: {
++            replied.withLock { $0 = true }
++        }
++        #expect(pending.filter { $0.authorKind == .user }.count == 1)
++        #expect(!pending.contains { $0.authorKind == .employee })
++        try await rig.settle()
++        #expect(replied.withLock { $0 })
++        #expect(rig.host.messages(channel).last?.text == "回复已到达")
++    }
++
++    @Test func queuedAssignmentsInvalidateWithoutRunningOrNavigation() throws {
++        let rig = try Rig()
++        defer { try? FileManager.default.removeItem(at: rig.root) }
++        rig.host.shutdown()
++        let changed = OSAllocatedUnfairLock(initialState: false)
++        let initial = withObservationTracking { rig.host.allAssignments() } onChange: {
++            changed.withLock { $0 = true }
++        }
++        #expect(initial.isEmpty)
++        #expect(rig.host.sendDirect("engineer", text: "排队后显示状态"))
++        #expect(rig.host.running.isEmpty)
++        #expect(changed.withLock { $0 })
++        #expect(rig.host.allAssignments().first?.state == .queued)
++    }
++
++    @Test func assistantMessagesInvalidateWithoutNavigation() throws {
++        let rig = try Rig()
++        defer { rig.host.shutdown(); try? FileManager.default.removeItem(at: rig.root) }
++        let tomorrow = Calendar.current.component(.weekday, from: Date()) % 7 + 1
++        var state = rig.store.state
++        let index = try #require(state.roles.firstIndex { $0.id == "engineer" })
++        state.roles[index].workHours = .init(windows: [.init(startMinute: 0, endMinute: 0, weekdays: [tomorrow])])
++        try rig.store.commit(state)
++        rig.host.knowledge = try RelayKnowledgeStore(root: rig.root)
++        try rig.host.saveAssistantSettings(.init(employeeID: "engineer"))
++        let changed = OSAllocatedUnfairLock(initialState: false)
++        let snapshot = withObservationTracking { Result { try rig.host.assistantMessages() } } onChange: {
++            changed.withLock { $0 = true }
++        }
++        let initial = try snapshot.get()
++        #expect(initial.isEmpty)
++        try rig.host.sendAssistant("收到后显示消息")
++        #expect(rig.host.running.isEmpty)
++        #expect(changed.withLock { $0 })
++        #expect(try rig.host.assistantMessages().count == 1)
++    }
++
+     @Test func ordinaryMentionsExecuteInTheOriginalConversationWithoutDispatch() async throws {
+         let rig = try Rig(["私聊修复完成", "群聊修复完成"])
+         #expect(rig.host.sendDirect("architect", text: "@Codex · 工程师 直接修复"))
+--- before/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchChannels.swift
++++ after/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchChannels.swift
+@@ -344,8 +344,10 @@
+                     }.padding(20)
+                 }
+                 .modifier(RelayFollowBottom(atBottom: $atBottom))
+-                .onAppear { proxy.scrollTo("end", anchor: .bottom) }
+-                .onChange(of: model.host.messages(channel.id).count) { if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } } }
++                .onAppear { RelayFollowBottom.scrollLegacy(proxy, to: "end") }
++                .onChange(of: model.host.messages(channel.id).count) {
++                    RelayFollowBottom.scrollLegacy(proxy, to: "end", atBottom: atBottom, animation: .easeOut(duration: 0.2))
++                }
+             }
+             Divider()
+             RelayWorkbenchComposer(text: Binding(get: { model.drafts[channel.id] ?? "" }, set: { model.drafts[channel.id] = $0 }),
+--- before/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchPeople.swift
++++ after/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchPeople.swift
+@@ -335,8 +335,10 @@
+                     }.padding(20)
+                 }
+                 .modifier(RelayFollowBottom(atBottom: $atBottom))
+-                .onAppear { proxy.scrollTo("end", anchor: .bottom) }
+-                .onChange(of: model.host.messages(channel).count) { if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } } }
++                .onAppear { RelayFollowBottom.scrollLegacy(proxy, to: "end") }
++                .onChange(of: model.host.messages(channel).count) {
++                    RelayFollowBottom.scrollLegacy(proxy, to: "end", atBottom: atBottom, animation: .easeOut(duration: 0.2))
++                }
+             }
+             Divider()
+             RelayWorkbenchComposer(text: Binding(get: { model.drafts[channel] ?? "" }, set: { model.drafts[channel] = $0 }),
+--- before/platforms/desktop/Sources/Relay/RelayAssistantView.swift
++++ after/platforms/desktop/Sources/Relay/RelayAssistantView.swift
+@@ -196,8 +196,8 @@
+                             }.buttonStyle(RelayPressStyle()).padding(.bottom, 8)
+                         }
+                     }
+-                    .onAppear { if !messages.isEmpty { proxy.scrollTo("assistant-end", anchor: .bottom) } }
+-                    .onChange(of: messages.count) { if atBottom { proxy.scrollTo("assistant-end", anchor: .bottom) } }
++                    .onAppear { if !messages.isEmpty { RelayFollowBottom.scrollLegacy(proxy, to: "assistant-end") } }
++                    .onChange(of: messages.count) { RelayFollowBottom.scrollLegacy(proxy, to: "assistant-end", atBottom: atBottom) }
+                 }
+             }
+             composer
+--- before/platforms/desktop/Sources/Relay/RelayTeamView.swift
++++ after/platforms/desktop/Sources/Relay/RelayTeamView.swift
+@@ -155,9 +155,9 @@
+                 .frame(minHeight: 100, maxHeight: .infinity)
+                 .modifier(RelayFollowBottom(atBottom: $atBottom))
+                 .onChange(of: feed.last?.id) { _, _ in
+-                    if atBottom { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("task-chat-end", anchor: .bottom) } }
+-                }
+-                .onAppear { proxy.scrollTo("task-chat-end", anchor: .bottom) }
++                    RelayFollowBottom.scrollLegacy(proxy, to: "task-chat-end", atBottom: atBottom, animation: .easeOut(duration: 0.2))
++                }
++                .onAppear { RelayFollowBottom.scrollLegacy(proxy, to: "task-chat-end") }
+             }
+             Divider().opacity(0.5)
+             if let question = run.pendingQuestion { RelayQuestionNotice(model: model, run: run, question: question).padding(14).id(question.id) }
+--- before/platforms/desktop/Sources/Relay/RelayRunThread.swift
++++ after/platforms/desktop/Sources/Relay/RelayRunThread.swift
+@@ -97,9 +97,9 @@
+             }
+             .relayLightAnchor("thread-viewport")
+             .modifier(RelayFollowBottom(atBottom: $atBottom))
+-            .onAppear { proxy.scrollTo("end", anchor: .bottom) }
++            .onAppear { RelayFollowBottom.scrollLegacy(proxy, to: "end") }
+             .onChange(of: events.count) { _, _ in
+-                if atBottom { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
++                RelayFollowBottom.scrollLegacy(proxy, to: "end", atBottom: atBottom, animation: reduceMotion ? nil : .easeOut(duration: 0.2))
+             }
+             .task(id: scrollRequest) {
+                 guard let id = selectedThreadID else { return }
+--- before/platforms/desktop/Sources/Relay/RelayTrajectoryPanel.swift
++++ after/platforms/desktop/Sources/Relay/RelayTrajectoryPanel.swift
+@@ -238,10 +238,10 @@
+                 }
+                 .background { Color.clear.relayLightAnchor("trajectory-viewport") }
+                 .modifier(RelayFollowBottom(atBottom: $atBottom))
+-                .onAppear { if let last = graph.nodes.last { proxy.scrollTo(last.id, anchor: .bottom) } }
++                .onAppear { if let last = graph.nodes.last { RelayFollowBottom.scrollLegacy(proxy, to: last.id) } }
+                 .onChange(of: graph.nodes.last?.id) { _, id in
+                     guard atBottom, let id else { return }
+-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
++                    RelayFollowBottom.scrollLegacy(proxy, to: id, animation: reduceMotion ? nil : .easeOut(duration: 0.2))
+                 }
+             }
+         }
+--- before/platforms/desktop/Tests/RelaySessionTests/RelayFollowBottomTests.swift
++++ after/platforms/desktop/Tests/RelaySessionTests/RelayFollowBottomTests.swift
+@@ -0,0 +1,154 @@
++import AppKit
++import Observation
++import SwiftUI
++import Testing
++@testable import Relay
++
++@MainActor @Observable private final class StreamingContent {
++    var text = (1...80).map { "历史消息第 \($0) 行" }.joined(separator: "\n")
++    var replies: [String] = []
++    var atBottom = true
++}
++
++private struct StreamingScrollView: View {
++    @Bindable var content: StreamingContent
++
++    var body: some View {
++        ScrollViewReader { proxy in
++            ScrollView {
++                LazyVStack(alignment: .leading, spacing: 12) {
++                    Text(content.text).fixedSize(horizontal: false, vertical: true)
++                    ForEach(Array(content.replies.enumerated()), id: \.offset) { _, text in
++                        Text(text).fixedSize(horizontal: false, vertical: true)
++                    }
++                    Color.clear.frame(height: 1).id("end")
++                }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
++            }
++            .modifier(RelayFollowBottom(atBottom: $content.atBottom))
++            .onAppear { RelayFollowBottom.scrollLegacy(proxy, to: "end") }
++            .onChange(of: content.replies.count) {
++                RelayFollowBottom.scrollLegacy(proxy, to: "end", atBottom: content.atBottom, animation: .easeOut(duration: 0.2))
++            }
++        }
++    }
++}
++
++@MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 15,
++                                      "Native scroll anchors require macOS 15 or newer."))
++struct RelayFollowBottomTests {
++    @Test func newReplyBlocksKeepFollowingWhenConversationFirstOverflows() async throws {
++        let content = StreamingContent()
++        content.text = "已有消息"
++        let view = NSHostingView(rootView: StreamingScrollView(content: content))
++        let window = window(view)
++        defer { window.close() }
++        let scroll = try #require(await scrollView(in: view))
++        #expect(content.atBottom)
++
++        content.replies = [String(repeating: "用户消息\n", count: 3),
++                           String(repeating: "系统收件回执\n", count: 3),
++                           String(repeating: "执行进度\n", count: 15)]
++        #expect(await wait(view) { (scroll.documentView?.frame.height ?? 0) > scroll.contentView.bounds.height })
++        #expect(await wait(view) { isAtBottom(scroll) })
++        #expect(content.atBottom)
++    }
++
++    @Test func shortConversationKeepsFollowingWhenStreamingFirstOverflows() async throws {
++        let content = StreamingContent()
++        content.text = "已收到请求"
++        let view = NSHostingView(rootView: StreamingScrollView(content: content))
++        let window = window(view)
++        defer { window.close() }
++        let scroll = try #require(await scrollView(in: view))
++        #expect(content.atBottom)
++        let previousHeight = try #require(scroll.documentView).frame.height
++
++        content.text += "\n" + String(repeating: "第一轮流式输出\n", count: 50)
++        #expect(await wait(view) { (scroll.documentView?.frame.height ?? 0) > previousHeight })
++        #expect(await wait(view) { isAtBottom(scroll) })
++        #expect(content.atBottom)
++    }
++
++    @Test func streamingGrowthFollowsWithoutAddingOrSwitchingMessages() async throws {
++        let content = StreamingContent()
++        let view = NSHostingView(rootView: StreamingScrollView(content: content))
++        let window = window(view)
++        defer { window.close() }
++        let scroll = try #require(await scrollView(in: view))
++        #expect(await wait(view) { isAtBottom(scroll) })
++        let previousHeight = try #require(scroll.documentView).frame.height
++
++        content.text += "\n" + (1...50).map { "流式新增第 \($0) 行" }.joined(separator: "\n")
++        #expect(await wait(view) { (scroll.documentView?.frame.height ?? 0) > previousHeight })
++        #expect(await wait(view) { isAtBottom(scroll) })
++        #expect(content.atBottom)
++    }
++
++    @Test func readingHistoryStaysPutAndReturningToBottomResumesFollowing() async throws {
++        let content = StreamingContent()
++        let view = NSHostingView(rootView: StreamingScrollView(content: content))
++        let window = window(view)
++        defer { window.close() }
++        let scroll = try #require(await scrollView(in: view))
++        #expect(await wait(view) { isAtBottom(scroll) })
++        try scrollWheel(scroll, by: scroll.contentView.bounds.minY - 120)
++        #expect(await wait(view) { !content.atBottom })
++        let historyOffset = scroll.contentView.bounds.minY
++        #expect(historyOffset > 0)
++        let previousHeight = try #require(scroll.documentView).frame.height
++
++        content.text += "\n" + String(repeating: "后台继续输出\n", count: 50)
++        #expect(await wait(view) { (scroll.documentView?.frame.height ?? 0) > previousHeight })
++        #expect(abs(scroll.contentView.bounds.minY - historyOffset) < 2)
++        #expect(!content.atBottom)
++
++        try scrollWheel(scroll, by: -#require(scroll.documentView).frame.height)
++        #expect(await wait(view) { content.atBottom })
++        content.text += "\n" + String(repeating: "回到底部后继续输出\n", count: 30)
++        #expect(await wait(view) { isAtBottom(scroll) })
++        #expect(content.atBottom)
++    }
++
++    private func window(_ view: NSView) -> NSWindow {
++        _ = NSApplication.shared
++        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 440, height: 300),
++                              styleMask: [.borderless], backing: .buffered, defer: false)
++        window.isReleasedWhenClosed = false
++        window.contentView = view
++        view.layoutSubtreeIfNeeded()
++        return window
++    }
++
++    private func scrollView(in view: NSView) async -> NSScrollView? {
++        var result: NSScrollView?
++        _ = await wait(view) { result = findScrollView(view); return result != nil }
++        return result
++    }
++
++    private func findScrollView(_ view: NSView) -> NSScrollView? {
++        if let scroll = view as? NSScrollView { return scroll }
++        return view.subviews.lazy.compactMap(findScrollView).first
++    }
++
++    private func isAtBottom(_ scroll: NSScrollView) -> Bool {
++        guard let document = scroll.documentView else { return false }
++        return abs(document.frame.height - scroll.contentView.bounds.maxY) < 2
++    }
++
++    private func scrollWheel(_ scroll: NSScrollView, by pixels: CGFloat) throws {
++        let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
++                                        wheel1: Int32(pixels), wheel2: 0, wheel3: 0))
++        // Deliver only to this isolated test view, so SwiftUI observes a user scroll without posting an OS event.
++        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
++    }
++
++    private func wait(_ view: NSView, until condition: () -> Bool) async -> Bool {
++        let deadline = ContinuousClock.now + .seconds(2)
++        repeat {
++            try? await Task.sleep(for: .milliseconds(20))
++            view.layoutSubtreeIfNeeded()
++            if condition() { return true }
++        } while ContinuousClock.now < deadline
++        return false
++    }
++}

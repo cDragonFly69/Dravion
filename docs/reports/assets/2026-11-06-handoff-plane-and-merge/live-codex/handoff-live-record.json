@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "subtask": "s1-p1-codex-live-handoff",
+  "executedBy": "claude·执行（Codex 上游返回 403，本项改派由 claude·执行 单线程执行）",
+  "timezone": "UTC（本地 Asia/Shanghai = UTC+8，即 2026-11-07 00:46–00:55）",
+  "overall": "not_executed_upstream_403",
+  "summary": "Dravion 经 codex app-server 发出的每一次模型请求都被上游拒绝（403 This account only allows Codex official clients）。员工 engineer 的任务被真实派发，但首个调用失败后调度器把任务暂停，没有模型输出、没有文件写入，因此 running 中移交、engineer~2 接手、真实纸飞机都未执行。",
+  "rawError": "unexpected status 403 Forbidden: {\"error\":{\"message\":\"This account only allows Codex official clients\",\"type\":\"forbidden_error\"}}",
+  "redactions": ["网关域名替换为 <codex-gateway>", "去掉终端 ANSI 颜色码", "报错正文、请求 id、会话 id 保持原样"],
+  "codexCli": "codex-cli 0.166.0（/opt/homebrew/bin/codex）",
+  "reportedModel": "gpt-6-astra（来自上游 response.failed 与 codex exec 输出）",
+  "clientIdentity": {
+    "dravionClientInfoName": "dravion",
+    "source": "platforms/desktop/Sources/RelayCore/CodexConnector.swift:108",
+    "note": "未修改。伪装成官方客户端属于绕过服务方限制，也超出“不改网关配置”的范围。"
+  },
+  "steps": [
+    {
+      "step": 1,
+      "name": "Codex 连接往返（RelaySmoke client codex-cli）",
+      "dataDirectory": "/private/tmp/dravion-handoff-codex.ET4qS0",
+      "startedAt": "2026-11-06T16:47:00Z",
+      "finishedAt": "2026-11-06T16:47:12Z",
+      "exitCode": 1,
+      "appServerStarted": true,
+      "operationNotPermitted": false,
+      "sessionID": "01a1b1c1-a776-7c81-aa96-b3e000949cad",
+      "roleID": "native-reader（Smoke 只读验收角色，不是 engineer 席位）",
+      "upstreamResponseID": "resp_2e73e1b0ba65414cbee2d830f5855260",
+      "result": "failed_403",
+      "evidence": ["attempt1-client.log", "attempt1-client-result.json"],
+      "note": "第一次调用 Smoke 时误写 provider 名 codex，立刻报 Unknown smoke mode or provider.（16:46:52Z），没有启动任何进程；改用 codex-cli 后为本条。"
+    },
+    {
+      "step": 2,
+      "name": "复跑一次，排除偶发",
+      "dataDirectory": "/private/tmp/dravion-handoff-codex-retry.6PYnmT",
+      "startedAt": "2026-11-06T16:47:25Z",
+      "finishedAt": "2026-11-06T16:47:36Z",
+      "exitCode": 1,
+      "sessionID": "01a1b1c2-06b3-7152-99c1-82748af53666",
+      "upstreamResponseID": "resp_34a869bc2c6d4a45ad63923219ba9bf7",
+      "result": "failed_403",
+      "evidence": ["attempt2-client.log", "attempt2-client-result.json"]
+    },
+    {
+      "step": 3,
+      "name": "对照：官方 codex exec，同一账号与配置",
+      "workingDirectory": "/private/tmp/dravion-codex-exec.PZPB54",
+      "command": "codex exec --skip-git-repo-check -s read-only \"只回复 OK，不执行命令。\"",
+      "startedAt": "2026-11-06T16:47:36Z",
+      "finishedAt": "2026-11-06T16:48:02Z",
+      "exitCode": 0,
+      "sessionID": "01a1b1c2-336f-7e30-a7ed-76756b60c0bc",
+      "reply": "OK",
+      "tokensUsed": 19868,
+      "result": "passed",
+      "evidence": ["control-codex-exec.log"],
+      "note": "说明账号和网关本身可用，拒绝只针对 Dravion 通过 app-server 发起的请求。这是对照，不是 Dravion 员工的运行。"
+    },
+    {
+      "step": 4,
+      "name": "给 Codex 员工 engineer 派会写文件的任务（RelaySmoke run codex-cli，真实 RelayScheduler + RelayProviders）",
+      "dataDirectory": "/private/tmp/dravion-handoff-codex-run.E3q9VY/data",
+      "projectDirectory": "/private/tmp/dravion-handoff-codex-run.E3q9VY/project",
+      "startedAt": "2026-11-06T16:48:24Z",
+      "processFinishedAt": "2026-11-06T16:55:25Z",
+      "exitCode": 0,
+      "runID": "3E99A304-DC40-40AC-B8D7-30C9293A754C",
+      "taskID": "direct-task",
+      "callID": "FB85B78E-875E-4DB2-94CD-D6B316161A40",
+      "seat": "engineer",
+      "sessionID": "01a1b1c2-efd5-7810-bfef-60dceb46b7f2",
+      "callStartedAt": "2026-11-06T16:48:25Z",
+      "callFailedAt": "2026-11-06T16:48:36Z",
+      "errorEventID": "308CEFC6-7C53-480B-9DAA-6491DC95D8CE",
+      "pauseEventID": "EF5F134C-6B09-454A-BBB8-55AACF9BD567",
+      "finalRunStatus": "paused",
+      "finalTaskStatus": "paused",
+      "tokens": 0,
+      "fileWritten": false,
+      "result": "failed_403_paused",
+      "evidence": ["attempt3-run.log", "attempt3-run-result.json", "attempt3-run-events.jsonl", "attempt3-run-state-excerpt.json"],
+      "note": "Smoke 等满 420 秒才退出（timedOut=true 指 run 未到终态，实际 16:48:36Z 已暂停）。子任务只在等待被拒请求的约 11 秒里处于执行状态，这是按事件时间推断的，没有模型在干活。"
+    },
+    {
+      "step": 5,
+      "name": "子任务 running 时移交给 engineer~2（界面入口）",
+      "result": "not_executed",
+      "reason": "第 4 步没有出现模型真正在执行的 running 状态；Smoke 进程是唯一写者，不能另开 GUI 打开同一数据目录。"
+    },
+    {
+      "step": 6,
+      "name": "子任务 running 时调用 RelayScheduler.reassignTask(newSession: true)",
+      "result": "not_executed",
+      "reason": "同上。Smoke 的 run 入口没有在执行中调用 reassignTask 的钩子；按任务要求不为此改代码。上一轮调度器探针（live/scheduler-probe.json）的拒绝原文“这项子任务正在执行，等它结束或先暂停任务再改派。”是合成状态，不计作本轮真实结果。"
+    },
+    {
+      "step": 7,
+      "name": "结束或暂停后正常移交给 engineer~2，并确认第二个会话接手执行、纸飞机播放",
+      "result": "not_executed",
+      "reason": "第二个会话同样走 app-server，会得到同样的 403，无法“真的接手执行”；没有 handoffFrom 事件 id，没有 engineer~2 的 session id，没有真实纸飞机截图。"
+    }
+  ],
+  "seats": {
+    "first": { "roleID": "engineer", "sessionID": "01a1b1c2-efd5-7810-bfef-60dceb46b7f2", "note": "会话已建立，首轮请求被 403 拒绝" },
+    "second": { "roleID": "engineer~2", "sessionID": null, "note": "未创建" }
+  },
+  "runningHandoffResult": null,
+  "normalHandoffEventID": null,
+  "screenshots": { "live": [], "note": "没有真实运行截图。fixtures/ 与 package/ 下的图都是夹具，不属于本记录。" },
+  "notStarted": ["DeepSeek", "WorkBuddy"],
+  "unchanged": ["~/.codex 配置与凭据", "网关配置", "日常数据目录与真实任务", "任何代码文件"]
+}

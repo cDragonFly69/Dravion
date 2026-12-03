@@ -1,0 +1,537 @@
+--- a/apps/desktop-client/host/projection.ts
++++ b/apps/desktop-client/host/projection.ts
+@@ -595,6 +595,7 @@
+   const queues: BotQueuedMessages = {};
+   for (const assignment of raw.assignments) {
+     if (assignment.state !== "queued" || assignment.callState !== "idle" || raw.running.includes(assignment.id)) continue;
++    if (raw.authority === "workspace" && !raw.waits[assignment.id]) continue;
+     const thread = channelOf(assignment), items = queues[thread] ?? [];
+     items.push({ queueId: assignment.id, text: assignment.instruction, ...(raw.waits[assignment.id] ? { why: raw.waits[assignment.id] } : {}) });
+     queues[thread] = items;
+--- a/apps/desktop-client/host/workspace-projection.ts
++++ b/apps/desktop-client/host/workspace-projection.ts
+@@ -109,8 +109,10 @@
+     conversationUsage: workspaceConversationUsage(data, engine),
+     assignments: [...data.objects<NativeAssignment>("assignment"), ...works.map(workspaceAssignment)],
+     running: works.filter(work => work.callState === "running").map(work => work.assignmentID),
+-    waits: Object.fromEntries(works.filter(work => work.state === "queued").map(work => [work.assignmentID,
+-      data.database.record<{ reason: string }>("work:blocked", work.assignmentID)?.value.reason ?? "等待执行名额"])),
++    waits: Object.fromEntries(works.filter(work => work.state === "queued").flatMap(work => {
++      const blocked = data.database.record<{ reason: string }>("work:blocked", work.assignmentID)?.value;
++      return blocked ? [[work.assignmentID, blocked.reason]] : [];
++    })),
+     progress: Object.fromEntries(works.filter(work => work.callState !== "idle").map(work => [work.assignmentID, workspaceProgress(engine, work)])),
+     imageGenerations: Object.fromEntries(works.filter(work => work.callState !== "idle").map(work => [work.assignmentID, workspaceImages(engine, work)])),
+     notes: {}, ui: conversationUI(data), workflows: data.objects<Row>("workflow").filter(workflow => !workflow.archivedAt).map(workflow => ({ ...workflow,
+--- a/apps/desktop-client/renderer/conversation-feedback.test.tsx
++++ b/apps/desktop-client/renderer/conversation-feedback.test.tsx
+@@ -82,6 +82,15 @@
+ });
+ 
+ describe.each(["private", "group"] as const)("%s conversation feedback", kind => {
++  it("keeps the same user bubble when its optimistic send receives a receipt", async () => {
++    await render(kind, [row('optimistic-one', 'user', { text:'同一条发送', sendId:'one' })], false);
++    const optimistic = messageRow('optimistic-one').querySelector('[data-chat-bubble]');
++    expect(optimistic).not.toBeNull();
++    await render(kind, [row('receipt-one', 'user', { text:'同一条发送', sendId:'one' })], false);
++    expect(messageRow('receipt-one').querySelector('[data-chat-bubble]')).toBe(optimistic);
++    expect(transcript().querySelectorAll('[data-chat-bubble]')).toHaveLength(1);
++  });
++
+   it("places one processing prompt after every output and keeps it at the tail as output arrives", async () => {
+     await render(kind, [ask, progress, command, answer]);
+     expect(transcript().querySelectorAll("[data-turn-presence-anchor]")).toHaveLength(1);
+--- a/apps/desktop-client/renderer/translation.css
++++ b/apps/desktop-client/renderer/translation.css
+@@ -3,15 +3,18 @@
+ .dv-composer-translation > .dv-translation-toggle { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:24px; padding:0 6px; border:0; border-radius:5px; background:transparent; box-shadow:none; color:var(--color-ink-secondary); font-family:inherit; font-size:12px; font-weight:500; line-height:1; white-space:nowrap; }
+ .dv-composer-translation > .dv-translation-toggle:hover:not(:disabled) { background:var(--color-control); color:var(--color-ink); }
+ .dv-composer-translation[data-enabled=true] .dv-translation-toggle { color:var(--color-ink); }
++.dv-composer-translation > .dv-translation-toggle:active:not(:disabled) .dv-translation-switch { scale:.94; }
+ .dv-translation-label { min-width:4em; text-align:left; }
+ .dv-translation-switch { position:relative; flex:none; width:24px; height:14px; box-sizing:border-box; border:1px solid var(--color-ink-secondary); border-radius:7px; background:transparent; transition:background-color 180ms ease, border-color 180ms ease; }
+ .dv-translation-switch::after { content:""; position:absolute; top:1px; left:1px; width:10px; height:10px; border-radius:50%; background:var(--color-ink-secondary); transition:transform 240ms cubic-bezier(.22,1,.36,1), background-color 180ms ease; }
+ .dv-composer-translation[data-enabled=true] .dv-translation-switch { background:var(--color-ink); border-color:var(--color-ink); }
+ .dv-composer-translation[data-enabled=true] .dv-translation-switch::after { background:var(--color-card); transform:translateX(10px); }
+-@media (prefers-reduced-motion:reduce) { .dv-translation-switch, .dv-translation-switch::after { transition:none; } }
++@media (prefers-reduced-motion:reduce) {
++  .dv-translation-switch, .dv-translation-switch::after { transition:none; }
++  .dv-composer-translation > .dv-translation-toggle:active:not(:disabled) .dv-translation-switch { scale:none; }
++}
+ .dv-composer-translation button:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
+ .dv-composer-translation button:disabled { opacity:.65; cursor:wait; }
+-.dv-composer-translation > .dv-translation-toggle[aria-busy=true]:disabled { opacity:1; cursor:default; }
+ .dv-composer-translation-status > button { padding:0; font:inherit; color:inherit; background:none; border:0; text-decoration:underline; text-underline-offset:3px; }
+ .dv-reply-translation button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; }
+ .dv-composer-translation-status button:hover, .dv-reply-translation button:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+--- a/apps/desktop-client/renderer/translation.test.tsx
++++ b/apps/desktop-client/renderer/translation.test.tsx
+@@ -7,7 +7,10 @@
+ 
+ let settings: TranslationSettings, scenario = 0, revision = "first";
+ vi.mock("./api", () => ({ command: vi.fn(), useDesktopSnapshot: () => ({ snapshot: { translationSettings: settings,
+-  translationServiceRevision: revision, state: { roles: [{ id: scenario }], connections: [] } } }) }));
++  translationServiceRevision: revision, state: { roles: [{ id: scenario }], connections: [] } }, refresh: async () => {
++    const saved = vi.mocked(command).mock.calls.findLast(call => call[0] === "translation.settings");
++    if (saved) settings = { ...saved[1] } as TranslationSettings;
++  } }) }));
+ class TranslationEvents {
+   static streams: TranslationEvents[] = [];
+   closed = false;
+@@ -23,6 +26,7 @@
+ let container: HTMLDivElement, root: Root;
+ beforeEach(() => {
+   vi.useFakeTimers(); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  vi.mocked(command).mockReset();
+   scenario++; TranslationEvents.streams = []; vi.stubGlobal("EventSource", TranslationEvents);
+   settings = { ...enabledSettings }; revision = "first";
+   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+@@ -129,7 +133,7 @@
+   expect(container.querySelector('[role="alert"]')?.textContent).toContain("账号不可用");
+ });
+ 
+-it.each([false, true])("keeps only the confirmed %s on/off label while saving, then follows the snapshot", async enabled => {
++it.each([false, true])("responds immediately from %s while saving and keeps the confirmed target", async enabled => {
+   settings = { enabled };
+   let finish!: (value: unknown) => void;
+   vi.mocked(command).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+@@ -137,20 +141,58 @@
+   const toggle = container.querySelector<HTMLButtonElement>('.dv-translation-toggle')!;
+   expect(toggle.textContent).toBe(enabled ? "翻译已开" : "翻译已关");
+   await act(async () => toggle.click());
+-  expect(toggle.textContent).toBe(enabled ? "翻译已开" : "翻译已关");
++  expect(toggle.textContent).toBe(enabled ? "翻译已关" : "翻译已开");
+   expect(container.textContent).not.toMatch(/保存中|已保存/);
+   expect(toggle.getAttribute('aria-busy')).toBe("true");
+-  expect(toggle.getAttribute('aria-pressed')).toBe(String(enabled));
+-  expect(toggle.disabled).toBe(true);
+-  await act(async () => toggle.click());
++  expect(toggle.getAttribute('aria-pressed')).toBe(String(!enabled));
++  expect(toggle.disabled).toBe(false);
+   expect(command).toHaveBeenCalledExactlyOnceWith("translation.settings", { enabled: !enabled });
+   await act(async () => finish({}));
+-  expect(toggle.textContent).toBe(enabled ? "翻译已开" : "翻译已关");
+-  settings = { enabled: !enabled }; await render();
+   expect(toggle.textContent).toBe(enabled ? "翻译已关" : "翻译已开");
+   expect(toggle.getAttribute('aria-pressed')).toBe(String(!enabled));
+   expect(toggle.getAttribute('aria-busy')).toBe("false");
+   expect(toggle.disabled).toBe(false);
++});
++
++it("serializes rapid reversals and persists the latest intention", async () => {
++  settings = { enabled:false };
++  let finish!: (value: unknown) => void;
++  vi.mocked(command).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce({ enabled:false });
++  await render();
++  const toggle = container.querySelector<HTMLButtonElement>('.dv-translation-toggle')!;
++  await act(async () => { toggle.click(); toggle.click(); });
++  expect(toggle.getAttribute('aria-pressed')).toBe('false');
++  expect(command).toHaveBeenCalledTimes(1);
++  await act(async () => finish({ enabled:true }));
++  expect(vi.mocked(command).mock.calls.map(call => call[1])).toEqual([{ enabled:true }, { enabled:false }]);
++  expect(toggle.getAttribute('aria-pressed')).toBe('false');
++  expect(toggle.getAttribute('aria-busy')).toBe('false');
++});
++
++it.each([false, true])("holds one send while toggling from %s, then uses the confirmed setting", async enabled => {
++  settings = { enabled };
++  let finish!: (value: unknown) => void;
++  vi.mocked(command).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce({ ...queued, state:'completed', translated:'Please translate' });
++  const send = vi.fn(); await render();
++  await act(async () => container.querySelector<HTMLButtonElement>('.dv-translation-toggle')!.click());
++  await submit(send); await submit(send);
++  expect(send).not.toHaveBeenCalled(); expect(command).toHaveBeenCalledTimes(1);
++  await act(async () => finish({ enabled:!enabled }));
++  if (enabled) expect(send).toHaveBeenCalledExactlyOnceWith('请翻译');
++  else expect(send).toHaveBeenCalledExactlyOnceWith('Please translate', queued.id);
++});
++
++it.each(['edit', 'switch', 'failure'])("does not submit a held draft after %s", async change => {
++  settings = { enabled:false };
++  let finish!: () => void;
++  vi.mocked(command).mockImplementationOnce(() => new Promise((resolve,reject) => { finish = () => change === 'failure' ? reject(Error('保存失败')) : resolve({ enabled:true }); }));
++  const send = vi.fn(); await render();
++  await act(async () => container.querySelector<HTMLButtonElement>('.dv-translation-toggle')!.click());
++  await submit(send);
++  if (change === 'edit') await render('编辑后的草稿');
++  if (change === 'switch') await act(async () => root.render(<ComposerTranslation control={control} text="请翻译" channelID="dm:two" />));
++  await act(async () => finish());
++  expect(send).not.toHaveBeenCalled(); expect(command).toHaveBeenCalledTimes(1);
+ });
+ 
+ it("keeps enabled visible when closing fails or the composer is locked", async () => {
+--- a/apps/desktop-client/renderer/translation.tsx
++++ b/apps/desktop-client/renderer/translation.tsx
+@@ -28,21 +28,30 @@
+ }
+ 
+ export interface ComposerTranslationHandle {
+-  submit(ready: (text: string, id: string) => void): boolean;
++  submit(ready: (text: string, id?: string) => void): boolean;
+ }
+ 
+ export function ComposerTranslation({ text, channelID, disabled, control }: {
+   text: string; channelID?: string; disabled?: boolean; control?: Ref<ComposerTranslationHandle>;
+ }) {
+-  const { snapshot } = useDesktopSnapshot();
++  const { snapshot, refresh } = useDesktopSnapshot();
+   const translation = useTranslation({ channelID: channelID ?? "", text, purpose: "prompt-for-ai" });
+   const [settingsError, setSettingsError] = useState("");
+   const [saving, setSaving] = useState(false);
++  const [requestedEnabled, setRequestedEnabled] = useState<boolean>();
++  const desired = useRef(false);
++  const savingRef = useRef(false);
+   const settings = snapshot?.translationSettings ?? defaultTranslationSettings;
++  const enabled = requestedEnabled ?? settings.enabled;
+   const key = JSON.stringify([channelID, text, settings, snapshot?.translationServiceRevision]);
+   const pending = useRef<{ key: string; ready: (text: string, id: string) => void } | null>(null);
++  const heldSend = useRef<{ channelID?: string; text: string; ready: (text: string, id?: string) => void } | null>(null);
+   useEffect(() => { pending.current = null; }, [key]);
+-  useImperativeHandle(control, () => ({ submit(ready) {
++  const submit: ComposerTranslationHandle["submit"] = ready => {
++    if (savingRef.current) {
++      heldSend.current ??= { channelID, text, ready };
++      return true;
++    }
+     if (!settings.enabled || !channelID) return false;
+     // Invalid reserved markers must reach host validation, never bypass translation and get sent.
+     try { if (!needsTranslation(text, translationDirection.user, translationDirection.ai)) return false; } catch { /* host reports validation */ }
+@@ -50,14 +59,30 @@
+       pending.current = { key, ready }; void translation.start(true);
+     }
+     return true;
+-  } }));
++  };
++  useImperativeHandle(control, () => ({ submit }));
+   const result = translation.result;
+   const toggle = async () => {
+-    if (saving) return;
++    desired.current = !(savingRef.current ? desired.current : settings.enabled);
++    setRequestedEnabled(desired.current);
++    if (savingRef.current) return;
++    savingRef.current = true;
+     setSaving(true); setSettingsError("");
+-    try { await command("translation.settings", { ...settings, enabled: !settings.enabled }); }
+-    catch (cause) { setSettingsError(cause instanceof Error ? cause.message : String(cause)); }
+-    finally { setSaving(false); }
++    try {
++      let confirmed = settings.enabled;
++      while (desired.current !== confirmed) {
++        const requested = desired.current;
++        await command("translation.settings", { ...settings, enabled: requested });
++        confirmed = requested;
++        await refresh();
++      }
++    } catch (cause) {
++      heldSend.current = null;
++      setSettingsError(cause instanceof Error ? cause.message : String(cause));
++    } finally {
++      savingRef.current = false;
++      setRequestedEnabled(undefined); setSaving(false);
++    }
+   };
+   useEffect(() => {
+     const send = pending.current;
+@@ -66,12 +91,20 @@
+       pending.current = null; send.ready(result.translated, result.id);
+     } else if (translation.error || result && ["failed", "cancelled", "unconfirmed"].includes(result.state)) pending.current = null;
+   }, [result, translation.busy, translation.error, key]);
++  useEffect(() => {
++    const held = heldSend.current;
++    if (!held) return;
++    if (held.channelID !== channelID || held.text !== text || disabled) { heldSend.current = null; return; }
++    if (saving) return;
++    heldSend.current = null;
++    if (!submit(held.ready)) held.ready(text);
++  }, [saving, channelID, text, disabled]);
+   if (!snapshot || !channelID) return null;
+-  const toggleLabel = settings.enabled ? "翻译已开" : "翻译已关";
+-  return <div className="dv-composer-translation" data-enabled={settings.enabled}>
+-    <button type="button" className="dv-translation-toggle" aria-label={`${toggleLabel}，${settings.enabled ? "关闭双向翻译" : "开启双向翻译"}`}
+-      aria-pressed={settings.enabled} aria-busy={saving} disabled={saving || translation.busy || disabled}
+-      title={settings.enabled ? "双向翻译已开启：中文发送为英文，英文回复显示为中文" : "开启双向翻译：中文发送为英文，英文回复显示为中文"} onClick={() => void toggle()}>
++  const toggleLabel = enabled ? "翻译已开" : "翻译已关";
++  return <div className="dv-composer-translation" data-enabled={enabled}>
++    <button type="button" className="dv-translation-toggle" aria-label={`${toggleLabel}，${enabled ? "关闭双向翻译" : "开启双向翻译"}`}
++      aria-pressed={enabled} aria-busy={saving} disabled={translation.busy || disabled}
++      title={enabled ? "双向翻译已开启：中文发送为英文，英文回复显示为中文" : "开启双向翻译：中文发送为英文，英文回复显示为中文"} onClick={() => void toggle()}>
+       <span className="dv-translation-label" aria-live="polite" aria-atomic="true">{toggleLabel}</span>
+       <span className="dv-translation-switch" aria-hidden="true" />
+     </button>
+--- a/apps/desktop-client/scripts/smoke-right-panel.mjs
++++ b/apps/desktop-client/scripts/smoke-right-panel.mjs
+@@ -114,11 +114,11 @@
+     try {
+       await pendingToggle.click(); await requestedSave;
+       await until(() => pendingToggle.getAttribute('aria-busy'), value => value === 'true', '等待开关保存请求');
+-      assert.equal(await pendingToggle.textContent(), '翻译已关');
++      assert.equal(await pendingToggle.textContent(), '翻译已开');
+       assert.doesNotMatch(await composer.innerText(), /保存中|已保存/);
+       assert.equal(await pendingToggle.evaluate(node => getComputedStyle(node).opacity), '1', '保存期间开关不闪灰');
+-      assert.equal(await pendingToggle.isDisabled(), true);
+-      assert.equal(await pendingToggle.getAttribute('aria-pressed'), 'false');
++      assert.equal(await pendingToggle.isDisabled(), false);
++      assert.equal(await pendingToggle.getAttribute('aria-pressed'), 'true');
+       assert.equal(await pendingToggle.getAttribute('aria-busy'), 'true');
+       assert.equal((await pendingToggle.boundingBox()).width, widthBeforeSave, '保存期间按钮不跳宽');
+       await composer.screenshot({ path:join(output, 'translation-saving.png'), animations:'disabled' });
+@@ -128,8 +128,8 @@
+       assert.equal(await pendingToggle.getAttribute('aria-pressed'), 'false');
+       assert.match(await composer.locator('[role="alert"]').innerText(), /翻译开关操作未确认：隔离验收：保存被拒绝/);
+       await composer.screenshot({ path:join(output, 'translation-save-failed.png'), animations:'disabled' });
+-      geometry.push({ translationSave:{ onOffOnly:true, noOpacityFlash:true, falseWhileSaving:true, widthStable:true, rejectedStatus:403, falseAfterFailure:true } });
+-      checks.push('保存期间仅显示开关状态且防重复提交；隔离的 403 保存失败保留关闭状态并明确报错');
++      geometry.push({ translationSave:{ onOffOnly:true, noOpacityFlash:true, trueWhileSaving:true, widthStable:true, rejectedStatus:403, falseAfterFailure:true } });
++      checks.push('保存期间立即显示开启且仍可点击；隔离的 403 保存失败恢复关闭状态并明确报错');
+     } finally {
+       releaseSave(); await page.unroute('**/api/dravion/command', failedSave);
+     }
+--- a/apps/desktop-client/scripts/smoke-window-lifecycle.mjs
++++ b/apps/desktop-client/scripts/smoke-window-lifecycle.mjs
+@@ -14,6 +14,7 @@
+ import { smokeCodexLayout } from "./smoke-codex-layout.mjs";
+ import { smokeCodexOutput } from "./smoke-codex-output.mjs";
+ import { smokeActivityPanel } from "./smoke-activity-panel.mjs";
++import { smokeComposerMotion } from "./smoke-composer-motion.mjs";
+ 
+ assert.equal(process.platform, "darwin", "Window activation smoke requires macOS.");
+ const root = fileURLToPath(new URL("..", import.meta.url));
+@@ -27,10 +28,11 @@
+ const codexLayout = process.argv.includes("--codex-layout");
+ const codexOutput = process.argv.includes("--codex-output");
+ const activityPanel = process.argv.includes("--activity-panel");
+-assert.ok([boundsOnly, chatLayout, projectWorkspace, sidebarAccount, sidebarNavigation, chatFixes, codexLayout, codexOutput, activityPanel].filter(Boolean).length <= 1, "Select one window verification suite.");
++const composerMotion = process.argv.includes("--composer-motion");
++assert.ok([boundsOnly, chatLayout, projectWorkspace, sidebarAccount, sidebarNavigation, chatFixes, codexLayout, codexOutput, activityPanel, composerMotion].filter(Boolean).length <= 1, "Select one window verification suite.");
+ await mkdir(output, { recursive: true });
+ const env = { ...process.env, DRAVION_FIXTURE: "1" };
+-if (projectWorkspace || sidebarAccount || sidebarNavigation || chatFixes || codexLayout || codexOutput || activityPanel) env.DRAVION_WORKSPACE_FIXTURE = "1";
++if (projectWorkspace || sidebarAccount || sidebarNavigation || chatFixes || codexLayout || codexOutput || activityPanel || composerMotion) env.DRAVION_WORKSPACE_FIXTURE = "1";
+ delete env.ELECTRON_RUN_AS_NODE;
+ delete env.DRAVION_DEV_URL;
+ const binary = process.env.DRAVION_SMOKE_BINARY ?? electron;
+@@ -104,7 +106,7 @@
+   await evaluate("app.show(); app.focus({steal:true}); if(win.isMinimized())win.restore(); win.show(); win.focus();");
+   const initial = await state();
+   const checks = [];
+-  if (chatLayout || projectWorkspace || sidebarAccount || sidebarNavigation || chatFixes || codexLayout || codexOutput || activityPanel) {
++  if (chatLayout || projectWorkspace || sidebarAccount || sidebarNavigation || chatFixes || codexLayout || codexOutput || activityPanel || composerMotion) {
+     browser = await chromium.connectOverCDP(origin);
+     const page = browser.contexts().flatMap(context => context.pages()).find(page => page.url().startsWith("http://127.0.0.1:"));
+     assert.ok(page);
+@@ -126,7 +128,8 @@
+       const png = await evaluate("return (await win.webContents.capturePage()).toPNG().toString('base64');");
+       await writeFile(join(output, name), Buffer.from(png, "base64"));
+     };
+-    const labels = activityPanel ? await smokeActivityPanel({ page, snapshot, until, output, resizeWindow, capture })
++    const labels = composerMotion ? await smokeComposerMotion({ page, snapshot, until, output, resizeWindow, capture })
++      : activityPanel ? await smokeActivityPanel({ page, snapshot, until, output, resizeWindow, capture })
+       : codexOutput ? await smokeCodexOutput({ page, snapshot, until, output, resizeWindow, capture })
+       : codexLayout ? await smokeCodexLayout({ page, snapshot, until, output, resizeWindow, evaluate, capture })
+       : chatFixes ? await smokeChatFixes({ page, snapshot, until, output, resizeWindow, evaluate, capture })
+--- a/apps/desktop-client/test/projection.test.ts
++++ b/apps/desktop-client/test/projection.test.ts
+@@ -431,6 +431,14 @@
+     expect(projected.bots.every(bot => !bot.projects?.length)).toBe(true);
+   });
+ 
++  it("does not present workspace preparation as a capacity queue", () => {
++    const raw = snapshot(), work = assignment({ state: "queued", callState: "idle" });
++    raw.authority = "workspace"; raw.assignments = [work];
++    expect(projectSnapshot(raw).botQueuedMessages).toEqual({});
++    raw.waits[work.id] = "等待所选模型开放时段。";
++    expect(projectSnapshot(raw).botQueuedMessages["assistant:personal"]).toEqual([{ queueId:work.id, text:work.instruction, why:raw.waits[work.id] }]);
++  });
++
+   it("projects queue reasons separately from a running turn or receipt acceptance", () => {
+     const raw = snapshot(), work = assignment({ state: "queued", callState: "idle", attemptID: undefined });
+     work.result.execution = "not_started";
+--- a/third_party/openmausbot-ui/src/components/ChatView.tsx
++++ b/third_party/openmausbot-ui/src/components/ChatView.tsx
+@@ -795,7 +795,7 @@
+         if (!row && !m.fileChanges && !(m.role === "bot" && m.tokenUsage)) return divider && <div key={m.id} className="contents">{divider}</div>;
+         const usageInRow = isValidElement(row) && row.type === Bubble;
+         return (
+-          <div key={m.id} className="contents" data-mid={m.id} data-tuck={layout?.tucks[i] ? "" : undefined} {...{ [MESSAGE_ROW]: usageInRow ? undefined : "" }}>
++          <div key={m.sendId ? `send:${m.sendId}` : m.id} className="contents" data-mid={m.id} data-tuck={layout?.tucks[i] ? "" : undefined} {...{ [MESSAGE_ROW]: usageInRow ? undefined : "" }}>
+             {newDay && <DaySeparator at={m.at} today={today} simple={simple} />}
+             {divider}
+             {m.automation && <AutomationCaption message={m} line={m.automation} botId={botId} />}{m.inbox && <InboxCaption message={m} />}
+--- a/third_party/openmausbot-ui/src/components/Composer.tsx
++++ b/third_party/openmausbot-ui/src/components/Composer.tsx
+@@ -596,7 +596,8 @@
+   };
+   const translationControl = useRef<ComposerTranslationHandle>(null);
+   const composedText = composeMessage(serializeThreadRefs(effectiveText, threads, currentBotId), attachments);
+-  const send = (followUp: FollowUp | undefined = followUpFor(false), translated?: { text: string; id: string }) => {
++  const translationView = <ComposerTranslation control={translationControl} text={composedText} channelID={threadId} disabled={locked || attachmentPending} />;
++  const send = (followUp: FollowUp | undefined = followUpFor(false), translated?: { text: string; id?: string }) => {
+     if (locked || attachmentPending) return;
+     // Read the current preference after an asynchronous translation too; never clear a held draft.
+     if (busyRef.current && !readQueueEnabled()) return;
+@@ -838,7 +839,7 @@
+         )}
+         <div className={singleRow ? cn("min-w-0 flex-1 rounded-[26px] px-3 py-1.5", ELEVATED_FLOAT) : "contents"}>
+         {(!inlineTranslation || singleRow || locked) && <div className="dv-composer-translation-row">
+-          <ComposerTranslation control={translationControl} text={composedText} channelID={threadId} disabled={locked || attachmentPending} />
++          {translationView}
+         </div>}
+         <div data-composer-attachments>
+           <ComposerAttachments
+@@ -889,7 +890,7 @@
+               {goal && (advanced || goal.on) && <GoalToggle {...goal} compact={simpleDock} />}
+               {(advanced || simpleDock) && approvalChoice && <ApprovalChip choice={approvalChoice} />}
+               {inlineTranslation && <div className="dv-composer-translation-row">
+-                <ComposerTranslation control={translationControl} text={composedText} channelID={threadId} disabled={locked || attachmentPending} />
++                {translationView}
+               </div>}
+               {modeBot && !remoteClient && advanced && (
+                 <PlaceChip
+--- a/third_party/openmausbot-ui/src/components/GroupView.tsx
++++ b/third_party/openmausbot-ui/src/components/GroupView.tsx
+@@ -490,7 +490,7 @@
+         const fold = folds.byTerminalId.get(m.id);
+         const usageInRow = isValidElement(row) && row.type === RoomTextMessage;
+         return (
+-          <div key={m.id} className="contents" data-mid={m.id} {...{ [MESSAGE_ROW]: usageInRow ? undefined : "" }}>
++          <div key={m.sendId ? `send:${m.sendId}` : m.id} className="contents" data-mid={m.id} {...{ [MESSAGE_ROW]: usageInRow ? undefined : "" }}>
+             {newDay && (
+               <div className="py-3 text-center text-[13px] text-ink-secondary">
+                 {dayLabel(m.at)} {formatTime(m.at)}
+--- /dev/null
++++ b/apps/desktop-client/scripts/smoke-composer-motion.mjs
+@@ -0,0 +1,134 @@
++import assert from "node:assert/strict";
++import { writeFile } from "node:fs/promises";
++import { join } from "node:path";
++import { smokeQueueResponse } from "./smoke-queue-response.mjs";
++
++export async function smokeComposerMotion({ page, snapshot, until, output, resizeWindow, capture }) {
++  const baseline = process.env.DRAVION_MOTION_BASELINE === "1";
++  assert.equal((await snapshot()).fixture, true);
++  const checks = [], measurements = [];
++  await page.getByRole("tab", { name: "员工", exact: true }).click();
++  await page.locator('[data-sidebar-bot-row="engineer"]').click();
++  const composer = page.locator('[data-tour="composer"]').first(), input = composer.locator("textarea");
++  const toggle = composer.locator('.dv-translation-toggle');
++  await input.waitFor();
++  const closeSidePanel = async () => {
++    const trigger = page.getByRole('button', { name:'会话侧栏', exact:true });
++    if (await trigger.getAttribute('aria-expanded') === 'true') await trigger.click();
++  };
++  await closeSidePanel();
++  const observe = (text, duration) => page.evaluate(({ text, duration }) => {
++    const frames = [], longTasks = [], started = performance.now();
++    const observer = new PerformanceObserver(list => longTasks.push(...list.getEntries().map(entry => ({ at:entry.startTime-started, duration:entry.duration }))));
++    observer.observe({ type:'longtask' });
++    let originalBubble;
++    window.__composerFrames = new Promise(resolve => {
++      const sample = () => {
++        const shell = document.querySelector('[data-tour="composer"]'), toggle = shell.querySelector('.dv-translation-toggle');
++        const switchNode = shell.querySelector('.dv-translation-switch');
++        const bubble = [...document.querySelectorAll('[data-chat-user]')].find(node => node.textContent === text);
++        if (bubble && !originalBubble) originalBubble = bubble;
++        const transform = getComputedStyle(switchNode, '::after').transform;
++        frames.push({ ms:performance.now()-started, input:shell.querySelector('textarea').value,
++          bubble:!!bubble, sameBubble:!bubble || bubble === originalBubble,
++          queued:[...document.querySelectorAll('[data-queue-id]')].some(node => node.textContent.includes(text)),
++          top:shell.getBoundingClientRect().top, height:shell.getBoundingClientRect().height,
++          label:toggle.textContent, pressed:toggle.getAttribute('aria-pressed'), busy:toggle.getAttribute('aria-busy'),
++          thumb:transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41 });
++        if (performance.now()-started < duration) requestAnimationFrame(sample);
++        else { observer.disconnect(); resolve({ frames, longTasks }); }
++      };
++      requestAnimationFrame(sample);
++    });
++  }, { text, duration });
++  const finish = async label => {
++    const value = await page.evaluate(() => window.__composerFrames);
++    const intervals = value.frames.slice(1).map((frame,index) => frame.ms-value.frames[index].ms).sort((a,b) => a-b);
++    const result = { label, ...value, p95FrameMS:intervals[Math.floor(intervals.length*.95)], maxFrameMS:Math.max(...intervals) };
++    measurements.push(result); return result;
++  };
++  for (const via of ['Enter', 'button']) {
++    const text = `发送交互隔离验收 ${via}`;
++    await input.fill(text); await observe(text, 1400);
++    if (via === 'Enter') await input.press('Enter'); else await composer.locator('.dv-send-button').click();
++    const record = await finish(`send-${via}`), frames = record.frames;
++    record.firstBubbleMS = frames.find(frame => frame.bubble)?.ms;
++    record.queueFrames = frames.filter(frame => frame.queued).length;
++    record.remounted = frames.some(frame => !frame.sameBubble);
++    assert.ok(Number.isFinite(record.firstBubbleMS), `${via} 发送后应出现消息气泡`);
++    if (!baseline) { assert.equal(record.queueFrames, 0); assert.equal(record.remounted, false); }
++    await until(snapshot, raw => raw.messages['dm:engineer']?.some(message => message.authorKind === 'employee'), 'fixture reply');
++    checks.push(`${via} 发送：首帧响应、同一气泡和队列占位采样`);
++  }
++  const slowSave = async route => {
++    if (route.request().postDataJSON()?.method !== 'translation.settings') return route.fallback();
++    await new Promise(resolve => setTimeout(resolve, 500));
++    await route.continue();
++  };
++  await page.route('**/api/dravion/command', slowSave);
++  try {
++    for (const enabled of [true, false]) {
++      await observe('', 1100);
++      await toggle.click();
++      const record = await finish(`translation-${enabled ? 'on' : 'off'}`);
++      const first = record.frames[0].thumb;
++      record.firstMotionMS = record.frames.find(frame => Math.abs(frame.thumb-first) > .1)?.ms;
++      record.intermediateFrames = record.frames.filter(frame => frame.thumb > .1 && frame.thumb < 9.9).length;
++      record.heightChanges = new Set(record.frames.map(frame => frame.height)).size;
++      if (!baseline) { assert.ok(record.firstMotionMS < 200, JSON.stringify(record)); assert.equal(record.heightChanges, 1); }
++      await until(() => toggle.getAttribute('aria-busy'), value => value === 'false', 'translation saved');
++      assert.equal(await toggle.getAttribute('aria-pressed'), String(enabled));
++      await capture(`translation-${enabled ? 'on' : 'off'}.png`);
++      checks.push(`翻译${enabled ? '开' : '关'}：500 毫秒保存延迟下的首帧和布局采样`);
++    }
++    if (!baseline) {
++      await toggle.click(); await toggle.click();
++      assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
++      await until(() => toggle.getAttribute('aria-busy'), value => value === 'false', 'latest toggle intent saved');
++      assert.equal((await snapshot()).translationSettings.enabled, false);
++      checks.push('保存过程中可反向切换，最终宿主状态与最后一次点击一致');
++    }
++  } finally { await page.unroute('**/api/dravion/command', slowSave); }
++  if (!baseline) {
++    const failedSave = async route => {
++      if (route.request().postDataJSON()?.method !== 'translation.settings') return route.fallback();
++      await new Promise(resolve => setTimeout(resolve, 250));
++      await route.fulfill({ status:403, json:{ error:'隔离验收：保存失败' } });
++    };
++    await page.route('**/api/dravion/command', failedSave);
++    try {
++      await toggle.click();
++      assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
++      await until(() => toggle.getAttribute('aria-busy'), value => value === 'false', 'failed save rolled back');
++      assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
++      await composer.getByRole('alert').filter({ hasText:'隔离验收：保存失败' }).waitFor();
++      await capture('translation-failure.png');
++      checks.push('保存失败明确显示原因，滑块回到宿主已确认状态');
++    } finally { await page.unroute('**/api/dravion/command', failedSave); }
++    await toggle.click(); await until(() => toggle.getAttribute('aria-busy'), value => value === 'false', 'retry toggle');
++    await toggle.click(); await until(() => toggle.getAttribute('aria-busy'), value => value === 'false', 'translation off');
++    checks.push(...await smokeQueueResponse({ page, snapshot, until, output }));
++  }
++  for (const [appearance, width, zoom] of [['light', 1200, 1], ['dark', 900, 1], ['dark', 1200, 1.25]]) {
++    await page.getByRole('button', { name:'应用设置', exact:true }).click();
++    await page.getByRole('radio', { name:appearance === 'light' ? '浅色' : '深色', exact:true }).click();
++    await page.keyboard.press('Escape');
++    await closeSidePanel();
++    await resizeWindow({ width, height:800, zoom });
++    await page.evaluate(() => Promise.all(document.getAnimations().filter(animation => Number.isFinite(animation.effect?.getTiming().iterations))
++      .map(animation => animation.finished.catch(() => {}))));
++    const visible = await composer.boundingBox();
++    assert.ok(visible && visible.width > 200 && visible.y + visible.height <= await page.evaluate(() => innerHeight));
++    assert.equal(await input.evaluate(node => {
++      const rect = node.getBoundingClientRect();
++      return document.elementFromPoint(rect.x+rect.width/2, rect.y+rect.height/2) === node;
++    }), true, '输入框没有被侧栏遮挡');
++    await capture(`composer-${appearance}-${width}-${zoom}.png`);
++  }
++  await page.emulateMedia({ reducedMotion:'reduce' });
++  assert.equal(await toggle.locator('.dv-translation-switch').evaluate(node => getComputedStyle(node,'::after').transitionProperty), 'none');
++  await page.emulateMedia({ reducedMotion:'no-preference' });
++  checks.push('浅深色、125% 缩放、减少动态效果验收');
++  await writeFile(join(output, 'composer-motion.json'), JSON.stringify({ baseline, fixture:true, realInferenceCalls:0, checks, measurements }, null, 2)+'\n');
++  return checks;
++}

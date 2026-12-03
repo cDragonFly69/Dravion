@@ -1,0 +1,55 @@
+Date: 2026-11-30
+Host: macOS arm64
+Toolchain: Node 24.22.3, pnpm 12.18.0, Xcode selected locally for Swift helpers
+
+Source checks:
+- `pnpm tc:web`: passed; checked 5,089 files.
+- `pnpm run build:desktop`: passed, including workspace typecheck and desktop assets.
+- Targeted formatting and oxlint for updater and prerequisite files: passed.
+- The updater regression test receipt remains in `test-results.txt`.
+
+Native and packaging:
+- Computer Use, keyboard layout, process footprint, socket owner, notification status,
+  and Doubao macOS helpers built successfully with the installed Xcode toolchain.
+- Electron ARM64 runtime preparation passed.
+- `node config/scripts/desktop-distribution/macos/build-mac-local.mjs dir --arm64 --publish never`
+  first started local signing for version `1.4.214-local.1796019094413.c276d0b22a8a`
+  and did not return before the 900-second timeout (exit 124).
+- Candidate `dist/mac-arm64/Tavro.app` ASAR SHA-256:
+  `cab9fe8ab0416de9bfae75f94427b988fb9b4b8fc299215ce6c7c5349f2b08bf`.
+- The candidate `out/main/main-runtime.js` contains the automatic-install deferral
+  diagnostic and activity checks.
+- The first attempt's signing log included `A timestamp was expected but was not found`
+  while signing a VS Code chat-pet PNG resource. A copy of that resource and a three-file
+  batch both signed and verified with the fixed certificate when the Apple timestamp was
+  disabled.
+- Local signing was updated to set `timestamp=none`; the release path retains its configured
+  Apple timestamp. Two regression tests passed for both settings.
+- A second packaging attempt after that change also did not return before the 900-second
+  timeout. The app-root strict signature check still fails with
+  `code has no resources but signature indicates they must be present`; the candidate is
+  incomplete and must not be installed.
+- Debug signing output from the first attempt is at `/private/tmp/tavro-update-sign-debug.log`.
+  It records the failed resource batch and is kept outside the repository because it contains
+  long source paths. It is not needed for the user-facing report.
+
+Final candidate and current installation:
+- Candidate version: `1.4.214-local.1796024419925.c276d0b22a8a`.
+- Candidate ASAR SHA-256: `badd976f4fda4a8636190d971690eebd1dac7eba41f2f387197b35ef34aa045b`.
+- The unpacked archive member `out/main/main-runtime.js` contains the automatic-install
+  deferral and activity-checkpoint code.
+- `/usr/bin/codesign --verify --deep --strict dist/mac-arm64/Tavro.app` passed in the
+  authorized local verification environment. Team ID is `GLW4LC32UW`; the detailed receipt is
+  in `candidate-verification.json`.
+- `/Applications/Tavro.app` is now version
+  `1.4.214-local.1796024419925.c276d0b22a8a` with ASAR SHA-256
+  `badd976f4fda4a8636190d971690eebd1dac7eba41f2f387197b35ef34aa045b`.
+- Post-swap version, ASAR hash, Team ID, designated requirement, and strict deep signature
+  were rechecked by the installer. Receipt: `install-result.json`.
+- Previous version `1.4.214-local.1796018899309.c276d0b22a8a` was retained at
+  `.dravion/background-update-restart/previous-Tavro.app` for local rollback.
+- The installer found no running Tavro main process (`normalQuitRequested: false`), did not
+  force-terminate a process, and did not launch the new app.
+- The initial install attempt stopped during read-only candidate preflight because the
+  installer read the codesign designated requirement from stderr only. The reader was fixed
+  to combine stdout and stderr; the successful second run produced the receipt above.

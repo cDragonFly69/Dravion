@@ -1,0 +1,718 @@
+diff --git a/src/renderer/src/components/native-chat/composer/controls/NativeChatComposerPermissions.fixture.tsx b/src/renderer/src/components/native-chat/composer/controls/NativeChatComposerPermissions.fixture.tsx
+index ba6dace..18f7734 100644
+--- a/src/renderer/src/components/native-chat/composer/controls/NativeChatComposerPermissions.fixture.tsx
++++ b/src/renderer/src/components/native-chat/composer/controls/NativeChatComposerPermissions.fixture.tsx
+@@ -146,7 +146,7 @@ function permissionFixture({
+       if (!pill) {
+         throw new Error('The composer must show the permission pill')
+       }
+-      // The closed pill is the mode's neutral icon alone at every width; the name lives in its
++      // The closed pill is the mode's icon alone at every width; the name lives in its
+       // accessible name and tooltip.
+       const glyphs = Array.from(pill.querySelectorAll('svg'))
+       if (
+@@ -183,9 +183,9 @@ function permissionFixture({
+       if (!glyphs[0].classList.contains(`lucide-${state.icon}`)) {
+         throw new Error(`The permission pill must show the ${state.icon} icon`)
+       }
+-      // Every mode, Full access included, shares Attach's neutral colour on the closed pill.
+-      if (getComputedStyle(glyphs[0]).color !== getComputedStyle(attach).color) {
+-        throw new Error('The permission icon must stay neutral like its neighbours')
++      const neutral = getComputedStyle(glyphs[0]).color === getComputedStyle(attach).color
++      if (state.current === 'full-access' ? neutral : !neutral) {
++        throw new Error('Only Full access must use the warning colour on the closed pill')
+       }
+       if (accessibleName.split(/\s+/).filter((word) => word === 'Permissions').length > 1) {
+         throw new Error('The permission pill must not repeat its title in its accessible name')
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+index 22682f3..0d3650f 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+@@ -21,6 +21,7 @@ import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWrit
+ import { AgentPickerLegacyModelsToggle } from '../../../../agent/AgentPickerLegacyModelsToggle'
+ import { useLegacyModelsExpanded } from '../../../../agent/use-legacy-models-expanded'
+ import { NativeChatModelNeedsCliUpdateRow } from './NativeChatModelNeedsCliUpdateRow'
++import { NativeChatModelIcon } from './NativeChatModelIcon'
+ 
+ type NativeChatModelComboboxProps = {
+   choices: readonly SessionOptionSelectChoice[]
+@@ -84,6 +85,7 @@ export function NativeChatModelCombobox({
+         aria-current={current || undefined}
+         onSelect={() => onSelect(choice.value)}
+       >
++        <NativeChatModelIcon model={choice.value} />
+         <NativeChatSessionOptionChoiceBody
+           label={label}
+           description={nativeChatModelDescription(choice.value, choice.description, t)}
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelNeedsCliUpdateRow.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelNeedsCliUpdateRow.tsx
+index c496630..2731cca 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelNeedsCliUpdateRow.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelNeedsCliUpdateRow.tsx
+@@ -4,6 +4,7 @@ import { CommandItem } from '@/components/ui/command'
+ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+ import { useTranslate } from '@/i18n/use-translate'
+ import { agentCliProductName } from '@/components/agent-cli-update/agent-cli-product-name'
++import { NativeChatModelIcon } from './NativeChatModelIcon'
+ import type { AgentCliModelRequirement } from '../../../../../../../shared/agent-launch/installation/agent-cli-update'
+ import type { SessionOptionsCliUpdate } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+ 
+@@ -29,6 +30,7 @@ export function NativeChatModelNeedsCliUpdateRow({
+       <Tooltip>
+         <TooltipTrigger asChild>
+           <span className="flex min-w-0 flex-1 items-center gap-2">
++            <NativeChatModelIcon model={model.id} />
+             <span className="min-w-0 flex-1 truncate py-0.5 text-muted-foreground">
+               {model.name}
+             </span>
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+index 35852ed..2ee8335 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+@@ -13,18 +13,9 @@ import type {
+   CcSwitchSelection
+ } from '../../../../../../../shared/cc-switch/cc-switch-types'
+ import { NativeChatModelCombobox } from './NativeChatModelCombobox'
++import { nativeChatModelBrand, type NativeChatModelBrand } from './native-chat-model-brand'
+ 
+-type Brand = 'all' | 'openai' | 'anthropic' | 'other'
+-
+-function brandOf(model: string): Brand {
+-  if (/claude|opus|sonnet|haiku|fable/i.test(model)) {
+-    return 'anthropic'
+-  }
+-  if (/gpt|codex|^o[134](?:-|$)/i.test(model)) {
+-    return 'openai'
+-  }
+-  return 'other'
+-}
++type Brand = 'all' | NativeChatModelBrand
+ 
+ export function NativeChatModelRoutePicker(props: {
+   choices: readonly SessionOptionSelectChoice[]
+@@ -60,7 +51,7 @@ export function NativeChatModelRoutePicker(props: {
+     }
+   }
+   const matchesBrand = (model: string, selected = brand): boolean =>
+-    selected === 'all' || brandOf(model) === selected
++    selected === 'all' || nativeChatModelBrand(model) === selected
+   const suppliers = props.providers.filter((provider) =>
+     provider.models.some((entry) => matchesBrand(entry.id))
+   )
+@@ -117,7 +108,8 @@ export function NativeChatModelRoutePicker(props: {
+           {brands
+             .filter(
+               (entry) =>
+-                entry.id === 'all' || [...choices.keys()].some((id) => brandOf(id) === entry.id)
++                entry.id === 'all' ||
++                [...choices.keys()].some((id) => nativeChatModelBrand(id) === entry.id)
+             )
+             .map((entry) => (
+               <Tooltip key={entry.id}>
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatPermissionModePicker.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatPermissionModePicker.tsx
+index e74cdaa..92b3212 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatPermissionModePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatPermissionModePicker.tsx
+@@ -96,7 +96,7 @@ export type NativeChatPermissionModePickerProps = {
+   agent?: string | null
+   disabled?: boolean
+   currentLabel?: string
+-  /** `icon` is the composer pill: the mode's neutral icon alone, named by its tooltip. */
++  /** `icon` is the composer pill: the mode's icon alone, named by its tooltip. */
+   appearance?: 'icon' | 'compact' | 'form'
+   activeValue?: string
+   onSelect: (mode: AgentChatPermissionMode) => void
+@@ -193,7 +193,13 @@ function NativeChatPermissionModePickerInner({
+           <DropdownMenuTrigger asChild disabled={disabled}>
+             <Button
+               type="button"
+-              variant={appearance === 'form' ? 'outline' : 'ghost'}
++              variant={
++                appearance === 'form'
++                  ? 'outline'
++                  : shown === 'full-access'
++                    ? 'ghost-warning'
++                    : 'ghost'
++              }
+               size={iconOnly ? 'icon' : 'toolbar'}
+               aria-label={
+                 // An unrecognized value falls back to the title, which must not be said twice.
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx
+index 3a32bc6..3c5feaf 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx
+@@ -3,8 +3,10 @@ import { Button } from '@/components/ui/button'
+ import { PopoverTrigger } from '@/components/ui/popover'
+ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+ import { useTranslate } from '@/i18n/use-translate'
++import { NativeChatModelIcon } from './NativeChatModelIcon'
+ 
+ export function NativeChatPickerTrigger(props: {
++  modelId: string | undefined
+   modelLabel: string
+   /** The options' values, shown after the model; empty when there are none to show. */
+   optionsLabel: string
+@@ -45,6 +47,7 @@ export function NativeChatPickerTrigger(props: {
+             }}
+           >
+             <span data-composer-label className="flex min-w-0 items-center gap-1">
++              <NativeChatModelIcon model={props.modelId} />
+               <span className="truncate text-chat-foreground">{props.modelLabel}</span>
+               {props.optionsLabel ? <span className="shrink-0">{props.optionsLabel}</span> : null}
+               <ChevronDown className="size-3" />
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+index 9f0c7f0..14f36f9 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+@@ -174,6 +174,11 @@ export function NativeChatSessionOptionPopover(props: {
+       }}
+     >
+       <NativeChatPickerTrigger
++        modelId={
++          route?.model ??
++          model.fallbackModel ??
++          (model.kind.type === 'select' ? model.kind.currentValue : undefined)
++        }
+         modelLabel={modelLabel}
+         optionsLabel={optionsLabel}
+         tooltipLabel={tooltipLabel}
+diff --git a/src/renderer/src/components/right-sidebar/activity-bar/activity-bar-arrangement.test.ts b/src/renderer/src/components/right-sidebar/activity-bar/activity-bar-arrangement.test.ts
+index afeaf57..c7e88d5 100644
+--- a/src/renderer/src/components/right-sidebar/activity-bar/activity-bar-arrangement.test.ts
++++ b/src/renderer/src/components/right-sidebar/activity-bar/activity-bar-arrangement.test.ts
+@@ -76,11 +76,27 @@ describe('activity bar arrangement', () => {
+   it.each([
+     [
+       ['explorer', 'plugin:test/panel', 'vault'],
+-      ['explorer', 'plugin:test/panel', 'vault', 'workspaces', 'pr-checks', 'source-control']
++      [
++        'explorer',
++        'plugin:test/panel',
++        'vault',
++        'workspaces',
++        'pr-checks',
++        'source-control',
++        'network'
++      ]
+     ],
+     [
+       ['plugin:test/panel', 'explorer', 'vault'],
+-      ['plugin:test/panel', 'explorer', 'vault', 'workspaces', 'pr-checks', 'source-control']
++      [
++        'plugin:test/panel',
++        'explorer',
++        'vault',
++        'workspaces',
++        'pr-checks',
++        'source-control',
++        'network'
++      ]
+     ]
+   ])('inserts folder tabs using the production default for saved %j', (saved, expected) => {
+     const defaults = getDefaultRightSidebarActivityItems({
+@@ -161,13 +177,14 @@ describe('activity bar arrangement', () => {
+       'bot-activity',
+       'bot-connectors',
+       'bot-chats',
+-      'explorer'
++      'explorer',
++      'network'
+     ])
+     expect(
+       arrangeActivityItems(botItems, ['bot-chats', 'bot-activity', 'explorer']).map(
+         (item) => item.id
+       )
+-    ).toEqual(['bot-chats', 'bot-activity', 'bot-connectors', 'explorer'])
++    ).toEqual(['bot-chats', 'bot-activity', 'bot-connectors', 'explorer', 'network'])
+   })
+   it('keeps workspace and bot-page orders apart in both move sequences', () => {
+     const workspaceIds = ['explorer', 'checks', 'source-control', 'plugin:test/panel']
+diff --git a/src/renderer/src/components/right-sidebar/activity-bar/right-sidebar-default-activity-items.ts b/src/renderer/src/components/right-sidebar/activity-bar/right-sidebar-default-activity-items.ts
+index 2c56ba3..5554940 100644
+--- a/src/renderer/src/components/right-sidebar/activity-bar/right-sidebar-default-activity-items.ts
++++ b/src/renderer/src/components/right-sidebar/activity-bar/right-sidebar-default-activity-items.ts
+@@ -2,6 +2,7 @@ import {
+   Activity,
+   Files,
+   GitBranch,
++  Globe,
+   House,
+   ListChecks,
+   MessagesSquare,
+@@ -126,6 +127,13 @@ export function getDefaultRightSidebarActivityItems({
+       title: t('auto.components.right.sidebar.index.441733b630', 'Ports'),
+       shortcut: portsShortcut === 'Unassigned' ? '' : portsShortcut,
+       remoteHostOnly: true
++    },
++    {
++      id: 'network',
++      icon: Globe,
++      title: t('settings.managedNetwork.panelTitle', 'Network'),
++      shortcut: '',
++      onBotPage: true
+     }
+   ]
+ }
+diff --git a/src/renderer/src/components/right-sidebar/right-sidebar-panel-content.tsx b/src/renderer/src/components/right-sidebar/right-sidebar-panel-content.tsx
+index 23cf99b..82692e6 100644
+--- a/src/renderer/src/components/right-sidebar/right-sidebar-panel-content.tsx
++++ b/src/renderer/src/components/right-sidebar/right-sidebar-panel-content.tsx
+@@ -13,6 +13,7 @@ const FolderWorkspaceSourceControl = lazy(
+ const SourceControl = lazy(() => import('./source-control/panel/SourceControl'))
+ const ChecksPanel = lazy(() => import('./checks-panel/ChecksPanel'))
+ const PortsPanel = lazy(() => import('./ports/PortsPanel'))
++const NetworkPanel = lazy(() => import('./network/NetworkPanel'))
+ const AiVaultSidebarPanel = lazy(() => import('./ai-vault/panel/AiVaultSidebarPanel'))
+ const FolderWorkspaceWorktreesPanel = lazy(
+   () => import('./folder-workspaces/FolderWorkspaceWorktreesPanel')
+@@ -62,6 +63,7 @@ export function RightSidebarPanelContent({
+         {effectiveTab === 'ports' && (
+           <PortsPanel isVisible={rightSidebarOpen && effectiveTab === 'ports'} />
+         )}
++        {effectiveTab === 'network' && rightSidebarOpen && <NetworkPanel />}
+         {effectiveTab === 'vault' && (
+           <AiVaultSidebarPanel
+             focusSearch={focusVaultSearch}
+diff --git a/src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx b/src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx
+index 8a205b7..53caea1 100644
+--- a/src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx
++++ b/src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx
+@@ -1,4 +1,5 @@
+ import { useEffect, useRef, useState } from 'react'
++import { ArrowDown, ArrowUp, ChevronRight } from 'lucide-react'
+ import type {
+   NetworkEntry,
+   NetworkScope,
+@@ -6,6 +7,8 @@ import type {
+ } from '../../../../../../shared/network/managed-network'
+ import { formatBytes } from '../../../../../../shared/text/format-bytes'
+ import { Input } from '@/components/ui/input'
++import { Badge } from '@/components/ui/badge'
++import { cn } from '@/lib/class-names'
+ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+ import { useIntlLocale, useTranslate, type Translate } from '@/i18n/use-translate'
+ 
+@@ -13,11 +16,14 @@ const REFRESH_DELAY_MS = 2_000
+ type GetConnections = (scope: NetworkScope) => Promise<NetworkSnapshot>
+ 
+ export function ManagedNetworkConnections({
+-  getConnections
++  getConnections,
++  appearance = 'settings'
+ }: {
+   getConnections: GetConnections
++  appearance?: 'settings' | 'sidebar'
+ }): React.JSX.Element {
+   const t = useTranslate()
++  const sidebar = appearance === 'sidebar'
+   const systemSupported = window.api.platform.get().platform === 'darwin'
+   const [scope, setScope] = useState<NetworkScope>(systemSupported ? 'computer' : 'managed')
+   return (
+@@ -28,7 +34,7 @@ export function ManagedNetworkConnections({
+           setScope(value)
+         }
+       }}
+-      className="mb-4"
++      className={sidebar ? 'mx-2 mb-2 min-h-0 flex-1' : 'mb-4'}
+     >
+       <TabsList size="sm" aria-label={t('settings.managedNetwork.scope', 'Connection scope')}>
+         <TabsTrigger value="computer" disabled={!systemSupported}>
+@@ -36,17 +42,31 @@ export function ManagedNetworkConnections({
+         </TabsTrigger>
+         <TabsTrigger value="managed">{t('settings.managedNetwork.managed', 'Managed')}</TabsTrigger>
+       </TabsList>
+-      <TabsContent value={scope} key={scope}>
++      <TabsContent
++        value={scope}
++        key={scope}
++        className={sidebar ? 'flex min-h-0 flex-1 flex-col' : undefined}
++      >
+         <p className="mb-2 text-settings-detail text-muted-foreground">
+-          {scope === 'computer'
+-            ? t(
+-                'settings.managedNetwork.computerHelp',
+-                'Current macOS TCP and UDP sockets. The system reports IP addresses, cumulative bytes and owning processes. Proxy routes may be unknown.'
+-              )
+-            : t(
+-                'settings.managedNetwork.managedHelp',
+-                'Connections passing through Orca’s managed proxy. Local work, independent programs and traffic using other routes may be absent.'
+-              )}
++          {sidebar
++            ? scope === 'computer'
++              ? t(
++                  'settings.managedNetwork.computerSidebarHelp',
++                  'Local sockets and cumulative traffic. Times are first observations; routes may be unknown.'
++                )
++              : t(
++                  'settings.managedNetwork.managedSidebarHelp',
++                  'Connections through this desktop’s managed proxy only.'
++                )
++            : scope === 'computer'
++              ? t(
++                  'settings.managedNetwork.computerHelp',
++                  'Current macOS TCP and UDP sockets. The system reports IP addresses, cumulative bytes and owning processes. Proxy routes may be unknown.'
++                )
++              : t(
++                  'settings.managedNetwork.managedHelp',
++                  'Connections passing through Orca’s managed proxy. Local work, independent programs and traffic using other routes may be absent.'
++                )}
+         </p>
+         {!systemSupported && (
+           <p className="mb-2 text-settings-detail text-muted-foreground">
+@@ -56,7 +76,7 @@ export function ManagedNetworkConnections({
+             )}
+           </p>
+         )}
+-        <ConnectionList scope={scope} getConnections={getConnections} />
++        <ConnectionList scope={scope} getConnections={getConnections} sidebar={sidebar} />
+       </TabsContent>
+     </Tabs>
+   )
+@@ -64,10 +84,12 @@ export function ManagedNetworkConnections({
+ 
+ function ConnectionList({
+   scope,
+-  getConnections
++  getConnections,
++  sidebar
+ }: {
+   scope: NetworkScope
+   getConnections: GetConnections
++  sidebar: boolean
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const [snapshot, setSnapshot] = useState<NetworkSnapshot>()
+@@ -128,7 +150,14 @@ function ConnectionList({
+   const query = filter.trim().toLowerCase()
+   const entries =
+     snapshot?.entries.filter((entry) =>
+-      [entry.host, entry.port, entry.processName, entry.pid, entry.localAddress].some((value) =>
++      [
++        entry.host,
++        entry.port,
++        entry.processName,
++        entry.pid,
++        entry.localAddress,
++        sourceLabel(t, entry.source)
++      ].some((value) =>
+         String(value ?? '')
+           .toLowerCase()
+           .includes(query)
+@@ -136,7 +165,7 @@ function ConnectionList({
+     ) ?? []
+   const filterLabel = t('settings.managedNetwork.filter', 'Filter by application, PID or address')
+   return (
+-    <div ref={listRef} className="space-y-2">
++    <div ref={listRef} className={sidebar ? 'flex min-h-0 flex-1 flex-col gap-2' : 'space-y-2'}>
+       <Input
+         aria-label={filterLabel}
+         placeholder={filterLabel}
+@@ -161,7 +190,13 @@ function ConnectionList({
+         </p>
+       )}
+       {entries.length > 0 ? (
+-        <ul className="scrollbar-sleek max-h-80 divide-y divide-border overflow-y-auto">
++        <ul
++          aria-label={t('settings.managedNetwork.connections', 'Network connections')}
++          className={cn(
++            'scrollbar-sleek min-h-0 overflow-y-auto',
++            sidebar ? 'flex-1' : 'max-h-80 divide-y divide-border'
++          )}
++        >
+           {entries.map((entry) => (
+             <ConnectionRow key={entry.id} entry={entry} />
+           ))}
+@@ -196,7 +231,7 @@ function ConnectionRow({ entry }: { entry: NetworkEntry }): React.JSX.Element {
+   const t = useTranslate()
+   const locale = useIntlLocale()
+   const unknown = t('settings.managedNetwork.unknown', 'Unknown')
+-  let route = unknown
++  let route = t('settings.managedNetwork.routeUnknown', 'Route unknown')
+   if (entry.route === 'proxy') {
+     route = t('settings.managedNetwork.routeProxy', 'Proxy')
+   }
+@@ -212,27 +247,80 @@ function ConnectionRow({ entry }: { entry: NetworkEntry }): React.JSX.Element {
+       ? t('settings.managedNetwork.noRemote', 'No remote address')
+       : `${host}:${entry.port}`
+   const time = new Date(entry.startedAt).toLocaleTimeString(locale)
++  const process = entry.processName ?? sourceLabel(t, entry.source)
++  const timeLabel =
++    entry.source === 'system'
++      ? t('settings.managedNetwork.firstObserved', 'First observed')
++      : t('settings.managedNetwork.opened', 'Opened')
+   return (
+     <li>
+-      <details className="space-y-1 py-2">
+-        <summary className="cursor-pointer break-all text-sm">
+-          <span className="font-mono">{destination}</span>
+-          <span className="ml-2 text-settings-detail text-muted-foreground">
+-            {entry.pid
+-              ? t('settings.managedNetwork.processId', '{{process}} · PID {{pid}}', {
+-                  process: entry.processName ?? sourceLabel(t, entry.source),
+-                  pid: entry.pid
+-                })
+-              : sourceLabel(t, entry.source)}{' '}
+-            · {route}
+-          </span>
+-          {entry.state === 'failed' && (
+-            <span className="ml-2 text-settings-detail text-destructive">
+-              {t('settings.managedNetwork.failed', 'Failed')}
++      <details className="group rounded-md open:bg-accent/50">
++        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md px-1.5 py-1.5 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
++          <span
++            aria-hidden
++            className={cn(
++              'size-1.5 shrink-0 rounded-full',
++              entry.state === 'failed' || entry.state === 'blocked'
++                ? 'bg-destructive'
++                : 'bg-muted-foreground'
++            )}
++          />
++          <span className="min-w-0 flex-1">
++            <span className="flex items-center justify-between gap-2">
++              <span className="truncate font-mono text-sm" title={destination}>
++                {destination}
++              </span>
++              <Badge
++                variant={
++                  entry.route === 'proxy'
++                    ? 'success'
++                    : entry.route === 'blocked'
++                      ? 'warning'
++                      : 'referenceLabel'
++                }
++              >
++                {route}
++              </Badge>
+             </span>
+-          )}
++            <span className="flex flex-wrap items-center gap-x-1 text-2xs text-muted-foreground">
++              <span className="max-w-full truncate" title={process}>
++                {process}
++              </span>
++              <span aria-label={`${timeLabel} ${time}`}>· {time}</span>
++              <span className="inline-flex items-center gap-0.5">
++                <ArrowUp className="size-3" aria-hidden />
++                <span className="sr-only">{t('settings.managedNetwork.sent', 'Sent')} </span>
++                {entry.bytesSent === null ? unknown : formatBytes(entry.bytesSent)}
++              </span>
++              <span className="inline-flex items-center gap-0.5">
++                <ArrowDown className="size-3" aria-hidden />
++                <span className="sr-only">
++                  {t('settings.managedNetwork.received', 'Received')}{' '}
++                </span>
++                {entry.bytesReceived === null ? unknown : formatBytes(entry.bytesReceived)}
++              </span>
++              {entry.state === 'failed' && (
++                <span className="text-destructive">
++                  {t('settings.managedNetwork.failed', 'Failed')}
++                </span>
++              )}
++            </span>
++          </span>
++          <ChevronRight
++            className="size-3 shrink-0 text-muted-foreground group-open:rotate-90"
++            aria-hidden
++          />
+         </summary>
+-        <div className="space-y-1 pl-4 text-settings-detail text-muted-foreground">
++        <div className="space-y-1 break-all px-5 pb-2 text-settings-detail text-muted-foreground">
++          <p className="font-mono">{destination}</p>
++          {entry.pid != null && (
++            <p>
++              {t('settings.managedNetwork.processId', '{{process}} · PID {{pid}}', {
++                process,
++                pid: entry.pid
++              })}
++            </p>
++          )}
+           <p>
+             {[entry.protocol, entry.socketState, entry.networkInterface]
+               .filter(Boolean)
+@@ -245,10 +333,7 @@ function ConnectionRow({ entry }: { entry: NetworkEntry }): React.JSX.Element {
+             {entry.bytesReceived === null ? unknown : formatBytes(entry.bytesReceived)}
+           </p>
+           <p>
+-            {entry.source === 'system'
+-              ? t('settings.managedNetwork.firstObserved', 'First observed')
+-              : t('settings.managedNetwork.opened', 'Opened')}{' '}
+-            {time}
++            {timeLabel} {time}
+           </p>
+           {entry.localAddress && (
+             <p className="font-mono">
+diff --git a/src/renderer/src/components/ui/badge.tsx b/src/renderer/src/components/ui/badge.tsx
+index 4caeb6d..77a3e63 100644
+--- a/src/renderer/src/components/ui/badge.tsx
++++ b/src/renderer/src/components/ui/badge.tsx
+@@ -29,6 +29,7 @@ const badgeVariants = cva(
+         /** A caution next to a name, such as a community plugin asking for trust. */
+         warning:
+           'border-status-warning-border bg-status-warning-background text-status-warning-text',
++        success: 'border-status-success-border bg-status-success-background text-status-success',
+         /** A skill, file or bot sitting inline in the chat message box, ringed while selected. */
+         promptPill:
+           'max-w-full border-border bg-secondary px-1.5 py-0 align-baseline text-muted-foreground data-[selected=true]:ring-1 data-[selected=true]:ring-ring data-[muted=true]:border-dashed data-[muted=true]:opacity-70',
+diff --git a/src/renderer/src/components/ui/button.tsx b/src/renderer/src/components/ui/button.tsx
+index ae30d5a..9ebe909 100644
+--- a/src/renderer/src/components/ui/button.tsx
++++ b/src/renderer/src/components/ui/button.tsx
+@@ -82,6 +82,8 @@ const buttonVariants = cva(
+         // A quiet row's Remove: text only until hover, so it does not compete with the row's actions.
+         'ghost-destructive':
+           'text-destructive hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15',
++        'ghost-warning':
++          'text-status-warning-text hover:bg-status-warning-background hover:text-status-warning-text data-[state=open]:bg-status-warning-background data-[state=open]:text-status-warning-text',
+         // A status that is also its fix, e.g. "Update in Slack": loud colour, link weight.
+         'warning-link': 'text-status-warning-foreground underline-offset-4 hover:underline',
+         // An inline action in a menu row, e.g. an account's Sign in: accent text, underlined while hovered or highlighted.
+diff --git a/src/renderer/src/i18n/locales/en.json b/src/renderer/src/i18n/locales/en.json
+index 8dc1da7..07d5fd6 100644
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -926,6 +926,11 @@
+   },
+   "settings": {
+     "managedNetwork": {
++      "panelTitle": "Network",
++      "localDesktop": "This desktop",
++      "computerSidebarHelp": "Local sockets and cumulative traffic. Times are first observations; routes may be unknown.",
++      "managedSidebarHelp": "Connections through this desktop’s managed proxy only.",
++      "routeUnknown": "Route unknown",
+       "proxyExample": "http://127.0.0.1:7897",
+       "processId": "{{process}} · PID {{pid}}",
+       "keywordDns": "DNS",
+diff --git a/src/renderer/src/i18n/locales/zh.json b/src/renderer/src/i18n/locales/zh.json
+index 7010c86..db95733 100644
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -205,6 +205,11 @@
+   },
+   "settings": {
+     "managedNetwork": {
++      "panelTitle": "网络",
++      "localDesktop": "本机桌面",
++      "computerSidebarHelp": "本机连接与累计流量；时间为首次观察，路线可能未知。",
++      "managedSidebarHelp": "仅显示经过本机桌面受管代理的连接。",
++      "routeUnknown": "路线未知",
+       "proxyExample": "http://127.0.0.1:7897",
+       "processId": "{{process}} · PID {{pid}}",
+       "keywordDns": "DNS",
+diff --git a/src/renderer/src/store/slices/right-sidebar/right-sidebar-route.ts b/src/renderer/src/store/slices/right-sidebar/right-sidebar-route.ts
+index 184399a..d4aa9b5 100644
+--- a/src/renderer/src/store/slices/right-sidebar/right-sidebar-route.ts
++++ b/src/renderer/src/store/slices/right-sidebar/right-sidebar-route.ts
+@@ -1,6 +1,7 @@
+-import type {
+-  ActiveRightSidebarTab,
+-  RightSidebarExplorerView
++import {
++  STATIC_RIGHT_SIDEBAR_TABS,
++  type ActiveRightSidebarTab,
++  type RightSidebarExplorerView
+ } from '../../../../../shared/ui-chrome/ui-chrome-types'
+ import { isPluginPanelTabKey } from '../../../../../shared/plugins/frames/plugin-tab-key'
+ 
+@@ -34,21 +35,10 @@ export function normalizeRightSidebarRoute(
+     }
+     return { rightSidebarTab: tab, rightSidebarExplorerView: 'files' }
+   }
+-  if (
+-    tab === 'explorer' ||
+-    tab === 'vault' ||
+-    tab === 'workspaces' ||
+-    tab === 'pr-checks' ||
+-    tab === 'source-control' ||
+-    tab === 'checks' ||
+-    tab === 'ports' ||
+-    tab === 'bot-activity' ||
+-    tab === 'bot-automations' ||
+-    tab === 'bot-connectors' ||
+-    tab === 'bot-chats'
+-  ) {
++  const staticTab = STATIC_RIGHT_SIDEBAR_TABS.find((value) => value === tab)
++  if (staticTab && staticTab !== 'search') {
+     return {
+-      rightSidebarTab: tab,
++      rightSidebarTab: staticTab,
+       rightSidebarExplorerView:
+         tab === 'explorer' ? normalizeRightSidebarExplorerView(explorerView) : 'files'
+     }
+diff --git a/src/shared/ui-chrome/ui-chrome-types.ts b/src/shared/ui-chrome/ui-chrome-types.ts
+index 247baf0..caaf676 100644
+--- a/src/shared/ui-chrome/ui-chrome-types.ts
++++ b/src/shared/ui-chrome/ui-chrome-types.ts
+@@ -99,6 +99,7 @@ export const STATIC_RIGHT_SIDEBAR_TABS = [
+   'source-control',
+   'checks',
+   'ports',
++  'network',
+   'bot-activity',
+   'bot-automations',
+   'bot-connectors',
+--- /dev/null
++++ b/src/renderer/src/components/native-chat/session/options/controls/native-chat-model-brand.ts
+@@ -0,0 +1,11 @@
++export type NativeChatModelBrand = 'openai' | 'anthropic' | 'other'
++
++export function nativeChatModelBrand(model: string | undefined): NativeChatModelBrand {
++  if (model && /claude|opus|sonnet|haiku|fable/i.test(model)) {
++    return 'anthropic'
++  }
++  if (model && /gpt|codex|(?:^|[/:])o[134](?:-|$)/i.test(model)) {
++    return 'openai'
++  }
++  return 'other'
++}
+--- /dev/null
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelIcon.tsx
+@@ -0,0 +1,18 @@
++import { Sparkles } from 'lucide-react'
++import { ClaudeIcon, OpenAIIcon } from '@/components/status-bar/accounts/provider-icons'
++import { nativeChatModelBrand } from './native-chat-model-brand'
++
++export function NativeChatModelIcon({ model }: { model: string | undefined }): React.JSX.Element {
++  const brand = nativeChatModelBrand(model)
++  return (
++    <span aria-hidden className="flex shrink-0 items-center" data-model-brand={brand}>
++      {brand === 'openai' ? (
++        <OpenAIIcon className="size-3.5" />
++      ) : brand === 'anthropic' ? (
++        <ClaudeIcon className="size-3.5" />
++      ) : (
++        <Sparkles className="size-3.5" />
++      )}
++    </span>
++  )
++}
+--- /dev/null
++++ b/src/renderer/src/components/right-sidebar/network/NetworkPanel.tsx
+@@ -0,0 +1,29 @@
++import { ManagedNetworkConnections } from '@/components/settings/advanced/network/ManagedNetworkConnections'
++import { useTranslate } from '@/i18n/use-translate'
++
++export default function NetworkPanel(): React.JSX.Element {
++  const t = useTranslate()
++  const api = window.api.settings.managedNetwork
++  return (
++    <section className="flex min-h-0 flex-1 flex-col" aria-labelledby="network-panel-title">
++      <header className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
++        <h2 id="network-panel-title" className="text-xs font-medium">
++          {t('settings.managedNetwork.panelTitle', 'Network')}
++        </h2>
++        <span className="text-2xs text-muted-foreground">
++          {t('settings.managedNetwork.localDesktop', 'This desktop')}
++        </span>
++      </header>
++      {api ? (
++        <ManagedNetworkConnections getConnections={api.connections} appearance="sidebar" />
++      ) : (
++        <p className="px-3 py-2 text-xs text-muted-foreground">
++          {t(
++            'settings.managedNetwork.desktopOnly',
++            'Managed network controls are available in the desktop app.'
++          )}
++        </p>
++      )}
++    </section>
++  )
++}

@@ -1,0 +1,102 @@
+Command: /Users/dragonfly/codeproject/Dravion/node_modules/.bin/vitest run --config vitest.config.ts test/workspace-image-studio.test.ts test/workspace-image-studio.integration.test.ts
+Hard timeout: 60 seconds
+Exit: 1
+
+ RUN  v5.0.5 /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+
+ ❯ test/workspace-image-studio.test.ts (16 tests | 3 failed) 496ms
+   × lists an observed unbound Plus account and explains both billing policy and missing employee binding 20ms
+   × keeps accounts without connections visible and follows explicit employee binding changes 17ms
+   × keeps paused and signed-out account explanations explicit even without an employee 16ms
+ ❯ test/workspace-image-studio.integration.test.ts (3 tests | 3 failed) 4367ms
+   × runs account A quota rejection and account B image generation through real RPC subprocesses, SQLite and authorized HTTP 1073ms
+   × retains an unknown image call across restart and requires confirmation without switching accounts 1653ms
+   × keeps a completed image receipt when a later quota error occurs and does not charge another account 1641ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/workspace-image-studio.integration.test.ts > runs account A quota rejection and account B image generation through real RPC subprocesses, SQLite and authorized HTTP
+Error: listen EPERM: operation not permitted 127.0.0.1
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+
+ FAIL  test/workspace-image-studio.integration.test.ts > retains an unknown image call across restart and requires confirmation without switching accounts
+TypeError: this.accountIDs is not a function
+ ❯ test/workspace-image-studio.integration.test.ts:55:76
+     53|   await f.role(a, "alpha"); await f.role(b, "beta");
+     54|   const job = await f.runtime.request<ImageStudioJob>("imageStudio.cre…
+     55|   await expect.poll(() => f.runtime.imageStudio.snapshot().jobs[0]?.st…
+       |                                                                            ^
+     56|   await f.reopen();
+     57|   expect(f.runtime.imageStudio.snapshot().jobs[0]?.state).toBe("unconf…
+
+Caused by: Error: Matcher did not succeed in time.
+ ❯ test/workspace-image-studio.integration.test.ts:55:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+
+ FAIL  test/workspace-image-studio.integration.test.ts > keeps a completed image receipt when a later quota error occurs and does not charge another account
+TypeError: this.accountIDs is not a function
+ ❯ test/workspace-image-studio.integration.test.ts:70:81
+     68|   await f.role(a, "alpha"); await f.role(b, "beta");
+     69|   await f.runtime.request("imageStudio.create", input());
+     70|   await expect.poll(() => f.runtime.imageStudio.snapshot().jobs.some(t…
+       |                                                                                 ^
+     71|   expect(f.runtime.imageStudio.snapshot().jobs[0]?.images).toHaveLengt…
+     72|   expect(f.events().filter(event => event.kind === "image-model")).toH…
+
+Caused by: Error: Matcher did not succeed in time.
+ ❯ test/workspace-image-studio.integration.test.ts:70:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+
+ FAIL  test/workspace-image-studio.test.ts > lists an observed unbound Plus account and explains both billing policy and missing employee binding
+WorkspaceError: 业务修改必须属于同一命令事务。
+ ❯ WorkspaceDatabase.assertWriting ../../packages/workspace-core/src/database.ts:240:28
+    238|   private assertWriting(): void {
+    239|     this.assertOpen();
+    240|     if (!this.depth) throw new WorkspaceError("TRANSACTION_REQUIRED", …
+       |                            ^
+    241|   }
+    242| }
+ ❯ WorkspaceDatabase.put ../../packages/workspace-core/src/database.ts:160:10
+ ❯ WorkspaceDesktopData.updateState host/workspace-data.ts:29:19
+ ❯ test/workspace-image-studio.test.ts:131:10
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+
+ FAIL  test/workspace-image-studio.test.ts > keeps accounts without connections visible and follows explicit employee binding changes
+WorkspaceError: 业务修改必须属于同一命令事务。
+ ❯ WorkspaceDatabase.assertWriting ../../packages/workspace-core/src/database.ts:240:28
+    238|   private assertWriting(): void {
+    239|     this.assertOpen();
+    240|     if (!this.depth) throw new WorkspaceError("TRANSACTION_REQUIRED", …
+       |                            ^
+    241|   }
+    242| }
+ ❯ WorkspaceDatabase.put ../../packages/workspace-core/src/database.ts:160:10
+ ❯ WorkspaceDesktopData.updateState host/workspace-data.ts:29:19
+ ❯ test/workspace-image-studio.test.ts:143:10
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯
+
+ FAIL  test/workspace-image-studio.test.ts > keeps paused and signed-out account explanations explicit even without an employee
+WorkspaceError: 业务修改必须属于同一命令事务。
+ ❯ WorkspaceDatabase.assertWriting ../../packages/workspace-core/src/database.ts:240:28
+    238|   private assertWriting(): void {
+    239|     this.assertOpen();
+    240|     if (!this.depth) throw new WorkspaceError("TRANSACTION_REQUIRED", …
+       |                            ^
+    241|   }
+    242| }
+ ❯ WorkspaceDatabase.put ../../packages/workspace-core/src/database.ts:160:10
+ ❯ WorkspaceDesktopData.updateState host/workspace-data.ts:29:19
+ ❯ test/workspace-image-studio.test.ts:159:10
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯
+
+
+ Test Files  2 failed (2)
+      Tests  6 failed | 13 passed (19)
+   Start at  13:06:18
+   Duration  5.26s (tests 81%, import 12%, transform 7%)
+

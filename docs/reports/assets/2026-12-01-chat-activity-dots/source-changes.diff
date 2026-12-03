@@ -1,0 +1,250 @@
+--- /dev/null
++++ after/src/renderer/src/components/native-chat/messages/reasoning/NativeChatActivityDots.tsx
+@@ -0,0 +1,30 @@
++import { useSyncExternalStore } from 'react'
++import { handleDotWaveAnimationStart } from '@/components/ui/shared-animation-clock'
++import { observeOffscreenAnimation } from '@/lib/window-activity/offscreen-animation-pause'
++import {
++  getWindowParkVisible,
++  subscribeWindowParkVisibility
++} from '@/lib/window-activity/window-park-visibility'
++
++export function NativeChatActivityDots(): React.JSX.Element {
++  const visible = useSyncExternalStore(
++    subscribeWindowParkVisibility,
++    getWindowParkVisible,
++    getWindowParkVisible
++  )
++
++  return (
++    <span
++      ref={observeOffscreenAnimation}
++      onAnimationStart={handleDotWaveAnimationStart}
++      aria-hidden="true"
++      data-native-chat-activity-dots=""
++      data-window-hidden={visible ? undefined : ''}
++      className="native-chat-activity-dots inline-flex size-4 shrink-0 items-center justify-between"
++    >
++      <span className="block size-1 rounded-full bg-current" />
++      <span className="block size-1 rounded-full bg-current" />
++      <span className="block size-1 rounded-full bg-current" />
++    </span>
++  )
++}
+--- before/src/renderer/src/components/native-chat/messages/reasoning/NativeChatTurnActivityLine.tsx
++++ after/src/renderer/src/components/native-chat/messages/reasoning/NativeChatTurnActivityLine.tsx
+@@ -20,7 +20,7 @@
+   NativeChatReasoningChevron
+ } from './NativeChatReasoningDisclosure'
+ import { useNativeChatDisclosure } from '../disclosure/native-chat-disclosure-store'
+-import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
++import { NativeChatActivityDots } from './NativeChatActivityDots'
+ 
+ // Literal keys with literal fallbacks: a dynamic key registers no catalog reference.
+ function statusLabel(
+@@ -70,7 +70,7 @@
+         aria-live="polite"
+         aria-atomic="true"
+       >
+-        <LoadingSpinner className="size-4 shrink-0" />
++        <NativeChatActivityDots />
+         <span id={labelId} className="min-w-0 truncate text-chat-foreground">
+           {label}
+         </span>
+--- /dev/null
++++ after/src/renderer/src/components/native-chat/messages/reasoning/NativeChatTurnActivityLine.fixture.tsx
+@@ -0,0 +1,85 @@
++import { useState } from 'react'
++import { defineFixture } from '@/component-fixtures/component-fixture'
++import { Button } from '@/components/ui/button'
++import { LoadingSpinner } from '@/components/ui/LoadingSpinner'
++import type { NativeChatLiveLine } from '../../../../../../shared/native-chat/transcript/row-content/native-chat-live-line'
++import { NativeChatTurnActivityLine } from './NativeChatTurnActivityLine'
++import '../../appearance/native-chat-appearance.css'
++
++const waiting: NativeChatLiveLine = {
++  thinking: false,
++  stopping: false,
++  activityText: null,
++  reasoning: null
++}
++
++const thinking: NativeChatLiveLine = {
++  ...waiting,
++  thinking: true,
++  reasoning: {
++    message: {
++      id: 'fixture-thought',
++      role: 'reasoning',
++      source: 'transcript',
++      blocks: [],
++      state: 'running',
++      timestamp: 1,
++      journalRevision: 1
++    },
++    markdown: 'Checking the supplied files before answering.\n\nOnly the active paragraph grows.'
++  }
++}
++
++function ActivityFixture({ baseline = false }: { baseline?: boolean }): React.JSX.Element {
++  const [line, setLine] = useState<NativeChatLiveLine | null>(waiting)
++  return (
++    <div className="native-chat-appearance space-y-6 p-6">
++      <div data-activity-preview="" className="min-h-6">
++        {baseline ? (
++          <div className="flex min-h-6 items-center gap-1.5 text-sm leading-relaxed text-chat-foreground-faint">
++            <LoadingSpinner className="size-4 shrink-0" />
++            <span className="text-chat-foreground">Working…</span>
++          </div>
++        ) : line ? (
++          <NativeChatTurnActivityLine line={line} />
++        ) : (
++          <p className="text-sm text-chat-foreground">Reply complete.</p>
++        )}
++      </div>
++      <div className="flex flex-wrap gap-2" data-fixture-controls="">
++        <Button size="sm" variant="outline" onClick={() => setLine(waiting)}>
++          Wait
++        </Button>
++        <Button size="sm" variant="outline" onClick={() => setLine(thinking)}>
++          Think
++        </Button>
++        <Button
++          size="sm"
++          variant="outline"
++          onClick={() => setLine({ ...waiting, activityText: 'Reading the project files' })}
++        >
++          Activity
++        </Button>
++        <Button
++          size="sm"
++          variant="outline"
++          onClick={() =>
++            setLine({ ...waiting, stopping: true, activityText: 'Reading the project files' })
++          }
++        >
++          Stop
++        </Button>
++        <Button size="sm" variant="outline" onClick={() => setLine(null)}>
++          Finish
++        </Button>
++      </div>
++    </div>
++  )
++}
++
++export const interactive = defineFixture({ width: 560, render: () => <ActivityFixture /> })
++export const narrow = defineFixture({ ...interactive, width: 280 })
++export const spinnerBaseline = defineFixture({
++  width: 560,
++  render: () => <ActivityFixture baseline />
++})
+--- before/src/renderer/src/assets/main.css
++++ after/src/renderer/src/assets/main.css
+@@ -2468,13 +2468,25 @@
+   }
+ }
+ 
+-.worker-dock-dot-grid > * {
++.worker-dock-dot-grid > *,
++.native-chat-activity-dots > * {
+   opacity: 0.9;
+   animation: worker-dock-dot-wave 2s ease-in-out infinite both;
+ }
+ 
++.native-chat-activity-dots > :nth-child(2) {
++  animation-delay: 200ms;
++}
++
++.native-chat-activity-dots > :nth-child(3) {
++  animation-delay: 400ms;
++}
++
+ /* Offscreen, the cells drop the wave instead of pausing it, so the reveal re-anchors their phase. */
+-.worker-dock-dot-grid[data-animation-offscreen] > * {
++.worker-dock-dot-grid[data-animation-offscreen] > *,
++.native-chat-activity-dots[data-animation-offscreen] > *,
++.native-chat-activity-dots[data-window-hidden] > *,
++[data-row-offscreen] .native-chat-activity-dots > * {
+   animation: none;
+ }
+ 
+@@ -2491,7 +2503,8 @@
+   .loading-spinner,
+   .animate-spin,
+   .animate-pulse,
+-  .worker-dock-dot-grid > * {
++  .worker-dock-dot-grid > *,
++  .native-chat-activity-dots > * {
+     animation: none;
+   }
+ }
+--- before/docs/requirements.md
++++ after/docs/requirements.md
+@@ -3,6 +3,14 @@
+ <a id="r97"></a>
+ 
+ ## R97　保留 Tavro 桌面基线，迁入指定工具能力
++
++<a id="r97-chat-activity-dots-20261201"></a>
++
++### 2026-12-01 回复等待动效
++
++用户要求改善聊天回复等待时动画的流畅度，替换旋转圈，并参考 21st.dev。普通聊天与 Code 共用的回复状态行采用轻柔的三点透明度波动，保留实际等待、思考、工具活动和停止文字，以及原思考内容展开交互。
++
++动画固定占位，不逐帧更新 React，不改变模型或消息执行链；离屏、窗口隐藏与系统减少动态效果时停止。组件采样与真实签名包验证分别记录，不把视觉平滑度表述为模型响应速度或整窗帧率提升。[实现与证据](reports/2026-12-01-chat-activity-dots.md)
+ 
+ <a id="r97-effort-slider-component-20261201"></a>
+ 
+--- before/docs/milestones/OT-desktop.md
++++ after/docs/milestones/OT-desktop.md
+@@ -1,4 +1,24 @@
+ # OT　Orca 原生桌面与指定能力迁入
++
++<a id="chat-activity-dots-20261201"></a>
++
++## 2026-12-01 回复等待三点动画
++
++对应 [R97 回复等待动效](../requirements.md#r97-chat-activity-dots-20261201)。聊天与 Code 的共用活动行将 12 步／秒旋转圈替换为固定占位、随主题字号缩放的三点呼吸。仅改变透明度，复用既有 2 秒点阵波动及文档时钟；3 点错开 0/200/400ms。共享离屏观察器、虚拟行离屏标记、文档可见性和减少动态效果均能移除动画；原有状态文字、优先级、aria-live 与思考展开逻辑保持原路径。
++
++真实浏览器组件验证 23.728 秒通过，覆盖浅深色、等待／思考／工具活动／停止、Enter/Space 展开、完成卸载、离屏恢复、虚拟行标记、动态减少动画、模拟窗口隐藏与 320px 窄窗。页面异常和资源失败均为 0，独立浏览器与 Vite 已关闭。[原始回执](../reports/assets/2026-12-01-chat-activity-dots/verification.json) · [复核脚本](../reports/assets/2026-12-01-chat-activity-dots/verify-activity.mjs)
++
++同一浏览器约 2 秒、121 次 requestAnimationFrame 采样，原圈出现 12 种角度、新点阵 97 种透明度组合，容器边界只有 1 种。独立 2.2 秒空闲 CDP 测量中两者布局数均为 0；新点阵脚本时间 0.131ms、任务时间 4.749ms，旧圈脚本时间 0ms、任务时间 0.724ms。该证据证明视觉连续性及稳定布局，不声称 CPU 降低、整窗 FPS 或模型延迟改善。
++
++完整 release 构建 49.897 秒通过。原生签名脚本的 `isMacRelease` 先读后初始化导致 ReferenceError，本轮将常量初始化放在身份解析前，保留原签名策略；使用命令级完整 Xcode。构建期间仅补齐 dev fixture 的 `source/blocks` 字段，生产源码保持不变。[构建回执](../reports/assets/2026-12-01-chat-activity-dots/verification/release-build.result.json) · [源码比对](../reports/assets/2026-12-01-chat-activity-dots/build-source-comparison.json)
++
++最终增量门禁 31 项通过 22、失败 9；本轮格式、lint、Web 类型、导入边界、设计系统与 CSS 作用域通过。失败为原有更新器 Node 类型、迁移 ratchet、本地化及其他页面 React compiler；不声明整仓全绿。临时索引已移除，真实 Git index SHA256 仍为 `a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`。[门禁输出](../reports/assets/2026-12-01-chat-activity-dots/scoped-gate-output.txt) · [索引回执](../reports/assets/2026-12-01-chat-activity-dots/scoped-gate-result.json)
++
++arm64 签名打包 27.492 秒完成，版本 `1.4.214-local.1796098011679.c276d0b22a8a`；严格签名通过，固定证书 SHA1 `A77F94A409470DB39D17639678DDAC3DB1BE6FDE`，CDHash `e497d98341bded37a6259744689c092111bcee12`。1,345 项 renderer 资源与本次构建相同，ASAR SHA256 为 `a5cd352c8ba8248af18dffce723fc18cdb4778af63239f28508bb04f165dc647`。[包校验](../reports/assets/2026-12-01-chat-activity-dots/package-result.json)
++
++签名完整 App 的隐藏验收 13.465 秒通过，验证隔离本地流式回合的三点、同一回合切换 Code、实际停止及提示卸载。页面异常 0，临时资料移除且受跟踪测试进程无残留；未调用线上模型。Electron 测试窗口虽原生隐藏，文档仍报告 visible，因此原生隐藏不作为文档隐藏暂停的验证证据。[包内回执](../reports/assets/2026-12-01-chat-activity-dots/packaged-ui/result.json) · [交付报告](../reports/2026-12-01-chat-activity-dots.md)
++
++最终安装完成：旧 PID 23763 正常退出，同卷原子替换 `/Applications/Tavro.app` 后经桌面入口打开新 PID 59466，1 个可见窗口稳定 10.36 秒。安装后严格签名及 ASAR 校验再次通过，旧包保留为 `.dravion/chat-activity-dots/previous-Tavro.app`。真实用户资料未用于测试，也未清理；无提交或推送。[安装回执](../reports/assets/2026-12-01-chat-activity-dots/installation.json)
+ 
+ <a id="effort-slider-component-20261201"></a>
+ 
+--- before/docs/source-provenance.md
++++ after/docs/source-provenance.md
+@@ -1,4 +1,10 @@
+ # 源码来源登记
++
++## 2026-12-01 回复等待三点动画
++
++按用户要求查找 21st.dev；公开目录和 [Status Loader / Quiet Loader](https://21st.dev/@sarat-asymmetrica/components/loader/quiet-loader) 已实际读取，作为低干扰装饰与真实状态文字的视觉方向参考。Typing Dot 旧候选链接返回 Page not found，未将其当作已取得的素材；没有复制远端组件源码或新增依赖。[来源回执](reports/assets/2026-12-01-chat-activity-dots/reference.json)
++
++本机搜索后，复用仓内已登记 Orca MIT 来源的 `worker-dock-dot-wave`、`shared-animation-clock`、共享离屏观察器及窗口可见性订阅；新增聊天三点排布，保留原 live region、状态优先级和 reasoning disclosure。夹具、签名打包与隔离 Electron 验证复用既有报告脚本，不触及真实账号与用户资料。[交付报告](reports/2026-12-01-chat-activity-dots.md)
+ 
+ ## 2026-12-01 用户提供的 EffortSlider 组件
+ 
+--- before/config/scripts/native-build/macos/build-computer-macos.mjs
++++ after/config/scripts/native-build/macos/build-computer-macos.mjs
+@@ -23,8 +23,8 @@
+   process.env.TAVRO_COMPUTER_MACOS_BUNDLE_ID ??
+   productIdentity.compatibility.legacyComputerUseBundleId
+ const displayName = 'Tavro Computer Use'
++const isMacRelease = macosReleasePolicy.isMacReleaseBuild()
+ const signingIdentity = resolveSigningIdentity()
+-const isMacRelease = macosReleasePolicy.isMacReleaseBuild()
+ const universalTriples = ['arm64-apple-macosx', 'x86_64-apple-macosx']
+ 
+ if (process.platform !== 'darwin') {

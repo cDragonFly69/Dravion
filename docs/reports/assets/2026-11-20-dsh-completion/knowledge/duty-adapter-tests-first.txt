@@ -1,0 +1,92 @@
+
+> @dravion/desktop-client@0.1.0 test
+> vitest run --config vitest.config.ts test/workspace-duty-adapter.test.ts test/workspace-duty.test.ts test/workspace-duty-protocol.test.ts
+
+
+ RUN  v5.0.5 /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+
+ ❯ test/workspace-duty-adapter.test.ts (25 tests | 4 failed) 21094ms
+   × does not accept non-proposal results: {"businessResult":{"state":"failed","summary":"无法验证"}} 20009ms
+   × consumes a durable terminal receipt after crash without replay, expired=false 26ms
+   × consumes a durable terminal receipt after crash without replay, expired=true 22ms
+   × cancels persisted unissued pending work before the restarted Host dispatches it 23ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/workspace-duty-adapter.test.ts > does not accept non-proposal results: {"businessResult":{"state":"failed","summary":"无法验证"}}
+Error: Test timed out in 10000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ test/workspace-duty-adapter.test.ts:194:2
+    192|   { businessResult: { state: "failed" as const, summary: "无法验证" } },
+    193|   { state: "failed" as const },
+    194| ])("does not accept non-proposal results: %j", async patch => {
+       |  ^
+    195|   const f = fixture(); await f.initialize(); const done = f.start(); a…
+    196|   f.agent.finish(result(patch)); expect(await done).toBeInstanceOf(Agg…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+
+ FAIL  test/workspace-duty-adapter.test.ts > does not accept non-proposal results: {"businessResult":{"state":"failed","summary":"无法验证"}}
+Error: Hook timed out in 10000ms.
+If this is a long-running hook, pass a timeout value as the last argument or configure it globally with "hookTimeout".
+ ❯ test/workspace-duty-adapter.test.ts:16:1
+     14|
+     15| const cleanup: (() => Promise<void>)[] = [];
+     16| afterEach(async () => { for (const close of cleanup.splice(0).reverse(…
+       | ^
+     17| const proposal = (title = "补实际回归") => `<dravion-initiative>${JSON.stri…
+     18| const usage = { inputTokens: 8, outputTokens: 3, cachedInputTokens: 2,…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+
+ FAIL  test/workspace-duty-adapter.test.ts > consumes a durable terminal receipt after crash without replay, expired=false
+ FAIL  test/workspace-duty-adapter.test.ts > consumes a durable terminal receipt after crash without replay, expired=true
+WorkspaceError: 工作区已经关闭。
+ ❯ WorkspaceDatabase.assertOpen ../../packages/workspace-core/src/database.ts:216:28
+    214|   }
+    215|   private assertOpen(): void {
+    216|     if (this.closed) throw new WorkspaceError("WORKSPACE_CLOSED", "工作区…
+       |                            ^
+    217|   }
+    218|   private assertWriting(): void {
+ ❯ WorkspaceDatabase.list ../../packages/workspace-core/src/database.ts:141:10
+ ❯ WorkspaceDesktopData.objects host/workspace-data.ts:33:26
+ ❯ WorkspaceDuty.initiatives host/workspace-duty.ts:164:54
+ ❯ test/workspace-duty-adapter.test.ts:234:33
+ ❯ WorkspaceDatabase.atomic ../../packages/workspace-core/src/database.ts:123:22
+ ❯ test/workspace-duty-adapter.test.ts:233:21
+ ❯ Object.reopen test/workspace-duty-adapter.test.ts:86:13
+ ❯ test/workspace-duty-adapter.test.ts:232:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+
+ FAIL  test/workspace-duty-adapter.test.ts > cancels persisted unissued pending work before the restarted Host dispatches it
+Error: NOT NULL constraint failed: records.id
+ ❯ WorkspaceDatabase.put ../../packages/workspace-core/src/database.ts:155:8
+    153|     if (body === undefined) throw new WorkspaceError("INVALID_RECORD",…
+    154|     this.database.prepare("INSERT INTO records (family, id, revision, …
+    155|       .run(family, id, revision, body);
+       |        ^
+    156|     return revision;
+    157|   }
+ ❯ test/workspace-duty-adapter.test.ts:255:21
+ ❯ WorkspaceDatabase.atomic ../../packages/workspace-core/src/database.ts:123:22
+ ❯ test/workspace-duty-adapter.test.ts:250:40
+ ❯ Object.reopen test/workspace-duty-adapter.test.ts:86:13
+ ❯ test/workspace-duty-adapter.test.ts:250:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+
+
+ Test Files  1 failed | 2 passed (3)
+      Tests  4 failed | 78 passed (82)
+   Start at  13:01:39
+   Duration  21.40s (tests 98%, import 1%, transform 1%)
+
+npm error Lifecycle script `test` failed with error:
+npm error code 1
+npm error path /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+npm error workspace @dravion/desktop-client@0.1.0
+npm error location /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+npm error command failed
+npm error command sh -c vitest run --config vitest.config.ts test/workspace-duty-adapter.test.ts test/workspace-duty.test.ts test/workspace-duty-protocol.test.ts

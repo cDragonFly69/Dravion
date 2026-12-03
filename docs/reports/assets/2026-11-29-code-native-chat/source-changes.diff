@@ -1,0 +1,705 @@
+--- a/resources/code-workbench-extension/package.json
++++ b/resources/code-workbench-extension/package.json
+@@ -1,11 +1,32 @@
+ {
+   "name": "dravion-workbench",
+   "displayName": "Dravion Workbench",
+-  "version": "1.0.0",
++  "version": "1.1.0",
+   "description": "Connects this Code workspace to its owning Dravion window.",
+   "license": "MIT",
+   "publisher": "dravion",
+   "main": "./extension.cjs",
++  "contributes": {
++    "viewsContainers": {
++      "secondarySidebar": [
++        {
++          "id": "dravion-chat",
++          "title": "Dravion",
++          "icon": "$(comment-discussion)"
++        }
++      ]
++    },
++    "views": {
++      "dravion-chat": [
++        {
++          "id": "dravion.conversations",
++          "name": "Dravion",
++          "type": "webview",
++          "icon": "$(comment-discussion)"
++        }
++      ]
++    }
++  },
+   "activationEvents": [
+     "*"
+   ],
+--- a/resources/code-workbench-extension/extension.cjs
++++ b/resources/code-workbench-extension/extension.cjs
+@@ -22,6 +22,22 @@
+   let socket
+   let disposed = false
+   let reconnect
++  const conversations = vscode.window.registerWebviewViewProvider('dravion.conversations', {
++    resolveWebviewView(view) {
++      view.webview.options = { enableScripts: false, localResourceRoots: [] }
++      // The owning renderer composites its existing live conversation into this native view.
++      view.webview.html =
++        '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><style>body{background:var(--vscode-sideBar-background);color:var(--vscode-descriptionForeground);font:var(--vscode-font-size) var(--vscode-font-family);padding:12px}</style></head><body>Dravion</body></html>'
++    }
++  })
++  const showConversations = async () => {
++    const configuration = vscode.workspace.getConfiguration('chat')
++    const builtIn = configuration.inspect('disableAIFeatures')
++    if (builtIn?.globalValue === undefined && builtIn?.workspaceValue === undefined) {
++      await configuration.update('disableAIFeatures', true, vscode.ConfigurationTarget.Global)
++    }
++    await vscode.commands.executeCommand('dravion.conversations.focus', { preserveFocus: true })
++  }
+   const readDirtyCount = () => {
+     const folders = vscode.workspace.workspaceFolders ?? []
+     const workspaceRoot = folders.length === 1 ? folders[0].uri.fsPath : ''
+@@ -91,6 +107,8 @@
+     switch (command?.kind) {
+       case 'toggleSidebar':
+         return vscode.commands.executeCommand('workbench.action.toggleSidebarVisibility')
++      case 'showConversations':
++        return showConversations()
+       case 'refresh':
+         // Refresh the explorer; the file service owns disk reloads and dirty conflicts.
+         return vscode.commands.executeCommand('workbench.files.action.refreshFilesExplorer')
+@@ -136,6 +154,12 @@
+     connection.addEventListener('open', () => {
+       output.appendLine('Connected to the owning Dravion window.')
+       reportState()
++      void showConversations().then(undefined, (error) => {
++        output.appendLine(`Could not open Dravion conversations: ${String(error)}`)
++        void vscode.window.showErrorMessage(
++          `Could not open Dravion conversations: ${String(error)}`
++        )
++      })
+     })
+     connection.addEventListener('message', async (event) => {
+       let message
+@@ -178,6 +202,7 @@
+   }
+   context.subscriptions.push(
+     output,
++    conversations,
+     vscode.commands.registerCommand('workbench.action.files.openFolder', openFolder),
+     vscode.workspace.onDidOpenTextDocument(reportState),
+     vscode.workspace.onDidChangeTextDocument(reportState),
+--- a/src/shared/code-workbench/code-server-api.ts
++++ b/src/shared/code-workbench/code-server-api.ts
+@@ -27,6 +27,7 @@
+ 
+ export type CodeServerCommand =
+   | { kind: 'toggleSidebar' }
++  | { kind: 'showConversations' }
+   | { kind: 'refresh' }
+   | { kind: 'openFile'; path: string }
+   | { kind: 'selectTheme' }
+--- a/src/main/code-workbench/code-server-validation.ts
++++ b/src/main/code-workbench/code-server-validation.ts
+@@ -87,6 +87,7 @@
+   const input = record(value)
+   switch (input.kind) {
+     case 'toggleSidebar':
++    case 'showConversations':
+     case 'refresh':
+     case 'selectTheme':
+     case 'browseThemeExtensions':
+--- a/src/main/code-workbench/code-server-ipc.ts
++++ b/src/main/code-workbench/code-server-ipc.ts
+@@ -21,6 +21,7 @@
+ import { ManagedCodeSession } from './code-server-session'
+ import { CodeServerOwner } from './code-server-manager'
+ import { observeCodeWorkbenchTheme } from './code-server-theme-observer'
++import { observeCodeConversationSlot } from './code-conversation-slot-observer'
+ import {
+   authorizeCodeServerWorkspace,
+   codeSessionId,
+@@ -226,6 +227,15 @@
+           console.error('[code-workbench] Theme synchronization failed:', error)
+         }
+       })
++      void observeCodeConversationSlot(
++        codeFrame,
++        session.input.sessionId,
++        new URL(frame.url).origin
++      ).catch((error: unknown) => {
++        if (isCurrent() && owner.current === session) {
++          console.error('[code-workbench] Conversation view synchronization failed:', error)
++        }
++      })
+     }
+     window.once('closed', retired)
+     sender.once('destroyed', retired)
+--- a/src/renderer/src/components/code-mode/CodeModeHost.tsx
++++ b/src/renderer/src/components/code-mode/CodeModeHost.tsx
+@@ -18,6 +18,8 @@
+ import { postToWorkbench, useCodeWorkbenchBridge } from './use-code-workbench-bridge'
+ import { useCodeServerBridge } from './use-code-server-bridge'
+ import { useCodeWorkbenchTheme } from './use-code-workbench-theme'
++import { useCodeConversationSlot } from './use-code-conversation-slot'
++import type { CodeConversationSlot } from '../../../../shared/code-workbench/code-conversation-slot'
+ import { useCodeProjectGuards } from './use-code-project-guards'
+ import { CodeThemeControls } from './CodeThemeControls'
+ import { CodeConversationPanel } from './CodeConversationPanel'
+@@ -40,7 +42,8 @@
+   frame,
+   url,
+   command,
+-  recover
++  recover,
++  conversationSlot
+ }: {
+   session: CodeProjectSession
+   layout: AppChromeLayout
+@@ -48,6 +51,7 @@
+   url: string | null
+   command: (command: CodeServerCommand) => void
+   recover?: () => Promise<void>
++  conversationSlot?: CodeConversationSlot | null
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const visible = useCodeMode((state) => state.visible)
+@@ -62,6 +66,7 @@
+   const conversationsOpen = useCodeMode((state) => state.conversationsOpen)
+   const editorRatio = useCodeMode((state) => state.editorRatio)
+   const [resizing, setResizing] = useState(false)
++  const embedded = session.executionHostId === 'local'
+   const confirmRecovery = useCodeProjectGuards(session, url, recover)
+   const branch = useAppStore(
+     (state) => selectKnownWorktreeById(state, session.worktreeId, session.executionHostId)?.branch
+@@ -88,13 +93,13 @@
+         <span className="h-4 w-px bg-border" />
+         <Button
+           variant="ghost"
+-          size="xs"
+-          className="h-7 shrink-0"
++          size="toolbar"
++          className="shrink-0"
+           disabled={openingFolder || switchingProject}
+           onClick={() => void openCodeFolder()}
+           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+         >
+-          <FolderOpen className="size-3.5" />
++          <FolderOpen className="size-4" />
+           {t('codeMode.openFolder', 'Open folder…')}
+         </Button>
+         {session.source === 'folder' ? (
+@@ -113,7 +118,7 @@
+           <TooltipTrigger asChild>
+             <span
+               data-code-project-root=""
+-              className="min-w-0 truncate font-mono text-xs text-muted-foreground"
++              className="min-w-0 max-w-64 truncate font-mono text-xs text-muted-foreground"
+             >
+               {session.root}
+             </span>
+@@ -144,7 +149,7 @@
+             <Button
+               variant="ghost-muted"
+               size="xs"
+-              className="h-7 max-w-72"
++              className="h-8 max-w-48"
+               title={latestPath}
+               disabled={commandsDisabled}
+               onClick={() => command({ kind: 'openFile', path: latestPath })}
+@@ -161,8 +166,13 @@
+           <Button
+             variant="ghost"
+             size="sm"
+-            aria-pressed={conversationsOpen}
+-            onClick={() => useCodeMode.setState({ conversationsOpen: !conversationsOpen })}
++            aria-pressed={embedded ? !!conversationSlot?.visible : conversationsOpen}
++            disabled={embedded && commandsDisabled}
++            onClick={() =>
++              embedded
++                ? command({ kind: 'showConversations' })
++                : useCodeMode.setState({ conversationsOpen: !conversationsOpen })
++            }
+           >
+             <MessageSquare className="size-4" />
+             {t('codeMode.conversations', 'Agent conversations')}
+@@ -225,7 +235,7 @@
+         <div
+           className="relative min-h-0 min-w-0"
+           style={{
+-            flex: conversationsOpen ? `${editorRatio} 1 0%` : '1 1 0%',
++            flex: !embedded && conversationsOpen ? `${editorRatio} 1 0%` : '1 1 0%',
+             pointerEvents: resizing ? 'none' : undefined
+           }}
+         >
+@@ -250,7 +260,7 @@
+             </div>
+           ) : null}
+         </div>
+-        {conversationsOpen ? (
++        {!embedded && conversationsOpen ? (
+           <ResizeHandle
+             direction="horizontal"
+             thin
+@@ -259,7 +269,7 @@
+             onRatioChange={(ratio) => useCodeMode.setState({ editorRatio: ratio })}
+           />
+         ) : null}
+-        <CodeConversationPanel session={session} />
++        <CodeConversationPanel session={session} slot={conversationSlot} />
+       </div>
+     </section>
+   )
+@@ -272,7 +282,17 @@
+   const frame = useRef<HTMLIFrameElement>(null)
+   const { url, command, recover } = useCodeServerBridge(props.session)
+   useCodeWorkbenchTheme(frame, props.session.id, url)
+-  return <CodeProjectFrame {...props} frame={frame} url={url} command={command} recover={recover} />
++  const conversationSlot = useCodeConversationSlot(frame, props.session.id, url)
++  return (
++    <CodeProjectFrame
++      {...props}
++      frame={frame}
++      url={url}
++      command={command}
++      recover={recover}
++      conversationSlot={conversationSlot}
++    />
++  )
+ }
+ 
+ function RemoteCodeProjectFrame(props: {
+@@ -291,6 +311,7 @@
+           value.kind === 'saveAll' ||
+           value.kind === 'assertClean' ||
+           value.kind === 'selectTheme' ||
++          value.kind === 'showConversations' ||
+           value.kind === 'browseThemeExtensions'
+         ) {
+           return
+--- a/src/renderer/src/components/code-mode/CodeConversationPanel.tsx
++++ b/src/renderer/src/components/code-mode/CodeConversationPanel.tsx
+@@ -1,4 +1,4 @@
+-import { useLayoutEffect, useRef } from 'react'
++import { useLayoutEffect, useRef, type CSSProperties } from 'react'
+ import { MessageSquare, X } from 'lucide-react'
+ import { toast } from 'sonner'
+ import { useAppStore } from '@/store'
+@@ -8,11 +8,15 @@
+ import { activateCodeWorkspace, useCodeMode, type CodeProjectSession } from './code-project-session'
+ import { isCodeConversationWorkspaceActive } from './code-conversation-dock'
+ import { codeConversationRestoreTabIds } from './code-conversation-ownership'
++import type { CodeConversationSlot } from '../../../../shared/code-workbench/code-conversation-slot'
++import { useActiveCodeWorkbenchTheme } from './use-code-workbench-theme'
+ 
+ export function CodeConversationPanel({
+-  session
++  session,
++  slot
+ }: {
+   session: CodeProjectSession
++  slot?: CodeConversationSlot | null
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const target = useRef<HTMLDivElement>(null)
+@@ -27,18 +31,39 @@
+   })
+   const editorRatio = useCodeMode((state) => state.editorRatio)
+   const open = useCodeMode((state) => state.conversationsOpen)
++  const embedded = session.executionHostId === 'local'
++  const theme = useActiveCodeWorkbenchTheme()
++  const style: CSSProperties & Record<`--${string}`, string | undefined> = embedded
++    ? {
++        position: 'absolute',
++        left: slot?.x ?? 0,
++        top: slot?.y ?? 0,
++        width: slot?.width ?? 0,
++        height: slot?.height ?? 0,
++        visibility: slot?.visible ? 'visible' : 'hidden',
++        '--background': theme?.tokens['--sidebar'],
++        '--tab-bar': theme?.tokens['--sidebar'],
++        '--left-titlebar-overhang': '0px'
++      }
++    : { flex: `${1 - editorRatio} 1 0%`, display: open ? undefined : 'none' }
+   useLayoutEffect(() => {
+     const element = target.current
+     if (!element) {
+       return
+     }
+-    useCodeMode.setState({ conversationDock: { sessionId: session.id, element } })
++    useCodeMode.setState({
++      conversationDock: {
++        sessionId: session.id,
++        element,
++        visible: embedded ? !!slot?.visible : open
++      }
++    })
+     return () => {
+       if (useCodeMode.getState().conversationDock?.element === element) {
+         useCodeMode.setState({ conversationDock: null })
+       }
+     }
+-  }, [session.id])
++  }, [session.id, embedded, slot?.visible, open])
+   const returnToProject = (): void => {
+     try {
+       activateCodeWorkspace(session)
+@@ -63,28 +88,31 @@
+     <aside
+       data-code-conversations=""
+       aria-label={t('codeMode.conversations', 'Agent conversations')}
++      data-code-native-slot={embedded ? '' : undefined}
+       className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-background"
+-      style={{ flex: `${1 - editorRatio} 1 0%`, display: open ? undefined : 'none' }}
++      style={style}
+     >
+-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+-        <MessageSquare className="size-4 shrink-0" />
+-        <span className="flex-1 truncate text-sm font-medium">
+-          {t('codeMode.conversations', 'Agent conversations')}
+-        </span>
+-        <Tooltip>
+-          <TooltipTrigger asChild>
+-            <Button
+-              size="icon-sm"
+-              variant="ghost"
+-              aria-label={t('codeMode.hideConversations', 'Hide conversations')}
+-              onClick={() => useCodeMode.setState({ conversationsOpen: false })}
+-            >
+-              <X className="size-4" />
+-            </Button>
+-          </TooltipTrigger>
+-          <TooltipContent>{t('codeMode.hideConversations', 'Hide conversations')}</TooltipContent>
+-        </Tooltip>
+-      </div>
++      {!embedded ? (
++        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
++          <MessageSquare className="size-4 shrink-0" />
++          <span className="flex-1 truncate text-sm font-medium">
++            {t('codeMode.conversations', 'Agent conversations')}
++          </span>
++          <Tooltip>
++            <TooltipTrigger asChild>
++              <Button
++                size="icon-sm"
++                variant="ghost"
++                aria-label={t('codeMode.hideConversations', 'Hide conversations')}
++                onClick={() => useCodeMode.setState({ conversationsOpen: false })}
++              >
++                <X className="size-4" />
++              </Button>
++            </TooltipTrigger>
++            <TooltipContent>{t('codeMode.hideConversations', 'Hide conversations')}</TooltipContent>
++          </Tooltip>
++        </div>
++      ) : null}
+       <div
+         ref={target}
+         className="relative flex min-h-0 flex-1 flex-col"
+--- a/src/renderer/src/components/code-mode/code-conversation-dock.ts
++++ b/src/renderer/src/components/code-mode/code-conversation-dock.ts
+@@ -11,7 +11,12 @@
+   const session = useCodeMode((state) => state.session)
+   const dock = useCodeMode((state) => state.conversationDock)
+   const visible = useCodeMode(
+-    (state) => state.visible && state.conversationsOpen && !state.switchingProject
++    (state) =>
++      state.visible &&
++      !state.switchingProject &&
++      (state.session?.executionHostId === 'local'
++        ? !!state.conversationDock?.visible
++        : state.conversationsOpen)
+   )
+   const active = useAppStore((state) =>
+     session ? isCodeConversationWorkspaceActive(state, session) : false
+--- a/src/renderer/src/components/code-mode/code-project-session.ts
++++ b/src/renderer/src/components/code-mode/code-project-session.ts
+@@ -45,7 +45,7 @@
+   phase: CodeServerState['phase']
+   conversationsOpen: boolean
+   editorRatio: number
+-  conversationDock: { sessionId: string; element: HTMLDivElement } | null
++  conversationDock: { sessionId: string; element: HTMLDivElement; visible: boolean } | null
+   theme: { sessionId: string; colors: CodeWorkbenchTheme } | null
+ }
+ 
+--- a/src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts
++++ b/src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts
+@@ -283,10 +283,20 @@
+   const selectInputs = useShallow(selectNativeChatAppearanceSettings)
+   const inputs = selectInputs(settings)
+   const systemPrefersDark = useSystemPrefersDark()
+-  const codeThemeBase = useActiveCodeWorkbenchTheme()?.base
++  const codeTheme = useActiveCodeWorkbenchTheme()
+   const measuredWidth = nativeChatColumnWidthBucket(measuredColumnWidthPx)
+-  return useMemo(
+-    () => nativeChatAppearanceStyle(inputs, measuredWidth, systemPrefersDark, codeThemeBase),
+-    [inputs, measuredWidth, systemPrefersDark, codeThemeBase]
+-  )
+-}
++  return useMemo(() => {
++    const style = nativeChatAppearanceStyle(
++      inputs,
++      measuredWidth,
++      systemPrefersDark,
++      codeTheme?.base
++    )
++    if (codeTheme) {
++      style['--chat-source-background'] =
++        codeTheme.tokens['--sidebar'] ?? codeTheme.tokens['--background']
++      style['--chat-source-foreground'] = codeTheme.tokens['--foreground']
++    }
++    return style
++  }, [inputs, measuredWidth, systemPrefersDark, codeTheme])
++}
+--- a/config/dravion-migration-sources.json
++++ b/config/dravion-migration-sources.json
+@@ -496,6 +496,10 @@
+     "src/renderer/src/components/project-context/ProjectContextEntries.tsx",
+     "src/renderer/src/components/project-context/ProjectContextEntryCard.tsx",
+     "src/renderer/src/components/project-context/ProjectContextSource.tsx",
++    "src/main/code-workbench/code-conversation-slot-observer.ts",
++    "src/shared/code-workbench/code-conversation-slot.ts",
++    "src/shared/code-workbench/code-conversation-slot.test.ts",
++    "src/renderer/src/components/code-mode/use-code-conversation-slot.ts",
+     "src/main/code-workbench/code-server-theme-observer.ts",
+     "src/shared/code-workbench/code-workbench-theme.ts",
+     "src/shared/code-workbench/code-workbench-theme.test.ts",
+--- /dev/null
++++ b/src/main/code-workbench/code-conversation-slot-observer.ts
+@@ -0,0 +1,56 @@
++import type { WebFrameMain } from 'electron'
++import {
++  CODE_CONVERSATION_CONTAINER_ID,
++  CODE_CONVERSATION_SLOT_CHANNEL
++} from '../../shared/code-workbench/code-conversation-slot'
++
++/** Read geometry in the owned frame; the host retains all chat state and privileged APIs. */
++export async function observeCodeConversationSlot(
++  frame: WebFrameMain,
++  sessionId: string,
++  parentOrigin: string
++): Promise<void> {
++  await frame.executeJavaScript(`(() => {
++    const channel = ${JSON.stringify(CODE_CONVERSATION_SLOT_CHANNEL)};
++    const containerId = ${JSON.stringify(CODE_CONVERSATION_CONTAINER_ID)};
++    const sessionId = ${JSON.stringify(sessionId)};
++    const targetOrigin = ${JSON.stringify(parentOrigin === 'null' ? '*' : parentOrigin)};
++    let previous = '';
++    let pending = 0;
++    let body = null;
++    const publish = () => {
++      pending = 0;
++      const container = document.getElementById(containerId);
++      const next = container?.querySelector('.pane-body');
++      if (next !== body) {
++        resize.disconnect();
++        body = next;
++        if (body) resize.observe(body);
++      }
++      const bounds = body?.getBoundingClientRect();
++      let slot = null;
++      if (bounds?.width > 0 && bounds.height > 0 && body.checkVisibility()) {
++        const blocked = [...document.querySelectorAll('.quick-input-widget, .context-view, .monaco-dialog-modal-block, .notifications-center')]
++          .some(element => element.checkVisibility() && element.getBoundingClientRect().width > 0);
++        slot = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, visible: !blocked };
++      }
++      const content = JSON.stringify(slot);
++      if (content === previous) return;
++      previous = content;
++      parent.postMessage({ channel, sessionId, slot }, targetOrigin);
++    };
++    const schedule = () => { if (!pending) pending = requestAnimationFrame(publish); };
++    const resize = new ResizeObserver(schedule);
++    const mutations = new MutationObserver(schedule);
++    mutations.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'aria-hidden'] });
++    addEventListener('resize', schedule);
++    schedule();
++    addEventListener('pagehide', () => {
++      cancelAnimationFrame(pending);
++      mutations.disconnect();
++      resize.disconnect();
++      removeEventListener('resize', schedule);
++      parent.postMessage({ channel, sessionId, slot: null }, targetOrigin);
++    }, { once: true });
++  })()`)
++}
+--- /dev/null
++++ b/src/shared/code-workbench/code-conversation-slot.ts
+@@ -0,0 +1,47 @@
++export const CODE_CONVERSATION_SLOT_CHANNEL = 'dravion:code-conversation-slot'
++export const CODE_CONVERSATION_CONTAINER_ID = 'workbench.view.extension.dravion-chat'
++
++export type CodeConversationSlot = {
++  x: number
++  y: number
++  width: number
++  height: number
++  visible: boolean
++}
++
++/** A Code frame may describe its own view rectangle, never draw outside its viewport. */
++export function parseCodeConversationSlot(
++  value: unknown,
++  viewport: { width: number; height: number }
++): CodeConversationSlot | null {
++  if (!value || typeof value !== 'object') {
++    return null
++  }
++  if (
++    !('x' in value) ||
++    typeof value.x !== 'number' ||
++    !('y' in value) ||
++    typeof value.y !== 'number' ||
++    !('width' in value) ||
++    typeof value.width !== 'number' ||
++    !('height' in value) ||
++    typeof value.height !== 'number' ||
++    !('visible' in value) ||
++    typeof value.visible !== 'boolean'
++  ) {
++    return null
++  }
++  const { x, y, width, height, visible } = value
++  if (
++    ![x, y, width, height].every(Number.isFinite) ||
++    x < 0 ||
++    y < 0 ||
++    width <= 0 ||
++    height <= 0 ||
++    x + width > viewport.width + 1 ||
++    y + height > viewport.height + 1
++  ) {
++    return null
++  }
++  return { x, y, width, height, visible }
++}
+--- /dev/null
++++ b/src/shared/code-workbench/code-conversation-slot.test.ts
+@@ -0,0 +1,23 @@
++import { describe, expect, it } from 'vitest'
++import { parseCodeConversationSlot } from './code-conversation-slot'
++
++describe('native conversation view boundary', () => {
++  it('accepts a finite view inside Code and rejects rectangles outside its viewport', () => {
++    const viewport = { width: 1440, height: 900 }
++    const slot = { x: 1000, y: 36, width: 440, height: 840, visible: true }
++    expect(parseCodeConversationSlot(slot, viewport)).toEqual(slot)
++    for (const invalid of [
++      null,
++      {},
++      { ...slot, x: -1 },
++      { ...slot, y: Infinity },
++      { ...slot, width: 600 },
++      { ...slot, height: 900 },
++      { ...slot, width: 0 },
++      { ...slot, x: '1000' },
++      { ...slot, visible: 'true' }
++    ]) {
++      expect(parseCodeConversationSlot(invalid, viewport)).toBeNull()
++    }
++  })
++})
+--- /dev/null
++++ b/src/renderer/src/components/code-mode/use-code-conversation-slot.ts
+@@ -0,0 +1,42 @@
++import { useEffect, useState, type RefObject } from 'react'
++import {
++  CODE_CONVERSATION_SLOT_CHANNEL,
++  parseCodeConversationSlot,
++  type CodeConversationSlot
++} from '../../../../shared/code-workbench/code-conversation-slot'
++import { useCodeMode } from './code-project-session'
++
++export function useCodeConversationSlot(
++  frame: RefObject<HTMLIFrameElement | null>,
++  sessionId: string,
++  url: string | null
++): CodeConversationSlot | null {
++  const [current, setCurrent] = useState<{ url: string; slot: CodeConversationSlot } | null>(null)
++  useEffect(() => {
++    if (!url) {
++      return
++    }
++    const origin = new URL(url, location.href).origin
++    const receive = (event: MessageEvent): void => {
++      const element = frame.current
++      if (
++        !element ||
++        event.source !== element.contentWindow ||
++        event.origin !== origin ||
++        event.data?.channel !== CODE_CONVERSATION_SLOT_CHANNEL ||
++        event.data?.sessionId !== sessionId ||
++        useCodeMode.getState().session?.id !== sessionId
++      ) {
++        return
++      }
++      const slot = parseCodeConversationSlot(event.data.slot, {
++        width: element.clientWidth,
++        height: element.clientHeight
++      })
++      setCurrent(slot ? { url, slot } : null)
++    }
++    window.addEventListener('message', receive)
++    return () => window.removeEventListener('message', receive)
++  }, [frame, sessionId, url])
++  return current?.url === url ? current.slot : null
++}
+--- a/scripts/code-workbench/extension-bridge.test.mjs
++++ b/scripts/code-workbench/extension-bridge.test.mjs
+@@ -26,24 +26,28 @@
+     return { dispose: () => events.off(event, listener) }
+   }
+   const vscode = {
++    ConfigurationTarget: { Global: 1 },
+     TabInputText: class {},
+     TabInputTextDiff: class {},
+     TabInputNotebook: class {},
+     TabInputNotebookDiff: class {},
+     Uri: { file: (fsPath) => ({ fsPath }) },
+     commands: {
++      executeCommand: async () => undefined,
+       registerCommand: (name, handler) => {
+         commands.set(name, handler)
+         return { dispose: () => commands.delete(name) }
+       }
+     },
+     window: {
++      registerWebviewViewProvider: () => ({ dispose() {} }),
+       createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
+       showTextDocument: async (uri) => openedFiles.push(uri.fsPath),
+       showOpenDialog: options.showOpenDialog ?? (async () => undefined),
+       tabGroups: { all: [], onDidChangeTabs: subscribe('tabs') }
+     },
+     workspace: {
++      getConfiguration: () => ({ inspect: () => ({ globalValue: true }) }),
+       workspaceFolders: [{ uri: { fsPath: options.workspaceRoot ?? root } }],
+       textDocuments: [],
+       notebookDocuments: [],
+--- a/src/renderer/src/app-shell/AppRootSurfaces.tsx
++++ b/src/renderer/src/app-shell/AppRootSurfaces.tsx
+@@ -37,6 +37,7 @@
+ } from './root-surfaces/app-root-surface-settings'
+ import type { FloatingWorkspacePanelState } from '../components/floating-terminal/workspace/use-floating-workspace-panel'
+ import type { OnboardingGate } from './startup/use-onboarding-and-feature-tips'
++import { useCodeMode } from '../components/code-mode/code-project-session'
+ 
+ const QuickOpen = lazy(() => import('../components/file-actions/quick-open/QuickOpen'))
+ const WorkspaceCleanupDialog = lazy(
+@@ -126,6 +127,7 @@
+   const voiceEnabled = useAppStore(selectAppRootSurfaceVoiceEnabled)
+   const petEnabled = useAppStore(selectAppRootSurfacePetEnabled)
+   const statusBarVisible = useAppStore((s) => s.statusBarVisible)
++  const nativeCodeVisible = useCodeMode((s) => s.visible && s.session?.executionHostId === 'local')
+   const persistedUIReady = useAppStore((s) => s.persistedUIReady)
+   const petVisible = useAppStore((s) => s.petVisible)
+   const dictationState = useAppStore((s) => s.dictationState)
+@@ -159,7 +161,7 @@
+           </OverlayBoundary>
+         </Suspense>
+       ) : null}
+-      {statusBarVisible ? (
++      {statusBarVisible && !nativeCodeVisible ? (
+         <Suspense
+           fallback={
+             <div className="h-6 min-h-[24px] shrink-0 border-t border-border bg-[var(--bg-titlebar,var(--card))]" />

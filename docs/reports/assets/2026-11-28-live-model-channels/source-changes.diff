@@ -1,0 +1,794 @@
+diff --git a/src/main/claude/structured/journal/claude-assistant-failures.ts b/src/main/claude/structured/journal/claude-assistant-failures.ts
+index e3eb660..242b4ca 100644
+--- a/src/main/claude/structured/journal/claude-assistant-failures.ts
++++ b/src/main/claude/structured/journal/claude-assistant-failures.ts
+@@ -1,7 +1,12 @@
+ import {
+   agentSessionFailureFact,
+-  providerDiagnostic
++  providerDiagnostic,
++  type AgentSessionFailureFact
+ } from '../../../../shared/agent-session/failures/agent-session-failure'
++import {
++  agentSessionAuthenticationFailure,
++  type AgentSessionAuthenticationSource
++} from '../../../../shared/agent-session/failures/agent-session-authentication-failure'
+ import {
+   agentSessionFailureWords,
+   type AgentSessionFailureRowWords
+@@ -28,7 +33,7 @@ export function claudeAuthRetryStatus(message: Record<string, unknown>): 401 | 4
+   return message.error_status === 401 && attempt >= CLAUDE_BLIND_AUTH_RETRY_ATTEMPT ? 401 : null
+ }
+ 
+-type ClaudeFailureRow = AgentSessionFailureRowWords & { kind: 'status'; tone: 'error' }
++type ClaudeFailureRow = AgentSessionFailureRowWords & { kind: 'status'; tone: 'error' | 'warning' }
+ 
+ /** Associates the assistant's typed error with its duplicate result, never with error text. */
+ export class ClaudeAssistantFailures {
+@@ -37,7 +42,8 @@ export class ClaudeAssistantFailures {
+   private authFailure: { turnId: string; row: ClaudeFailureRow; shown: boolean } | null = null
+   constructor(
+     private readonly account?: () => AgentSessionAccountKind | undefined,
+-    private readonly model?: () => string | undefined
++    private readonly model?: () => string | undefined,
++    private readonly authentication?: () => AgentSessionAuthenticationSource | undefined
+   ) {}
+ 
+   assistant(message: Record<string, unknown>, turnId: string | null) {
+@@ -55,6 +61,10 @@ export class ClaudeAssistantFailures {
+         : null
+     if (pending) {
+       pending.shown = true
++      // API notices carry the error body that retry metadata can omit.
++      if (notice && this.authentication?.() === 'api') {
++        pending.row = notice
++      }
+     }
+     const row = pending?.row ?? notice
+     if (row) {
+@@ -86,10 +96,20 @@ export class ClaudeAssistantFailures {
+       : ''
+     return unavailable
+       ? this.failureRow(
+-          'modelUnavailable',
+-          providerDiagnostic(this.model?.() ?? 'this model', 'log')
++          agentSessionFailureFact('modelUnavailable', {
++            account: this.account?.(),
++            detail: providerDiagnostic(this.model?.() ?? 'this model', 'log')
++          })
++        )
++      : this.failureRow(
++          agentSessionAuthenticationFailure({
++            authentication: this.authentication?.(),
++            account: this.account?.(),
++            status:
++              typeof message.api_error_status === 'number' ? message.api_error_status : undefined,
++            detail: providerDiagnostic(text, 'person')
++          })
+         )
+-      : this.failureRow('notSignedIn', providerDiagnostic(text, 'person'))
+   }
+ 
+   /** Record a turn's first credential retry; its result ends the turn with this failure. */
+@@ -105,8 +125,14 @@ export class ClaudeAssistantFailures {
+       this.authFailure = {
+         turnId,
+         shown: false,
+-        // A 403 is also an access denial, so only a 401 earns sign-in guidance.
+-        row: this.failureRow(status === 401 ? 'notSignedIn' : 'providerResponseFailed', detail)
++        row: this.failureRow(
++          agentSessionAuthenticationFailure({
++            authentication: this.authentication?.(),
++            account: this.account?.(),
++            status,
++            detail
++          })
++        )
+       }
+     }
+   }
+@@ -119,20 +145,15 @@ export class ClaudeAssistantFailures {
+     return turnId !== null && failure?.turnId === turnId ? failure : null
+   }
+ 
+-  private failureRow(
+-    kind: 'modelUnavailable' | 'notSignedIn' | 'providerResponseFailed',
+-    detail: ReturnType<typeof providerDiagnostic>
+-  ): ClaudeFailureRow {
++  private failureRow(failure: AgentSessionFailureFact): ClaudeFailureRow {
+     return {
+       kind: 'status' as const,
+-      tone: 'error' as const,
+-      ...agentSessionFailureWords(
+-        agentSessionFailureFact(kind, {
+-          account: this.account?.(),
+-          detail
+-        }),
+-        { agentName: 'Claude', provider: 'claude', surface: 'row' }
+-      )
++      tone: failure.kind === 'usageLimitReached' ? 'warning' : 'error',
++      ...agentSessionFailureWords(failure, {
++        agentName: 'Claude',
++        provider: 'claude',
++        surface: 'row'
++      })
+     }
+   }
+ 
+diff --git a/src/main/claude/structured/journal/claude-auth-retry.test.ts b/src/main/claude/structured/journal/claude-auth-retry.test.ts
+index 5844626..da637a8 100644
+--- a/src/main/claude/structured/journal/claude-auth-retry.test.ts
++++ b/src/main/claude/structured/journal/claude-auth-retry.test.ts
+@@ -3,14 +3,16 @@ import { agentJournalItemKey } from '../../../../shared/agent-session/journal/ag
+ import type { AgentJournalRenderItem } from '../../../../shared/agent-session/journal/agent-session-journal-types'
+ import { readAgentJournalTurn } from '../../../../shared/agent-session/lifecycle/records/agent-session-turn-record'
+ import { readAgentSessionFailureFact } from '../../../../shared/agent-session/failures/agent-session-failure'
++import type { AgentSessionAuthenticationSource } from '../../../../shared/agent-session/failures/agent-session-authentication-failure'
+ import { createClaudeJournalTranslator } from './claude-structured-journal-translation'
+ import { claudeAuthRetryStatus } from './claude-assistant-failures'
+ 
+ const SESSION = 'claude-session-1'
+ 
+-function claudeChat() {
++function claudeChat(authentication?: AgentSessionAuthenticationSource) {
+   const items: AgentJournalRenderItem[] = []
+   const journal = createClaudeJournalTranslator({
++    authentication: () => authentication,
+     sink: {
+       appendItem: (identity, body) => {
+         const itemId = agentJournalItemKey(identity)
+@@ -67,13 +69,14 @@ const turnOutcome = (items: AgentJournalRenderItem[]) =>
+   items.map((item) => readAgentJournalTurn(item.body)).find(Boolean)?.outcome
+ const failureKinds = (items: AgentJournalRenderItem[]) =>
+   items.flatMap((item) =>
+-    item.body.kind === 'status' && item.body.tone === 'error'
++    item.body.kind === 'status' &&
++    (item.body.tone === 'error' || item.body.failure?.kind === 'usageLimitReached')
+       ? [readAgentSessionFailureFact('failure' in item.body ? item.body.failure : undefined)?.kind]
+       : []
+   )
+ 
+ it('ends a turn Orca interrupted on a 401 retry as a sign-in failure', () => {
+-  const { items, send } = claudeChat()
++  const { items, send } = claudeChat('official')
+   send(retry(401))
+   send(interrupted)
+   expect(failureKinds(items)).toEqual(['notSignedIn'])
+@@ -164,3 +167,70 @@ it('fails an interrupted turn whose sign-in notice Claude wrote before the resul
+   expect(failureKinds(items)).toEqual(['notSignedIn'])
+   expect(turnOutcome(items)).toBe('failure')
+ })
++
++const apiFailureNotice = (text: string, status = 403) => ({
++  type: 'assistant',
++  error: 'authentication_failed',
++  api_error_status: status,
++  uuid: 'api-failure',
++  message: {
++    id: 'api-failure-message',
++    role: 'assistant',
++    model: '<synthetic>',
++    content: [{ type: 'text', text }]
++  }
++})
++
++it.each([
++  [
++    403,
++    'Failed to authenticate. API Error: 403 {"Code":"AccessDenied","Message":"Current user is in debt."}',
++    'usageLimitReached'
++  ],
++  [
++    403,
++    'Failed to authenticate. API Error: 403 Insufficient user quota, remaining quota: ＄0.000000',
++    'usageLimitReached'
++  ],
++  [401, 'Failed to authenticate. API Error: 401 Invalid API key', 'providerResponseFailed'],
++  [403, 'Failed to authenticate. API Error: 403 Access denied', 'providerResponseFailed']
++] as const)('classifies API status %s with its provider diagnostic', (status, text, kind) => {
++  const { items, send } = claudeChat('api')
++  send(apiFailureNotice(text, status))
++  send({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1 })
++  expect(failureKinds(items)).toEqual([kind])
++  const failure = items
++    .flatMap((item) =>
++      item.body.kind === 'status' && item.body.failure ? [item.body.failure] : []
++    )
++    .find((failure) => failure.kind === kind)
++  expect(failure?.detail?.text).toBe(text)
++  expect(turnOutcome(items)).toBe('failure')
++})
++
++it('uses the API quota body after a generic auth retry and shows it once', () => {
++  const { items, send } = claudeChat('api')
++  send(retry(403))
++  send(apiFailureNotice('Failed to authenticate. API Error: 403 Insufficient user quota'))
++  send(interrupted)
++  expect(failureKinds(items)).toEqual(['usageLimitReached'])
++  expect(turnOutcome(items)).toBe('failure')
++})
++
++it('keeps a bare API 401 retry out of the CLI login flow', () => {
++  const { items, send } = claudeChat('api')
++  send(retry(401))
++  send(interrupted)
++  expect(failureKinds(items)).toEqual(['providerResponseFailed'])
++})
++
++it('does not classify ordinary assistant prose as an API quota failure', () => {
++  const { items, send } = claudeChat('api')
++  const {
++    error: _error,
++    api_error_status: _status,
++    ...message
++  } = apiFailureNotice('The example error says: Current user is in debt.')
++  send(message)
++  expect(failureKinds(items)).toEqual([])
++})
+diff --git a/src/main/claude/structured/journal/claude-journal-translator-contract.ts b/src/main/claude/structured/journal/claude-journal-translator-contract.ts
+index fa709a3..5f8b34b 100644
+--- a/src/main/claude/structured/journal/claude-journal-translator-contract.ts
++++ b/src/main/claude/structured/journal/claude-journal-translator-contract.ts
+@@ -20,6 +20,7 @@ import type { ClaudeOpenTurn } from '../turns/claude-open-turn'
+ import type { AgentSessionDeltaCoalescerDeps } from '../../../native-chat/agent-session-wire/publication/subscribers/agent-session-delta-coalescer'
+ import type { ClaudeGoalBackgroundWork } from '../../background-tasks/claude-background-task-tracker'
+ import type { AgentSessionAccountKind } from '../../../../shared/agent-session/failures/agent-session-availability'
++import type { AgentSessionAuthenticationSource } from '../../../../shared/agent-session/failures/agent-session-authentication-failure'
+ 
+ export type ClaudeJournalTranslatorDeps = {
+   sink: StructuredAgentSessionEventSink
+@@ -30,6 +31,7 @@ export type ClaudeJournalTranslatorDeps = {
+   fallbackIdPrefix?: string
+   onBackgroundTaskJournalFailure?: (error: Error) => void
+   account?: () => AgentSessionAccountKind | undefined
++  authentication?: () => AgentSessionAuthenticationSource | undefined
+   model?: () => string | undefined
+   goalBackgroundWork?: () => ClaudeGoalBackgroundWork
+   /** True when this acquisition's pending startup took a turnless failure result and will fail with it. */
+diff --git a/src/main/claude/structured/journal/claude-structured-journal-translation.ts b/src/main/claude/structured/journal/claude-structured-journal-translation.ts
+index 5617d9c..30147f7 100644
+--- a/src/main/claude/structured/journal/claude-structured-journal-translation.ts
++++ b/src/main/claude/structured/journal/claude-structured-journal-translation.ts
+@@ -133,7 +133,7 @@ export function createClaudeJournalTranslator(
+     providerFallback,
+     corrections,
+     turn,
+-    assistantFailures: new ClaudeAssistantFailures(deps.account, deps.model),
++    assistantFailures: new ClaudeAssistantFailures(deps.account, deps.model, deps.authentication),
+     usageLimits: new ClaudeUsageLimits(),
+     threadGoal: new ClaudeThreadGoal(() => deps.sink.journalSnapshot?.()?.threadGoal)
+   }
+diff --git a/src/main/claude/structured/journal/claude-structured-session-journal-control.ts b/src/main/claude/structured/journal/claude-structured-session-journal-control.ts
+index ca26431..fa93230 100644
+--- a/src/main/claude/structured/journal/claude-structured-session-journal-control.ts
++++ b/src/main/claude/structured/journal/claude-structured-session-journal-control.ts
+@@ -33,6 +33,10 @@ export function createClaudeSessionJournalTranslator(
+         sink,
+         delivery: attempt.delivery,
+         account: () => attempt.launch?.account,
++        authentication: () => {
++          const binding = attempt.launch?.ccSwitch
++          return binding ? (binding.source ?? 'api') : undefined
++        },
+         model: () => {
+           const session = currentSession()
+           return (
+diff --git a/src/main/codex/structured/acquisition/codex-structured-session-acquire.ts b/src/main/codex/structured/acquisition/codex-structured-session-acquire.ts
+index db6d4a0..67a32ed 100644
+--- a/src/main/codex/structured/acquisition/codex-structured-session-acquire.ts
++++ b/src/main/codex/structured/acquisition/codex-structured-session-acquire.ts
+@@ -1,4 +1,3 @@
+-import type { AgentSessionAccountKind } from '../../../../shared/agent-session/failures/agent-session-availability'
+ import { codexLaunchedAccountHome } from '../launch/codex-structured-launch-resolution'
+ import {
+   CODEX_STRUCTURED_HANDLE_NAMESPACE,
+@@ -77,7 +76,8 @@ export async function acquireCodexStructuredSession(input: {
+         codexEchoedSend(sessionId, clientMessageId, providerIdentity, dispatchEchoes)
+       )
+   )
+-  let account: AgentSessionAccountKind | undefined
++  let account: CodexSession['account']
++  let authentication: CodexSession['authentication']
+   // Frame row identities include this generation.
+   const acquisitionGeneration = mintCodexAcquisitionGeneration(deps)
+   acquisitions.endings.admit(sessionId, acquisitionGeneration)
+@@ -86,6 +86,7 @@ export async function acquireCodexStructuredSession(input: {
+   const translator = createCodexSessionJournalTranslator({
+     sink: acquireInput.events,
+     account: () => account,
++    authentication: () => authentication,
+     localClock:
+       acquireInput.launch?.location.executionHostId === 'local' &&
+       acquireInput.launch.location.wslDistro === null,
+@@ -137,6 +138,7 @@ export async function acquireCodexStructuredSession(input: {
+           }
+     acquisitions.assertCurrent(sessionId, attempt)
+     account = launch.codexHome ? deps.resolveAccountKind?.(launch.codexHome) : undefined
++    authentication = launch.authentication
+     const startup = { attempt, signal: acquireInput.signal }
+     const open = codexConnectionOpener(deps, sessionId, launch, startup)
+     // Read at spawn: a Windows shared open can fall back to the chat's own server.
+diff --git a/src/main/codex/structured/journal/codex-structured-journal-contracts.ts b/src/main/codex/structured/journal/codex-structured-journal-contracts.ts
+index e1e6fa2..5337e6b 100644
+--- a/src/main/codex/structured/journal/codex-structured-journal-contracts.ts
++++ b/src/main/codex/structured/journal/codex-structured-journal-contracts.ts
+@@ -1,5 +1,6 @@
+ import type { AgentJournalItemIdentity } from '../../../../shared/agent-session/journal/agent-session-journal-identity'
+ import type { AgentSessionAccountKind } from '../../../../shared/agent-session/failures/agent-session-availability'
++import type { AgentSessionAuthenticationSource } from '../../../../shared/agent-session/failures/agent-session-authentication-failure'
+ import type {
+   CodexDispatchEchoes,
+   CodexDispatchRequestOrigin
+@@ -25,6 +26,7 @@ export type CodexActiveJournalItem = {
+ 
+ export type CodexJournalTranslatorDeps = {
+   account?: () => AgentSessionAccountKind | undefined
++  authentication?: () => AgentSessionAuthenticationSource | undefined
+   /** Codex runs on this machine (not WSL or another host), so a local time its text names is ours. */
+   localClock?: boolean
+   sink: StructuredAgentSessionEventSink
+diff --git a/src/main/codex/structured/journal/codex-structured-journal-generic-frames.ts b/src/main/codex/structured/journal/codex-structured-journal-generic-frames.ts
+index 2c075f5..0478c61 100644
+--- a/src/main/codex/structured/journal/codex-structured-journal-generic-frames.ts
++++ b/src/main/codex/structured/journal/codex-structured-journal-generic-frames.ts
+@@ -67,14 +67,16 @@ export class CodexJournalGenericFrames {
+   constructor(
+     private readonly deps: Pick<
+       CodexJournalTranslatorDeps,
+-      'sink' | 'schedule' | 'coalesceMs' | 'acquisitionId' | 'account' | 'localClock'
+-    > & {
+-      attributionFor: CodexRowAttribution
+-    },
++      'sink' | 'schedule' | 'coalesceMs' | 'acquisitionId'
++    > &
++      Pick<CodexJournalTranslatorDeps, 'account' | 'authentication' | 'localClock'> & {
++        attributionFor: CodexRowAttribution
++      },
+     private readonly activeTurn: (threadId: string) => string | null
+   ) {
+     this.failures = new CodexTurnFailures({
+       account: deps.account,
++      authentication: deps.authentication,
+       localClock: deps.localClock === true,
+       activeTurn,
+       append: (threadId, payload, frame) => this.appendFrameRow(threadId, payload, frame)
+diff --git a/src/main/codex/structured/journal/codex-structured-journal-items.test.ts b/src/main/codex/structured/journal/codex-structured-journal-items.test.ts
+index 834daab..dd1f8c6 100644
+--- a/src/main/codex/structured/journal/codex-structured-journal-items.test.ts
++++ b/src/main/codex/structured/journal/codex-structured-journal-items.test.ts
+@@ -80,3 +80,42 @@ it('journals Codex throttles as provider unavailability and quota errors as usag
+     'usageLimitReached'
+   ])
+ })
++
++it.each([
++  [
++    'unexpected status 401 Unauthorized: {"code":"INVALID_API_KEY","message":"Invalid API key"}',
++    'providerResponseFailed'
++  ],
++  [
++    'unexpected status 401 Unauthorized: [redacted] 该令牌额度已用尽 !token.UnlimitedQuota && token.RemainQuota = -1',
++    'usageLimitReached'
++  ]
++] as const)('keeps an API failure classified after Codex retries: %s', (message, kind) => {
++  const rows: AgentJournalStatusItem[] = []
++  const translator = createCodexJournalTranslator({
++    authentication: () => 'api',
++    sink: {
++      appendItem: (_identity, body) => {
++        if (body.kind === 'status') {
++          rows.push(body)
++        }
++      },
++      appendTombstone: () => {},
++      publish: () => {}
++    }
++  })
++  const send = (willRetry: boolean, codexErrorInfo: unknown) =>
++    translator.handle({
++      type: 'notification',
++      sessionId: 'session',
++      threadId: 'thread',
++      method: 'error',
++      params: { threadId: 'thread', turnId: 'turn', willRetry, error: { message, codexErrorInfo } }
++    })
++  send(true, { responseStreamConnectionFailed: { httpStatusCode: 401 } })
++  send(false, 'other')
++  const failure = rows.find((row) => row.failure?.kind === kind)?.failure
++  expect(failure).toMatchObject({ kind, detail: { text: message } })
++  expect(rows.some((row) => row.failure?.kind === 'notSignedIn')).toBe(false)
++  translator.dispose()
++})
+diff --git a/src/main/codex/structured/journal/codex-turn-failures.ts b/src/main/codex/structured/journal/codex-turn-failures.ts
+index d597cfb..4175fdb 100644
+--- a/src/main/codex/structured/journal/codex-turn-failures.ts
++++ b/src/main/codex/structured/journal/codex-turn-failures.ts
+@@ -1,6 +1,7 @@
+ import { createHash } from 'node:crypto'
+ import { agentSessionFailureFact } from '../../../../shared/agent-session/failures/agent-session-failure'
+ import type { AgentSessionAccountKind } from '../../../../shared/agent-session/failures/agent-session-availability'
++import type { AgentSessionAuthenticationSource } from '../../../../shared/agent-session/failures/agent-session-authentication-failure'
+ import {
+   readCodexErrorInfo,
+   readCodexTurnId,
+@@ -67,6 +68,7 @@ export class CodexTurnFailures {
+   constructor(
+     private readonly deps: {
+       account?: () => AgentSessionAccountKind | undefined
++      authentication?: () => AgentSessionAuthenticationSource | undefined
+       localClock?: boolean
+       activeTurn: (threadId: string) => string | null
+       append: (
+@@ -177,7 +179,8 @@ export class CodexTurnFailures {
+       }
+     }
+     const existing =
+-      this.usageLimits.failure(effective) ?? codexAuthenticationFailure(effective, account)
++      this.usageLimits.failure(effective) ??
++      codexAuthenticationFailure(effective, account, this.deps.authentication?.())
+     if (existing) {
+       // Sign-in advice must not quote provider text; the bounded frame retains diagnostics.
+       return existing.kind === 'notSignedIn' ? { ...existing, detail: undefined } : existing
+diff --git a/src/main/codex/structured/launch/codex-structured-launch-resolution.ts b/src/main/codex/structured/launch/codex-structured-launch-resolution.ts
+index 96d7ebd..eeec5cf 100644
+--- a/src/main/codex/structured/launch/codex-structured-launch-resolution.ts
++++ b/src/main/codex/structured/launch/codex-structured-launch-resolution.ts
+@@ -220,6 +220,7 @@ export function codexStructuredLaunchPart(
+         prefixArgs,
+         // A custom command may be a wrapper that depends on its folder; it never shares a server.
+         ...(configuredProgram ? { customCommand: true } : {}),
++        ...(record.ccSwitch ? { authentication: record.ccSwitch.source ?? 'api' } : {}),
+         ...(ccSwitch ? { dedicatedServer: true, modelProvider: ccSwitch.modelProvider } : {}),
+         ...(record.ccSwitchReset ? { restoreClientProvider: true } : {}),
+         ...(record.ccSwitch?.route.effort ? { effort: record.ccSwitch.route.effort } : {}),
+diff --git a/src/main/codex/structured/session-lifecycle/codex-authentication-failure.test.ts b/src/main/codex/structured/session-lifecycle/codex-authentication-failure.test.ts
+new file mode 100644
+index 0000000..b7cc302
+--- /dev/null
++++ b/src/main/codex/structured/session-lifecycle/codex-authentication-failure.test.ts
+@@ -0,0 +1,62 @@
++import { expect, it, vi } from 'vitest'
++import { codexAuthenticationFailure } from './codex-authentication-failure'
++import { createCodexDispatchEchoes } from '../turns/codex-structured-dispatch-echo'
++import {
++  readCodexTurnEnd,
++  settleCodexSendsInEndedTurn
++} from '../turns/codex-structured-turn-end-settlement'
++
++const invalidKey = {
++  message:
++    'unexpected status 401 Unauthorized: {"code":"INVALID_API_KEY","message":"Invalid API key"}',
++  codexErrorInfo: { responseStreamConnectionFailed: { httpStatusCode: 401 } }
++}
++
++it('preserves the API key diagnostic while official authentication still requests sign-in', () => {
++  expect(codexAuthenticationFailure({ error: invalidKey }, undefined, 'api')).toMatchObject({
++    kind: 'providerResponseFailed',
++    detail: { text: invalidKey.message }
++  })
++  expect(
++    codexAuthenticationFailure({ error: { codexErrorInfo: 'unauthorized' } }, undefined, 'official')
++  ).toMatchObject({ kind: 'notSignedIn' })
++  expect(
++    codexAuthenticationFailure(
++      { error: { ...invalidKey, codexErrorInfo: 'other' } },
++      undefined,
++      'api'
++    )
++  ).toBeNull()
++})
++
++it.each(['api', 'official'] as const)(
++  'settles completed and unopened failed turns with %s authentication',
++  (authentication) => {
++    const expected = {
++      status: 'failed',
++      detail: { text: invalidKey.message, audience: 'person' },
++      ...(authentication === 'official' ? { notSignedIn: true } : {})
++    }
++    expect(
++      readCodexTurnEnd(
++        'turn/completed',
++        {
++          turn: { id: 'turn', status: 'failed', error: invalidKey }
++        },
++        authentication
++      )
++    ).toEqual(expected)
++    const session = {
++      threadId: 'thread',
++      authentication,
++      dispatchEchoes: createCodexDispatchEchoes()
++    }
++    const end = vi.spyOn(session.dispatchEchoes, 'endTurn')
++    settleCodexSendsInEndedTurn(session, {
++      sessionId: 'session',
++      method: 'error',
++      params: { threadId: 'thread', turnId: 'turn', error: invalidKey, willRetry: false }
++    })
++    expect(end).toHaveBeenCalledWith('thread', 'turn', expected)
++  }
++)
+diff --git a/src/main/codex/structured/session-lifecycle/codex-authentication-failure.ts b/src/main/codex/structured/session-lifecycle/codex-authentication-failure.ts
+index 7ed7a39..2022c79 100644
+--- a/src/main/codex/structured/session-lifecycle/codex-authentication-failure.ts
++++ b/src/main/codex/structured/session-lifecycle/codex-authentication-failure.ts
+@@ -1,7 +1,8 @@
++import { providerDiagnostic } from '../../../../shared/agent-session/failures/agent-session-failure'
+ import {
+-  agentSessionFailureFact,
+-  providerDiagnostic
+-} from '../../../../shared/agent-session/failures/agent-session-failure'
++  agentSessionAuthenticationFailure,
++  type AgentSessionAuthenticationSource
++} from '../../../../shared/agent-session/failures/agent-session-authentication-failure'
+ import type { AgentSessionAccountKind } from '../../../../shared/agent-session/failures/agent-session-availability'
+ import {
+   readCodexErrorAdditionalDetails,
+@@ -16,12 +17,16 @@ const HTTP_ERROR_KINDS = [
+   'responseTooManyFailedAttempts'
+ ]
+ 
+-/** Only the protocol's unauthorized variant or an HTTP error carrying 401 proves sign-out. */
+-export function codexAuthenticationFailure(payload: unknown, account?: AgentSessionAccountKind) {
++/** The protocol proves an authentication failure; the launch determines whose credentials failed. */
++export function codexAuthenticationFailure(
++  payload: unknown,
++  account?: AgentSessionAccountKind,
++  authentication?: AgentSessionAuthenticationSource
++) {
+   const info = readCodexErrorInfo(payload)
+   if (
+     info?.error !== 'unauthorized' &&
+-    !(info?.status === 401 && HTTP_ERROR_KINDS.includes(info.error))
++    !((info?.status === 401 || info?.status === 403) && HTTP_ERROR_KINDS.includes(info.error))
+   ) {
+     return null
+   }
+@@ -30,8 +35,10 @@ export function codexAuthenticationFailure(payload: unknown, account?: AgentSess
+   const text = [message, additional && additional !== message ? additional : null]
+     .filter((part): part is string => part !== null)
+     .join('\n')
+-  return agentSessionFailureFact('notSignedIn', {
++  return agentSessionAuthenticationFailure({
++    authentication,
+     account,
++    status: typeof info.status === 'number' ? info.status : undefined,
+     detail: providerDiagnostic(text, 'person')
+   })
+ }
+diff --git a/src/main/codex/structured/session-lifecycle/codex-structured-session-journal.ts b/src/main/codex/structured/session-lifecycle/codex-structured-session-journal.ts
+index bda5ebf..94cd7d5 100644
+--- a/src/main/codex/structured/session-lifecycle/codex-structured-session-journal.ts
++++ b/src/main/codex/structured/session-lifecycle/codex-structured-session-journal.ts
+@@ -1,4 +1,5 @@
+ import type { AgentSessionAccountKind } from '../../../../shared/agent-session/failures/agent-session-availability'
++import type { AgentSessionAuthenticationSource } from '../../../../shared/agent-session/failures/agent-session-authentication-failure'
+ import type { StructuredAgentSessionEventSink } from '../../../native-chat/agent-session-wire/journal-ingress/structured-agent-session-event-sink'
+ import type { CodexDispatchEchoes } from '../turns/codex-structured-dispatch-echo'
+ import { createCodexJournalTranslator } from '../journal/codex-structured-journal-translation'
+@@ -16,6 +17,7 @@ import {
+ export function createCodexSessionJournalTranslator(input: {
+   sink: StructuredAgentSessionEventSink | undefined
+   account: () => AgentSessionAccountKind | undefined
++  authentication: () => AgentSessionAuthenticationSource | undefined
+   localClock: boolean
+   sessionId: string
+   acquisitionId: string
+@@ -30,6 +32,7 @@ export function createCodexSessionJournalTranslator(input: {
+     ? createCodexJournalTranslator({
+         sink,
+         account,
++        authentication: input.authentication,
+         localClock: input.localClock,
+         sessionId,
+         acquisitionId,
+diff --git a/src/main/codex/structured/session-lifecycle/codex-structured-session-start.ts b/src/main/codex/structured/session-lifecycle/codex-structured-session-start.ts
+index a1685fa..1c6e072 100644
+--- a/src/main/codex/structured/session-lifecycle/codex-structured-session-start.ts
++++ b/src/main/codex/structured/session-lifecycle/codex-structured-session-start.ts
+@@ -199,6 +199,7 @@ export async function openCodexStructuredSession(
+     ...(launch.readOnly ? { readOnly: launch.readOnly } : {}),
+     events: input.events,
+     account: start.account,
++    authentication: launch.authentication,
+     codexHome: launch.codexHome,
+     connection,
+     ...codexSessionLifecycle(input.fence, generation),
+diff --git a/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts b/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts
+index 10d3aae..f4dc3c2 100644
+--- a/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts
++++ b/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts
+@@ -4,6 +4,7 @@ import type { StructuredAgentSessionChildWorkProducer } from '../../../native-ch
+ import type { StructuredAgentSessionLogger } from '../../../native-chat/agent-session-wire/host/structured-agent-session-logger'
+ import type { StructuredAgentSessionAtRestCommands } from '../../../native-chat/agent-session-wire/options/structured-agent-session-at-rest-commands'
+ import type { AgentSessionAccountKind } from '../../../../shared/agent-session/failures/agent-session-availability'
++import type { AgentSessionAuthenticationSource } from '../../../../shared/agent-session/failures/agent-session-authentication-failure'
+ import type { AgentJournalAnsweredTurnIdentity } from '../../../../shared/agent-session/journal/agent-session-journal-types'
+ import type { AgentJournalItemIdentity } from '../../../../shared/agent-session/journal/agent-session-journal-identity'
+ import { randomUUID } from 'node:crypto'
+@@ -46,6 +47,7 @@ export type CodexStructuredLaunch = CodexBotLaunchOptions & {
+   /** Open on the chosen model to avoid a first-turn switch. */
+   model?: string
+   modelProvider?: string
++  authentication?: AgentSessionAuthenticationSource
+   restoreClientProvider?: boolean
+   effort?: string
+   dedicatedServer?: boolean
+@@ -147,6 +149,7 @@ export type CodexStructuredSessionAdapterDeps = {
+ export type CodexSession = Pick<CodexBotLaunchOptions, 'readOnly'> & {
+   events?: StructuredAgentSessionEventSink
+   account?: AgentSessionAccountKind
++  authentication?: AgentSessionAuthenticationSource
+   /** CODEX_HOME this app-server launched under. */
+   codexHome?: string | null
+   connection: CodexAppServerConnection
+diff --git a/src/main/codex/structured/turns/codex-structured-turn-end-settlement.ts b/src/main/codex/structured/turns/codex-structured-turn-end-settlement.ts
+index a5a4207..b5bdb82 100644
+--- a/src/main/codex/structured/turns/codex-structured-turn-end-settlement.ts
++++ b/src/main/codex/structured/turns/codex-structured-turn-end-settlement.ts
+@@ -42,7 +42,7 @@ function errorDetail(params: unknown): ProviderDiagnostic | undefined {
+ 
+ /** Pre-0.148 unopened turns can end with only a final error; opened turns still send turn/completed. */
+ function unopenedTurnFailure(
+-  session: Pick<CodexSession, 'threadId' | 'dispatchEchoes'>,
++  session: Pick<CodexSession, 'threadId' | 'dispatchEchoes' | 'authentication'>,
+   method: string,
+   params: unknown,
+   turnId: string
+@@ -55,16 +55,22 @@ function unopenedTurnFailure(
+     return null
+   }
+   const message = readCodexJournalRecord(readCodexJournalRecord(params).error).message
++  const auth = codexAuthenticationFailure(params, undefined, session.authentication)
+   const detail =
+-    typeof message === 'string' && message ? providerDiagnostic(message, 'person') : undefined
+-  const auth = codexAuthenticationFailure(params)
++    auth?.detail ??
++    (typeof message === 'string' && message ? providerDiagnostic(message, 'person') : undefined)
+   return {
+     status: 'failed',
+-    ...(auth ? { notSignedIn: true, detail: auth.detail } : detail ? { detail } : {})
++    ...(auth?.kind === 'notSignedIn' ? { notSignedIn: true } : {}),
++    ...(detail ? { detail } : {})
+   }
+ }
+ 
+-export function readCodexTurnEnd(method: string, params: unknown): CodexTurnEnd | null {
++export function readCodexTurnEnd(
++  method: string,
++  params: unknown,
++  authentication?: CodexSession['authentication']
++): CodexTurnEnd | null {
+   if (method !== 'turn/completed') {
+     return null
+   }
+@@ -73,13 +79,16 @@ export function readCodexTurnEnd(method: string, params: unknown): CodexTurnEnd
+     return { status: 'interrupted' }
+   }
+   if (status === 'failed') {
+-    const auth = codexAuthenticationFailure({
+-      error: readCodexJournalRecord(readCodexJournalRecord(params).turn).error
+-    })
+-    const detail = errorDetail(params)
++    const auth = codexAuthenticationFailure(
++      { error: readCodexJournalRecord(readCodexJournalRecord(params).turn).error },
++      undefined,
++      authentication
++    )
++    const detail = auth?.detail ?? errorDetail(params)
+     return {
+       status: 'failed',
+-      ...(auth ? { notSignedIn: true, detail: auth.detail } : detail ? { detail } : {})
++      ...(auth?.kind === 'notSignedIn' ? { notSignedIn: true } : {}),
++      ...(detail ? { detail } : {})
+     }
+   }
+   return { status: 'completed' }
+@@ -128,12 +137,12 @@ export function publishCodexTurnOpened(
+ }
+ 
+ export function settleCodexSendsInEndedTurn(
+-  session: Pick<CodexSession, 'threadId' | 'dispatchEchoes' | 'account'>,
++  session: Pick<CodexSession, 'threadId' | 'dispatchEchoes' | 'account' | 'authentication'>,
+   frame: { sessionId: string; method: string; params: unknown }
+ ): void {
+   const turnId = readCodexTurnId(frame.params)
+   const end = turnId
+-    ? (readCodexTurnEnd(frame.method, frame.params) ??
++    ? (readCodexTurnEnd(frame.method, frame.params, session.authentication) ??
+       unopenedTurnFailure(session, frame.method, frame.params, turnId))
+     : null
+   if (
+diff --git a/src/main/core-desktop/desktop-core-composition.ts b/src/main/core-desktop/desktop-core-composition.ts
+index e31600a..a0f06ee 100644
+--- a/src/main/core-desktop/desktop-core-composition.ts
++++ b/src/main/core-desktop/desktop-core-composition.ts
+@@ -9,6 +9,7 @@ import type { OrcaRuntimeService } from '../runtime/orca-runtime'
+ import type { AgentBrowserBridge } from '../browser/agent-browser/agent-browser-bridge'
+ import type { BrowserClientPageAutomationRpc } from '../browser/client-pages/execution/browser-client-page-automation-runtime'
+ import { StarNagService } from '../star-nag/service'
++import { ORCA_PUBLISHER_SERVICES_ENABLED } from '../../shared/product/orca-publisher-services'
+ import { EmulatorBridge } from '../emulator/emulator-bridge'
+ import { RpcDispatcher } from '../runtime/rpc/dispatcher'
+ import {
+@@ -279,9 +280,11 @@ export async function composeDesktopCore(
+   installAgentTurnWorktreeActivity()
+   await initializeMainProcessPlugins(core, store)
+   scheduleStalePluginGitTempSweep()
+-  core.starNag = new StarNagService(store, core.stats!)
+-  core.starNag.start()
+-  core.starNag.registerIpcHandlers()
++  if (ORCA_PUBLISHER_SERVICES_ENABLED) {
++    core.starNag = new StarNagService(store, core.stats!)
++    core.starNag.start()
++    core.starNag.registerIpcHandlers()
++  }
+   startBrowserAutomation(core, runtime, native)
+   let releaseProviderMaintenance: () => void = () => {}
+   const providerMaintenanceReady = new Promise<void>((resolve) => {
+diff --git a/src/renderer/src/app-shell/root-surfaces/AppNotificationCards.tsx b/src/renderer/src/app-shell/root-surfaces/AppNotificationCards.tsx
+index 35cd54e..4cbbaec 100644
+--- a/src/renderer/src/app-shell/root-surfaces/AppNotificationCards.tsx
++++ b/src/renderer/src/app-shell/root-surfaces/AppNotificationCards.tsx
+@@ -4,7 +4,6 @@ import { AgentCliUpdateCard } from '../../components/agent-cli-update/AgentCliUp
+ import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
+ import { CodexSharedSettingsNoticeCard } from '../../components/terminal-pane/provider-notices/codex-settings/CodexSharedSettingsNoticeCard'
+ import { NotificationCardStack } from '../../components/notifications/NotificationCardStack'
+-import { StarNagCard } from '../../components/star-nag/StarNagCard'
+ import { WorkspaceCleanupRunCard } from '../../components/workspace-cleanup/removal/run/WorkspaceCleanupRunCard'
+ import { OverlayBoundary } from './app-root-surface-boundaries'
+ 
+@@ -68,9 +67,6 @@ export function AppNotificationCards({
+       <OverlayBoundary boundaryId="overlay.workspace-cleanup-run" resetKey={activeView}>
+         <WorkspaceCleanupRunCard />
+       </OverlayBoundary>
+-      <OverlayBoundary boundaryId="overlay.star-nag" resetKey={activeView}>
+-        <StarNagCard />
+-      </OverlayBoundary>
+       <OverlayBoundary boundaryId="overlay.codex-shared-settings-notice" resetKey={activeView}>
+         <CodexSharedSettingsNoticeCard />
+       </OverlayBoundary>
+diff --git a/src/shared/agent-session/failures/agent-session-authentication-failure.ts b/src/shared/agent-session/failures/agent-session-authentication-failure.ts
+new file mode 100644
+index 0000000..98758ee
+--- /dev/null
++++ b/src/shared/agent-session/failures/agent-session-authentication-failure.ts
+@@ -0,0 +1,26 @@
++import type { AgentSessionAccountKind } from './agent-session-availability'
++import { agentSessionFailureFact, type ProviderDiagnostic } from './agent-session-failure'
++
++export type AgentSessionAuthenticationSource = 'api' | 'official'
++
++// These are provider error bodies observed on API routes, never ordinary assistant prose.
++const API_QUOTA_EXHAUSTED = /current user is in debt\b|insufficient user quota\b|该令牌额度已用尽/iu
++
++/** Called only for a protocol authentication error or an HTTP 401/403 failure. */
++export function agentSessionAuthenticationFailure(input: {
++  authentication?: AgentSessionAuthenticationSource
++  account?: AgentSessionAccountKind
++  status?: number
++  detail?: ProviderDiagnostic
++}) {
++  const { authentication, account, status, detail } = input
++  const kind =
++    authentication === 'api'
++      ? API_QUOTA_EXHAUSTED.test(detail?.text ?? '')
++        ? 'usageLimitReached'
++        : 'providerResponseFailed'
++      : status === 403
++        ? 'providerResponseFailed'
++        : 'notSignedIn'
++  return agentSessionFailureFact(kind, { account, detail })
++}
+--- a/src/main/claude/structured/claude-structured-session-state.ts
++++ b/src/main/claude/structured/claude-structured-session-state.ts
+@@ -260,7 +260,7 @@
+   /** The resolved launch: its account words a sign-in failure, its Command a start that exited. */
+   launch?: Pick<
+     ClaudeStructuredLaunch,
+-    'account' | 'pathToClaudeCodeExecutable' | 'configuredProgram' | 'prefixArgs'
++    'account' | 'ccSwitch' | 'pathToClaudeCodeExecutable' | 'configuredProgram' | 'prefixArgs'
+   >
+ }
+ 

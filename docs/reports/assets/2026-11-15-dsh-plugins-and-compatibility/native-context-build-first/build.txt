@@ -1,0 +1,208 @@
+Building for debugging...
+[Constructing description]
+[Planning 1 / 361]
+[Planning deferred tasks]
+[1 / 17] Relay
+[12 / 47] RelayCore
+[27 / 62] RelayCore
+[29 / 70] RelayCore
+[30 / 71] RelayCore
+[31 / 71] RelayCore
+[33 / 71] RelayCore
+[35 / 71] RelayCore
+[39 / 85] RelayCore
+[41 / 85] RelayCore
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceDatabase.swift:271:17: warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+269 |         try run("UPDATE receipt_batches SET body = ?, wake = ?, delivered_at = ? WHERE batch_id = ?",
+270 |                 String(decoding: try RelayJSON.encoder().encode(record), as: UTF8.self), wake.rawValue,
+271 |                 record.deliveredAt?.timeIntervalSince1970, id)
+    |                 |                   |- note: provide a default value to avoid this warning
+    |                 |                   |- note: force-unwrap the value to avoid this warning
+    |                 |                   `- note: explicitly cast to 'Any' with 'as Any' to silence this warning
+    |                 `- warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+272 |     }
+273 | 
+[46 / 95] RelayCore
+[48 / 95] RelayCore
+[49 / 95] RelayCore
+[52 / 95] RelayCore
+[54 / 95] RelayCore
+[56 / 95] RelayCore
+[57 / 95] RelayCore
+[60 / 95] RelayCore
+[65 / 97] DravionKit
+[66 / 97] RelayCore
+[66 / 97] DravionKit
+[69 / 100] RelayCore
+[69 / 100] DravionKit
+[72 / 103] RelayCore
+[73 / 103] RelayCore
+[74 / 104] RelayCore
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:339:17: warning: result of 'try?' is unused [#NoUsage]
+ 337 |             let last = try? database.get(Date.self, "heartbeat", role.id)
+ 338 |             guard let previous = last else {
+ 339 |                 try? database.put("heartbeat", role.id, now)
+     |                 `- warning: result of 'try?' is unused [#NoUsage]
+ 340 |                 continue
+ 341 |             }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:346:13: warning: result of 'try?' is unused [#NoUsage]
+ 344 |             guard scheduled <= now else { continue }
+ 345 |             // Record the attempt even when skipped: the user asked for no catch-up queue.
+ 346 |             try? database.put("heartbeat", role.id, now)
+     |             `- warning: result of 'try?' is unused [#NoUsage]
+ 347 |             // QR6：周期身份由员工、日程版本与规范化后的计划时间决定，重启或重复 tick 都算同一个周期。
+ 348 |             // 先过不在岗、当日预算、模型时段这些便宜判断，再认领周期：被挡下的心跳不该白白消耗一个槽位。
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:542:9: warning: result of 'try?' is unused [#NoUsage]
+ 540 |             .flatMap { try? RelayInitiative.transition($0, to: .failed) } ?? .failed
+ 541 |         current.reason = reason; current.decidedAt = Date()
+ 542 |         try? database.put("initiative", current.id, current)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+ 543 |         revision += 1
+ 544 |     }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:1937:9: warning: result of 'try?' is unused [#NoUsage]
+1935 |         if result.usageReported { budget.tokens = budget.tokens.adding(result.usage) } else { budget.usageUnreported = true }
+1936 |         budget.updatedAt = now
+1937 |         try? database.put("duty-budget", key, budget)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+1938 |     }
+1939 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[74 / 104] Relay
+[88 / 119] Relay
+[89 / 119] RelayCore
+[91 / 119] RelayCore
+[92 / 119] DravionKit
+[92 / 119] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:224:96: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+222 | 
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+    |                                                                                                `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+226 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:225:94: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+    |                                                                                              `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+226 | 
+227 |         let (codingResult, agentResult) = await (coding, agent)
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/Browser/RelayBrowserWorkspace.swift:46:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 44 |         let identity = page.id
+ 45 |         if starting == nil {
+ 46 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 47 |                 guard let self else { return ["unauthorized": true] }
+ 48 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler/documentation/diagnostics/implicit-strong-capture>
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[97 / 123] DravionDesktopHost-product
+[107 / 153] DravionDesktopHost-product
+[112 / 153] DravionDesktopHost-product
+[116 / 153] DravionDesktopHost-product
+[119 / 155] DravionDesktopHost
+[125 / 155] DravionDesktopHost
+[128 / 155] DravionDesktopHost
+/Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Sources/DravionDesktopHost/DesktopBrowser.swift:92:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 90 |         guard result["readOnly"] as? Bool == readOnly else { throw RelayError.invalid("浏览器返回的权限与原生调用不一致。") }
+ 91 |         if starting == nil {
+ 92 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 93 |                 guard let self else { return ["unauthorized": true] }
+ 94 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler/documentation/diagnostics/implicit-strong-capture>
+[129 / 155] DravionDesktopHost
+[130 / 153] DravionDesktopHost
+/Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Sources/DravionDesktopHost/DesktopBrowser.swift:92:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 90 |         guard result["readOnly"] as? Bool == readOnly else { throw RelayError.invalid("浏览器返回的权限与原生调用不一致。") }
+ 91 |         if starting == nil {
+ 92 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 93 |                 guard let self else { return ["unauthorized": true] }
+ 94 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler[130 / 153] DravionDesktopHost-product
+/documentation/diagnostics/implicit-strong-capture>
+[131 / 153] DravionDesktopHost
+[132 / 153] Relay
+[133 / 153] Relay
+[134 / 153] Relay
+[136 / 155] DravionDesktopHost-product
+[137 / 155] DravionDesktopHost-product
+[140 / 151] DesktopHostTests-product
+[155 / 166] DesktopHostTests-product
+error: SwiftCompile normal arm64 /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/ProjectContextTests.swift failed with a nonzero exit code. Command line:     cd /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+    builtin-SwiftPerFileCompile ProjectContextTests.swift
+macro expansion #require:2:3: error: call can throw, but it is not marked with 'try' and the error is not handled
+`- /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/ProjectContextTests.swift:46:90: note: expanded code originates here
+ 44 |         let root = try root(); defer { try? FileManager.default.removeItem(at: root) }
+ 45 |         var project = try project(root)
+ 46 |         let first = try #require(RelayProjectContext.capture(project, goal: "第一轮"))
+    |                         `- note: in expansion of macro 'require' here
+    +--- macro expansion #require --------------------------------------
+    |1 | Testing.__checkFunctionCall(RelayProjectContext.self,calling: {
+    |2 |   $0.capture($1,goal: $2)
+    |  |   `- error: call can throw, but it is not marked with 'try' and the error is not handled
+    |3 | },project,"第一轮",expression: .__fromFunctionCall(.__fromSyntaxNode("RelayProjectContext"),"capture",(nil,.__fromSyntaxNode("project")),("goal",.__fromStringLiteral(#""第一轮""#, "第一轮"))),comments: [],isRequired: true,sourceLocation: Testing.SourceLocation.__here()).__required()
+    +-------------------------------------------------------------------
+ 47 |         try Data("R1: 第二版要求。".utf8).write(to: URL(fileURLWithPath: project.path).appendingPathComponent("requirements.md"))
+ 48 |         let second = try #require(RelayProjectContext.capture(project, goal: "第二轮"))
+
+macro expansion #require:2:3: error: call can throw, but it is not marked with 'try' and the error is not handled
+`- /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/ProjectContextTests.swift:48:91: note: expanded code originates here
+ 46 |         let first = try #require(RelayProjectContext.capture(project, goal: "第一轮"))
+ 47 |         try Data("R1: 第二版要求。".utf8).write(to: URL(fileURLWithPath: project.path).appendingPathComponent("requirements.md"))
+ 48 |         let second = try #require(RelayProjectContext.capture(project, goal: "第二轮"))
+    |                          `- note: in expansion of macro 'require' here
+    +--- macro expansion #require --------------------------------------
+    |1 | Testing.__checkFunctionCall(RelayProjectContext.self,calling: {
+    |2 |   $0.capture($1,goal: $2)
+    |  |   `- error: call can throw, but it is not marked with 'try' and the error is not handled
+    |3 | },project,"第二轮",expression: .__fromFunctionCall(.__fromSyntaxNode("RelayProjectContext"),"capture",(nil,.__fromSyntaxNode("project")),("goal",.__fromStringLiteral(#""第二轮""#, "第二轮"))),comments: [],isRequired: true,sourceLocation: Testing.SourceLocation.__here()).__required()
+    +-------------------------------------------------------------------
+ 49 |         #expect(first.revision != second.revision)
+ 50 |         #expect(first.files[0].text == "R1: 保留原始任务和附件关系。")
+Failed frontend command:
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend -frontend -c /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/DerivedSources/test_entry_point.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/AuthorityTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/AutomationBridgeTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/DataCompatibilityTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/DesktopBrowserTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/DesktopServicesTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/DesktopSpendTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/DesktopTrajectoryTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/GitHubConnectorTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/LocalDSHTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/LocalPluginAutomationTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/LocalPluginCatalogTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/LocalPluginMCPTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/LocalPluginTestRig.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/LocalPluginToolsTests.swift -primary-file /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/ProjectContextTests.swift /Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Tests/DesktopHostTests/TurnChangesTests.swift -emit-dependencies-path /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/Objects-normal/arm64/ProjectContextTests.d -emit-const-values-path /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/Objects-normal/arm64/ProjectContextTests.swiftconstvalues -emit-reference-dependencies-path /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/Objects-normal/arm64/ProjectContextTests.swiftdeps -serialize-diagnostics-path /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/Objects-normal/arm64/ProjectContextTests.dia -target arm64-apple-macos14.0 -module-can-import-version Testing 2403 0 -module-can-import-version XCTest 25435 0 -disable-cross-import-overlay-search -swift-module-cross-import Darwin /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/Darwin.swiftcrossimport/xlocale.swiftoverlay -swift-module-cross-import Testing /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework/Modules/Testing.swiftcrossimport/AppKit.swiftoverlay -swift-module-cross-import Testing /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework/Modules/Testing.swiftcrossimport/CoreGraphics.swiftoverlay -swift-module-cross-import Testing /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework/Modules/Testing.swiftcrossimport/CoreImage.swiftoverlay -swift-module-cross-import Testing /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework/Modules/Testing.swiftcrossimport/CoreTransferable.swiftoverlay -swift-module-cross-import Testing /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks/Testing.framework/Modules/Testing.swiftcrossimport/Foundation.swiftoverlay -load-resolved-plugin /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins/libAppIntentsMacros.dylib\#/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/bin/swift-plugin-server\#AppIntentsMacros -load-resolved-plugin /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins/libFoundationMacros.dylib\#/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/bin/swift-plugin-server\#FoundationMacros -load-resolved-plugin /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins/libObservationMacros.dylib\#/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/bin/swift-plugin-server\#ObservationMacros -load-resolved-plugin /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins/libPreviewsMacros.dylib\#/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/bin/swift-plugin-server\#PreviewsMacros -load-resolved-plugin /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins/libSwiftMacros.dylib\#/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/bin/swift-plugin-server\#SwiftMacros -load-resolved-plugin /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins/libSwiftUIMacros.dylib\#/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/bin/swift-plugin-server\#SwiftUIMacros -load-resolved-plugin /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib\#\#TestingMacros -disable-implicit-swift-modules -Xcc -fno-implicit-modules -Xcc -fno-implicit-module-maps -explicit-swift-module-map-file /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/Objects-normal/arm64/DesktopHostTests-dependencies-1.json -Xllvm -aarch64-use-tbi -enable-objc-interop -stack-check -sdk /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.2.sdk -I /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Products/Debug -Isystem /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib -F /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Products/Debug/PackageFrameworks -F /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Products/Debug -F /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Frameworks -module-cache-path /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/SwiftExplicitPrecompiledModules -no-color-diagnostics -Xcc -fno-color-diagnostics -enable-testing -g -debug-info-format\=dwarf -dwarf-version\=4 -swift-version 5 -Onone -D SWIFT_PACKAGE -D DEBUG -D Xcode -serialize-debugging-options -enable-experimental-feature DebugDescriptionMacro -empty-abi-descriptor -validate-clang-modules-once -clang-build-session-file /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/ModuleCache.noindex/Session.modulevalidation -Xcc -working-directory -Xcc /Users/dragonfly/codeproject/Dravion/apps/desktop-client -enable-anonymous-context-mangled-names -file-compilation-dir /Users/dragonfly/codeproject/Dravion/apps/desktop-client -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -Xcc -ivfsstatcache -Xcc /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/SDKStatCaches.noindex/macosx27.2-26B118-a0facfad118c1a7a18f0aad9463f6549a7ff82d74745d5ef33555b35c4238456.sdkstatcache -Xcc -fmodules-prune-interval\=86400 -Xcc -fmodules-prune-after\=345600 -Xcc -I/Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Products/Debug/include -Xcc -I/Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/DerivedSources-normal/arm64 -Xcc -I/Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/DerivedSources/arm64 -Xcc -I/Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/DerivedSources -Xcc -DSWIFT_PACKAGE -Xcc -DDEBUG\=1 -no-auto-bridging-header-chaining -module-name DesktopHostTests -package-name native -const-gather-protocols-file /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/Objects-normal/arm64/DesktopHostTests_const_extract_protocols.json -disable-clang-spi -clang-target arm64-apple-macos27.2 -target-sdk-version 27.2 -target-sdk-name macosx27.2 -in-process-plugin-server-path /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/host/libSwiftInProcPluginServer.dylib -parse-as-library -o /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/Objects-normal/arm64/ProjectContextTests.o -debug-module-path /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Intermediates.noindex/DravionDesktopHost.build/Debug/DesktopHostTests-p.build/Objects-normal/arm64/DesktopHostTests.swiftmodule -index-unit-output-path /DravionDesktopHost.build/Debug/DesktopHostTests-p.build/Objects-normal/arm64/ProjectContextTests.o -index-store-path /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out -index-system-modules
+error: Build failed
+file:///Users/dragonfly/codeproject/Dravion/apps/desktop-client/scripts/build-native.mjs:21
+  if (result.status !== 0) throw new Error("Swift 构建失败。" + (capture ? result.stderr : "请查看上面的错误；首次构建需先解析 Package.resolved 中的依赖。"));
+                                 ^
+
+Error: Swift 构建失败。请查看上面的错误；首次构建需先解析 Package.resolved 中的依赖。
+    at swift (file:///Users/dragonfly/codeproject/Dravion/apps/desktop-client/scripts/build-native.mjs:21:34)
+    at file:///Users/dragonfly/codeproject/Dravion/apps/desktop-client/scripts/build-native.mjs:24:1
+    at ModuleJob.run (node:internal/modules/esm/module_job:569:25)
+    at async node:internal/modules/esm/loader:650:26
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:105:5)
+
+Node.js v26.12.1

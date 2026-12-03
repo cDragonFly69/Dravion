@@ -1,0 +1,52 @@
+{
+  "target": {
+    "workbuddyVersion": "5.11.3",
+    "codebuddyCLI": "2.176.0",
+    "productConfigSHA256": "9dd46fd5b1b7fb007ec37b3cbf566e4d0fe18efb5c566c492641a42cffbc2de1",
+    "cliSHA256": "ff71babc403450c8e5e62242cdc4cc565223c86b8fe97a2a11121ac60377bdcd"
+  },
+  "evidence": {
+    "nativeConfiguration": {
+      "file": "/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/product.json",
+      "compactThresholds": { "emergency": 0.4, "deepseekOverride": 0.5 },
+      "inputTokenThresholds": { "preMessage": 0.5, "warning": 0.6, "critical": 0.7, "emergency": 0.9 },
+      "compactAgentPresent": true,
+      "compactAgentDescription": "Context summary agent for conversation compaction and max-token recovery"
+    },
+    "dravionCLI": {
+      "launchesCodeBuddyCLI": true,
+      "resumesNativeSession": true,
+      "passesModelArgument": true,
+      "passesCompactionThreshold": false,
+      "doesNotOverrideNativeDefault": true,
+      "boundaryHandling": "RelayEventCollector recognizes system/compact_boundary only for Claude; WorkBuddy boundaries are ignored.",
+      "test": "platforms/desktop/Tests/RelayCoreTests/ClaudeUsageTests.swift asserts that a compact_boundary fed to a WorkBuddy collector emits no event."
+    },
+    "dravionWorkBuddyApp": {
+      "foreground": "Accessibility bridge sends newTask/send and polls snapshot; snapshot contains messages/model/busy/finished, with no compaction indicator.",
+      "backgroundGateway": "Sends a generic message to /api/v1/runs and consumes run status/final reply. No compaction control or compaction-event handling is present in the adapter."
+    }
+  },
+  "assessment": {
+    "nativeAutomaticCompaction": "The installed CLI product configuration establishes native compact thresholds and a dedicated compact agent. This is strong evidence that WorkBuddy's CodeBuddy runtime supports automatic compaction, but no long-session fixture or runtime event was used to prove that a specific Dravion call compacted.",
+    "cliVerifiability": "Not currently verifiable in Dravion: the CLI launch uses the native default but the WorkBuddy event collector explicitly ignores compact_boundary.",
+    "appVerifiability": "Not currently verifiable in Dravion: neither foreground accessibility snapshots nor the Gateway adapter expose a compaction event or state.",
+    "allSessionsAndGroups": "Where Bot, private conversation, and task group routes all select WorkBuddy, compaction remains owned by WorkBuddy's native runtime; Dravion has no per-session/group compaction observation for these WorkBuddy routes."
+  },
+  "safeIntegration": {
+    "recommendation": "Do not send /compact, reset, rebuild, or silently replace a conversation. Keep using the existing native session and its native default compaction.",
+    "cli": "A safe verification path would require a synthetic, isolated long-session fixture that confirms a native compaction boundary in WorkBuddy CLI's own stream-json output, followed by narrowly parsing only the confirmed parent-session completion event.",
+    "app": "A safe verification path requires WorkBuddy to expose compaction events/status through its authenticated Gateway stream or stable accessibility snapshot. No such contract was found in the inspected Dravion adapter."
+  },
+  "privacy": {
+    "personalConversationHistoryRead": false,
+    "credentialsRead": false,
+    "configurationChanged": false,
+    "userSessionModified": false
+  },
+  "limitations": [
+    "The installed product.json is vendor runtime metadata, not a source-code proof of exact compaction trigger behavior.",
+    "No personal history was opened and no real WorkBuddy model call was made.",
+    "Existing test evidence covers event parser behavior only; it does not show a native WorkBuddy compaction occurred."
+  ]
+}

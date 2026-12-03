@@ -1,0 +1,112 @@
+--- a/platforms/desktop/Sources/RelayCore/CapabilityDiscovery.swift
++++ b/platforms/desktop/Sources/RelayCore/CapabilityDiscovery.swift
+@@ -117,7 +117,7 @@
+                 if workRoute != nil { tools.append(Self.workRouteSchema) }
+                 if projectTeam != nil { tools.append(Self.projectTeamSchema) }
+                 tools += connectedApps?.schemas ?? []
+-                tools += localPlugins?.schemas ?? []
++                tools += localPlugins?.availableSchemas ?? []
+                 return response(["tools": tools])
+             case "tools/call":
+                 guard let params = rpc["params"] as? [String: Any], let name = params["name"] as? String,
+--- a/platforms/desktop/Sources/RelayCore/LocalPluginAccess.swift
++++ b/platforms/desktop/Sources/RelayCore/LocalPluginAccess.swift
+@@ -23,6 +23,13 @@
+ 
+     public var toolNames: [String] { schemas.compactMap { $0["name"] as? String } }
+ 
++    public var availableSchemas: [[String: Any]] {
++        schemas.filter { schema in
++            guard let name = schema["name"] as? String else { return false }
++            return allows(name)
++        }
++    }
++
+     public func call(_ name: String, _ arguments: [String: Any]) async throws -> [String: Any] {
+         try requireActive(name)
+         let id = UUID(), work = Task { try await execute(name, arguments) }
+@@ -45,8 +52,12 @@
+         onClose()
+     }
+ 
++    private func allows(_ name: String) -> Bool {
++        active && toolNames.contains(name) && !revoked.contains(name)
++    }
++
+     private func requireActive(_ name: String) throws {
+-        guard active, toolNames.contains(name), !revoked.contains(name) else {
++        guard allows(name) else {
+             throw RelayError.invalid("本地插件已停用、卸载或本轮调用已结束；请重新查询可用工具。")
+         }
+     }
+--- a/apps/desktop-client/native/Tests/DesktopHostTests/LocalPluginMCPTests.swift
++++ b/apps/desktop-client/native/Tests/DesktopHostTests/LocalPluginMCPTests.swift
+@@ -4,6 +4,68 @@
+ @testable import DravionDesktopHost
+ 
+ @MainActor @Suite(.serialized) struct LocalPluginMCPTests {
++    @Test func toolListFollowsPluginRevocationWithoutRevivingOldLeases() async throws {
++        let rig = try LocalPluginTestRig(); try rig.enable(.files)
++        try Data("plugin fixture".utf8).write(to: rig.project.appendingPathComponent("fixture.txt"))
++        let lease = try rig.lease()
++        let service = RelayCapabilityDiscovery(catalog: { [] }, detail: { _, _ in
++            throw RelayError.invalid("not a fixture capability")
++        }, localPlugins: lease)
++        let access = try await service.start()
++        defer { service.stop() }
++        let initial = try await listedTools(service, access: access)
++        let fileTools = Set(rig.plugins.catalog.package(.files).tools)
++        try #require(fileTools.isSubset(of: initial) && initial.contains("automation_list"))
++        let remaining = initial.subtracting(fileTools)
++
++        try rig.plugins.catalog.setEnabled(.files, false)
++        #expect(try await listedTools(service, access: access) == remaining)
++        await #expect(throws: Error.self) { try await lease.call("files_read", ["path": "fixture.txt"]) }
++        #expect(try await lease.call("automation_list", [:])["isError"] as? Bool == false)
++
++        try rig.plugins.catalog.setEnabled(.files, true)
++        #expect(try await listedTools(service, access: access) == remaining)
++        await #expect(throws: Error.self) { try await lease.call("files_read", ["path": "fixture.txt"]) }
++        let nextLease = try rig.lease()
++        let nextService = RelayCapabilityDiscovery(catalog: { [] }, detail: { _, _ in
++            throw RelayError.invalid("not a fixture capability")
++        }, localPlugins: nextLease)
++        let nextAccess = try await nextService.start()
++        defer { nextService.stop() }
++        #expect(try await listedTools(nextService, access: nextAccess) == initial)
++        #expect(try await nextLease.call("files_read", ["path": "fixture.txt"])["isError"] as? Bool == false)
++
++        try rig.plugins.catalog.uninstall(.files)
++        #expect(try await listedTools(nextService, access: nextAccess) == remaining)
++        #expect(try await listedTools(service, access: access) == remaining)
++        await #expect(throws: Error.self) { try await nextLease.call("files_read", ["path": "fixture.txt"]) }
++        #expect(try await nextLease.call("automation_list", [:])["isError"] as? Bool == false)
++        try await rig.close()
++    }
++
++    @Test func closingLocalLeaseRemovesItsToolsFromSharedDiscovery() async throws {
++        let lease = RelayLocalPluginLease(schemas: [["name": "fixture"]], guide: "") { _, _ in
++            ["content": [["type": "text", "text": "fixture"]], "isError": false]
++        }
++        let service = RelayCapabilityDiscovery(catalog: { [] }, detail: { _, _ in
++            throw RelayError.invalid("not a fixture capability")
++        }, localPlugins: lease)
++        let access = try await service.start()
++        defer { service.stop() }
++        #expect(try await listedTools(service, access: access) == ["list", "describe", "fixture"])
++
++        lease.close()
++        #expect(try await listedTools(service, access: access) == ["list", "describe"])
++        await #expect(throws: Error.self) { try await lease.call("fixture", [:]) }
++    }
++
++    private func listedTools(_ service: RelayCapabilityDiscovery, access: RelayDiscoveryAccess) async throws -> Set<String> {
++        let reply = await service.handle(token: access.token, rpc: ["jsonrpc": "2.0", "id": 1, "method": "tools/list"])
++        let result = try #require(reply?["result"] as? [String: Any])
++        let schemas = try #require(result["tools"] as? [[String: Any]])
++        return Set(try schemas.map { try #require($0["name"] as? String) })
++    }
++
+     @Test func officialMCPClientExecutesEveryLocalToolAndVerifiesOriginalHostResults() async throws {
+         let rig = try LocalPluginTestRig(fixture: false); try rig.enable(.files, .images, .git, .knowledge)
+         try Data("真实 MCP 文件读取".utf8).write(to: rig.project.appendingPathComponent("fixture.txt"))

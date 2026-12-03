@@ -1,0 +1,354 @@
+diff --git a/src/main/rate-limits/providers/claude/claude-active-usage-fetch.ts b/src/main/rate-limits/providers/claude/claude-active-usage-fetch.ts
+--- a/src/main/rate-limits/providers/claude/claude-active-usage-fetch.ts
++++ b/src/main/rate-limits/providers/claude/claude-active-usage-fetch.ts
+@@ -1,4 +1,8 @@
+-import type { ProviderRateLimits } from '../../../../shared/agent-usage/rate-limits/rate-limit-types'
++import { createHash } from 'node:crypto'
++import type {
++  ProviderRateLimits,
++  UsageRateLimitMetadata
++} from '../../../../shared/agent-usage/rate-limits/rate-limit-types'
+ import {
+   readClaudeOAuthCredentials,
+   type ClaudeOAuthCredentialReadResult,
+@@ -59,6 +63,23 @@ export async function fetchActiveClaudeRateLimits(
+       }
+     )
+   }
++  // An idle login's lapsed token stays rejected; re-sending it each pass draws an hour-long 429.
++  const hold =
++    options?.rejectedTokensByHome && options.authPreparation
++      ? {
++          byHome: options.rejectedTokensByHome,
++          home: options.authPreparation.configDir,
++          fingerprint: createHash('sha256').update(credentials.token).digest('hex')
++        }
++      : null
++  const rejection = hold?.byHome.get(hold.home)
++  if (
++    hold &&
++    rejection?.fingerprint === hold.fingerprint &&
++    Date.now() - rejection.rejectedAt < REJECTED_TOKEN_RETRY_MS
++  ) {
++    return usageErrorResult(rejection.error, credentials, metadata)
++  }
+   try {
+     const authPreparation = options?.authPreparation
+     const usage = await fetchClaudeOAuthUsage(
+@@ -87,35 +108,51 @@ export async function fetchActiveClaudeRateLimits(
+         }
+       : usage
+   } catch (error) {
+-    const { failureKind } = classifyClaudeOAuthUsageError(error)
+-    if (failureKind === 'stale-token' && !canClaudeRenewLogin(credentials, error)) {
+-      return makeClaudeUsageResult('error', 'Sign in again to use this account.', {
+-        ...metadata,
+-        failureKind: 'missing-credentials',
+-        attemptedSources: ['oauth']
+-      })
++    // Only a token past its stored expiry stays rejected; a valid token's 401 blip retries next pass.
++    if (
++      hold &&
++      (credentials.accessTokenExpiresAt ?? Infinity) <= Date.now() &&
++      classifyClaudeOAuthUsageError(error).failureKind === 'stale-token'
++    ) {
++      hold.byHome.set(hold.home, { fingerprint: hold.fingerprint, error, rejectedAt: Date.now() })
+     }
+-    // Retain both the 429 polling delay and its user-visible cause.
+-    const retryAfterMs = error instanceof OAuthUsageError ? error.retryAfterMs : null
+-    return makeClaudeUsageResult(
+-      'error',
+-      failureKind === 'stale-token'
+-        ? // Idle login's access token lapsed, not the login; Claude refreshes it when it next runs.
+-          'Claude usage updates the next time Claude runs.'
+-        : (failureKind === 'rate-limited' || failureKind === 'missing-scope') &&
+-            error instanceof OAuthUsageError
+-          ? error.message
+-          : 'Claude usage is unavailable.',
+-      {
+-        ...metadata,
+-        failureKind,
+-        attemptedSources: ['oauth'],
+-        ...(retryAfterMs ? { retryAtMs: Date.now() + retryAfterMs } : {})
+-      }
+-    )
++    return usageErrorResult(error, credentials, metadata)
+   }
+ }
+ 
++function usageErrorResult(
++  error: unknown,
++  credentials: ClaudeOAuthCredentialReadResult,
++  metadata: UsageRateLimitMetadata
++): ProviderRateLimits {
++  const { failureKind } = classifyClaudeOAuthUsageError(error)
++  if (failureKind === 'stale-token' && !canClaudeRenewLogin(credentials, error)) {
++    return makeClaudeUsageResult('error', 'Sign in again to use this account.', {
++      ...metadata,
++      failureKind: 'missing-credentials',
++      attemptedSources: ['oauth']
++    })
++  }
++  // Retain both the 429 polling delay and its user-visible cause.
++  const retryAfterMs = error instanceof OAuthUsageError ? error.retryAfterMs : null
++  return makeClaudeUsageResult(
++    'error',
++    failureKind === 'stale-token'
++      ? // Idle login's access token lapsed, not the login; Claude refreshes it when it next runs.
++        'Claude usage updates the next time Claude runs.'
++      : (failureKind === 'rate-limited' || failureKind === 'missing-scope') &&
++          error instanceof OAuthUsageError
++        ? error.message
++        : 'Claude usage is unavailable.',
++    {
++      ...metadata,
++      failureKind,
++      attemptedSources: ['oauth'],
++      ...(retryAfterMs ? { retryAtMs: Date.now() + retryAfterMs } : {})
++    }
++  )
++}
++
+ // Mirrors Claude Code's own refreshability check; anything else needs a new sign-in.
+ function canClaudeRenewLogin(
+   credentials: ClaudeOAuthCredentialReadResult,
+@@ -128,3 +165,6 @@ function canClaudeRenewLogin(
+     !(error instanceof OAuthUsageError && /revoked/i.test(error.message))
+   )
+ }
++
++// Rare enough that a stale stored expiry still recovers without drawing a 429.
++const REJECTED_TOKEN_RETRY_MS = 60 * 60 * 1000
+diff --git a/src/main/rate-limits/providers/claude/claude-managed-account-usage.ts b/src/main/rate-limits/providers/claude/claude-managed-account-usage.ts
+--- a/src/main/rate-limits/providers/claude/claude-managed-account-usage.ts
++++ b/src/main/rate-limits/providers/claude/claude-managed-account-usage.ts
+@@ -63,7 +63,8 @@ function readLogin(
+   const read = fetchActiveClaudeRateLimits({
+     signal: options.signal,
+     authPreparation,
+-    networkProxySettings: options.networkProxySettings
++    networkProxySettings: options.networkProxySettings,
++    rejectedTokensByHome: options.rejectedTokensByHome
+   })
+   options.readsByHome?.set(authPreparation.configDir, read)
+   return read
+diff --git a/src/main/rate-limits/providers/claude/claude-oauth-credentials.test.ts b/src/main/rate-limits/providers/claude/claude-oauth-credentials.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/main/rate-limits/providers/claude/claude-oauth-credentials.test.ts
+@@ -0,0 +1,14 @@
++import { expect, it } from 'vitest'
++import { parseClaudeOAuthCredentialsJson } from './claude-oauth-credentials'
++
++it('reads the stored access token expiry as epoch ms and ignores a null one', () => {
++  const read = (expiresAt: number | null) =>
++    parseClaudeOAuthCredentialsJson(
++      JSON.stringify({
++        claudeAiOauth: { accessToken: 'token', refreshToken: 'refresh', expiresAt }
++      }),
++      'credentials-file'
++    ).accessTokenExpiresAt
++
++  expect([read(1_795_000_000_000), read(null)]).toEqual([1_795_000_000_000, undefined])
++})
+diff --git a/src/main/rate-limits/providers/claude/claude-oauth-credentials.ts b/src/main/rate-limits/providers/claude/claude-oauth-credentials.ts
+--- a/src/main/rate-limits/providers/claude/claude-oauth-credentials.ts
++++ b/src/main/rate-limits/providers/claude/claude-oauth-credentials.ts
+@@ -17,6 +17,8 @@ export type ClaudeOAuthCredentialSource =
+ export type ClaudeOAuthCredentialReadResult = {
+   token: string | null
+   hasRefreshableCredentials: boolean
++  /** Epoch ms Claude Code stored for the access token; never decides validity alone. */
++  accessTokenExpiresAt?: number
+   /** Epoch ms; Claude Code 2.1.x records it beside the refresh token. */
+   refreshTokenExpiresAt?: number
+   /** Last plan Claude Code wrote beside this token, e.g. "pro" or "max_20x"; not live billing. */
+@@ -36,6 +38,7 @@ const schema = lazyZodSchema(() =>
+     claudeAiOauth: z
+       .object({
+         accessToken: z.string().optional(),
++        expiresAt: z.unknown().optional(),
+         refreshToken: z.string().optional(),
+         refreshTokenExpiresAt: z.unknown().optional(),
+         // Plan metadata never decides whether the token is usable.
+@@ -52,10 +55,11 @@ export function parseClaudeOAuthCredentialsJson(
+   try {
+     const oauth = schema.parse(JSON.parse(raw)).claudeAiOauth
+     const planType = readClaudePlanType(oauth?.subscriptionType, oauth?.rateLimitTier)
+-    // The usage server, not stored expiresAt, decides token validity.
++    // Stored expiresAt never decides validity alone; it only gates the rejected-token hold.
+     return {
+       token: oauth?.accessToken || null,
+       hasRefreshableCredentials: Boolean(oauth?.refreshToken),
++      ...(typeof oauth?.expiresAt === 'number' ? { accessTokenExpiresAt: oauth.expiresAt } : {}),
+       ...(typeof oauth?.refreshTokenExpiresAt === 'number'
+         ? { refreshTokenExpiresAt: oauth.refreshTokenExpiresAt }
+         : {}),
+diff --git a/src/main/rate-limits/providers/claude/claude-usage-fetch-options.ts b/src/main/rate-limits/providers/claude/claude-usage-fetch-options.ts
+--- a/src/main/rate-limits/providers/claude/claude-usage-fetch-options.ts
++++ b/src/main/rate-limits/providers/claude/claude-usage-fetch-options.ts
+@@ -2,11 +2,16 @@ import type { ProviderRateLimits } from '../../../../shared/agent-usage/rate-lim
+ import type { NetworkProxySettings } from '../../../../shared/network/network-proxy'
+ import type { ClaudeRuntimeAuthPreparation } from '../../../claude-accounts/runtime-auth/runtime-auth-types'
+ 
++/** A hash of the token the usage server rejected, never the token itself. */
++export type ClaudeRejectedToken = { fingerprint: string; error: unknown; rejectedAt: number }
++
+ export type ClaudeRateLimitFetchOptions = {
+   authPreparation?: ClaudeRuntimeAuthPreparation
+   allowPtyFallback?: boolean
+   allowUsagePanelSupplement?: boolean
+   networkProxySettings?: NetworkProxySettings
++  /** By login home; a token listed here is re-sent at most hourly. */
++  rejectedTokensByHome?: Map<string, ClaudeRejectedToken>
+   signal?: AbortSignal
+ }
+ 
+@@ -15,5 +20,6 @@ export type ClaudeManagedAccountUsageOptions = {
+   networkProxySettings?: NetworkProxySettings
+   /** One cycle's reads by login home, so accounts sharing a login are read once. */
+   readsByHome?: Map<string, Promise<ProviderRateLimits>>
++  rejectedTokensByHome?: Map<string, ClaudeRejectedToken>
+   signal?: AbortSignal
+ }
+diff --git a/src/main/rate-limits/service/service-inactive-accounts.ts b/src/main/rate-limits/service/service-inactive-accounts.ts
+--- a/src/main/rate-limits/service/service-inactive-accounts.ts
++++ b/src/main/rate-limits/service/service-inactive-accounts.ts
+@@ -57,6 +57,7 @@ export abstract class RateLimitServiceInactiveAccounts extends RateLimitServiceP
+             allowUsagePanelSupplement: this.shouldAllowClaudeUsagePanelSupplement(),
+             networkProxySettings: this.networkProxySettingsResolver?.(),
+             readsByHome,
++            rejectedTokensByHome: this.inactiveClaudeRejectedTokens,
+             signal
+           })
+           if (
+diff --git a/src/main/rate-limits/service/service-inactive-claude-accounts.test.ts b/src/main/rate-limits/service/service-inactive-claude-accounts.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/main/rate-limits/service/service-inactive-claude-accounts.test.ts
+@@ -0,0 +1,106 @@
++import { afterEach, expect, it, vi } from 'vitest'
++import { OAuthUsageError } from '../providers/claude/claude-oauth-usage-error'
++import { fetchClaudeOAuthUsage } from '../providers/claude/claude-oauth-usage-request'
++import { RateLimitService } from './rate-limit-service'
++
++const credentials = vi.hoisted(() => ({
++  token: 'expired-token',
++  expiresAt: Date.parse('2026-11-28T11:00:00Z')
++}))
++
++vi.mock('../providers/claude/claude-oauth-credentials', () => ({
++  readClaudeOAuthCredentials: async () => ({
++    token: credentials.token,
++    accessTokenExpiresAt: credentials.expiresAt,
++    hasRefreshableCredentials: true,
++    source: 'credentials-file'
++  }),
++  resolveClaudeOAuthCredentialReadOptions: () => undefined
++}))
++vi.mock('../providers/claude/claude-oauth-usage-request', () => ({
++  fetchClaudeOAuthUsage: vi.fn()
++}))
++vi.mock('../../claude-accounts/profiles/routing/claude-profile-installed-router', () => ({
++  getClaudeProfileRouter: () => ({
++    accountUsagePreparation: (id: string) => ({
++      configDir: `/accounts/${id}`,
++      envPatch: { CLAUDE_CONFIG_DIR: `/accounts/${id}` },
++      provenance: 'managed'
++    })
++  }),
++  getClaudeWslProfileRouter: () => null
++}))
++
++vi.mock('../../minimax/minimax-cookie-store', () => ({
++  hasMiniMaxSessionCookie: async () => false
++}))
++vi.mock('../../minimax/minimax-api-key-store', () => ({ hasMiniMaxApiKey: async () => false }))
++vi.mock('../../zcode/zcode-plan-api-key-store', () => ({ hasZcodePlanApiKey: async () => false }))
++
++const start = Date.parse('2026-11-28T12:00:00Z')
++
++afterEach(() => {
++  vi.useRealTimers()
++  vi.mocked(fetchClaudeOAuthUsage).mockReset()
++  credentials.token = 'expired-token'
++  credentials.expiresAt = Date.parse('2026-11-28T11:00:00Z')
++})
++
++it('does not re-send an inactive account token the usage server rejected', async () => {
++  vi.useFakeTimers()
++  vi.setSystemTime(start)
++  vi.mocked(fetchClaudeOAuthUsage).mockRejectedValue(
++    new OAuthUsageError('OAuth API returned 401', 401, true)
++  )
++  const service = new RateLimitService()
++  service.setInactiveClaudeAccountsResolver(() => [{ id: 'idle' }])
++
++  for (let pass = 0; pass < 3; pass++) {
++    vi.setSystemTime(start + pass * 61_000)
++    await service.fetchInactiveClaudeAccountsOnOpen()
++  }
++  expect(fetchClaudeOAuthUsage).toHaveBeenCalledTimes(1)
++  const { inactiveClaudeAccounts } = await service.getState()
++  expect(inactiveClaudeAccounts[0]?.rateLimits?.usageMetadata?.failureKind).toBe('stale-token')
++
++  // A wrongly stored expiry still gets one try an hour, far below the 429 trigger.
++  vi.setSystemTime(start + 3_600_000)
++  await service.fetchInactiveClaudeAccountsOnOpen()
++  expect(fetchClaudeOAuthUsage).toHaveBeenCalledTimes(2)
++
++  credentials.token = 'refreshed-token'
++  vi.setSystemTime(start + 3_661_000)
++  await service.fetchInactiveClaudeAccountsOnOpen()
++  expect(fetchClaudeOAuthUsage).toHaveBeenCalledTimes(3)
++  expect(vi.mocked(fetchClaudeOAuthUsage).mock.calls[2]?.[0]).toBe('refreshed-token')
++})
++
++it.each([
++  [
++    'a server error',
++    new OAuthUsageError('OAuth API returned 500', 500, false),
++    credentials.expiresAt
++  ],
++  [
++    'a missing scope',
++    new OAuthUsageError('requires user:profile scope', 403, true),
++    credentials.expiresAt
++  ],
++  [
++    'a 401 before the stored expiry',
++    new OAuthUsageError('OAuth API returned 401', 401, true),
++    start + 3_600_000
++  ]
++])('keeps re-sending an inactive account token after %s', async (_label, error, expiresAt) => {
++  vi.useFakeTimers()
++  credentials.expiresAt = expiresAt
++  vi.mocked(fetchClaudeOAuthUsage).mockRejectedValue(error)
++  const service = new RateLimitService()
++  service.setInactiveClaudeAccountsResolver(() => [{ id: 'idle' }])
++
++  for (let pass = 0; pass < 2; pass++) {
++    vi.setSystemTime(start + pass * 61_000)
++    await service.fetchInactiveClaudeAccountsOnOpen()
++  }
++  expect(fetchClaudeOAuthUsage).toHaveBeenCalledTimes(2)
++})
+diff --git a/src/main/rate-limits/service/service-state.ts b/src/main/rate-limits/service/service-state.ts
+--- a/src/main/rate-limits/service/service-state.ts
++++ b/src/main/rate-limits/service/service-state.ts
+@@ -21,6 +21,7 @@ import {
+ import type { NormalizedCodexAccountSelectionTarget } from '../../../shared/agent-accounts/codex/codex-selection-lane'
+ import type { NormalizedClaudeAccountSelectionTarget } from '../../claude-accounts/selection/runtime-selection'
+ import type { InactiveClaudeAccount } from '../providers/claude/claude-managed-account-usage'
++import type { ClaudeRejectedToken } from '../providers/claude/claude-usage-fetch-options'
+ import type { NetworkProxySettings } from '../../../shared/network/network-proxy'
+ import { readGrokAuthSession } from '../providers/grok/grok-auth'
+ 
+@@ -128,6 +129,7 @@ export abstract class RateLimitServiceState {
+   protected inactiveClaudeCache = new Map<string, ProviderRateLimits>()
+   protected inactiveCodexCache = new Map<string, ProviderRateLimits>()
+   protected inactiveClaudeFetching = new Set<string>()
++  protected inactiveClaudeRejectedTokens = new Map<string, ClaudeRejectedToken>()
+   protected inactiveCodexFetching = new Set<string>()
+   protected inactiveCodexFetchInFlight = false
+   protected lastInactiveClaudeFetchAt = 0

@@ -1,0 +1,103 @@
+--- before/renderer/MuseActivityRail.tsx
++++ after/renderer/MuseActivityRail.tsx
+@@ -3,6 +3,7 @@
+ import { setSidebarDensity, useSidebarDensity } from "@/lib/sidebar-preferences";
+ import { useStore } from "@/state/store";
+ import { openCommandPalette } from "@/components/CommandPalette";
++import { ProviderQuotaRail } from "./ProviderQuotaRail";
+ import "./muse-activity-rail.css";
+ 
+ const open = (name: string) => window.dispatchEvent(new CustomEvent("dravion:open", { detail: name }));
+@@ -59,6 +60,6 @@
+         <Icon size={21} strokeWidth={1.65} aria-hidden="true" /><span className="dv-rail-tooltip" aria-hidden="true">{label}</span>
+       </button>
+     </div>)}
+-    <div id="dv-rail-account" className="dv-rail-account" />
++    <div className="dv-rail-bottom"><ProviderQuotaRail /><div id="dv-rail-account" className="dv-rail-account" /></div>
+   </nav>;
+ }
+--- before/renderer/muse-activity-rail.css
++++ after/renderer/muse-activity-rail.css
+@@ -17,9 +17,17 @@
+ .dv-rail-account [data-dravion-sidebar-footer]:has(button:focus-visible) > .dv-rail-tooltip { opacity: 1; transform: translate(0,-50%); transition-delay: 60ms; }
+ .dv-activity-rail button:active .dv-rail-tooltip,
+ .dv-rail-account [data-dravion-sidebar-footer]:has(button[aria-expanded=true]) > .dv-rail-tooltip { opacity:0; transition-delay:0ms; }
+-.dv-rail-account { margin-top:auto; padding-top:16px; }
++.dv-rail-bottom { margin-top:auto; display:flex; flex-direction:column; gap:7px; padding-top:16px; flex:none; }
++.dv-rail-account { padding-top:5px; }
+ .dv-rail-account [data-dravion-sidebar-footer] { position:relative; }
+ .dv-rail-account button, .dv-rail-account button > span { border-radius:50%; }
+ .dv-rail-account button > span { width:36px; height:36px; }
++@media (max-height: 760px) {
++  .dv-activity-rail { gap:2px; padding-top:12px; padding-bottom:8px; }
++  .dv-rail-separated { margin-top:4px; padding-top:8px; }
++  .dv-rail-bottom { padding-top:4px; gap:2px; }
++  .dv-provider-quota-rail { gap:2px; }
++  .dv-rail-account { padding-top:2px; }
++}
+ @media (max-width: 767px) { .dv-activity-rail { display: none; } }
+ @media (prefers-reduced-motion: reduce) { .dv-activity-rail *, .dv-activity-rail *::before { transition: none !important; animation: none !important; } .dv-activity-rail button:active, .dv-activity-rail button > svg { transform: none; } }
+--- before/renderer/AccountQuotaPage.tsx
++++ after/renderer/AccountQuotaPage.tsx
+@@ -1,7 +1,7 @@
+ import { useEffect, useRef, useState } from "react";
+ import { RefreshCw, UserRound } from "lucide-react";
+ import type { NativeSnapshot } from "../shared/native-snapshot";
+-import { accountReadings, quotaRemainingLabel, type EmployeeQuotaReading } from "../shared/employee-quota";
++import { accountReadings } from "../shared/employee-quota";
+ import { connectionQuotaReadings, subscriptionAccount } from "../shared/account-usage";
+ import { connectionProviderNames, managedSubscriptionProbe } from "../shared/connection-status";
+ import { shouldAutoLoadSpend } from "../shared/spend-auto-refresh";
+@@ -10,24 +10,11 @@
+ import { ConnectionsPage } from "./settings";
+ import { Empty, Notice, button, useAction } from "./controls";
+ import { useQuotaSync } from "./use-quota-sync";
++import { AccountQuotaReading } from "./AccountQuotaReading";
++import { useQuotaExpiry } from "./use-quota-expiry";
+ 
+ const number = new Intl.NumberFormat("zh-CN");
+ const time = (date: string | Date) => new Date(date).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+-
+-function QuotaReading({ row }: { row: EmployeeQuotaReading }) {
+-  const known = row.state === "current" || row.state === "stale";
+-  const fraction = row.remainingFraction;
+-  return <article className="dv-quota-reading" data-exhausted={row.exhausted} data-state={row.state}>
+-    <div className="dv-quota-label"><strong>{row.title}</strong><span>{row.state === "stale" ? "上次读数" : row.state === "unavailable" ? "读取失败" : ""}</span></div>
+-    {known && row.kind === "window" && fraction !== undefined ? <>
+-      <div className="dv-quota-amount"><strong>{quotaRemainingLabel(fraction)}</strong><span>剩余</span></div>
+-      {row.state === "current" && <meter min={0} max={1} value={1 - fraction} aria-label={row.title + "已用比例"}
+-        aria-valuetext={"已用 " + quotaRemainingLabel(1 - fraction)} />}
+-      <div className="dv-quota-window-meta"><span>已用 {quotaRemainingLabel(1 - fraction)}</span><span>{row.resetsAt ? time(row.resetsAt) + " 重置" : "未提供重置时间"}</span></div>
+-    </> : <p className={row.kind === "balance" ? "dv-quota-balance" : "dv-quota-unavailable"}>{row.value || "暂无读数"}</p>}
+-    {row.reason && <p>{row.reason}</p>}
+-  </article>;
+-}
+ 
+ export function AccountQuotaPage({ snapshot, accountRequest, employeeID }: {
+   snapshot: NativeSnapshot; accountRequest?: { id: string | null }; employeeID?: string | null;
+@@ -52,6 +39,7 @@
+   const selectedQuota = quota?.accounts.find(item => "quota:" + item.id === selected || item.id === connection?.quotaAccountID);
+   const readings = connection ? connectionQuotaReadings(snapshot, connection)
+     : selectedQuota?.enabled && quota ? accountReadings(quota, selectedQuota.id) : [];
++  useQuotaExpiry(readings, view === "account");
+   const sync = useQuotaSync(snapshot, selected, connection);
+   const refreshing = sync.pending || quota?.refreshing || quota?.spend.loading;
+   const accountName = managed?.identityLabel || managed?.name || selectedQuota?.name || connection?.name;
+@@ -96,7 +84,7 @@
+     {view === "account" && <section aria-label="所选账号用量">
+       {selectedQuota && !selectedQuota.enabled && <Notice>此账号尚未开启额度监控。<button type="button" className={button} disabled={action.pending}
+         onClick={() => void action.act(() => desktopBridge().desktop({ method: "quota.enabled", id: selectedQuota.id, enabled: true }), "")}>开启额度监控</button></Notice>}
+-      {readings.length ? <div className="dv-quota-readings">{readings.map(row => <QuotaReading key={row.id} row={row} />)}</div>
++      {readings.length ? <div className="dv-quota-readings">{readings.map(row => <AccountQuotaReading key={row.id} row={row} />)}</div>
+         : <Empty>{selected && !connection && !selectedQuota ? "这个账号已不存在，请重新选择。" : !selected ? "选择账号后查看对应额度与用量。"
+           : "尚无此账号的额度读数。可同步用量，或在管理账号与连接中检查登录和额度绑定。"}</Empty>}
+       {managed && <section className="dv-account-token-summary" aria-label="此账号的 Dravion 用量"><span>此账号在 Dravion 中已报告的 Token</span>
+--- before/renderer/account-quota.vitest.config.ts
++++ after/renderer/account-quota.vitest.config.ts
+@@ -5,5 +5,5 @@
+ export default defineConfig({
+   root: fileURLToPath(new URL("../../../", import.meta.url)), resolve: desktopConfig.resolve, define: desktopConfig.define,
+   esbuild: { jsx: "automatic" },
+-  test: { include: ["apps/desktop-client/renderer/AccountQuotaPage.test.tsx"], environment: "happy-dom", testTimeout: 10_000, hookTimeout: 10_000 },
++  test: { include: ["apps/desktop-client/renderer/AccountQuotaPage.test.tsx", "apps/desktop-client/renderer/ProviderQuotaRail.test.tsx"], environment: "happy-dom", testTimeout: 10_000, hookTimeout: 10_000 },
+ });

@@ -1,0 +1,60 @@
+--- apps/desktop-client/renderer/composer.css (before)
++++ apps/desktop-client/renderer/composer.css (after)
+@@ -1,5 +1,5 @@
+ .dv-reference-composer {
+-  --dv-full-access-color: light-dark(#946200, #e5b95c);
++  --dv-full-access-color: light-dark(#a85610, #ffa85c);
+   color-scheme: var(--code-color-scheme);
+   min-height: 100px;
+   padding: 12px !important;
+--- apps/desktop-client/scripts/smoke-appearance.mjs (before)
++++ apps/desktop-client/scripts/smoke-appearance.mjs (after)
+@@ -66,21 +66,35 @@
+   await page.getByRole("button", { name: "应用设置", exact: true }).click();
+   await page.getByRole("radio", { name: "深色", exact: true }).click(); await page.keyboard.press("Escape");
+   await fromSettings(); assert.equal(await radio("深色").getAttribute("aria-checked"), "true");
+-  for (const [name, expected] of [["浅色", "daylight"], ["深色", "midnight"]]) {
++  for (const [name, expected, expectedColor] of [["浅色", "daylight", "rgb(168, 86, 16)"], ["深色", "midnight", "rgb(255, 168, 92)"]]) {
++    await page.setViewportSize({ width: 1440, height: 960 });
+     await radio(name).click(); await close(); await page.mouse.move(1, 1);
+     const composer = page.locator('[data-tour="composer"]').first();
+     const chip = composer.locator('[data-approval-chip="full"]');
+     await chip.waitFor();
+     const colors = await chip.evaluate(node => {
+       const composer = node.closest('[data-tour="composer"]'), style = getComputedStyle(node);
+-      return { label: node.textContent, color: style.color, fill: style.backgroundColor, background: getComputedStyle(composer).backgroundColor };
++      return { label: node.textContent, color: style.color, iconColor: getComputedStyle(node.querySelector("svg")).color,
++        fill: style.backgroundColor, background: getComputedStyle(composer).backgroundColor };
+     });
+     assert.equal(colors.label, "完全访问"); assert.equal(colors.fill, "rgba(0, 0, 0, 0)");
++    assert.equal(colors.color, expectedColor); assert.equal(colors.iconColor, expectedColor);
+     const a = luminance(colors.color), b = luminance(colors.background), contrast = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+     assert.ok(contrast >= 4.5, `${name}: ${contrast}, ${JSON.stringify(colors)}`);
+     assert.equal(await skin(), expected);
+     metrics.push({ name, ...colors, contrast });
+     await composer.screenshot({ path: join(output, `permission-${expected}.png`), animations: "disabled" });
++    const trigger = composer.locator('button:has([data-approval-chip="full"])');
++    const interactionColors = {};
++    await chip.hover();
++    interactionColors.hover = await chip.evaluate(node => getComputedStyle(node).color);
++    await trigger.click();
++    assert.equal(await trigger.getAttribute("aria-expanded"), "true");
++    interactionColors.expanded = await chip.evaluate(node => getComputedStyle(node).color);
++    for (const color of Object.values(interactionColors)) assert.equal(color, expectedColor);
++    await page.keyboard.press("Escape");
++    assert.equal(await trigger.getAttribute("aria-expanded"), "false");
++    metrics.push({ name, interactionColors });
+     await page.setViewportSize({ width: 900, height: 640 });
+     await fromSettings();
+     await card("aurora").scrollIntoViewIfNeeded();
+@@ -103,7 +117,9 @@
+   const checks = ["settings navigation and sidebar version menu open appearance", "all 13 palettes apply immediately and persist",
+     "system changes update both the page and selected preview without pinning a palette", "keyboard arrows and Home move focus and select modes",
+     "existing application settings share the same theme state", "custom palette and system choice restore after reload",
+-    "900×640 layouts keep controls and last palette reachable without horizontal overflow", "full access remains transparent amber with AA text contrast in light and dark"];
++    "900×640 layouts keep controls and last palette reachable without horizontal overflow",
++    "full access uses the intended orange for text and shield with transparent fill and AA contrast in light and dark",
++    "full access keeps its orange text while hovered or expanded without changing permissions"];
+   await writeFile(join(output, "appearance-checks.json"), JSON.stringify({ result: "passed", fixture: true, usedRealModel: false, checks, metrics }, null, 2) + "\n");
+   return checks;
+ }

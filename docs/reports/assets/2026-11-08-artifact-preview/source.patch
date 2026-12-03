@@ -1,0 +1,1175 @@
+--- a/docs/milestones/P-personal-butler.md
++++ b/docs/milestones/P-personal-butler.md
+@@ -1,5 +1,17 @@
+ # P 私人管家与本地记忆
+ 
++## 2026-11-08 完成记录：图片与架构图右侧预览（R70）
++
++Bot 与共享消息使用 `RelayArtifactPreviewState` 的纯 UI 选择，图片入口统一调用 `previewImages`，Mermaid 代码块调用 `previewDiagram`。`RelayNavigationColumns` 在内容区组合预览，统一会话复用原详情区域；`RelayRunThread` 的私有图片选择和旧 gallery 已移除。选择会话／页面和关窗清理预览，不写消息数据库，不修改调度、模型、effort 或授权规则。
++
++Mermaid 11.16.0 原发行 JS 与 MIT LICENSE 从本机已安装官方包导入 `third_party/mermaid`，哈希 `74d7c46dabca328c2294733910a8aa1ed0c37451776e8d5295da38a2b758fb9b`。打包复制到应用资源，使用 nonPersistent WebKit、strict 模式、CSP 禁止外网和导航拦截，源码经 JS arguments 传入。资源 URL 规范路径比较覆盖 Bundle 基地址差异；加载超时 15 秒，文本上限 50,000 字符、边数上限 500。文件入口使用既有 Markdown parser 提取图表，文件读取限制 256 KB。
++
++`swift build --build-tests` 成功；原生全量在 43.507 秒内登记 601 项，599 通过、2 条条件跳过（真实平台服务端与专用工作台夹具）。最后 URL／导航修正后 14 项针对性回归在 4.645 秒通过，覆盖图表提取、选择、文件校验、真实 WebKit 渲染与缩放、网络和导航阻断、错误恢复、资源缺失及既有消息／会话导航。一次针对性运行因与打包争用 SwiftPM 锁而等待超时，未执行测试；独立重跑通过。`npm run verify` 15.998 秒退出 0，231 项测试通过。
++
++签名应用真实交互完成 Bot 图片、Mermaid、125% 图表／156% 图片缩放、源码切换、Esc、文件选择框打开 Markdown、员工私聊预览、详情互斥与跨会话清理。浅色 1240×820 和最终深色 1020×700 图表／图片抽屉已留永久截图，深色遮罩点击关闭通过；没有发模型请求。详见 [报告及交互证据](../reports/2026-11-08-artifact-preview.md)。
++
++20:58 正常退出空闲旧版并安装 1.1.0／20261108205131，严格签名通过，主程序 SHA-256 `e90260773b8eac8d6fb462eff1e0100c37e00e2141afb9522dd547a0fd79616a`。消息 140、派发 36、任务 29 前后一致；实际安装窗口已打开找回答案的架构图。旧失败记录保持，没有将个人答案写入仓库或伪造成功消息。QA 进程全部退出，未提交、未推送。
++
+ 日期：2026-11-05，更新至 2026-11-06。需求 R50–R52，复用 R31–R35。私人管家已安装交付；P07 七项目在已记录的资料范围内导入完成。R56 已补齐浅深色真实窗口检查与完整仓库验证，补验修复的发行包尚未安装。各轮证据与边界见完成记录。
+ 
+ ## 1. 用户能做什么
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -119,6 +119,14 @@
+ | --- | --- | --- | --- |
+ | R69 | Bot、员工私聊、常驻群、项目任务和过程视图统一使用流光状态文字与图片模糊揭示效果；React 客户端组件置于 `src/components/ui`，配置 TypeScript、Tailwind、shadcn 别名与 motion。生成状态由真实工具事件驱动，完成以图片结果为依据；失败、取消和无可显示结果分别呈现，历史结果直接显示，上传附件不套生成动画，减少动态效果和非活动窗口停止持续动画 | 用户提供 `ai-chat-image-generation-1.tsx`，要求“把这个作为 bot 或者员工需要生成图片的一个展示。凡是涉及到图片生成的地方都需要采用这个效果”（2026-11-08） | FE，D-Windows |
+ 
++### 图片与图表右侧预览（2026-11-08）
++
++在 R55、R66、R69 的消息和图片展示基础上，点击产物应有可直接查看的右侧区域。
++
++| 编号 | 需求 | 来源 | 阶段 |
++| --- | --- | --- | --- |
++| R70 | Bot、员工会话、项目任务和过程中的本机图片与 Mermaid 图表点击后在右侧预览，支持缩放、关闭与源码查看；宽窗口并排、窄窗口右侧抽屉，与会话详情和网页预览共用一个区域。支持打开已有图片及包含图表的 Markdown 文件；渲染离线完成，错误明确可见，不伪造消息或改写历史执行结果 | “生成的这个图片没有地方显示……右边点开后可以有一个预览的地方，类似于 codex”（2026-11-08） | P、FE |
++
+ ## 3. 约束
+ | ID | 约束 | 来源 |
+ | --- | --- | --- |
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -109,6 +109,7 @@
+ 
+ | 名称 | 来源 | 基于 | 导入日期 | 许可 | 类别 | 位置 | 导入时排除 | 相对上游的修改 |
+ | --- | --- | --- | --- | --- | --- | --- | --- | --- |
++| Mermaid | 官方 `mermaid-js/mermaid`；本机 `AI_Project/deepseek-harness` 已安装的官方 npm 包 | 11.16.0 | 2026-11-08 | MIT（内嵌依赖声明保留） | A | `third_party/mermaid` | 只保留浏览器发行 JS、LICENSE；不带 node_modules、缓存、source map 或用户数据 | JS 原样复制；新增来源 NOTICE；离线原生预览胶水在桌面端独立目录 |
+ | Codeg 会话协议（CODEG-SESSION） | [spacering-net/codeg](https://github.com/spacering-net/codeg) | `c717cc5fba9b1d5c4c66aaea2a82578414ac84b9`，逐文件复核 git blob 与 SHA-256 | 2026-11-03 | Apache-2.0；保留 LICENSE | A | `third_party/codeg-session-protocol` | Tauri 应用、Rust 运行时、构建配置 | 保留 4 个实现与 1 个上游测试原文，未改一字（Apache-2.0 未修改即无需标注改动）；事件归属与恢复协商重写为 TypeScript（`apps/runtime-host/src/session-attribution.ts`）；逐文件 blob、SHA-256 与实现映射见目录内 `source-manifest.json` |
+ | T3 移交预算（T3-HANDOFF，与 T3-CAP 同目录） | 见上一行 T3 来源 | `e1e520c93c997e07eebf135b12c89fad7fb35085` | 2026-11-03 | MIT | A | `third_party/t3-executor-contracts` | Effect 运行时、上游工作区 | 补充 3 个原文文件（预算算法、预算测试、移交投递），`source-manifest.json` 改为按 `module_id` 分模块记录 |
+ | Lancer 交付回执（LANCER-DELIVERY） | 本仓 `test/`（Lancer 用户 fork） | `4dd8fe7134cd663a85f9a815ad90bb2685760da9`，逐文件复核 git blob 与 SHA-256 | 2026-11-03 | MIT；保留 LICENSE 与 NOTICE | A | `third_party/lancer-delivery` | Electron 运行时、构建配置、node_modules | 保留 3 个实现与 2 个上游测试原文用于对照，未改一字；批次选择规则与有界摘要重写为 Swift （`ReceiptBatches.swift`），快照覆盖状态补在既有 `CheckpointStore.swift` 上；逐文件 blob、SHA-256 与实现映射见目录内 `source-manifest.json` |
+--- a/platforms/desktop/Package.swift
++++ b/platforms/desktop/Package.swift
+@@ -17,6 +17,7 @@
+         .executableTarget(
+             name: "Relay",
+             dependencies: ["RelayCore", "DravionKit", "RelayWidgetShared", .product(name: "Sparkle", package: "Sparkle")],
++            exclude: ["ArtifactPreview"],
+             resources: [.process("APIUse/Resources"), .copy("Icons")],
+             swiftSettings: [.swiftLanguageMode(.v5), .enableUpcomingFeature("BareSlashRegexLiterals"), .enableUpcomingFeature("IsolatedDefaultValues")],
+             linkerSettings: [.unsafeFlags(["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "14.0", "-Xlinker", "27.0"])]
+--- a/platforms/desktop/Scripts/bundle.py
++++ b/platforms/desktop/Scripts/bundle.py
+@@ -101,6 +101,10 @@
+     resources = contents / "Resources"
+     (contents / "MacOS").mkdir(parents=True)
+     resources.mkdir()
++    copy_tree(ROOT / "Sources/Relay/ArtifactPreview", resources / "ArtifactPreview")
++    mermaid = ROOT.parents[1] / "third_party/mermaid"
++    for name in ["mermaid.min.js", "LICENSE", "NOTICE.md"]:
++        shutil.copy2(mermaid / name, resources / "ArtifactPreview" / name)
+     shutil.copy2(executable, contents / "MacOS/Relay")
+     for name in ["RelayNative_Relay.bundle", "RelayNative_RelayCore.bundle"]:
+         copy_tree(built / name, resources / name)
+--- a/platforms/desktop/Sources/Relay/ArtifactPreview/index.html
++++ b/platforms/desktop/Sources/Relay/ArtifactPreview/index.html
+@@ -0,0 +1,13 @@
++<!doctype html>
++<html lang="zh-CN">
++<head>
++  <meta charset="utf-8">
++  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; font-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
++  <link rel="stylesheet" href="preview.css">
++  <script src="mermaid.min.js" defer></script>
++  <script src="preview.js" defer></script>
++  <title>图表预览</title>
++</head>
++<body><main id="viewport"><div id="diagram" aria-label="图表"></div></main></body>
++</html>
+--- a/platforms/desktop/Sources/Relay/ArtifactPreview/preview.css
++++ b/platforms/desktop/Sources/Relay/ArtifactPreview/preview.css
+@@ -0,0 +1,8 @@
++:root { color-scheme: light dark; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
++html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
++body { background: #fafafa; color: #252525; }
++body.dark { background: #202020; color: #ededed; }
++#viewport { width: 100%; height: 100%; overflow: auto; }
++#diagram { display: grid; place-items: center; min-width: 100%; min-height: 100%; }
++#diagram svg { display: block; max-width: none !important; margin: 20px; }
++#diagram a { pointer-events: none; cursor: default; }
+--- a/platforms/desktop/Sources/Relay/ArtifactPreview/preview.js
++++ b/platforms/desktop/Sources/Relay/ArtifactPreview/preview.js
+@@ -0,0 +1,52 @@
++/* Dravion glue over the unchanged Mermaid browser distribution; no network or app bridge. */
++(() => {
++  const viewport = document.getElementById('viewport');
++  const diagram = document.getElementById('diagram');
++  let svg, width = 1, height = 1, zoom = 1, sequence = 0;
++  function layout() {
++    if (!svg) return;
++    const fit = Math.min((viewport.clientWidth - 40) / width, (viewport.clientHeight - 40) / height, 1);
++    const scale = Math.max(0.01, fit) * zoom;
++    svg.style.width = `${width * scale}px`;
++    svg.style.height = `${height * scale}px`;
++  }
++  window.preview = Object.freeze({
++    async render(source, dark) {
++      diagram.replaceChildren(); svg = undefined; zoom = 1;
++      document.body.classList.toggle('dark', dark);
++      if (!source.trim()) throw new Error('图表源码为空。');
++      if (source.length > 50000) throw new Error('图表过大，请将图表拆分为 50,000 字符以内的部分。');
++      mermaid.initialize({
++        startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
++        maxTextSize: 50000, maxEdges: 500, htmlLabels: false,
++        secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'suppressErrorRendering', 'htmlLabels'],
++        theme: dark ? 'dark' : 'neutral', fontFamily: '-apple-system, BlinkMacSystemFont, sans-serif',
++        flowchart: { htmlLabels: false, useMaxWidth: false }
++      });
++      const result = await mermaid.render(`dravionDiagram${++sequence}`, source);
++      // Mermaid emits an HTML-serializable SVG (including HTML-style xlink attributes).
++      // Keep it inert until the strict-mode output has had all navigation attributes removed.
++      const template = document.createElement('template');
++      template.innerHTML = result.svg;
++      svg = template.content.firstElementChild;
++      if (svg?.namespaceURI !== 'http://www.w3.org/2000/svg' || svg.localName !== 'svg') {
++        throw new Error('图表输出不是有效的 SVG。');
++      }
++      // Mermaid strict mode sanitizes labels; also remove navigation and event attributes from the final SVG.
++      for (const element of [svg, ...svg.querySelectorAll('*')]) {
++        for (const attribute of [...element.attributes]) {
++          if (/^on/i.test(attribute.name) || (element.tagName.toLowerCase() === 'a' && /href$/i.test(attribute.name))) {
++            element.removeAttribute(attribute.name);
++          }
++        }
++      }
++      const bounds = svg.viewBox.baseVal;
++      width = bounds.width; height = bounds.height;
++      if (!(width > 0 && height > 0)) throw new Error('图表没有可显示的尺寸。');
++      diagram.replaceChildren(svg); layout(); viewport.scrollTo(0, 0);
++      return { width, height };
++    },
++    zoom(value) { zoom = Math.min(8, Math.max(0.25, value)); layout(); }
++  });
++  new ResizeObserver(layout).observe(viewport);
++})();
+--- a/platforms/desktop/Sources/Relay/RelayApp.swift
++++ b/platforms/desktop/Sources/Relay/RelayApp.swift
+@@ -28,6 +28,7 @@
+     let notchPreferences: RelayNotchPreferences
+     let providers: RelayProviders
+     let browser = RelayBrowserWorkspace()
++    let artifacts = RelayArtifactPreviewState()
+     let clientUpdates = RelayClientUpdates()
+     var applicationFilter = RelayApplicationFilter.all
+     var assistantMemories = false
+@@ -52,10 +53,13 @@
+     /// What the personal assistant is called in the sidebar, header and chat (default Bot, user-editable).
+     var assistantName = RelayWorkforceHost.defaultAssistantName
+     /// Choosing an original section leaves the collaboration pages.
+-    var section = RelaySection.dashboard { didSet { showsWorkbench = false } }
++    var section = RelaySection.dashboard { didSet {
++        if section != oldValue { artifacts.close() }
++        showsWorkbench = false
++    } }
+     /// The collaboration pages (员工、会话、后台工作、待处理、交付) shown in this same window; their own
+     /// selection and drafts live in `workbench`.
+-    var showsWorkbench = false
++    var showsWorkbench = false { didSet { if showsWorkbench != oldValue { artifacts.close() } } }
+     @ObservationIgnored private(set) lazy var workbench: RelayWorkbenchModel? = workforce.map { RelayWorkbenchModel(app: self, host: $0) }
+     /// The outer row that is current: deliveries belong to 收件箱, every settings page to the 设置 row.
+     var nav: RelayNav {
+@@ -460,6 +464,9 @@
+             }
+             let model = try RelayAppModel(isUITest: testing)
+             self.model = model
++            if testing, ProcessInfo.processInfo.environment["RELAY_UI_ARTIFACT_PREVIEW"] == "1" {
++                try RelayArtifactPreviewFixture.prepare(model)
++            }
+             if !testing {
+                 let usage = AppDelegate(settings: .restored(), hosted: true)
+                 self.usage = usage
+@@ -531,7 +538,7 @@
+     }
+     private func showWindow() { window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+     func windowWillClose(_ notification: Notification) {
+-        if let closing = notification.object as? NSWindow, closing === window { model?.browser.close() }
++        if let closing = notification.object as? NSWindow, closing === window { model?.browser.close(); model?.artifacts.close() }
+         guard model?.isUITest == true, let closing = notification.object as? NSWindow, closing === window else { return }
+         notch?.stop()
+         // Termination must run on the next main-loop turn so asynchronous shutdown can finish.
+@@ -539,6 +546,7 @@
+     }
+     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showWindow(); return true }
+     func application(_ application: NSApplication, open urls: [URL]) {
++        if let file = urls.first(where: \.isFileURL) { model?.openPreviewFile(file) }
+         for url in urls where url.scheme?.lowercased() == "relay" {
+             if PulseLink(url: url) != nil {
+                 usage?.application(application, open: [url])
+@@ -566,6 +574,7 @@
+         return .terminateLater
+     }
+     @objc private func newTask() { model?.showsComposer = true; showWindow() }
++    @objc private func openPreview() { showWindow(); model?.choosePreviewFile() }
+     @objc private func settings() { model?.section = .settings; showWindow() }
+     @objc private func toggleNotch(_ sender: NSMenuItem) {
+         model?.notchPreferences.enabled.toggle()
+@@ -599,6 +608,7 @@
+         app.addItem(withTitle: "退出 Dravion", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+         let file = NSMenu(title: "文件")
+         file.addItem(withTitle: "新建任务", action: #selector(newTask), keyEquivalent: "n").target = self
++        file.addItem(withTitle: "打开预览文件…", action: #selector(openPreview), keyEquivalent: "o").target = self
+         file.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+         let edit = NSMenu(title: "编辑")
+         for (title, selector, key) in [("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"),
+--- a/platforms/desktop/Sources/Relay/RelayArtifactPreview.swift
++++ b/platforms/desktop/Sources/Relay/RelayArtifactPreview.swift
+@@ -0,0 +1,153 @@
++import AppKit
++import Observation
++import SwiftUI
++import UniformTypeIdentifiers
++import RelayCore
++
++/// Ephemeral selection only. Messages, generated files and task receipts retain their existing owners.
++@MainActor @Observable final class RelayArtifactPreviewState {
++    enum Content {
++        case images([URL])
++        case diagrams([String], file: URL?)
++        var count: Int {
++            switch self { case .images(let values): values.count; case .diagrams(let values, _): values.count }
++        }
++    }
++    struct Item: Identifiable {
++        let id = UUID()
++        let content: Content
++        var index: Int
++    }
++    private(set) var item: Item?
++
++    func openImages(_ images: [URL], index: Int = 0) {
++        guard !images.isEmpty else { return }
++        item = Item(content: .images(images), index: min(max(0, index), images.count - 1))
++    }
++    func openDiagram(_ source: String) { item = Item(content: .diagrams([source], file: nil), index: 0) }
++    func select(_ index: Int) {
++        guard let item, (0..<item.content.count).contains(index) else { return }
++        self.item?.index = index
++    }
++    func close() { item = nil }
++
++    static func isDiagram(_ language: String?) -> Bool {
++        language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "mermaid"
++    }
++    static func diagrams(in markdown: String) throws -> [String] {
++        try RelayMessageDocument(markdown).blocks.compactMap { block in
++            guard case .code(let language, let source) = block.content, isDiagram(language) else { return nil }
++            return source
++        }
++    }
++    func open(_ content: Content) { item = Item(content: content, index: 0) }
++    static func fileContent(_ url: URL) throws -> Content {
++        guard url.isFileURL else { throw RelayError.invalid("请选择本机图片或图表文件。") }
++        if RelayChatFeed.imageExtensions.contains(url.pathExtension.lowercased()) {
++            return .images([url])
++        }
++        guard ["md", "markdown", "mmd", "mermaid"].contains(url.pathExtension.lowercased()) else {
++            throw RelayError.invalid("支持图片、Mermaid 文件和包含 Mermaid 图表的 Markdown 文件。")
++        }
++        let handle = try FileHandle(forReadingFrom: url)
++        defer { try? handle.close() }
++        let limit = 256 * 1024
++        let data = try handle.read(upToCount: limit + 1) ?? Data()
++        guard data.count <= limit, let text = String(data: data, encoding: .utf8) else {
++            throw RelayError.invalid("图表文件需要是 256 KB 以内的 UTF-8 文本。")
++        }
++        let sources = ["mmd", "mermaid"].contains(url.pathExtension.lowercased()) ? [text] : try Self.diagrams(in: text)
++        guard !sources.isEmpty else { throw RelayError.invalid("文件里没有 Mermaid 图表。请打开包含 mermaid 代码块的 Markdown 文件。") }
++        return .diagrams(sources, file: url)
++    }
++}
++
++extension RelayAppModel {
++    func previewImages(_ images: [URL], index: Int = 0) {
++        guard !images.isEmpty else { return }
++        browser.close(); artifacts.openImages(images, index: index)
++    }
++    func previewDiagram(_ source: String) { browser.close(); artifacts.openDiagram(source) }
++    func openPreviewFile(_ url: URL) {
++        do {
++            // Parse before navigating: an unsupported file must not discard the current conversation or preview.
++            let content = try RelayArtifactPreviewState.fileContent(url)
++            go(.page(.assistant)); assistantMemories = false; browser.close()
++            artifacts.open(content)
++        } catch { self.error = error.localizedDescription }
++    }
++    func choosePreviewFile() {
++        let panel = NSOpenPanel()
++        panel.title = "打开预览文件"
++        panel.prompt = "预览"
++        panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
++        panel.allowedContentTypes = [.image] + ["md", "markdown", "mmd", "mermaid"].compactMap { UTType(filenameExtension: $0) }
++        panel.begin { [weak self] response in
++            guard response == .OK, let url = panel.url else { return }
++            self?.openPreviewFile(url)
++        }
++    }
++}
++
++/// Shared by the normal content column. Unified sessions supply this pane in their existing inspector slot.
++struct RelayArtifactSidebar<Content: View>: View {
++    let preview: RelayArtifactPreviewState
++    @ViewBuilder var content: () -> Content
++    var body: some View {
++        GeometryReader { geometry in
++            let inline = geometry.size.width >= 800
++            HStack(spacing: 0) {
++                content().frame(maxWidth: .infinity, maxHeight: .infinity)
++                if inline, preview.item != nil {
++                    Divider()
++                    RelayArtifactPreviewPane(preview: preview).frame(width: min(520, geometry.size.width * 0.46))
++                }
++            }
++            .overlay(alignment: .trailing) {
++                if !inline, preview.item != nil {
++                    ZStack(alignment: .trailing) {
++                        Color.black.opacity(0.14).contentShape(Rectangle()).onTapGesture { preview.close() }
++                        RelayArtifactPreviewPane(preview: preview)
++                            .frame(width: min(560, max(0, geometry.size.width - 28)))
++                            .overlay(alignment: .leading) { Divider() }
++                            .shadow(color: .black.opacity(0.1), radius: 16, x: -5)
++                    }
++                }
++            }
++        }
++    }
++}
++
++struct RelayArtifactPreviewPane: View {
++    let preview: RelayArtifactPreviewState
++    var body: some View {
++        Group {
++            if let item = preview.item {
++                let index = Binding(get: { preview.item?.index ?? 0 }, set: { preview.select($0) })
++                switch item.content {
++                case .images(let images):
++                    RelayImagePreviewPane(images: images, index: index, close: preview.close).id(item.id)
++                case .diagrams(let sources, let file):
++                    RelayDiagramPreviewPane(sources: sources, index: index, file: file, close: preview.close).id(item.id)
++                }
++            }
++        }
++        .background(RelayStyle.surface)
++        .accessibilityIdentifier("artifact-preview")
++        .onExitCommand { preview.close() }
++    }
++}
++
++struct RelayPreviewZoomControls: View {
++    @Binding var zoom: Double
++    var body: some View {
++        HStack(spacing: 10) {
++            Button { zoom = max(0.25, zoom / 1.25) } label: { Image(systemName: "minus.magnifyingglass") }
++                .disabled(zoom <= 0.25).help("缩小").accessibilityLabel("缩小预览")
++            Button("\(Int((zoom * 100).rounded()))%") { zoom = 1 }
++                .monospacedDigit().frame(width: 44).help("适应窗口").accessibilityLabel("适应窗口")
++            Button { zoom = min(8, zoom * 1.25) } label: { Image(systemName: "plus.magnifyingglass") }
++                .disabled(zoom >= 8).help("放大").accessibilityLabel("放大预览")
++        }.font(.system(size: 12)).buttonStyle(.borderless)
++    }
++}
+--- a/platforms/desktop/Sources/Relay/RelayArtifactPreviewFixture.swift
++++ b/platforms/desktop/Sources/Relay/RelayArtifactPreviewFixture.swift
+@@ -0,0 +1,27 @@
++import Foundation
++import RelayCore
++
++/// Explicit UI fixtures use generated test artwork and inert employees; no live messages are changed.
++@MainActor enum RelayArtifactPreviewFixture {
++    static let diagram = """
++    flowchart TD
++      User[用户消息] --> Bot[Dravion Bot]
++      Bot --> Context[按需上下文]
++      Context --> Employee[执行员工]
++      Employee --> Files[图片与图表]
++      Files --> Preview[右侧预览]
++    """
++    static func prepare(_ app: RelayAppModel) throws {
++        let path = try RelayImageGenerationFixture.prepare(app)
++        guard let host = app.workforce else { throw RelayError.invalid("Fixture host is unavailable") }
++        let document = "# 架构示例\n\n```mermaid\n\(diagram)\n```\n"
++        try document.write(to: app.store.directory.appendingPathComponent("architecture.md"), atomically: true, encoding: .utf8)
++        for channel in [RelayWorkforceHost.assistantChannel, RelayWorkforceHost.directChannel("engineer")] {
++            guard !host.messages(channel).contains(where: { $0.id == "artifact-fixture-" + channel }) else { continue }
++            _ = try host.database.append(.init(id: "artifact-fixture-" + channel, channelID: channel, seq: 0,
++                authorKind: .employee, authorID: "engineer", text: document,
++                imageGenerations: [.init(id: "artifact-preview-" + channel, phase: .completed, paths: [path.path])]))
++        }
++        app.go(.page(.assistant))
++    }
++}
+--- a/platforms/desktop/Sources/Relay/RelayAssistantView.swift
++++ b/platforms/desktop/Sources/Relay/RelayAssistantView.swift
+@@ -61,6 +61,7 @@
+         .onAppear(perform: load)
+         .onChange(of: employeeID) { if ready { saveSettings() } }
+         .onChange(of: projectID) { if ready { saveSettings() } }
++        .onChange(of: memories) { if memories { model.artifacts.close() } }
+         .onChange(of: host?.revision) { refresh() }
+         .onChange(of: model.knowledgeTick) { refreshMemoryCount() }
+         .alert("确认原调用已结束？", isPresented: Binding(get: { confirmingStoppedID != nil }, set: { if !$0 { confirmingStoppedID = nil } })) {
+@@ -99,6 +100,10 @@
+                 }
+             }
+             Spacer(minLength: 16)
++            Button { model.choosePreviewFile() } label: {
++                Image(systemName: "doc.viewfinder").frame(width: 28, height: 28)
++            }.buttonStyle(.borderless).help("打开预览文件")
++                .accessibilityLabel("打开预览文件").accessibilityIdentifier("open-artifact-file")
+             Menu {
+                 Toggle("合并连续待处理消息", isOn: Binding(get: { batchingEnabled }, set: { enabled in
+                     do { try host?.setAssistantBatchingEnabled(enabled); batchingEnabled = enabled; failure = nil }
+--- a/platforms/desktop/Sources/Relay/RelayDiagramPreview.swift
++++ b/platforms/desktop/Sources/Relay/RelayDiagramPreview.swift
+@@ -0,0 +1,200 @@
++import SwiftUI
++import WebKit
++
++/// A read-only, offline renderer; it has no employee tools, credentials or bridge to the application.
++@MainActor @Observable final class RelayDiagramRenderer: NSObject, WKNavigationDelegate {
++    enum Status: Equatable { case loading, ready, failed(String) }
++    private(set) var status: Status = .loading
++    let webView: WKWebView
++    private let pageURL: URL?
++    private var loaded = false
++    private var request: Request?
++    private var revision = 0
++    private var rendering = false
++    private var closed = false
++    private var deadline: Task<Void, Never>?
++    private struct Request: Equatable { let source: String; let dark: Bool }
++
++    init(resources: URL? = Bundle.main.resourceURL?.appendingPathComponent("ArtifactPreview")) {
++        let configuration = WKWebViewConfiguration()
++        configuration.websiteDataStore = .nonPersistent()
++        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
++        webView = WKWebView(frame: .zero, configuration: configuration)
++        pageURL = resources?.appendingPathComponent("index.html")
++        super.init()
++        webView.navigationDelegate = self
++        webView.setValue(false, forKey: "drawsBackground")
++        guard let resources, let pageURL,
++              ["index.html", "preview.js", "preview.css", "mermaid.min.js"].allSatisfy({
++                  FileManager.default.fileExists(atPath: resources.appendingPathComponent($0).path)
++              }) else {
++            status = .failed("图表预览资源缺失，请重新安装完整的 Dravion 应用。")
++            return
++        }
++        armDeadline()
++        webView.loadFileURL(pageURL, allowingReadAccessTo: resources)
++    }
++
++    func render(_ source: String, dark: Bool) {
++        guard !closed else { return }
++        let next = Request(source: source, dark: dark)
++        guard request != next else { return }
++        request = next; revision += 1
++        if loaded { renderLatest() }
++    }
++
++    private func renderLatest() {
++        guard !closed, !rendering, let request else { return }
++        let current = revision
++        rendering = true; status = .loading
++        armDeadline()
++        Task { @MainActor [weak self] in
++            guard let self else { return }
++            do {
++                _ = try await webView.callAsyncJavaScript("return await window.preview.render(source, dark);",
++                    arguments: ["source": request.source, "dark": request.dark], in: nil, contentWorld: .page)
++                if !closed, current == revision { deadline?.cancel(); status = .ready }
++            } catch {
++                if !closed, current == revision {
++                    deadline?.cancel()
++                    let message = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
++                    status = .failed(String(message.prefix(600)))
++                }
++            }
++            rendering = false
++            if !closed, current != revision { renderLatest() }
++        }
++    }
++
++    func zoom(_ value: Double) async throws {
++        guard loaded, !closed else { return }
++        _ = try await webView.callAsyncJavaScript("window.preview.zoom(value);",
++            arguments: ["value": min(8, max(0.25, value))], in: nil, contentWorld: .page)
++    }
++    func close() {
++        deadline?.cancel(); deadline = nil
++        closed = true; revision += 1; request = nil
++        webView.stopLoading(); webView.navigationDelegate = nil
++    }
++    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
++        loaded = true; renderLatest()
++    }
++    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
++        deadline?.cancel(); status = .failed(error.localizedDescription)
++    }
++    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
++        deadline?.cancel(); status = .failed(error.localizedDescription)
++    }
++    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
++        deadline?.cancel(); loaded = false; status = .failed("图表预览进程已结束，请关闭后重新打开。")
++    }
++    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
++                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
++        // Bundle URLs may carry a base URL while WebKit sends an absolute URL. Compare canonical local paths.
++        let url = navigationAction.request.url
++        let initialPage = !loaded && navigationAction.navigationType == .other &&
++            navigationAction.targetFrame?.isMainFrame == true && url?.isFileURL == true &&
++            url?.standardizedFileURL.path == pageURL?.standardizedFileURL.path
++        decisionHandler(initialPage ? .allow : .cancel)
++    }
++    private func armDeadline() {
++        deadline?.cancel()
++        deadline = Task { @MainActor [weak self] in
++            do { try await Task.sleep(for: .seconds(15)) } catch { return }
++            guard let self, !closed else { return }
++            closed = true; revision += 1; request = nil
++            webView.stopLoading()
++            status = .failed("图表加载超过 15 秒，请关闭后重新打开，或查看源码检查图表规模。")
++        }
++    }
++}
++
++private struct RelayDiagramWebView: NSViewRepresentable {
++    let renderer: RelayDiagramRenderer
++    func makeNSView(context: Context) -> WKWebView { renderer.webView }
++    func updateNSView(_ view: WKWebView, context: Context) {}
++    static func dismantleNSView(_ view: WKWebView, coordinator: ()) {
++        view.stopLoading(); view.navigationDelegate = nil
++    }
++}
++
++struct RelayDiagramPreviewPane: View {
++    let sources: [String]
++    @Binding var index: Int
++    let file: URL?
++    var close: () -> Void
++    @Environment(\.colorScheme) private var colorScheme
++    @State private var renderer: RelayDiagramRenderer?
++    @State private var zoom = 1.0
++    @State private var showsSource = false
++    @State private var zoomFailure: String?
++    private var source: String { sources.indices.contains(index) ? sources[index] : "" }
++
++    var body: some View {
++        VStack(spacing: 0) {
++            HStack(spacing: 8) {
++                Text(file?.lastPathComponent ?? "图表预览").font(.system(size: 13, weight: .semibold))
++                    .lineLimit(1).truncationMode(.middle)
++                Spacer(minLength: 8)
++                Button(action: close) { Image(systemName: "xmark") }
++                    .help("关闭预览").accessibilityLabel("关闭预览").keyboardShortcut(.cancelAction)
++            }.buttonStyle(.borderless).padding(12)
++            Divider()
++            HStack {
++                RelayPreviewZoomControls(zoom: $zoom).disabled(renderer?.status != .ready || showsSource)
++                Spacer(minLength: 8)
++                Button(showsSource ? "查看图表" : "查看源码") { showsSource.toggle() }
++                RelayCopyButton(text: source, label: "复制图表源码")
++            }.buttonStyle(.borderless).font(.system(size: 12)).padding(12)
++            Divider().opacity(0.6)
++            ZStack {
++                if let renderer {
++                    RelayDiagramWebView(renderer: renderer).opacity(showsSource ? 0 : 1)
++                        .accessibilityHidden(showsSource)
++                }
++                if showsSource {
++                    ScrollView([.horizontal, .vertical]) {
++                        Text(source).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
++                            .frame(maxWidth: .infinity, alignment: .topLeading).padding(16)
++                    }.background(RelayStyle.surface)
++                } else if case .some(.failed(let reason)) = renderer?.status {
++                    VStack(alignment: .leading, spacing: 12) {
++                        Label("无法预览图表", systemImage: "exclamationmark.triangle")
++                            .font(.system(size: 14, weight: .semibold))
++                        Text(reason).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
++                        Button("查看源码") { showsSource = true }.buttonStyle(.bordered)
++                    }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
++                        .background(RelayStyle.surface)
++                } else if renderer == nil || renderer?.status == .loading {
++                    ProgressView("正在绘制图表…").frame(maxWidth: .infinity, maxHeight: .infinity)
++                        .background(RelayStyle.surface)
++                }
++            }.frame(maxWidth: .infinity, maxHeight: .infinity)
++            if let zoomFailure { Text(zoomFailure).font(.caption).foregroundStyle(.red).padding(8) }
++            if file != nil || sources.count > 1 {
++                Divider()
++                HStack {
++                    if let file {
++                        Button("打开原文件") { NSWorkspace.shared.open(file) }
++                        Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
++                    }
++                    Spacer(minLength: 8)
++                    if sources.count > 1 {
++                        Button { index -= 1 } label: { Image(systemName: "chevron.left") }.disabled(index == 0)
++                        Text("\(index + 1) / \(sources.count)").monospacedDigit()
++                        Button { index += 1 } label: { Image(systemName: "chevron.right") }.disabled(index == sources.count - 1)
++                    }
++                }.font(.system(size: 11)).buttonStyle(.borderless).padding(12)
++            }
++        }
++        .task(id: source + "\(colorScheme)") {
++            if renderer == nil { renderer = RelayDiagramRenderer() }
++            zoom = 1; renderer?.render(source, dark: colorScheme == .dark)
++        }
++        .task(id: zoom) {
++            do { try await renderer?.zoom(zoom); zoomFailure = nil }
++            catch { zoomFailure = "缩放失败：\(error.localizedDescription)" }
++        }
++        .onDisappear { renderer?.close(); renderer = nil }
++    }
++}
+--- a/platforms/desktop/Sources/Relay/RelayImageGeneration.swift
++++ b/platforms/desktop/Sources/Relay/RelayImageGeneration.swift
+@@ -20,9 +20,7 @@
+                         ForEach(record.paths, id: \.self) { path in
+                             let urls = record.paths.map { URL(fileURLWithPath: $0) }
+                             RelayGeneratedImageCard(record: record, url: URL(fileURLWithPath: path)) {
+-                                model.present("gallery", width: 1000) {
+-                                    RelayImageGallery(model: model, images: urls, index: record.paths.firstIndex(of: path) ?? 0)
+-                                }
++                                model.previewImages(urls, index: record.paths.firstIndex(of: path) ?? 0)
+                             }
+                         }
+                     }
+--- a/platforms/desktop/Sources/Relay/RelayImagePreview.swift
++++ b/platforms/desktop/Sources/Relay/RelayImagePreview.swift
+@@ -1,5 +1,6 @@
+ import SwiftUI
+ import RelayCore
++import ImageIO
+ 
+ /// Images a turn produced or mentioned: files it wrote, absolute paths and Markdown images in its steps and reply
+ /// (relative paths resolve against the project). Only files that exist are shown.
+@@ -51,8 +52,14 @@
+     let images: [URL]
+     @Binding var index: Int
+     var close: () -> Void
++    @State private var zoom = 1.0
++    @State private var image: NSImage?
++    @State private var loading = false
+     var body: some View {
+-        let url = images[min(max(0, index), images.count - 1)]
++        if !images.isEmpty { preview(images[min(max(0, index), images.count - 1)]) }
++        else { Text("没有可预览的图片").foregroundStyle(.secondary) }
++    }
++    private func preview(_ url: URL) -> some View {
+         VStack(spacing: 0) {
+             HStack(spacing: 8) {
+                 VStack(alignment: .leading, spacing: 2) {
+@@ -62,13 +69,30 @@
+                 }
+                 Spacer()
+                 Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.borderless).help("关闭预览")
++                    .accessibilityLabel("关闭预览")
+                     .keyboardShortcut(.cancelAction)
+             }.padding(12)
+             Divider().opacity(0.6)
++            HStack {
++                RelayPreviewZoomControls(zoom: $zoom).disabled(image == nil)
++                Spacer()
++            }.padding(12)
++            Divider().opacity(0.6)
+             ZStack {
+                 Color.primary.opacity(0.03)
+-                if let image = NSImage(contentsOf: url) {
+-                    Image(nsImage: image).resizable().interpolation(.high).scaledToFit().padding(12).id(url)
++                if let image {
++                    GeometryReader { geometry in
++                        let fit = max(0.01, min((geometry.size.width - 24) / max(1, image.size.width),
++                                               (geometry.size.height - 24) / max(1, image.size.height)))
++                        ScrollView([.horizontal, .vertical]) {
++                            Image(nsImage: image).resizable().interpolation(.high)
++                                .frame(width: image.size.width * fit * zoom, height: image.size.height * fit * zoom)
++                                .padding(12)
++                                .frame(minWidth: geometry.size.width, minHeight: geometry.size.height)
++                        }.id(url)
++                    }
++                } else if loading {
++                    ProgressView("正在读取图片…")
+                 } else {
+                     Text("无法读取这张图片").foregroundStyle(.secondary)
+                 }
+@@ -89,6 +113,18 @@
+             }.buttonStyle(.borderless).font(.system(size: 12)).padding(12)
+         }
+         .background(RelayStyle.surface)
++        .task(id: url) {
++            zoom = 1; image = nil; loading = true
++            // Decode away from the UI and cap the preview bitmap; the original remains available below.
++            let decoded = await Task.detached(priority: .userInitiated) { () -> CGImage? in
++                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
++                return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
++                    kCGImageSourceThumbnailMaxPixelSize: 8192, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
++            }.value
++            guard !Task.isCancelled else { return }
++            image = decoded.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
++            loading = false
++        }
+     }
+     private func step(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+         Button(action: action) {
+--- a/platforms/desktop/Sources/Relay/RelayMessageBody.swift
++++ b/platforms/desktop/Sources/Relay/RelayMessageBody.swift
+@@ -3,6 +3,7 @@
+ /// Native chat typography over Foundation block/inline intents. Images remain in RelayImageStrip.
+ struct RelayMessageBody: View {
+     let text: String
++    var previewDiagram: ((String) -> Void)? = nil
+     private let bodySize: CGFloat = 14
+     private let tableCellWidth: CGFloat = 160
+     private let tableCellInset: CGFloat = 12
+@@ -61,6 +62,12 @@
+                 HStack {
+                     Text(language.flatMap { $0.isEmpty ? nil : $0 } ?? "代码").font(.system(size: 11, weight: .medium))
+                     Spacer()
++                    if RelayArtifactPreviewState.isDiagram(language), let previewDiagram {
++                        Button { previewDiagram(value) } label: {
++                            Label("预览图表", systemImage: "sidebar.right")
++                        }.buttonStyle(.borderless).foregroundStyle(.primary)
++                            .accessibilityIdentifier("preview-mermaid")
++                    }
+                     RelayCopyButton(text: value, label: "复制代码")
+                 }.foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 7)
+                 Divider().opacity(0.5)
+--- a/platforms/desktop/Sources/Relay/RelayNavigation.swift
++++ b/platforms/desktop/Sources/Relay/RelayNavigation.swift
+@@ -66,15 +66,17 @@
+     var legacyWidth: CGFloat
+     var sidebarWidth: Binding<CGFloat>?
+     var widthRange: ClosedRange<CGFloat>
++    var showsArtifactPreview: Bool
+     let sidebar: Sidebar
+     let content: Content
+     @State private var dragWidth: CGFloat?
+ 
+     init(model: RelayAppModel?, legacyWidth: CGFloat = 260, sidebarWidth: Binding<CGFloat>? = nil,
+-         widthRange: ClosedRange<CGFloat> = 240...300,
++         widthRange: ClosedRange<CGFloat> = 240...300, showsArtifactPreview: Bool = true,
+          @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder content: () -> Content) {
+         self.model = model; self.legacyWidth = legacyWidth
+         self.sidebarWidth = sidebarWidth; self.widthRange = widthRange
++        self.showsArtifactPreview = showsArtifactPreview
+         self.sidebar = sidebar(); self.content = content()
+     }
+ 
+@@ -112,7 +114,11 @@
+                 sidebar.frame(width: legacyWidth)
+                 Divider().opacity(0.6)
+             }
+-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
++            if let model, showsArtifactPreview {
++                RelayArtifactSidebar(preview: model.artifacts) { content }
++            } else {
++                content.frame(maxWidth: .infinity, maxHeight: .infinity)
++            }
+         }
+     }
+ }
+--- a/platforms/desktop/Sources/Relay/RelayRunThread.swift
++++ b/platforms/desktop/Sources/Relay/RelayRunThread.swift
+@@ -19,8 +19,6 @@
+     /// The trajectory panel beside the thread (R38); open by default, because seeing how the work unfolded is the
+     /// point of opening a task.
+     @State private var showTrajectory = true
+-    /// Images opened from a turn, previewed in the right pane like Codex (user request, 2026-11-02).
+-    @State private var preview: (images: [URL], index: Int)?
+     @State private var selectedNodeID: String?
+     @State private var selectedThreadID: String?
+     @State private var scrollRequest = 0
+@@ -30,7 +28,7 @@
+     var body: some View {
+         let events = model.store.events[run.id] ?? []
+         let items = RelayThreadItem.items(run, events: events)
+-        let graph = showsTrajectory && showTrajectory ? RelayTrajectory.build(run: run, events: events) : nil
++        let graph = showsTrajectory && showTrajectory && model.artifacts.item == nil ? RelayTrajectory.build(run: run, events: events) : nil
+         let shown = items.filter { item in
+             guard let employee else { return true }
+             if case .turn(let turn) = item { return (turn.roleID ?? RelayTrajectory.systemLane) == employee }
+@@ -39,14 +37,7 @@
+         ScrollViewReader { proxy in
+             HStack(spacing: 0) {
+                 thread(shown, events: events, proxy: proxy)
+-                if let preview {
+-                    Divider().opacity(0.6)
+-                    RelayImagePreviewPane(images: preview.images, index: Binding(get: { self.preview?.index ?? 0 }, set: { self.preview?.index = $0 })) {
+-                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1)) { self.preview = nil }
+-                    }
+-                    .frame(width: 440)
+-                    .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+-                } else if let graph {
++                if let graph {
+                     Divider().opacity(0.6)
+                     RelayTrajectoryPanel(graph: graph, highlightLaneID: employee,
+                                          selectedNodeID: selectedNodeID, events: events,
+@@ -279,8 +270,7 @@
+             }
+             if let reply = turn.reply {
+                 RelayCopyableMessage(text: reply) {
+-                    Text(RelayChatReportView.markdown(reply)).font(.system(size: 13.5)).lineSpacing(3).textSelection(.enabled)
+-                        .frame(maxWidth: .infinity, alignment: .leading)
++                    RelayMessageBody(text: reply, previewDiagram: model.previewDiagram)
+                 }.padding(.leading, 35).padding(.leading, -3)
+             }
+             RelayImageGenerationList(model: model, records: turn.imageGenerations).padding(.leading, 35)
+@@ -290,7 +280,7 @@
+                 VStack(alignment: .leading, spacing: 12) {
+                     ForEach(Array(images.enumerated()), id: \.element.path) { index, url in
+                         RelayGeneratedImageCard(record: .init(id: url.path, phase: .completed, paths: [url.path]), url: url) {
+-                            withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1)) { preview = (images, index) }
++                            model.previewImages(images, index: index)
+                         }
+                     }
+                 }.frame(maxWidth: 448, alignment: .leading).padding(.leading, 35)
+--- a/platforms/desktop/Sources/Relay/RelayTeamReport.swift
++++ b/platforms/desktop/Sources/Relay/RelayTeamReport.swift
+@@ -416,8 +416,19 @@
+                         }
+                     }
+                     if !item.body.isEmpty {
+-                        Text(Self.markdown(long && !expanded ? lines.prefix(10).joined(separator: "\n") : item.body))
+-                            .font(.system(size: 13)).lineSpacing(2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
++                        if long && !expanded {
++                            Text(Self.markdown(lines.prefix(10).joined(separator: "\n")))
++                                .font(.system(size: 13)).lineSpacing(2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
++                        } else {
++                            RelayMessageBody(text: item.body, previewDiagram: model.previewDiagram)
++                        }
++                        if long && !expanded, let diagrams = try? RelayArtifactPreviewState.diagrams(in: item.body), !diagrams.isEmpty {
++                            // The shortened message may end inside a code fence. Preview the complete source.
++                            ForEach(Array(diagrams.enumerated()), id: \.offset) { offset, source in
++                                Button("预览图表\(diagrams.count > 1 ? " \(offset + 1)" : "")") { model.previewDiagram(source) }
++                                    .buttonStyle(.borderless).font(.system(size: 12))
++                            }
++                        }
+                         if long {
+                             Button(expanded ? "收起" : "展开全文") { withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() } }
+                                 .buttonStyle(.borderless).font(.system(size: 11))
+@@ -538,7 +549,7 @@
+ 
+ // MARK: - Images and attachments
+ 
+-/// Thumbnails posted in a message; clicking one opens the gallery at that image.
++/// Thumbnails posted in a message; clicking one opens the shared right-hand preview.
+ struct RelayImageStrip: View {
+     let model: RelayAppModel
+     let images: [URL]
+@@ -548,7 +559,7 @@
+             VStack(alignment: .leading, spacing: 12) {
+                 ForEach(Array(images.enumerated()), id: \.element.path) { index, url in
+                     RelayGeneratedImageCard(record: .init(id: url.path, phase: .completed, paths: [url.path]), url: url) {
+-                        model.present("gallery", width: 1000) { RelayImageGallery(model: model, images: images, index: index) }
++                        model.previewImages(images, index: index)
+                     }
+                 }
+             }.frame(maxWidth: 448, alignment: .leading)
+@@ -556,7 +567,7 @@
+         HStack(spacing: 6) {
+             ForEach(Array(images.prefix(4).enumerated()), id: \.offset) { index, url in
+                 Button {
+-                    model.present("gallery", width: 1000) { RelayImageGallery(model: model, images: images, index: index) }
++                    model.previewImages(images, index: index)
+                 } label: {
+                     ZStack {
+                         RelayThumbnail(url: url).frame(width: images.count == 1 ? 260 : 120, height: images.count == 1 ? 170 : 90)
+@@ -581,61 +592,8 @@
+             Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
+         } else {
+             ZStack { Color.primary.opacity(0.05); Image(systemName: "photo").foregroundStyle(.tertiary) }
+-        }
+-    }
+-}
+-
+-/// Full-size image viewer with previous/next (buttons, ← →) and a thumbnail strip.
+-struct RelayImageGallery: View {
+-    let model: RelayAppModel
+-    let images: [URL]
+-    @State var index: Int
+-    var body: some View {
+-        let url = images[min(index, images.count - 1)]
+-        VStack(spacing: 0) {
+-            RelayOverlayHeader(icon: "files", title: url.lastPathComponent, subtitle: "\(index + 1) / \(images.count) · " + url.deletingLastPathComponent().path,
+-                               close: model.dismissOverlay) {
+-                Button("用预览打开") { NSWorkspace.shared.open(url) }.buttonStyle(.borderless).font(.system(size: 12))
+-                Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([url]) }.buttonStyle(.borderless).font(.system(size: 12))
+-            }
+-            Divider().opacity(0.5)
+-            ZStack {
+-                Color.black.opacity(0.04)
+-                if let image = NSImage(contentsOf: url) {
+-                    Image(nsImage: image).resizable().interpolation(.high).scaledToFit().padding(16).id(url)
+-                        .transition(.opacity)
+-                } else {
+-                    Text("无法读取这张图片").foregroundStyle(.secondary)
+-                }
+-                HStack {
+-                    arrow("chevron.left", enabled: index > 0) { index -= 1 }.keyboardShortcut(.leftArrow, modifiers: [])
+-                    Spacer()
+-                    arrow("chevron.right", enabled: index < images.count - 1) { index += 1 }.keyboardShortcut(.rightArrow, modifiers: [])
+-                }.padding(.horizontal, 14)
+-            }
+-            .frame(height: 560)
+-            .animation(.easeInOut(duration: 0.18), value: index)
+-            if images.count > 1 {
+-                ScrollView(.horizontal, showsIndicators: false) {
+-                    HStack(spacing: 6) {
+-                        ForEach(Array(images.enumerated()), id: \.offset) { offset, item in
+-                            Button { index = offset } label: {
+-                                RelayThumbnail(url: item).frame(width: 72, height: 50).clipShape(RoundedRectangle(cornerRadius: 6))
+-                                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(offset == index ? Color.primary : .clear, lineWidth: 2))
+-                                    .opacity(offset == index ? 1 : 0.6)
+-                            }.buttonStyle(.plain)
+-                        }
+-                    }.padding(12)
+-                }
+-            }
+         }
+     }
+-    private func arrow(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+-        Button(action: action) {
+-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+-                .frame(width: 38, height: 38).background(.black.opacity(enabled ? 0.45 : 0.15), in: Circle())
+-        }.buttonStyle(.plain).disabled(!enabled)
+-    }
+ }
+ 
+ /// A non-image attachment: icon, name, size. Click previews it; "查看路径" shows it in Finder.
+@@ -684,7 +642,7 @@
+     let url: URL
+     static func open(_ url: URL, model: RelayAppModel) {
+         if RelayChatFeed.imageExtensions.contains(url.pathExtension.lowercased()) {
+-            model.present("gallery", width: 1000) { RelayImageGallery(model: model, images: [url], index: 0) }
++            model.previewImages([url])
+         } else {
+             model.present("preview-\(url.path)", width: 920) { RelayFilePreview(model: model, url: url) }
+         }
+--- a/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchSessions.swift
++++ b/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchSessions.swift
+@@ -36,7 +36,7 @@
+     var body: some View {
+         RelayNavigationColumns(model: integratedNavigation ? app : nil, legacyWidth: 280,
+                                sidebarWidth: Binding(get: { navigation.sidebarWidth }, set: { navigation.sidebarWidth = $0 }),
+-                               widthRange: 260...320) {
++                               widthRange: 260...320, showsArtifactPreview: false) {
+             sessionList
+         } content: {
+             GeometryReader { geometry in
+@@ -48,8 +48,12 @@
+                         middle.frame(maxWidth: .infinity, maxHeight: .infinity)
+                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                     if inlineDetails {
+-                        if let page = app.browser.page {
++                        if app.artifacts.item != nil {
+                             browserDivider(available: geometry.size.width)
++                            RelayArtifactPreviewPane(preview: app.artifacts)
++                                .frame(width: min(browserWidth, geometry.size.width - 460))
++                        } else if let page = app.browser.page {
++                            browserDivider(available: geometry.size.width)
+                             RelayBrowserPanel(page: page, close: { app.browser.close() })
+                                 .frame(width: min(browserWidth, geometry.size.width - 460))
+                         } else if navigation.showsDetails {
+@@ -58,14 +62,15 @@
+                         }
+                     }
+                 }.overlay(alignment: .trailing) {
+-                    if !inlineDetails && (navigation.showsDetails || app.browser.page != nil) {
++                    if !inlineDetails && (navigation.showsDetails || app.browser.page != nil || app.artifacts.item != nil) {
+                         ZStack(alignment: .trailing) {
+                             Color.black.opacity(0.14).contentShape(Rectangle()).onTapGesture(perform: closeDetails)
+                             Group {
+-                                if let page = app.browser.page { RelayBrowserPanel(page: page, close: { app.browser.close() }) }
++                                if app.artifacts.item != nil { RelayArtifactPreviewPane(preview: app.artifacts) }
++                                else if let page = app.browser.page { RelayBrowserPanel(page: page, close: { app.browser.close() }) }
+                                 else { right(compact: true) }
+                             }
+-                            .frame(width: min(app.browser.page == nil ? 340 : 560, max(280, geometry.size.width - 28)))
++                            .frame(width: min(app.browser.page == nil && app.artifacts.item == nil ? 340 : 560, max(0, geometry.size.width - 28)))
+                             .background(RelayStyle.canvas).overlay(alignment: .leading) { Divider() }
+                             .shadow(color: .black.opacity(0.1), radius: 16, x: -5)
+                         }.onExitCommand(perform: closeDetails)
+@@ -95,11 +100,13 @@
+         HStack(spacing: 16) {
+             Spacer()
+             Button {
++                app.artifacts.close()
+                 if app.browser.page != nil { app.browser.close() }
+                 else if let selection { navigation.showsDetails = false; app.browser.open(scope: selection.rawValue) }
+             } label: { Label(app.browser.page == nil ? "打开页面" : "关闭页面", systemImage: "globe") }
+                 .disabled(selection == nil).accessibilityLabel(app.browser.page == nil ? "打开页面预览" : "关闭页面预览")
+             Button {
++                app.artifacts.close()
+                 app.browser.close()
+                 navigation.showsDetails.toggle()
+             } label: { Label(navigation.showsDetails ? "收起详情" : "详情", systemImage: "sidebar.right") }
+@@ -117,7 +124,10 @@
+             }.onEnded { _ in dragStart = nil }).accessibilityLabel("调整页面宽度")
+     }
+ 
+-    private func closeDetails() { app.browser.close(); navigation.showsDetails = false }
++    private func closeDetails() {
++        if app.artifacts.item != nil { app.artifacts.close(); return }
++        app.browser.close(); navigation.showsDetails = false
++    }
+ 
+     private var sessionList: some View {
+         RelaySessionSidebarView(navigation: navigation, roles: state.roles, connections: state.connections, channels: channels,
+--- a/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchShared.swift
++++ b/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchShared.swift
+@@ -20,6 +20,7 @@
+     let host: RelayWorkforceHost
+     var section: Section = .sessions {
+         didSet {
++            if section != oldValue { app.artifacts.close() }
+             app.showsWorkbench = true
+             // 群聊 is kept as a compatibility value and redirects to the unified conversation page.
+             if section == .channels { section = .sessions }
+@@ -34,6 +35,7 @@
+     @ObservationIgnored private var selectingFromList = false
+     var selectedSession: RelaySessionSelection? {
+         didSet {
++            if selectedSession != oldValue { app.artifacts.close() }
+             if let selectedSession {
+                 if selectingFromList { sessionNavigation.remember(selectedSession) }
+                 else { sessionNavigation.reveal(selectedSession, runs: app.store.state.runs) }
+@@ -222,7 +224,7 @@
+                     Text(text).font(.system(size: 12)).lineSpacing(4).textSelection(.enabled)
+                         .fixedSize(horizontal: false, vertical: true).foregroundStyle(.secondary)
+                 } else {
+-                    RelayMessageBody(text: text)
++                    RelayMessageBody(text: text, previewDiagram: app.map { app in { app.previewDiagram($0) } })
+                 }
+             }
+             if let app {
+--- a/platforms/desktop/Tests/RelayBrowserTests/RelayDiagramPreviewTests.swift
++++ b/platforms/desktop/Tests/RelayBrowserTests/RelayDiagramPreviewTests.swift
+@@ -0,0 +1,62 @@
++import AppKit
++import WebKit
++import Testing
++@testable import Relay
++
++@MainActor @Suite(.serialized) struct RelayDiagramPreviewTests {
++    private func resources() throws -> URL {
++        let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
++        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("diagram-\(UUID().uuidString)")
++        try FileManager.default.copyItem(at: desktop.appendingPathComponent("Sources/Relay/ArtifactPreview"), to: folder)
++        try FileManager.default.copyItem(at: desktop.deletingLastPathComponent().deletingLastPathComponent()
++            .appendingPathComponent("third_party/mermaid/mermaid.min.js"), to: folder.appendingPathComponent("mermaid.min.js"))
++        return folder
++    }
++    private func wait(_ renderer: RelayDiagramRenderer) async throws {
++        let deadline = Date().addingTimeInterval(12)
++        while renderer.status == .loading, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
++        #expect(renderer.status != .loading)
++    }
++
++    @Test func offlineSVGRenderZoomNavigationAndErrors() async throws {
++        _ = NSApplication.shared
++        let folder = try resources(); defer { try? FileManager.default.removeItem(at: folder) }
++        // Bundle-style URLs retain a base; WebKit's navigation action URL is absolute.
++        let relative = URL(string: folder.lastPathComponent + "/", relativeTo: folder.deletingLastPathComponent())!
++        let renderer = RelayDiagramRenderer(resources: relative); defer { renderer.close() }
++        renderer.webView.setFrameSize(NSSize(width: 500, height: 600))
++        renderer.render("flowchart LR\n A[用户] --> B[Bot]\n B --> C[执行器]\n click B \"https://example.com/\"", dark: false)
++        try await wait(renderer)
++        #expect(renderer.status == .ready)
++        let labels = try await renderer.webView.evaluateJavaScript("document.querySelector('#diagram').textContent") as? String
++        #expect(labels?.contains("执行器") == true)
++        #expect(try await renderer.webView.evaluateJavaScript("document.querySelectorAll('#diagram a[href]').length") as? Int == 0)
++        let before = try await renderer.webView.evaluateJavaScript("document.querySelector('svg').getBoundingClientRect().width") as? Double
++        try await renderer.zoom(2)
++        let after = try await renderer.webView.evaluateJavaScript("document.querySelector('svg').getBoundingClientRect().width") as? Double
++        #expect((after ?? 0) > (before ?? 0) * 1.9)
++        let blocked = try await renderer.webView.callAsyncJavaScript("try { await fetch('https://example.com'); return false; } catch { return true; }",
++                                                                    arguments: [:], in: nil, contentWorld: .page) as? Bool
++        #expect(blocked == true)
++        let page = renderer.webView.url
++        renderer.webView.load(URLRequest(url: URL(string: "https://example.com/")!))
++        try await Task.sleep(for: .milliseconds(200))
++        #expect(renderer.webView.url == page)
++        renderer.render("this is not a mermaid diagram", dark: false)
++        try await wait(renderer)
++        guard case .failed(let reason) = renderer.status else { Issue.record("Invalid diagram must fail"); return }
++        #expect(!reason.isEmpty)
++        renderer.render("graph TD\nA-->B", dark: true)
++        try await wait(renderer); #expect(renderer.status == .ready)
++        renderer.render(String(repeating: "a", count: 50001), dark: false)
++        try await wait(renderer)
++        guard case .failed = renderer.status else { Issue.record("Oversize diagram must fail"); return }
++    }
++
++    @Test func missingBundleFailsExplicitly() {
++        let renderer = RelayDiagramRenderer(resources: URL(fileURLWithPath: "/missing-preview-resources"))
++        defer { renderer.close() }
++        guard case .failed(let reason) = renderer.status else { Issue.record("Missing resources must fail"); return }
++        #expect(reason.contains("资源缺失"))
++    }
++}
+--- a/platforms/desktop/Tests/RelaySessionTests/RelayArtifactPreviewTests.swift
++++ b/platforms/desktop/Tests/RelaySessionTests/RelayArtifactPreviewTests.swift
+@@ -0,0 +1,55 @@
++import Foundation
++import Testing
++@testable import Relay
++
++@MainActor @Suite struct RelayArtifactPreviewTests {
++    @Test func selectionClampsAndClosesWithoutEmptyArrayCrash() {
++        let state = RelayArtifactPreviewState()
++        state.openImages([])
++        #expect(state.item == nil)
++        state.openImages([URL(fileURLWithPath: "/tmp/a.png"), URL(fileURLWithPath: "/tmp/b.png")], index: 99)
++        #expect(state.item?.index == 1)
++        state.select(-1); #expect(state.item?.index == 1)
++        state.select(0); #expect(state.item?.index == 0)
++        state.openDiagram("graph LR\nA-->B")
++        #expect(state.item?.content.count == 1)
++        #expect(state.item?.index == 0)
++        state.close(); #expect(state.item == nil)
++    }
++
++    @Test func markdownExtractionPreservesSourceAndDiagramOrder() throws {
++        let sources = try RelayArtifactPreviewState.diagrams(in: """
++        # 架构
++        ```mermaid
++        graph LR
++        A[用户] --> B[Bot]
++        ```
++        ```swift
++        let value = 1
++        ```
++        ```Mermaid
++        sequenceDiagram
++        A->>B: hello
++        ```
++        """)
++        #expect(sources.count == 2)
++        #expect(sources[0].contains("A[用户] --> B[Bot]"))
++        #expect(sources[1].hasPrefix("sequenceDiagram"))
++    }
++
++    @Test func localFileValidationAndRecoveryFilePreview() throws {
++        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let file = directory.appendingPathComponent("recovered.md")
++        try "# 找回的架构\n```mermaid\ngraph LR\nA-->B\n```".write(to: file, atomically: true, encoding: .utf8)
++        let result = try RelayArtifactPreviewState.fileContent(file)
++        guard case .diagrams(let sources, let original) = result else { Issue.record("Expected diagrams"); return }
++        #expect(sources.count == 1); #expect(original == file)
++        try "只有文字".write(to: file, atomically: true, encoding: .utf8)
++        #expect(throws: (any Error).self) { try RelayArtifactPreviewState.fileContent(file) }
++        try String(repeating: "a", count: 256 * 1024 + 1).write(to: file, atomically: true, encoding: .utf8)
++        #expect(throws: (any Error).self) { try RelayArtifactPreviewState.fileContent(file) }
++        #expect(throws: (any Error).self) { try RelayArtifactPreviewState.fileContent(URL(string: "https://example.com/a.md")!) }
++    }
++}

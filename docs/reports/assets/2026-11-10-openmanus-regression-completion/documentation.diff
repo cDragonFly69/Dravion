@@ -1,0 +1,70 @@
+--- a/docs/implementation-plan.md
++++ b/docs/implementation-plan.md
+@@ -1,10 +1,12 @@
+ # 实施计划（原 MVP：12 周；E 数字员工与协作自动化追加范围）
+ 
+-2026-11-10：OpenManus 的步骤摘要、连续重复观察与一次性纠偏、工具失败语义已按 R68／R78／R80 和 ADR-060 适配既有宿主。桌面 Release 20261110162856 已验收并安装，工具网关代码通过测试，首次结果与真实模型小样本范围见 [实施报告](reports/2026-11-10-openmanus-step-guidance.md)。同日续验已迁出独立研究仓库、修复文件锁重复关闭，完整 verify 248 项与原生定向 252 项通过；全量原生仍有 5 项失败，锁修复尚未安装，见 [续验报告](reports/2026-11-10-openmanus-verification-followup.md)。D／E／FE 仅更新对应记录，不提升其他未完成阶段。
++2026-11-10：OpenManus 的步骤摘要、连续重复观察与一次性纠偏、工具失败语义已按 R68／R78／R80 和 ADR-060 适配既有宿主，首次实现与真实模型小样本范围见 [实施报告](reports/2026-11-10-openmanus-step-guidance.md)。
++
++同日续验已迁出独立研究仓库、修复文件锁重复关闭并完成验证遗留。登记源码快照的全量原生 878 项和完整 verify 的 248 项通过，归档时并行 R81 的后续变化单列；当前 20261110180240 安装包包含公共文件锁，本轮只读核对通过。历史迁移与锁证据见 [续验报告](reports/2026-11-10-openmanus-verification-followup.md)，最新验证与安装口径见 [完成报告](reports/2026-11-10-openmanus-regression-completion.md)。D／E／FE 仅更新对应记录，不提升其他未完成阶段。
+ 
+ 2026-11-10：R81 的[客户端按能力分工与异常接手](milestones/S-client-employee-routing.md)已在原 RelayCore 宿主实现，ADR-059 为 Accepted。S0–S5 覆盖私聊与群开关、项目按能力模式、手动档位与独立评测、负责人执行及改派、账户额度人工决定与重启恢复；模型和 effort 不自动改变。
+ 
+-83 项相关原生测试定向复验通过。全量 876 项测试仍有既有 StepGuidanceTests 的 5 秒观察窗超时，不能记为全量通过。Release 打包与真实快测待完成，标准测尚未实际运行；题库、支持范围、测试证据和最终结果见[交付报告](reports/2026-11-10-client-employee-routing.md)。
++83 项相关原生测试定向复验通过。原全量中的步骤观察窗问题已由 OpenManus 续验修正，最终共享源码的 878 项全量通过。Release 20261110180240 已安装；R81 的真实快测、标准测、题库和支持范围以其[交付报告](reports/2026-11-10-client-employee-routing.md)为准，不用隔离测试代替真实模型验收。
+ 
+ 2026-11-08：R68／ADR-053 将 Super-agent 学习材料中的有效部分用于 Bot：确定性直接投递、执行前有界合批、持久归属与调用证据；已有调度器和代码 watchdog 继续负责准入与停滞。本轮实施与验收记录在 [P 阶段](milestones/P-personal-butler.md)，报告为 [Bot 消息优化](reports/2026-11-08-bot-superagent-inbox.md)。不把模拟调用数对照当成真实 token 账单或 Super-agent 性能对比。
+ 
+@@ -219,4 +221,4 @@
+ 
+ [OpenManus 调研](research/openmanus-2026-11-10.md) 的三项建议已按用户确认的 ADR-060 适配现有宿主。[H 阶段文档](milestones/H-autonomous-employees.md) 保留原草案的历史，但默认关闭开关、连续两次重复和新增 RelayToolObservation 的旧设计不再作为待办。
+ 
+-当前实现为每次宿主调用的五字段摘要、连续三次完整结果重复后的单次纠偏，以及工具失败分类与长输出证据保留。权限、预算及未知结果保护继续有效，不引入 OpenManus 的 Flow 或运行时。代码与发行安装见 [实施报告](reports/2026-11-10-openmanus-step-guidance.md)；来源阻断已解除、文件锁已修复，后续验证和未安装边界见 [续验报告](reports/2026-11-10-openmanus-verification-followup.md)。
++当前实现为每次宿主调用的五字段摘要、连续三次完整结果重复后的单次纠偏，以及工具失败分类与长输出证据保留。权限、预算及未知结果保护继续有效，不引入 OpenManus 的 Flow 或运行时。代码与首次发行见 [实施报告](reports/2026-11-10-openmanus-step-guidance.md)；来源阻断已解除、文件锁已修复，完整原生与仓库验证现已通过，当前安装状态见 [完成报告](reports/2026-11-10-openmanus-regression-completion.md)。
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,4 +1,10 @@
+ # 源码来源登记
++
++## 2026-11-10 OpenManus 全量回归遗留
++
++本轮复用 Dravion 既有测试夹具的状态等待与 ContinuousClock，修正步骤、协作、会话恢复和悬停用例的观察条件；重启失败后的测试清理沿用已有可空宿主的处理方式，保留原始异常。只修改五个 Swift 测试文件，没有引入新的第三方实现、依赖或运行时，也没有改变生产调度和重试规则。
++
++复验脚本复用前两份 OpenManus 报告的进程组硬超时和日志结构，补充构建输入核对。并行 R81 的生产修复在其来源登记内，本轮仅验证集成结果；准确本轮差异、最终完整回归和旧证据保留情况见 [完成报告](reports/2026-11-10-openmanus-regression-completion.md)。
+ 
+ ## 2026-11-10 客户端能力评测、分工与异常接手（R81／ADR-059）
+ 
+--- a/docs/milestones/D-desktop-client.md
++++ b/docs/milestones/D-desktop-client.md
+@@ -1,4 +1,16 @@
+ # D 桌面客户端（Dravion Desktop，CS）
++
++## 2026-11-10 完成记录：OpenManus 全量回归遗留
++
++本次继续任务完成 R23／R29、R68／R78／R80 的验证遗留。五个测试夹具修正等待与清理：步骤重试、协作链及会话恢复按实际阶段等待，悬停按实际展开状态等待，重启失败后的清理保留原始异常；生产代码和原行为断言保持。R81 的四项既有失败由并行工作修正，本轮核对并纳入集成回归，不重复计作本轮生产实现。
++
++最终 swift build --build-tests 退出 0，3.703 秒；定向 61 项／7 组通过，10.231 秒；未经筛选的 swift test --skip-build 完整 878 项／102 组通过，38.697 秒。RelayCore 742 项、RelaySession 108 项、WorkBuddyBridge 22 项、RelayBrowser 6 项；718 个 Swift／清单输入在构建及验证期间不变，所有测试进程组硬限 60 秒。
++
++本轮 npm run verify 退出 0，17.010 秒，边界、来源、类型及 29 文件／248 项测试通过。早期的等待失败与一次测试清理崩溃均保留，未删除测试、拆分全量或全局串行；用例、准确命令、每次结果与源码摘要见 [完整验证记录](../reports/assets/2026-11-10-openmanus-regression-completion/validation.md)。
++
++当前安装包由并行 R81 工作更新为 1.1.0／20261110180240；本轮只读核对严格深度验签通过，并确认包含 RelayFileLock 初始化与析构符号。主程序 SHA-256 为 05270854a9edf2e54e762be64dd05221301804d8f0129d816734af88b9cc4298，与 R81 安装记录一致。本轮只修改测试，不重复安装、不接管 R81 的真实模型验收。
++
++用户入口为 [完成报告](../reports/2026-11-10-openmanus-regression-completion.md)。归档时并行 R81 的后续源码变化单列在 [归档源码核对](../reports/assets/2026-11-10-openmanus-regression-completion/delivery-source-check.json)，不在本次通过快照内；本轮五个测试文件保持一致。以下同日记录保留各自当时状态，旧报告与证据未改写，不提升其他 D 阶段状态。
+ 
+ ## 2026-11-10 续验记录：来源阻断与文件锁生命周期（R23／R29）
+ 
+--- a/docs/milestones/E-digital-workforce.md
++++ b/docs/milestones/E-digital-workforce.md
+@@ -1,4 +1,12 @@
+ # Dravion 数字员工、群聊与后台工作流开发文档
++
++## 2026-11-10 完成记录：恢复、协作与全量回归
++
++OpenManus 后续验证现已完成。步骤、协作和会话恢复测试按调用及回写阶段等待，继续核对原消息、原线程、权限、调用次数与只纠偏一次；员工技能重启失败时的清理不再掩盖原始异常。没有修改生产重试策略或通过模拟结果满足断言。
++
++最终定向 61 项／7 组通过，10.231 秒；未经筛选的全量原生 878 项／102 组通过，38.697 秒；构建通过，718 个登记输入在构建与测试期间一致。完整 npm run verify 的边界、来源、类型及 29 文件／248 项也通过，17.010 秒。每个测试进程组硬限 60 秒，原失败与修正后的完整命令见 [验证记录](../reports/assets/2026-11-10-openmanus-regression-completion/validation.md)。
++
++R81 档位、沙箱与评测路径的修正属于并行工作，本轮只核对登记快照的集成结果，其归档时后续变化单列。当前 20261110180240 安装包已包含公共文件锁，本轮核对版本和签名，没有重复安装。人可读入口为 [完成报告](../reports/2026-11-10-openmanus-regression-completion.md)，发行摘要见 [D 完成记录](D-desktop-client.md)；以下历史状态保留，E3／E4／E5 等独立未完成项不变。
+ 
+ ## 2026-11-10 续验记录：单写者文件锁与原并发组合（R23／R29）
+ 

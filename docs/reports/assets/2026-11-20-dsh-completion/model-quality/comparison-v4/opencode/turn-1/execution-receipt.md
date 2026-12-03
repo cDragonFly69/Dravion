@@ -1,0 +1,1 @@
+{"status":"failed","exit_code":1,"failed_tests":["test_all_null","test_empty","test_null_and_zero"],"capability_note":"Skill skill:70d33c46-2c0f-4d38-9dd3-886a401d0f8c revision 1 was read via dravion_capabilities list/describe. No files were modified in this diagnosis turn."}

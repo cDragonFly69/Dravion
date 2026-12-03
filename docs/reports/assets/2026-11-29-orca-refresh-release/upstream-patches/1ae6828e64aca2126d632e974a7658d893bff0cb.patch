@@ -1,0 +1,436 @@
+diff --git a/config/main-blocking-helper-baseline.txt b/config/main-blocking-helper-baseline.txt
+--- a/config/main-blocking-helper-baseline.txt
++++ b/config/main-blocking-helper-baseline.txt
+@@ -40,7 +40,8 @@
+ 2 src/main/ai-vault/listing/cached-session-list.ts
+ 9 src/main/ai-vault/parse-cache/session-parse-cache-database.ts
+ 1 src/main/ai-vault/parse-cache/session-parse-cache-legacy-json.ts
+-14 src/main/ai-vault/parse-cache/session-parse-cache-persistence.ts
++15 src/main/ai-vault/parse-cache/session-parse-cache-persistence.ts # +1: pruneOtherSessionParseCacheVersions once per scanner-child database open
++3 src/main/ai-vault/parse-cache/session-parse-cache-version-files.ts # once per scanner-child database open: probe and prune the few other-version cache files; not Electron main
+ 1 src/main/ai-vault/parse-cache/session-scanner-sidecar-enrichment.ts
+ 1 src/main/ai-vault/prompts/session-first-user-prompt-handler.ts
+ 5 src/main/ai-vault/scan-service/session-scanner-background.ts
+diff --git a/config/main-blocking-sqlite-baseline.txt b/config/main-blocking-sqlite-baseline.txt
+--- a/config/main-blocking-sqlite-baseline.txt
++++ b/config/main-blocking-sqlite-baseline.txt
+@@ -3,6 +3,7 @@
+ 10 src/main/ai-vault-search/storage/session-search-message-rows.ts
+ 13 src/main/ai-vault-search/storage/session-search-schema.ts
+ 20 src/main/ai-vault/parse-cache/session-parse-cache-database.ts
++2 src/main/ai-vault/parse-cache/session-parse-cache-version-files.ts # once per scanner-child database open: probe and prune the few other-version cache files; not Electron main
+ 13 src/main/ai-vault/parse-cache/session-scope-cwds-table.ts
+ 2 src/main/ai-vault/scanners/opencode/sqlite/session-scanner-opencode-sqlite-open.ts
+ 13 src/main/bots/bot-group-store-tables.ts # store-open table setup moved out of the store, keep-field triggers and the incremental remote-ask index pass (one-shot startup)
+diff --git a/config/main-sync-fs-baseline.txt b/config/main-sync-fs-baseline.txt
+--- a/config/main-sync-fs-baseline.txt
++++ b/config/main-sync-fs-baseline.txt
+@@ -15,6 +15,7 @@
+ 1 src/main/agent-launch/trust/execution-host-workspace-trust.ts
+ 1 src/main/ai-vault-search/worker/session-search-worker-client.ts
+ 4 src/main/ai-vault/parse-cache/session-parse-cache-legacy-json.ts
++2 src/main/ai-vault/parse-cache/session-parse-cache-version-files.ts # once per scanner-child database open: list and stat the few cache files; not Electron main
+ 2 src/main/ai-vault/scan-service/session-scanner-service-entry-path.ts
+ 1 src/main/ai-vault/scan-service/session-scanner-service-spawn.ts
+ 3 src/main/ai-vault/scanners/omp/omp-session-root.ts # small fixed profile-dir probes mirroring OMP dirs.ts; one readdir + per-profile candidate checks, not a per-file sweep
+diff --git a/src/main/ai-vault/parse-cache/session-parse-cache-database.ts b/src/main/ai-vault/parse-cache/session-parse-cache-database.ts
+--- a/src/main/ai-vault/parse-cache/session-parse-cache-database.ts
++++ b/src/main/ai-vault/parse-cache/session-parse-cache-database.ts
+@@ -24,7 +24,7 @@ import {
+   type SkippedTranscriptRecord
+ } from '../transcripts/session-transcript-record-budget'
+ 
+-// Bump for row-layout or cached-semantic changes; mismatched databases are discarded.
++// Bump for row-layout or cached-semantic changes; each version keeps its own database file.
+ export const SESSION_PARSE_CACHE_SCHEMA_VERSION = 10
+ 
+ const SCHEMA_SQL = `
+diff --git a/src/main/ai-vault/parse-cache/session-parse-cache-persistence.test.ts b/src/main/ai-vault/parse-cache/session-parse-cache-persistence.test.ts
+--- a/src/main/ai-vault/parse-cache/session-parse-cache-persistence.test.ts
++++ b/src/main/ai-vault/parse-cache/session-parse-cache-persistence.test.ts
+@@ -1,5 +1,5 @@
+ import { existsSync } from 'node:fs'
+-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
++import { mkdtemp, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises'
+ import { tmpdir } from 'node:os'
+ import { join } from 'node:path'
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+@@ -19,6 +19,7 @@ import { resetSessionParseCacheForTests } from './session-parse-cache-store'
+ import { parseSessionCandidate } from '../parsing/session-scanner-candidate-parse'
+ import { MAX_SESSION_TRANSCRIPT_RECORD_BYTES } from '../transcripts/session-transcript-record-budget'
+ import type { FileWithMtime, SessionFileCandidate } from '../session-scanner-types'
++import { sessionParseCacheDatabasePath } from './session-parse-cache-version-files'
+ 
+ const APP_VERSION = '1.2.3-test'
+ 
+@@ -99,6 +100,50 @@ function simulateRestart(cacheFile: string): void {
+ }
+ 
+ describe('session parse cache persistence', () => {
++  it('keeps its rows while builds on other schema versions share the folder, and prunes all but one of theirs not in use', async () => {
++    const root = await makeTempDir()
++    const cacheFile = join(root, 'session-parse-cache.json')
++    initSessionParseCachePersistence({ filePath: cacheFile, appVersion: APP_VERSION })
++    const transcript = await writeTranscript(root)
++    await parse(transcript)
++    await flushSessionParseCachePersist()
++    resetSessionParseCachePersistenceForTests()
++    // A pre-versioning build replaces its file with its own schema on start; two older ones were used before it.
++    const otherBuild = (name: string, version: number, usedAt: number) => {
++      const db = new SyncDatabase(join(root, name))
++      db.exec('CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
++      db.prepare("INSERT INTO meta VALUES ('schema_version', ?)").run(String(version))
++      db.close()
++      return utimes(join(root, name), usedAt, usedAt)
++    }
++    await rm(join(root, 'session-parse-cache.sqlite'), { force: true })
++    await otherBuild('session-parse-cache.sqlite', 8, 3_000)
++    await otherBuild('session-parse-cache.v7.sqlite', 7, 2_000)
++    await otherBuild('session-parse-cache.v6.sqlite', 6, 1_000)
++    await otherBuild('session-parse-cache.v5.sqlite', 5, 500)
++    const running = new SyncDatabase(join(root, 'session-parse-cache.v5.sqlite'))
++    running.pragma('journal_mode = WAL')
++    running.prepare('SELECT * FROM meta').all()
++    // Still open, yet the least recently written: only the open check keeps it.
++    for (const suffix of ['', '-wal']) {
++      await utimes(join(root, `session-parse-cache.v5.sqlite${suffix}`), 500, 500)
++    }
++
++    try {
++      simulateRestart(cacheFile)
++      expect(await parse(transcript)).toMatchObject({ reused: 1, fullParses: 0 })
++      expect((await readdir(root)).filter((name) => name.endsWith('.sqlite')).sort()).toEqual(
++        [
++          'session-parse-cache.sqlite',
++          'session-parse-cache.v5.sqlite',
++          `session-parse-cache.v${SESSION_PARSE_CACHE_SCHEMA_VERSION}.sqlite`
++        ].sort()
++      )
++    } finally {
++      running.close()
++    }
++  })
++
+   it('reconstructs unreadable diagnostics from a version 8 row before reusing it', async () => {
+     const root = await makeTempDir()
+     const cacheFile = join(root, 'session-parse-cache.json')
+@@ -109,7 +154,7 @@ describe('session parse cache persistence', () => {
+     )
+     const candidate = await claudeCandidate(transcript)
+     const session = await parseAgentSessionFileCached(candidate, process.platform)
+-    const oldDatabase = new SyncDatabase(join(root, 'session-parse-cache.sqlite'))
++    const oldDatabase = new SyncDatabase(sessionParseCacheDatabasePath(root))
+     oldDatabase.exec(`
+       CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+       INSERT INTO meta VALUES ('schema_version', '8');
+diff --git a/src/main/ai-vault/parse-cache/session-parse-cache-persistence.ts b/src/main/ai-vault/parse-cache/session-parse-cache-persistence.ts
+--- a/src/main/ai-vault/parse-cache/session-parse-cache-persistence.ts
++++ b/src/main/ai-vault/parse-cache/session-parse-cache-persistence.ts
+@@ -1,10 +1,14 @@
+ // Scanner-owned SQLite rows back the hot cache; failures fall back to transcript parsing (#9210).
+ import { stat } from 'node:fs/promises'
+-import { dirname, join } from 'node:path'
++import { dirname } from 'node:path'
+ import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
+ import { splitOpenCodeSqliteCandidate } from '../../../shared/agent-session/lifecycle/provider-handles/opencode-sqlite-session-path'
+ import { SessionParseCacheDatabase } from './session-parse-cache-database'
+ import { importLegacySessionParseCacheJson } from './session-parse-cache-legacy-json'
++import {
++  pruneOtherSessionParseCacheVersions,
++  sessionParseCacheDatabasePath
++} from './session-parse-cache-version-files'
+ import {
+   scopeCwdStampOf,
+   sessionParseCacheTranscriptPath,
+@@ -112,10 +116,11 @@ function openedDatabase(): SessionParseCacheDatabase | null {
+     return database ?? null
+   }
+   try {
+-    database = new SessionParseCacheDatabase(
+-      join(dirname(options.filePath), 'session-parse-cache.sqlite')
+-    )
++    const directory = dirname(options.filePath)
++    const path = sessionParseCacheDatabasePath(directory)
++    database = new SessionParseCacheDatabase(path)
+     importLegacySessionParseCacheJson(options.filePath, database, Date.now())
++    pruneOtherSessionParseCacheVersions(directory, path)
+     void dropRowsForMissingTranscripts(database)
+   } catch (error) {
+     console.debug('[ai-vault] session parse cache database unavailable', error)
+diff --git a/src/main/ai-vault/parse-cache/session-parse-cache-version-files.ts b/src/main/ai-vault/parse-cache/session-parse-cache-version-files.ts
+new file mode 100644
+--- /dev/null
++++ b/src/main/ai-vault/parse-cache/session-parse-cache-version-files.ts
+@@ -0,0 +1,68 @@
++import { readdirSync, statSync } from 'node:fs'
++import { join } from 'node:path'
++import { isTransientSqliteContention } from '../../sqlite/sqlite-read-failure'
++import SyncDatabase from '../../sqlite/sync-database'
++import { removeVersionedCacheDatabase } from '../../sqlite/versioned-cache-database'
++import { SESSION_PARSE_CACHE_SCHEMA_VERSION } from './session-parse-cache-database'
++
++// Without a version: the name before per-version files, which older builds still write.
++const CACHE_FILE_NAME = /^session-parse-cache(?:\.v\d+)?\.sqlite$/
++// Builds on other schema versions (a downgrade, or dev and installed builds) share userData; keep the latest one warm.
++const RETAINED_OTHER_VERSIONS = 1
++
++/** One file per schema version, so opening another build never discards this build's rows. */
++export function sessionParseCacheDatabasePath(directory: string): string {
++  return join(directory, `session-parse-cache.v${SESSION_PARSE_CACHE_SCHEMA_VERSION}.sqlite`)
++}
++
++/** Keep this version and the most recently used other one; the rest only cost disk. */
++export function pruneOtherSessionParseCacheVersions(directory: string, path: string): void {
++  let others: { path: string; usedAt: number }[]
++  try {
++    others = readdirSync(directory)
++      .filter((name) => CACHE_FILE_NAME.test(name))
++      .map((name) => join(directory, name))
++      .filter((other) => other !== path)
++      .map((other) => ({ path: other, usedAt: lastWrittenAt(other) }))
++  } catch {
++    return
++  }
++  others.sort((left, right) => right.usedAt - left.usedAt)
++  for (const stale of others.slice(RETAINED_OTHER_VERSIONS)) {
++    if (openElsewhere(stale.path)) {
++      continue
++    }
++    try {
++      removeVersionedCacheDatabase(stale.path, 'fail-fast')
++    } catch {
++      // A later start retries.
++    }
++  }
++}
++
++// Leaving WAL needs every other connection closed; sidecar files alone outlive read-only opens and crashes.
++function openElsewhere(path: string): boolean {
++  try {
++    const db = new SyncDatabase(path)
++    try {
++      return db.pragma('journal_mode = DELETE', { simple: true }) !== 'delete'
++    } finally {
++      db.close()
++    }
++  } catch (error) {
++    return isTransientSqliteContention(error)
++  }
++}
++
++// WAL mode writes land in -wal first; the main file changes only on checkpoint.
++function lastWrittenAt(path: string): number {
++  let latest = 0
++  for (const suffix of ['', '-wal']) {
++    try {
++      latest = Math.max(latest, statSync(`${path}${suffix}`).mtimeMs)
++    } catch {
++      // A missing WAL is normal after a clean close.
++    }
++  }
++  return latest
++}
+diff --git a/src/main/ai-vault/scan-lifecycle/ai-vault-local-scan-progress.test.ts b/src/main/ai-vault/scan-lifecycle/ai-vault-local-scan-progress.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/main/ai-vault/scan-lifecycle/ai-vault-local-scan-progress.test.ts
+@@ -0,0 +1,31 @@
++import { expect, it } from 'vitest'
++import type { AiVaultScanWork } from '../../../shared/ai-vault/scanning/ai-vault-scan-progress'
++import {
++  localAiVaultScanProgress,
++  startLocalAiVaultScanProgress
++} from './ai-vault-local-scan-progress'
++
++const READING: AiVaultScanWork = {
++  stage: 'reading',
++  agents: [],
++  read: { done: 120, total: 29_154 },
++  contentBytesRead: 16_384
++}
++
++it('keeps the last finished scan on screen until a rescan reads far more than live transcripts add', () => {
++  expect(localAiVaultScanProgress('scope')).toBeNull()
++  const first = startLocalAiVaultScanProgress('scope', 'first', () => 1_000)
++  first.work(READING)
++  expect(localAiVaultScanProgress('scope')).toBeNull()
++  first.work({ ...READING, contentBytesRead: 64 * 1024 * 1024 })
++  expect(localAiVaultScanProgress('scope')).toMatchObject({ scanId: 'first', stage: 'reading' })
++  first.finish({ ...READING, contentBytesRead: 64 * 1024 * 1024 })
++
++  const rescan = startLocalAiVaultScanProgress('scope', 'rescan', () => 2_000)
++  rescan.work(READING)
++  expect(localAiVaultScanProgress('scope')).toMatchObject({ scanId: 'first', stage: 'finished' })
++  rescan.work({ ...READING, contentBytesRead: 64 * 1024 * 1024 })
++  expect(localAiVaultScanProgress('scope')).toMatchObject({ scanId: 'rescan', stage: 'reading' })
++  rescan.finish(READING)
++  expect(localAiVaultScanProgress('scope')).toMatchObject({ scanId: 'rescan', stage: 'finished' })
++})
+diff --git a/src/main/ai-vault/scan-lifecycle/ai-vault-local-scan-progress.ts b/src/main/ai-vault/scan-lifecycle/ai-vault-local-scan-progress.ts
+--- a/src/main/ai-vault/scan-lifecycle/ai-vault-local-scan-progress.ts
++++ b/src/main/ai-vault/scan-lifecycle/ai-vault-local-scan-progress.ts
+@@ -13,6 +13,9 @@ export type LocalAiVaultScanProgressHandle = AiVaultServiceScanListener & {
+ }
+ 
+ const MAX_PROGRESS_ENTRIES = 8
++// Rescans re-check every file even when cached, and live agents' transcripts grow between them.
++// Below this much reading the scan is quick, so windows keep the last finished strip.
++const SHOWN_AFTER_CONTENT_BYTES = 64 * 1024 * 1024
+ const latest = new Map<string, AiVaultScanProgress>()
+ // Failed replacements restore the last finished progress for their key.
+ const currentScans = new Map<
+@@ -64,14 +67,24 @@ export function startLocalAiVaultScanProgress(
+     stage: 'finding',
+     agents: [],
+     read: { done: 0, total: 0 },
++    contentBytesRead: 0,
+     startedAt: now(),
+     settledAt: null
+   }
++  const visible = (): boolean => current.contentBytesRead >= SHOWN_AFTER_CONTENT_BYTES
++  let shown = latest.get(scanKey) ?? null
++  const publishShown = (): void => {
++    const next = visible() ? current : fallback
++    if (next !== shown) {
++      shown = next
++      publish(scanKey, next)
++    }
++  }
+   const handle: LocalAiVaultScanProgressHandle = {
+     work: (work) => {
+       if (currentScans.get(scanKey)?.handle === handle) {
+         current = { ...current, ...work }
+-        publish(scanKey, current)
++        publishShown()
+       }
+     },
+     finish: (work) => {
+@@ -83,12 +96,13 @@ export function startLocalAiVaultScanProgress(
+     fail: () => {
+       if (currentScans.get(scanKey)?.handle === handle) {
+         currentScans.delete(scanKey)
+-        publish(scanKey, fallback ?? { ...current, settledAt: now() })
++        // A scan that stayed quiet leaves no partial strip the user never saw.
++        publish(scanKey, fallback ?? (visible() ? { ...current, settledAt: now() } : null))
+       }
+     }
+   }
+   currentScans.set(scanKey, { handle, fallback })
+-  publish(scanKey, current)
++  publishShown()
+   return handle
+ }
+ 
+diff --git a/src/main/ai-vault/scan-lifecycle/ai-vault-scan-progress.ts b/src/main/ai-vault/scan-lifecycle/ai-vault-scan-progress.ts
+--- a/src/main/ai-vault/scan-lifecycle/ai-vault-scan-progress.ts
++++ b/src/main/ai-vault/scan-lifecycle/ai-vault-scan-progress.ts
+@@ -98,6 +98,13 @@ export function noteAiVaultScanReading(signal: AbortSignal | undefined): void {
+   reporter?.workChanged()
+ }
+ 
++/** Transcript bytes read from disk, by parses and scope cwd probes. */
++export function noteAiVaultScanContentRead(signal: AbortSignal | undefined, bytes: number): void {
++  const reporter = signal && bytes > 0 ? reporters.get(signal) : undefined
++  reporter?.tally.noteContentRead(bytes)
++  reporter?.workChanged()
++}
++
+ export function aiVaultScanWorkload(signal: AbortSignal | undefined) {
+   return tallyFor(signal)?.workload
+ }
+diff --git a/src/main/ai-vault/scan-lifecycle/ai-vault-scan-tally.ts b/src/main/ai-vault/scan-lifecycle/ai-vault-scan-tally.ts
+--- a/src/main/ai-vault/scan-lifecycle/ai-vault-scan-tally.ts
++++ b/src/main/ai-vault/scan-lifecycle/ai-vault-scan-tally.ts
+@@ -15,6 +15,7 @@ type AgentTally = {
+ export class AiVaultScanTally {
+   private readonly agents = new Map<AiVaultAgent, AgentTally>()
+   private stage: AiVaultScanWork['stage'] = 'finding'
++  private contentBytesRead = 0
+   readonly workload = new AiVaultScanWorkload()
+ 
+   openSource(agent: AiVaultAgent): () => void {
+@@ -50,6 +51,10 @@ export class AiVaultScanTally {
+     this.stage = 'reading'
+   }
+ 
++  noteContentRead(bytes: number): void {
++    this.contentBytesRead += bytes
++  }
++
+   snapshot(): AiVaultScanWork {
+     const agents: AiVaultScanWork['agents'] = []
+     for (const agent of AI_VAULT_AGENTS) {
+@@ -78,7 +83,8 @@ export class AiVaultScanTally {
+     return {
+       stage: this.stage,
+       agents,
+-      read: this.stage === 'reading' ? this.workload.total() : { done: 0, total: 0 }
++      read: this.stage === 'reading' ? this.workload.total() : { done: 0, total: 0 },
++      contentBytesRead: this.contentBytesRead
+     }
+   }
+ 
+diff --git a/src/main/ai-vault/scope/session-scope-cwd.ts b/src/main/ai-vault/scope/session-scope-cwd.ts
+--- a/src/main/ai-vault/scope/session-scope-cwd.ts
++++ b/src/main/ai-vault/scope/session-scope-cwd.ts
+@@ -1,4 +1,5 @@
+ import type { AiVaultAgent } from '../../../shared/ai-vault/contracts/ai-vault-types'
++import { noteAiVaultScanContentRead } from '../scan-lifecycle/ai-vault-scan-progress'
+ import {
+   openTranscriptReadStream,
+   readTranscriptSlice,
+@@ -82,6 +83,7 @@ async function readDocumentCwd(
+   if (content === null) {
+     return null
+   }
++  noteAiVaultScanContentRead(signal, Buffer.byteLength(content))
+   try {
+     return { cwd: cwdOf(content) }
+   } catch {
+@@ -209,6 +211,7 @@ export async function readTranscriptHeadCwd(
+       }
+       return null
+     }
++    noteAiVaultScanContentRead(signal, head.length)
+     const lines = head.toString('utf8').split(/\r?\n/)
+     // A slice shorter than asked ended at EOF, so its last line is complete too.
+     const complete = head.length < length ? lines : lines.slice(0, -1)
+diff --git a/src/main/ai-vault/transcripts/session-transcript-reader.ts b/src/main/ai-vault/transcripts/session-transcript-reader.ts
+--- a/src/main/ai-vault/transcripts/session-transcript-reader.ts
++++ b/src/main/ai-vault/transcripts/session-transcript-reader.ts
+@@ -2,6 +2,7 @@ import {
+   throwIfAiVaultScanCancelled,
+   waitForAiVaultScan
+ } from '../scan-lifecycle/ai-vault-scan-cancellation'
++import { noteAiVaultScanContentRead } from '../scan-lifecycle/ai-vault-scan-progress'
+ import { createHash } from 'node:crypto'
+ import { readTranscriptSlice } from '../../native-chat/transcript-filesystem/wsl-transcript-fs-access'
+ import type { AiVaultSession } from '../../../shared/ai-vault/contracts/ai-vault-types'
+@@ -128,6 +129,7 @@ export async function readResumableTranscript(
+     if (args.stats) {
+       args.stats.bytesRead += readResult.bytesRead
+     }
++    noteAiVaultScanContentRead(args.signal, readResult.bytesRead)
+ 
+     state.touchFile(file)
+ 
+@@ -195,6 +197,7 @@ export async function readWholeTranscript(
+     args.stats.fullParses++
+     args.stats.bytesRead += file.sizeBytes ?? 0
+   }
++  noteAiVaultScanContentRead(args.signal, file.sizeBytes ?? 0)
+   const channel = new TranscriptMessageChannel()
+   channel.beginRead({
+     candidate: args.candidate,
+diff --git a/src/shared/ai-vault/scanning/ai-vault-scan-progress.ts b/src/shared/ai-vault/scanning/ai-vault-scan-progress.ts
+--- a/src/shared/ai-vault/scanning/ai-vault-scan-progress.ts
++++ b/src/shared/ai-vault/scanning/ai-vault-scan-progress.ts
+@@ -22,6 +22,8 @@ export type AiVaultScanWork = {
+   agents: AiVaultScanAgentProgress[]
+   /** Fixed candidate workload; settled work is done + skipped. */
+   read: AiVaultScanReadingProgress
++  /** Transcript bytes this scan read from disk (parses and scope cwd probes); cache hits add none. */
++  contentBytesRead: number
+ }
+ 
+ /** One local Session History scan entry, as main pushes it to windows. */

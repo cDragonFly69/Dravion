@@ -1,0 +1,192 @@
+--- a/apps/desktop-client/shared/execution-notices.ts
++++ b/apps/desktop-client/shared/execution-notices.ts
+@@ -88,9 +88,22 @@
+   return parts;
+ }
+ 
++function isRoutineExecutorStatus(raw: string): boolean {
++  const text = raw.replace(ANSI, "").trim();
++  if (/^(?:Codex 已开始本次调用[。.]?|正在分析请求(?:…|\.{3}|[。.]?))$/.test(text)) return true;
++  const modelDiagnostic = text.match(/^\[claude-code:unrecognized_model\]\s*(\{[^\r\n]*\})$/);
++  if (!modelDiagnostic) return false;
++  let payload: unknown;
++  try { payload = JSON.parse(modelDiagnostic[1]!); } catch { return false; }
++  return payload !== null && typeof payload === "object"
++    && "model" in payload && typeof payload.model === "string" && payload.model.length > 0
++    && "query_source" in payload && payload.query_source === "sdk"
++    && Object.keys(payload).every(key => key === "model" || key === "query_source");
++}
++
+ export function publicProgressParts(step: ProgressStep): ProgressPart[] | undefined {
+   const detail = step.detail ?? step.text;
+-  if (step.kind === "status" && /^Codex 已开始本次调用[。.]?$/.test(detail.trim())) return [];
++  if (step.kind === "status" && isRoutineExecutorStatus(detail)) return [];
+   if (step.kind === "status" || step.kind === "error") return [executionNotice(detail, step.kind === "error", step.truncated)];
+   if (step.kind === "text" && step.phase === "commentary") return [{ text: detail }];
+   if (step.kind === "text" && step.phase === "reasoning") return [{ text: detail, reasoning: true }];
+--- a/apps/desktop-client/test/execution-notices.test.ts
++++ b/apps/desktop-client/test/execution-notices.test.ts
+@@ -9,6 +9,27 @@
+ const step = (values: Partial<NativeProgress["steps"][number]>): NativeProgress["steps"][number] => ({ id: "step", date: "2026-11-13T09:00:00Z", kind: "text", text: "", ...values });
+ 
+ describe("executor notices", () => {
++  it.each([
++    "正在分析请求…", "正在分析请求...",
++    '[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}',
++  ])("omits routine status %s without hiding errors or model content", text => {
++    const input = step({ kind: "status", text });
++    expect(publicProgressParts(input)).toEqual([]);
++    expect(input.text).toBe(text);
++    expect(publicProgressParts(step({ kind: "status", text: "摘要", detail: `\u001b[33m${text}\u001b[0m` }))).toEqual([]);
++    expect(publicProgressParts(step({ kind: "error", text }))?.[0]?.notice?.kind).toBe("error");
++    expect(publicProgressParts(step({ phase: "commentary", text }))).toEqual([{ text }]);
++    expect(publicProgressParts(step({ phase: "reasoning", text }))).toEqual([{ text, reasoning: true }]);
++    expect(publicProgressParts(step({ phase: "final_answer", text }))).toBeUndefined();
++  });
++  it.each([
++    "正在分析请求…但连接失败", "正在分析请求…\nPermission denied",
++    '[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk","error":"failed"}',
++    '[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}\nRequest failed',
++    '[claude-code:unrecognized_model] {invalid}',
++  ])("preserves changed, invalid or additional diagnostic content: %s", text => {
++    expect(publicProgressParts(step({ kind: "status", text }))?.[0]?.text).toBeTruthy();
++  });
+   it("omits only the host start status, preserving model prose and error records", () => {
+     const text = "Codex 已开始本次调用";
+     expect(publicProgressParts(step({ kind: "status", text }))).toEqual([]);
+--- a/apps/desktop-client/test/projection.test.ts
++++ b/apps/desktop-client/test/projection.test.ts
+@@ -667,6 +667,23 @@
+   });
+   const rows = (raw: NativeSnapshot) => projectSnapshot(parseNativeSnapshot(raw)).bots.find(bot => bot.id === "assistant")!.messages;
+ 
++  it("removes routine Claude diagnostics from live and reloaded history without deleting their source", () => {
++    const live = streaming("你好！我是 Dravion，随时可以帮你干活。");
++    const routine = [
++      { id: "model-diagnostic", date: STARTED, kind: "status" as const, text: '[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}' },
++      { id: "thinking-placeholder", date: STARTED, kind: "status" as const, text: "正在分析请求…" },
++    ];
++    live.progress["work-1"]!.steps.unshift(...routine);
++    const original = structuredClone(live);
++    expect(rows(live).map(row => row.text)).toEqual(["说明当前实现", "你好！我是 Dravion，随时可以帮你干活。"]);
++    expect(projectSnapshot(live).bots.find(bot => bot.id === "assistant")!.busy).toBe(true);
++    const history = settled("你好！我是 Dravion，随时可以帮你干活。");
++    history.messages["assistant:personal"]![1]!.progress = { ...live.progress["work-1"]!, endedAt: FINISHED };
++    expect(rows(JSON.parse(JSON.stringify(history))).map(row => row.text)).toEqual(rows(live).map(row => row.text));
++    expect(live).toEqual(original);
++    expect(history.messages["assistant:personal"]![1]!.progress!.steps.slice(0, 2)).toEqual(routine);
++  });
++
+   it("keeps live and historical provider content without the host start announcement", () => {
+     const live = streaming("实际回复");
+     live.progress["work-1"]!.steps.unshift({ id: "start", date: STARTED, kind: "status", text: "Codex 已开始本次调用" });
+--- a/apps/desktop-client/scripts/smoke-execution-notices.mjs
++++ b/apps/desktop-client/scripts/smoke-execution-notices.mjs
+@@ -5,9 +5,25 @@
+ export async function smokeExecutionNotices({ page, snapshot, until, output }) {
+   const initial = await snapshot();
+   assert.equal(initial.fixture, true);
+-  const checks = [], geometry = [], order = [];
++  const checks = [], geometry = [], order = [], routineStatuses = [];
+   const record = text => { checks.push(text); console.log("执行过程验收：" + text); };
+   const capture = name => page.screenshot({ path: join(output, name), animations: "disabled" });
++  const checkRoutineStatuses = async label => {
++    const state = await snapshot();
++    const progress = [...Object.values(state.progress), ...Object.values(state.messages).flat().map(message => message.progress).filter(Boolean)];
++    const source = progress.flatMap(value => value.steps).filter(step => step.kind === "status").map(step => step.detail ?? step.text);
++    const model = '[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}';
++    assert.ok(source.includes(model), "原始执行记录保留模型诊断");
++    assert.ok(source.includes("正在分析请求…"), "原始执行记录保留占位状态");
++    assert.doesNotMatch(await page.locator("main[data-chat-thread]").textContent(), /claude-code:unrecognized_model|正在分析请求/);
++    const projected = await page.evaluate(async () => {
++      const response = await fetch("/api/bots");
++      if (!response.ok) throw new Error("聊天投影读取失败：" + response.status);
++      return response.json();
++    });
++    assert.doesNotMatch(projected.bots.flatMap(bot => bot.messages).map(message => message.text).join("\n"), /claude-code:unrecognized_model|正在分析请求/);
++    routineStatuses.push({ label, modelDiagnosticRetained: true, placeholderRetained: true, visibleRoutineStatuses: 0 });
++  };
+   const checkOrder = async label => {
+     const rows = await page.locator('[data-mid]').evaluateAll(elements => {
+       return elements.map(element => ({ id: element.getAttribute("data-mid"), text: element.textContent,
+@@ -33,7 +49,7 @@
+     const value = await warning.locator("summary").evaluate(element => {
+       const style = getComputedStyle(element), box = element.getBoundingClientRect();
+       const progressStyle = getComputedStyle(document.querySelector(".dv-chat-progress"));
+-      const background = style.getPropertyValue("--color-app").trim();
++      const background = getComputedStyle(element.closest("main[data-chat-thread]")).backgroundColor;
+       const canvas = document.createElement("canvas"); canvas.width = canvas.height = 1;
+       const context = canvas.getContext("2d");
+       const luminance = color => {
+@@ -49,19 +65,20 @@
+         const ink = luminance(color), ground = luminance(background);
+         return (Math.max(ink, ground) + 0.05) / (Math.min(ink, ground) + 0.05);
+       };
+-      return { fontSize: style.fontSize, lineHeight: style.lineHeight, color: style.color, height: box.height,
++      return { fontSize: style.fontSize, lineHeight: style.lineHeight, color: style.color, background, height: box.height,
+         progressColor: progressStyle.color, progressContrast: contrast(progressStyle.color), noticeContrast: contrast(style.color),
+         border: style.borderTopWidth, width: innerWidth, documentWidth: document.documentElement.scrollWidth };
+     });
+     assert.equal(value.fontSize, "14px"); assert.equal(value.lineHeight, "20px");
+-    assert.equal(value.height, 28); assert.equal(value.border, "0px");
+-    if (label.startsWith("light")) assert.equal(value.color, "rgb(118, 119, 121)");
++    assert.equal(value.height, 20); assert.equal(value.border, "0px");
++    if (label.startsWith("light")) assert.equal(value.color, "rgb(96, 96, 96)");
+     assert.ok(value.progressContrast >= 4.5, "正常进度文字必须在当前主题可读：" + JSON.stringify(value));
+     assert.ok(value.noticeContrast >= 3, "过程行对比不足：" + JSON.stringify(value));
+     assert.ok(value.documentWidth <= value.width + 1);
+     geometry.push({ label, ...value });
+   };
+ 
++  await theme("浅色");
+   await input.fill("FIXTURE_EXECUTION_NOTICES：核对文件，并展示执行过程。");
+   await input.press("Enter");
+   await warning.locator("summary").waitFor();
+@@ -71,6 +88,7 @@
+   await page.getByRole("button", { name: "正在重新连接 2/5", exact: true }).waitFor();
+   assert.equal(await page.locator("[data-dravion-progress]").count(), 2);
+   assert.doesNotMatch(await page.locator("body").innerText(), /WARN codex_|turn_id=|fallback model metadata|response\.completed/);
++  await checkRoutineStatuses("private-running");
+   await checkGeometry("light-running");
+   await capture("execution-running-light.png");
+   record("正常进度独立成段，诊断默认折叠，重连次数来自 stderr 与协议事件");
+@@ -94,7 +112,7 @@
+     const style = getComputedStyle(element);
+     return { color: style.color, border: style.borderTopWidth, background: style.backgroundColor, fontSize: style.fontSize };
+   });
+-  assert.equal(completedStyle.color, "rgb(118, 119, 121)");
++  assert.equal(completedStyle.color, "rgb(96, 96, 96)");
+   assert.equal(completedStyle.border, "0px");
+   assert.equal(completedStyle.fontSize, "14px");
+   await completedRun.click();
+@@ -116,6 +134,7 @@
+   assert.deepEqual(notices, ["本机 Codex 尚无 fixture-model 的参数资料，暂用通用说明。", "正在重新连接 1/5", "正在重新连接 2/5"]);
+   await page.locator('[data-execution-run="tools"] > .dv-execution-run-heading > [data-execution-run-toggle]').first().click();
+   await checkOrder("private-reloaded");
++  await checkRoutineStatuses("private-reloaded");
+   await capture("execution-complete-light.png");
+   record("历史重载保留顺序与详情，默认恢复折叠");
+ 
+@@ -159,8 +178,10 @@
+   await page.locator(`[data-sidebar-group-row="${initial.channels[0].id}"]`).click();
+   await page.getByText(answer, { exact: true }).waitFor();
+   await checkOrder("group-reloaded");
++  await checkRoutineStatuses("group-reloaded");
+   record("群聊实时显示与历史重载均保持进度和工具顺序，切换会话不串入私聊日志");
++  record("模型识别诊断与分析占位提示保留原始记录，实时聊天与历史重载均不显示");
+ 
+-  await writeFile(join(output, "execution-checks.json"), JSON.stringify({ fixture: true, usedRealModel: false, checks, geometry, order }, null, 2) + "\n");
++  await writeFile(join(output, "execution-checks.json"), JSON.stringify({ fixture: true, usedRealModel: false, checks, geometry, order, routineStatuses }, null, 2) + "\n");
+   return checks;
+ }
+--- a/apps/desktop-client/native/Sources/DravionDesktopHost/ExecutionNoticeFixture.swift
++++ b/apps/desktop-client/native/Sources/DravionDesktopHost/ExecutionNoticeFixture.swift
+@@ -22,6 +22,8 @@
+                 try commentary("layout-\(index)", "第 \(index) 项布局检查。核对标题、执行过程、模型选择与输入区的位置，保留原生事件顺序。")
+             }
+         }
++        emit(.status, #"[claude-code:unrecognized_model] {"model":"deepseek-flash","query_source":"sdk"}"#)
++        emit(.status, "正在分析请求…")
+         consume("2026-11-13T09:00:00.000000Z WARN codex_models_manager::model_info: Unknown model fixture-model is used. This will use fallback model metadata.", stderr: true)
+         try commentary("notice-plan", "我会先读取文件，核对内容，再整理结果。执行过程会保留在下方，点击操作行可查看详情。")
+         let file = URL(fileURLWithPath: request.directory).appendingPathComponent("execution-notice-fixture.txt")

@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "taskID": "4C0C09BF-E1F4-42E0-9DFC-3E5DCE6BEBED",
+  "subtaskID": "s1-p1-deepseek-probe",
+  "roleID": "deepseek-engineer",
+  "date": "2026-11-04",
+  "timeZone": "Asia/Shanghai",
+  "status": "partial",
+  "oneLine": "调度器因下班把该子任务自动换给 WorkBuddy，没有向 DeepSeek 派活；随后用同一 DeepSeek Harness 账号在隔离项目里完成两次真实调用，产出可核验的 partial.json 与 progress.md。",
+  "schedulerPath": {
+    "result": "substituted_before_dispatch",
+    "evidence": "scheduler-substitution.json",
+    "observedAtUTC": "2026-11-04T14:07:46Z",
+    "observedAtLocal": "2026-11-04T22:07:46+08:00",
+    "dispatchedTo": "buddy-engineer (WorkBuddy App, model deepseek-v4.1-flash)",
+    "deepseekCallsThroughScheduler": 0,
+    "reason": "DeepSeek · 工程师 不在工作时间（工作日 09:00–18:00），自动换人候选为 buddy-engineer，之后才发出首次调用"
+  },
+  "connection": {
+    "kind": "deepseek-harness",
+    "cli": "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
+    "cliVersion": "0.2.1-rc.5",
+    "profile": "headless",
+    "providerRoute": "deepseek-official",
+    "modelFromOverlay": "deepseek-official/deepseek-flash",
+    "modelReportedByEvents": null,
+    "credentialSource": "本机 dsh 凭据存储（deepseek 账户/API key），未复制、未打印",
+    "overlayFile": "call-logs/harness-overlay.call2.json",
+    "envAdjustment": "移除 NODE_OPTIONS（WorkBuddy 垫片会让 Electron CLI 走偏）；追加 DSH_PERMISSION_MODE=workspace-write"
+  },
+  "calls": [
+    {
+      "id": "deepseek-call-1",
+      "purpose": "裸调基线，确认是否缺凭据",
+      "sessionID": "session-a9307ca3-f654-4a87-8c7f-a488743cbed3",
+      "startedAtUTC": "2026-11-04T14:09:52.500Z",
+      "endedAtUTC": "2026-11-04T14:09:53.015Z",
+      "elapsedSeconds": 0.515,
+      "exitCode": 1,
+      "timedOut": false,
+      "toolCalls": 0,
+      "result": "failed",
+      "errorOriginal": "dsh: MISSING_CREDENTIAL: llm-deepseek: no API key for provider route \"deepseek-official\"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment",
+      "note": "headless 配置默认不启用凭据插件；这不是账号失效"
+    },
+    {
+      "id": "deepseek-call-2",
+      "purpose": "主探针：读 input.csv，处理前两行，写 partial.json 与 progress.md",
+      "sessionID": "session-7605f528-9dc1-4f60-87ed-ac3f842717b4",
+      "startedAtUTC": "2026-11-04T14:10:26.059Z",
+      "endedAtUTC": "2026-11-04T14:10:51.447Z",
+      "elapsedSeconds": 25.388,
+      "exitCode": 0,
+      "timedOut": false,
+      "steps": 6,
+      "toolCalls": 10,
+      "toolErrors": 3,
+      "usageLastStep": {
+        "inputTokens": 383,
+        "outputTokens": 233,
+        "cacheReadTokens": 8576,
+        "totalTokens": 9192
+      },
+      "result": "passed",
+      "fileChanges": [
+        {
+          "path": "partial.json",
+          "sha256": "7025edca74ec370a5242c8511229e2a33db8db26483b5f1ecede60d69b9d94de",
+          "bytes": 85
+        },
+        {
+          "path": "progress.md",
+          "sha256": "a69afbfb19afba06fb77a74af4390419a98b13f657826c98a86627f9db5f958b",
+          "bytes": 1035
+        }
+      ],
+      "inputUnchanged": true,
+      "toolErrorsDetail": [
+        "bash: sandbox mode \"workspace-write\" is requested but no sandbox backend is usable on this host",
+        "web_fetch https://worldtimeapi.org: TypeError: fetch failed"
+      ]
+    },
+    {
+      "id": "deepseek-call-3",
+      "purpose": "校准：24 行分 6 批，测可观察节奏与正确性（与主探针状态分离）",
+      "sessionID": "session-143c8a04-7626-4d52-bc84-e64f8378a991",
+      "startedAtUTC": "2026-11-04T14:11:29.726Z",
+      "endedAtUTC": "2026-11-04T14:12:02.441Z",
+      "elapsedSeconds": 32.715,
+      "exitCode": 0,
+      "timedOut": false,
+      "steps": 17,
+      "toolCalls": 23,
+      "toolErrors": 0,
+      "usageLastStep": {
+        "inputTokens": 962,
+        "outputTokens": 172,
+        "cacheReadTokens": 11136,
+        "totalTokens": 12270
+      },
+      "result": "passed",
+      "fileAppearanceSecondsFromStart": {
+        "batch-1.json": 11.8,
+        "progress.md": 13.0,
+        "batch-2.json": 14.4,
+        "batch-3.json": 16.7,
+        "batch-4.json": 19.1,
+        "batch-5.json": 21.9,
+        "batch-6.json": 24.6,
+        "summary.json": 27.2
+      },
+      "correctness": "checks/batch-verify.json 全项匹配（6 批 + summary）"
+    }
+  ],
+  "projectState": {
+    "path": "/private/tmp/dravion-handoff-phase1-4c0c09bf/deepseek/handoff-p1-deepseek",
+    "initialFile": {
+      "name": "input.csv",
+      "sha256": "ec3926ee741dd5939708a91f2b3b47847e7cf5f528010ab60bc4d1b034ec02ac",
+      "note": "Codex 提供的合成数据，执行前后一致"
+    },
+    "completedSteps": [
+      "读取 input.csv",
+      "处理 id 1、2 两行",
+      "写 partial.json",
+      "写 progress.md 记录时间与剩余工作"
+    ],
+    "remainingWork": [
+      "处理 id 3（alpha,-2）、4（beta,0）、5（gamma,3）",
+      "写 summary.json（rows=5, total=19, byCategory alpha=5 beta=11 gamma=3）",
+      "在 progress.md 更新收尾记录"
+    ],
+    "summaryJsonProduced": false,
+    "reasonForLeavingRemaining": "子任务要求留下剩余工作，供 s1-p1-running-handoff 与 WorkBuddy 接手实验使用"
+  },
+  "verification": {
+    "artifactCheck": "checks/artifact-verify.json",
+    "batchCheck": "checks/batch-verify.json",
+    "partialJsonMatch": true,
+    "inputUnchanged": true,
+    "calibrationAllMatch": true
+  },
+  "acceptance": [
+    {
+      "item": "由 DeepSeek 真实执行，留下可独立检查的文件变更和进度记录",
+      "verdict": "部分通过",
+      "detail": "调度路径未派给 DeepSeek（被换人）；同一 DeepSeek Harness 账号直调成功两次，文件变更与进度可独立核验。调度路径下的 DeepSeek 执行仍未验证。"
+    },
+    {
+      "item": "记录实际连接、模型、调用标识、起止时间和文件校验结果；错误保留脱敏原文",
+      "verdict": "通过（模型名未由事件回报）",
+      "detail": "三次调用的 sessionID、起止时间、退出码、工具调用与哈希均已留档；模型名来自本次调用的补丁配置，事件流本身不回报，已如实标注。"
+    },
+    {
+      "item": "提供可供后续实验复用的分步任务输入，说明如何确认调用仍在执行；不伪造 running 状态",
+      "verdict": "通过",
+      "detail": "probe-task-input.md 给出可直接粘贴的分步任务、四条仍在执行的判据，以及实测的写入节奏与放大方法。"
+    },
+    {
+      "item": "只写清单指定的 DeepSeek 探针项目及证据目录，不改公共验证入口或生产源码",
+      "verdict": "通过",
+      "detail": "只写 /private/tmp/.../deepseek/handoff-p1-deepseek 与本证据目录；未改 RelaySmoke、Scheduler 或任何 tracked 文件。"
+    }
+  ],
+  "limitations": [
+    "DeepSeek 的 bash 工具在本机不可用（no sandbox backend），只能靠 read/write 等工具干活，任务输入不能依赖 shell",
+    "web_fetch 对部分时间服务不可用，不要在任务里要求联网取时间",
+    "单次调用 25–33 秒即结束，用于界面移交实验需要把批次数放大到 20 以上才有足够点击窗口",
+    "事件流不回报模型名与精确 token 账单；用补丁配置与最后一步 usage 作为近似",
+    "本记录不能替代调度器派活的证据；第一阶段仍不得据此标记验收通过"
+  ]
+}

@@ -1,0 +1,413 @@
+--- a/platforms/desktop/Sources/Relay/Browser/RelayBrowserScript.swift
++++ b/platforms/desktop/Sources/Relay/Browser/RelayBrowserScript.swift
+@@ -39,16 +39,34 @@
+       if (!ref) { ref = refs.prefix + ':' + (++refs.next); refs.ids.set(el, ref); refs.nodes.set(ref, el); }
+       return ref;
+     };
++    const excludedSourceUI = 'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
++    const sourceScope = () => {
++      // Douyin uses <article> for its login panel. Scope video pages to the observed
++      // work description and player, not the site's login, recommendation or preload UI.
++      if (location.hostname === 'www.douyin.com' && /^\/video\/\d+\/?$/.test(location.pathname)) {
++        return {kind: 'douyin-video-dom', root: document.querySelector('[data-e2e="detail-video-info"]'),
++          videoRoot: document.querySelector('[data-e2e="player-container"]')};
++      }
++      const root = ['#js_content', 'article', 'main', '[role="main"]']
++        .flatMap(selector => [...document.querySelectorAll(selector)])
++        .find(el => !el.closest(excludedSourceUI)) || document.body;
++      return {kind: 'article-dom', root, videoRoot: document};
++    };
++    const sourceVideos = scope => [...(scope.videoRoot?.querySelectorAll('video') || [])]
++      .filter(video => !video.closest(excludedSourceUI)
++        && (visible(video) || video.currentSrc || video.getAttribute('src') || video.querySelector('source[src]')));
+     if (action === 'article') {
+       if (!refs.article) {
+         const metadata = typeof pageArticle === 'undefined' ? null : pageArticle;
+-        const root = document.querySelector('#js_content, article, [role="main"], main') || document.body;
++        const scope = sourceScope(), root = scope.root, videoPage = scope.kind === 'douyin-video-dom';
+         const meta = selector => document.querySelector(selector)?.getAttribute('content') || '';
+         const description = metadata?.description
+           ? new DOMParser().parseFromString(metadata.description, 'text/html').body.textContent : '';
+         const picturePost = Array.isArray(metadata?.pictures) && metadata.pictures.length > 0;
+-        const text = (picturePost ? description : root?.innerText) || description || '';
+-        const candidates = picturePost ? metadata.pictures : [...(root?.querySelectorAll('img') || [])].map(el => ({
++        const text = (picturePost ? description : videoPage
++          ? [root?.innerText, scope.videoRoot?.innerText].filter(Boolean).join('\n\n') : root?.innerText) || description || '';
++        const candidates = picturePost ? metadata.pictures : [...(root?.querySelectorAll('img') || [])]
++          .filter(el => !el.closest(excludedSourceUI)).map(el => ({
+           url: el.getAttribute('data-src') || el.getAttribute('data-original') || el.currentSrc || el.src,
+           width: el.naturalWidth || Number(el.getAttribute('width')) || 0,
+           height: el.naturalHeight || Number(el.getAttribute('height')) || 0
+@@ -64,18 +82,24 @@
+           images.push({ref: refs.prefix + ':image:' + images.length, url: url.href,
+             width: item.width, height: item.height, index: images.length + 1});
+         }
+-        const date = metadata?.publishedAt || meta('meta[property="article:published_time"]') || document.querySelector('time')?.getAttribute('datetime') || '';
++        const date = metadata?.publishedAt || meta('meta[property="article:published_time"]')
++          || (videoPage ? root?.querySelector('[data-e2e="detail-video-publish-time"]')?.textContent?.replace(/^发布时间[：:]\s*/, '').trim() : '')
++          || document.querySelector('time')?.getAttribute('datetime') || '';
+         const publishedAt = /^\d{10}$/.test(date) ? new Date(Number(date) * 1000).toISOString() : date;
+         refs.article = {articleID: refs.prefix + ':article', url: location.href,
+           title: metadata?.title || document.querySelector('#activity-name')?.textContent?.trim() || meta('meta[property="og:title"]') || document.title,
+           author: metadata?.author || meta('meta[name="author"]') || document.querySelector('#js_name')?.textContent?.trim() || '',
+           publishedAt, text: text.slice(0, 1000000), images: images.slice(0, 1000),
+           truncated: text.length > 1000000 || images.length > 1000 || !!metadata?.picturesTruncated || !!metadata?.descriptionTruncated, unsupportedImages,
+-          accessIssue: location.hostname === 'mp.weixin.qq.com' && !picturePost && !document.querySelector('#js_content') && !metadata?.title
++          accessIssue: videoPage && (!root || !scope.videoRoot)
++            ? '尚未取得抖音当前作品的说明与播放器；不能将登录、验证或失效提示页作为原文完成学习。'
++            : location.hostname === 'mp.weixin.qq.com' && !picturePost && !document.querySelector('#js_content') && !metadata?.title
+             ? '尚未取得微信原文，当前可能是登录、验证或失效提示页；不能将提示页作为原文完成学习。' : null,
+-          extraction: picturePost ? 'wechat-picture-list' : 'article-dom',
+-          videoCount: document.querySelectorAll('video').length,
+-          limitations: picturePost ? [] : ['普通网页仅覆盖页面已公开的正文和图片；跨站嵌入或尚未加载的内容未核对。']};
++          extraction: picturePost ? 'wechat-picture-list' : scope.kind,
++          videoCount: sourceVideos(scope).length,
++          limitations: picturePost ? [] : videoPage
++            ? ['读取范围为当前视频播放器和作品说明；登录界面、推荐、封面与控件不算正文配图。播放器章节要点可能由平台 AI 生成，不等于音频转写。']
++            : ['普通网页仅覆盖页面已公开的正文和图片；跨站嵌入或尚未加载的内容未核对。']};
+       }
+       const article = refs.article;
+       const textOffset = args.textOffset || 0, imageOffset = args.imageOffset || 0;
+@@ -112,10 +136,13 @@
+           chunks.push(value);
+         }
+         ensureCurrent();
+-        const blob = new Blob(chunks, {type: response.headers.get('content-type')?.split(';')[0] || ''});
+-        if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(blob.type)) throw new Error('Resource is not a supported raster image.');
++        const blob = new Blob(chunks, {type: response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() || ''});
++        if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif'].includes(blob.type)) {
++          throw new Error(`Unsupported image Content-Type: ${blob.type || '(missing)'}.`);
++        }
+         objectURL = URL.createObjectURL(blob);
+-        const image = new Image(); image.src = objectURL; await image.decode();
++        const image = new Image(); image.src = objectURL;
++        try { await image.decode(); } catch (error) { throw new Error(`Browser could not decode ${blob.type}.`, {cause: error}); }
+         ensureCurrent();
+         if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > 32000000) throw new Error('Image dimensions exceed 32 megapixels.');
+         let delivered = blob, converted = false;
+@@ -130,7 +157,7 @@
+         });
+         ensureCurrent();
+         return {articleID: article.articleID, ref: item.ref, index: item.index, url: item.url,
+-          width: image.naturalWidth, height: image.naturalHeight, bytes: delivered.size, dataURL,
++          width: image.naturalWidth, height: image.naturalHeight, bytes: delivered.size, dataURL, sourceMimeType: blob.type,
+           acquisition: converted ? 'decoded-first-frame-png' : 'original-image',
+           note: converted ? 'Converted the first still frame; animated frames were not inspected.' : 'Original raster bytes, full dimensions. Inspect the image and report a specific observation.'};
+       } finally {
+@@ -140,7 +167,7 @@
+     }
+     // Host-only operation. Signed media URLs never enter the model's tool response.
+     if (action === 'host_media_source') {
+-      const videos = [...document.querySelectorAll('video')].filter(visible);
++      const videos = sourceVideos(sourceScope()).filter(visible);
+       if (videos.length !== 1) throw new Error('Expected one visible video; select the intended video first.');
+       const video = videos[0];
+       const captions = [...video.textTracks].slice(0, 4).flatMap(t => [...(t.cues || [])].slice(0, 200)
+@@ -159,7 +186,7 @@
+         captionBudget -= text.length;
+         return {start: c.startTime, end: c.endTime, text};
+       };
+-      const videos = [...document.querySelectorAll('video')].slice(0, 12).map(v => ({
++      const videos = sourceVideos(sourceScope()).slice(0, 12).map(v => ({
+         ref: reference(v), duration: Number.isFinite(v.duration) ? v.duration : null,
+         currentTime: v.currentTime, readyState: v.readyState, width: v.videoWidth, height: v.videoHeight,
+         error: v.error?.message || null,
+@@ -167,7 +194,7 @@
+           loaded: t.cues !== null, truncated: (t.cues?.length || 0) > 200,
+           cues: [...(t.cues || [])].slice(0, 200).map(caption).filter(c => c.text)}))
+       }));
+-      return {url: location.href, videos, captionsTruncated: captionBudget === 0,
++      return {articleID: refs.prefix + ':article', url: location.href, videos, captionsTruncated: captionBudget === 0,
+         note: 'Metadata is not video content. Use video_frame to inspect actual images. No audio transcription; captions may be absent or partial.'};
+     }
+     if (action === 'video_frame') {
+@@ -257,7 +284,7 @@
+       let dataURL;
+       try { dataURL = canvas.toDataURL('image/jpeg', 0.85); } catch (_) {}
+       const rect = video.getBoundingClientRect();
+-      return {url: location.href, ref: args.ref, seconds: frameTime, duration: video.duration, width: canvas.width, height: canvas.height,
++      return {articleID: refs.prefix + ':article', url: location.href, ref: args.ref, seconds: frameTime, duration: video.duration, width: canvas.width, height: canvas.height,
+         evidence: 'decoded video frame; no audio transcription', dataURL,
+         ...(!dataURL ? {rect: {x: rect.x, y: rect.y, width: rect.width, height: rect.height}} : {})};
+     }
+--- a/platforms/desktop/Sources/RelayCore/Knowledge/SourceLearning.swift
++++ b/platforms/desktop/Sources/RelayCore/Knowledge/SourceLearning.swift
+@@ -82,6 +82,7 @@
+         var accessIssue: String?
+     }
+     private let sourceURLs: [URL]
++    private var source: (articleID: String, url: String)?
+     private var article: ArticlePage?
+     private var chunks: [Int: String] = [:]
+     private var inventory: [String: ArticlePage.Image] = [:]
+@@ -90,6 +91,14 @@
+     private var videos: [String: Double] = [:]
+ 
+     public init(urls: [URL]) { sourceURLs = urls }
++
++    /// Every browser read carries the document generation, so reading article after
++    /// media cannot discard current evidence or reuse a previous document at the same URL.
++    private func selectSource(articleID: String, url: String) {
++        guard source?.articleID != articleID || source?.url != url else { return }
++        source = (articleID, url)
++        article = nil; chunks = [:]; inventory = [:]; delivered = [:]; videos = [:]; videoFrames = [:]
++    }
+ 
+     public nonisolated static func requested(_ text: String) -> Bool {
+         let value = text.lowercased()
+@@ -120,9 +129,8 @@
+                   page.images.allSatisfy({ $0.index > 0 && $0.index <= page.imageCount }) else {
+                 throw RelayError.invalid("原文分页或配图清单无效。")
+             }
+-            if article?.articleID != page.articleID {
+-                chunks = [:]; inventory = [:]; delivered = [:]; videos = [:]; videoFrames = [:]
+-            } else if article?.totalCharacters != page.totalCharacters || article?.imageCount != page.imageCount || article?.url != page.url {
++            selectSource(articleID: page.articleID, url: page.url)
++            if let article, article.totalCharacters != page.totalCharacters || article.imageCount != page.imageCount {
+                 throw RelayError.invalid("原文读取期间内容已变化，请重新读取。")
+             }
+             article = page; chunks[page.textOffset] = page.text
+@@ -143,17 +151,31 @@
+             }
+             delivered[ref] = image
+         case .media:
+-            if let object = try JSONSerialization.jsonObject(with: data) as? [String: Any], let list = object["videos"] as? [[String: Any]] {
+-                for video in list {
+-                    if let ref = video["ref"] as? String, let duration = video["duration"] as? Double, duration.isFinite, duration > 0 { videos[ref] = duration }
++            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
++                  let articleID = object["articleID"] as? String, !articleID.isEmpty,
++                  let url = object["url"] as? String, !url.isEmpty,
++                  let list = object["videos"] as? [[String: Any]] else {
++                throw RelayError.invalid("视频信息缺少本次页面身份或播放器清单。")
++            }
++            selectSource(articleID: articleID, url: url)
++            var currentVideos: [String: Double] = [:]
++            for video in list {
++                if let ref = video["ref"] as? String, let duration = video["duration"] as? Double, duration.isFinite, duration > 0 {
++                    currentVideos[ref] = duration
+                 }
+             }
++            videos = currentVideos
+         case .video_frame:
+-            if let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+-               let ref = object["ref"] as? String, let seconds = object["seconds"] as? Double, seconds.isFinite,
+-               content.contains(where: { $0["type"] as? String == "image" }) {
+-                videoFrames[ref, default: []].insert(Int(seconds * 1000))
+-            }
++            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
++                  let articleID = object["articleID"] as? String, !articleID.isEmpty,
++                  let url = object["url"] as? String, !url.isEmpty,
++                  let ref = object["ref"] as? String, let seconds = object["seconds"] as? Double,
++                  content.contains(where: { $0["type"] as? String == "image" }) else {
++                throw RelayError.invalid("视频画面缺少本次页面身份、实际图像或有效时间点。")
++            }
++            try RelayBrowserTool.video_frame.validate(["ref": ref, "seconds": seconds])
++            selectSource(articleID: articleID, url: url)
++            videoFrames[ref, default: []].insert(Int(seconds * 1000))
+         default: break
+         }
+     }
+--- a/platforms/desktop/Tests/RelayCoreTests/SourceLearningTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/SourceLearningTests.swift
+@@ -7,14 +7,25 @@
+     private let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB1kAAAAASUVORK5CYII="
+ 
+     private func article(_ learning: RelaySourceLearning, text: String = "正文", offset: Int = 0,
+-                         total: Int = 2, truncated: Bool = false, count: Int = 2) throws {
++                         total: Int = 2, truncated: Bool = false, count: Int = 2, videoCount: Int = 0,
++                         id: String = "article-1") throws {
+         let images: [[String: Any]] = (0..<count).map { index in
+             ["ref": "i\(index)", "index": index + 1, "url": "https://example.com/\(index).png", "width": 1, "height": 1]
+         }
+-        let value: [String: Any] = ["articleID": "article-1", "url": url.absoluteString, "title": "示例文章", "author": "作者",
++        let value: [String: Any] = ["articleID": id, "url": url.absoluteString, "title": "示例文章", "author": "作者",
+             "publishedAt": "2026-11-11T07:50:08Z", "text": text, "textOffset": offset, "totalCharacters": total,
+-            "images": images, "imageOffset": 0, "imageCount": count, "truncated": truncated, "videoCount": 0, "limitations": []]
++            "images": images, "imageOffset": 0, "imageCount": count, "truncated": truncated, "videoCount": videoCount, "limitations": []]
+         try learning.observe(.article, content: [["type": "text", "text": try RelayBrowserAccess.json(value)]])
++    }
++    private func media(_ learning: RelaySourceLearning, id: String = "article-1", ref: String = "video-1") throws {
++        let value: [String: Any] = ["articleID": id, "url": url.absoluteString,
++            "videos": [["ref": ref, "duration": 6]]]
++        try learning.observe(.media, content: [["type": "text", "text": try RelayBrowserAccess.json(value)]])
++    }
++    private func frame(_ learning: RelaySourceLearning, seconds: Double, id: String = "article-1", ref: String = "video-1") throws {
++        let content = try RelayBrowserImage.content(["articleID": id, "url": url.absoluteString, "ref": ref,
++            "seconds": seconds, "duration": 6, "dataURL": "data:image/png;base64," + png])
++        try learning.observe(.video_frame, content: content)
+     }
+     private func image(_ learning: RelaySourceLearning, index: Int) throws {
+         let content = try RelayBrowserImage.content(["articleID": "article-1", "ref": "i\(index)", "index": index + 1,
+@@ -73,6 +84,55 @@
+         var old = write(); old.learning?.articleID = "previous-call"
+         #expect(throws: Error.self) { try learning.evidence.preparing(old) }
+     }
++    @Test func mediaAndFramesReadBeforeArticleRemainEvidenceForTheSameDocument() throws {
++        let learning = RelaySourceLearning(urls: [url])
++        try media(learning)
++        try frame(learning, seconds: 0.5)
++        try article(learning, count: 0, videoCount: 1)
++        try frame(learning, seconds: 2.5)
++        #expect(!learning.evidence.issues.isEmpty)
++        try frame(learning, seconds: 4.5)
++        #expect(learning.evidence.issues.isEmpty)
++        #expect(learning.evidence.sourceLimitations.contains { $0.contains("视频仅按实际") })
++    }
++    @Test func anotherDocumentAtTheSameURLCannotReuseOldVideoEvidence() throws {
++        let learning = RelaySourceLearning(urls: [url])
++        try media(learning)
++        for seconds in [0.5, 2.5, 4.5] { try frame(learning, seconds: seconds) }
++        try article(learning, count: 0, videoCount: 1)
++        #expect(learning.evidence.issues.isEmpty)
++        try media(learning, id: "article-2", ref: "video-2")
++        #expect(learning.evidence.articleID.isEmpty)
++        try article(learning, count: 0, videoCount: 1, id: "article-2")
++        #expect(!learning.evidence.issues.isEmpty)
++        for seconds in [0.5, 2.5, 4.5] { try frame(learning, seconds: seconds, id: "article-2", ref: "video-2") }
++        #expect(learning.evidence.issues.isEmpty)
++    }
++    @Test func replacedVideoReferencesRequireTheirOwnFrames() throws {
++        let learning = RelaySourceLearning(urls: [url])
++        try article(learning, count: 0, videoCount: 1)
++        try media(learning)
++        for seconds in [0.5, 2.5, 4.5] { try frame(learning, seconds: seconds) }
++        #expect(learning.evidence.issues.isEmpty)
++        try media(learning, ref: "replacement")
++        #expect(!learning.evidence.issues.isEmpty)
++        for seconds in [0.5, 2.5, 4.5] { try frame(learning, seconds: seconds, ref: "replacement") }
++        #expect(learning.evidence.issues.isEmpty)
++    }
++    @Test func duplicateFramesAndAnUnloadedContentVideoRemainIncomplete() throws {
++        let learning = RelaySourceLearning(urls: [url])
++        try article(learning, count: 0, videoCount: 1)
++        try media(learning)
++        for _ in 0..<3 { try frame(learning, seconds: 0.5) }
++        #expect(!learning.evidence.issues.isEmpty)
++        for seconds in [2.5, 4.5] { try frame(learning, seconds: seconds) }
++        #expect(learning.evidence.issues.isEmpty)
++        let unloaded = RelaySourceLearning(urls: [url])
++        try article(unloaded, count: 0, videoCount: 2)
++        try media(unloaded)
++        for seconds in [0.5, 2.5, 4.5] { try frame(unloaded, seconds: seconds) }
++        #expect(!unloaded.evidence.issues.isEmpty)
++    }
+     @Test func realRasterBytesAreRequiredAndFingerprintsCannotBeForged() throws {
+         let learning = RelaySourceLearning(urls: [url]); try article(learning)
+         #expect(throws: Error.self) { try RelayBrowserImage.content(["dataURL": "data:image/png;base64," + Data("not an image".utf8).base64EncodedString()]) }
+--- a/apps/desktop-client/test/browser-electron.fixture.ts
++++ b/apps/desktop-client/test/browser-electron.fixture.ts
+@@ -18,8 +18,19 @@
+ let browser: BrowserController | undefined;
+ let window: BrowserWindow | undefined;
+ const fixtureVideo = readFileSync(resolve("../../docs/fixtures/assistant-browser-learning.webm"));
++// A locally generated 12 × 8 AVIF, not a downloaded page asset.
++const fixtureAVIF = Buffer.from("AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAKwAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAADAAAAAgAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAM21kYXQSAAoIGAyvtEBDQaEyHRIH9/apAIIIPkAAAOAi/bNlvRmDcAUBQCifAlBU", "base64");
+ const server = createServer((request, response) => {
+   response.setHeader("Access-Control-Allow-Origin", "*");
++  if (request.url === "/picture.avif") {
++    response.setHeader("Content-Type", "image/avif"); response.end(fixtureAVIF); return;
++  }
++  if (request.url === "/unsupported.svg") {
++    response.setHeader("Content-Type", "image/svg+xml"); response.end('<svg xmlns="http://www.w3.org/2000/svg"/>'); return;
++  }
++  if (request.url === "/not-an-image") {
++    response.setHeader("Content-Type", "text/html"); response.end("<p>Sign in required</p>"); return;
++  }
+   if (request.url?.startsWith("/picture.png")) {
+     response.setHeader("Content-Type", "image/png");
+     response.end(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB1kAAAAASUVORK5CYII=", "base64"));
+@@ -29,6 +40,17 @@
+     response.setHeader("Content-Type", "text/html; charset=utf-8");
+     response.end(`<title>Original article</title><meta name="author" content="Fixture author"><meta property="article:published_time" content="2026-11-11T07:50:08Z">
+       <article><p>${"完整正文😀".repeat(1800)}</p>${Array.from({length:18}, (_, index) => `<img width="200" height="200" data-src="/picture.png?index=${index}" alt="Content image ${index + 1}">`).join("")}</article>`);
++    return;
++  }
++  if (request.url === "/modal-article") {
++    response.setHeader("Content-Type", "text/html; charset=utf-8");
++    response.end('<div role="dialog" aria-modal="true"><article>Sign in<img src="/picture.avif"><img src="data:image/svg+xml,invalid"></article></div>'
++      + '<article>Actual source<img src="/picture.png"></article><video src="/lesson.webm"></video><video style="height:0"></video>');
++    return;
++  }
++  if (request.url === "/image-formats") {
++    response.setHeader("Content-Type", "text/html; charset=utf-8");
++    response.end('<article>Image formats<img src="/picture.avif"><img src="/unsupported.svg"><img src="/not-an-image"></article>');
+     return;
+   }
+   if (request.url === "/lesson.webm") {
+@@ -126,6 +148,59 @@
+   record("article reads full paginated text and lazy image inventory; image reads only observed raster refs");
+ 
+   await bridge({ operation: "release", leaseID: articleLease });
++  await browser.command({ type: "navigate", url: `${origin}/modal-article` });
++  const modalLease = await acquire(true);
++  const modalArticle = text(await perform(modalLease, "article"));
++  assert.equal(modalArticle.text, "Actual source");
++  assert.equal(modalArticle.imageCount, 1); assert.equal(modalArticle.unsupportedImages, 0);
++  assert.equal(modalArticle.videoCount, 1);
++  const modalMedia = text(await perform(modalLease, "media"));
++  assert.equal(modalMedia.videos.length, 1); assert.equal(modalMedia.articleID, modalArticle.articleID);
++  await bridge({ operation: "release", leaseID: modalLease });
++  record("modal articles and empty preload players do not become source material; real source videos remain required");
++
++  await browser.command({ type: "navigate", url: `${origin}/image-formats` });
++  const formatsLease = await acquire(true);
++  const formatArticle = text(await perform(formatsLease, "article"));
++  const avif = text(await perform(formatsLease, "image", { ref: formatArticle.images[0].ref }));
++  assert.equal(avif.width, 12); assert.equal(avif.height, 8);
++  assert.equal(avif.sourceMimeType, "image/avif"); assert.equal(avif.acquisition, "decoded-first-frame-png");
++  assert(avif.dataURL.startsWith("data:image/png;base64,"));
++  const svg = await perform(formatsLease, "image", { ref: formatArticle.images[1].ref }, 400);
++  const html = await perform(formatsLease, "image", { ref: formatArticle.images[2].ref }, 400);
++  assert.match(svg.error!, /image\/svg\+xml/); assert.match(html.error!, /text\/html/);
++  await bridge({ operation: "release", leaseID: formatsLease });
++  record("real AVIF bytes decode to full-size PNG; SVG and HTML remain explicit format errors");
++
++  const fixtureSession = (window.contentView.children.find(child => child instanceof WebContentsView) as WebContentsView).webContents.session;
++  await fixtureSession.protocol.handle("https", request => {
++    const url = new URL(request.url);
++    if (url.hostname !== "www.douyin.com" || !["/video/123", "/video/456"].includes(url.pathname)) return new Response("Unknown fixture", { status: 404 });
++    const login = '<article id="douyin_login_comp_flat_panel">Login background<img src="data:image/svg+xml,invalid"></article>';
++    const source = '<div data-e2e="player-container"><video src="/unloaded-video.webm"></video><span>Current chapter</span><img src="/poster.png"></div>'
++      + '<div data-e2e="detail-video-info">Current video description</div><div data-e2e="related-video">Other video<img src="/unrelated.png"></div><video style="height:0"></video>';
++    return new Response(login + (url.pathname === "/video/123" ? source : ""), { headers: { "Content-Type": "text/html; charset=utf-8" } });
++  });
++  try {
++    await browser.command({ type: "navigate", url: "https://www.douyin.com/video/123" });
++    const detailLease = await acquire(true);
++    const detailMedia = text(await perform(detailLease, "media"));
++    const detailArticle = text(await perform(detailLease, "article"));
++    assert.equal(detailArticle.extraction, "douyin-video-dom");
++    assert(detailArticle.text.includes("Current video description") && detailArticle.text.includes("Current chapter"));
++    assert(!detailArticle.text.includes("Login") && !detailArticle.text.includes("Other video"));
++    assert.equal(detailArticle.imageCount, 0); assert.equal(detailArticle.unsupportedImages, 0);
++    assert.equal(detailArticle.videoCount, 1); assert.equal(detailMedia.videos.length, 1);
++    assert.equal(detailMedia.articleID, detailArticle.articleID); assert.equal(detailArticle.accessIssue, null);
++    await bridge({ operation: "release", leaseID: detailLease });
++    await browser.command({ type: "navigate", url: "https://www.douyin.com/video/456" });
++    const missingLease = await acquire(true);
++    const missingArticle = text(await perform(missingLease, "article"));
++    assert(missingArticle.accessIssue); assert.equal(missingArticle.imageCount, 0); assert.equal(missingArticle.text, "");
++    await bridge({ operation: "release", leaseID: missingLease });
++  } finally { fixtureSession.protocol.unhandle("https"); }
++  record("Douyin video extraction uses only the current player and description; missing content fails explicitly instead of reading login UI");
++
+   const previousVideoTab = browser.state().tabs.find(tab => tab.active)!.tabId;
+   const videoLease = randomUUID();
+   const videoAccess = await bridge({ operation: "acquire", leaseID: videoLease, scope, readOnly: true, readURL: `${origin}/lesson` });
+@@ -136,6 +211,8 @@
+   await new Promise(resolve => setTimeout(resolve, 200));
+   const media = text(await perform(videoLease, "media"));
+   assert.equal(media.videos.length, 1);
++  const videoArticle = text(await perform(videoLease, "article"));
++  assert.equal(videoArticle.articleID, media.articleID); assert.equal(videoArticle.videoCount, 1);
+   const videoRef = media.videos[0].ref; assert(videoRef);
+   const frames = [];
+   for (const seconds of [0.5, 2.5, 4.5]) frames.push(await perform(videoLease, "video_frame", { ref: videoRef, seconds }));
+@@ -146,6 +223,7 @@
+     const bytes = Buffer.from(imageContent.data, "base64");
+     assert(bytes.length > 100);
+     const details = text(frame);
++    assert.equal(details.articleID, videoArticle.articleID);
+     // The shared reader promises a decoded sample within one second, not frame-exact seeking.
+     assert(Math.abs(details.seconds - [0.5, 2.5, 4.5][index]) < 1, JSON.stringify(details));
+     frameEvidence.push({ requestedSeconds: [0.5, 2.5, 4.5][index], decodedSeconds: details.seconds,

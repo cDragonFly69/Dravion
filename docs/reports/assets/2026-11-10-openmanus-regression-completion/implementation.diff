@@ -1,0 +1,181 @@
+--- a/platforms/desktop/Tests/RelayCoreTests/StepGuidanceTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/StepGuidanceTests.swift
+@@ -170,10 +170,12 @@
+         host = try RelayWorkforceHost(store: store, scheduler: scheduler, executor: client)
+         host.agentMemoryHome = root; host.employeeMemoryHome = root
+     }
+-    func wait(_ predicate: () throws -> Bool) async throws {
+-        let deadline = Date().addingTimeInterval(5)
++    func wait(for phase: String = "状态变化", _ predicate: () throws -> Bool) async throws {
++        let deadline = ContinuousClock.now + .seconds(5)
+         while !(try predicate()) {
+-            guard Date() < deadline else { throw RelayError.invalid("步骤测试等待超时：\(host.lastError ?? "无宿主错误")") }
++            guard ContinuousClock.now < deadline else {
++                throw RelayError.invalid("步骤测试等待\(phase)超时：已发出 \(client.requests.count) 次调用；\(host.lastError ?? "无宿主错误")")
++            }
+             try await Task.sleep(for: .milliseconds(10))
+         }
+     }
+@@ -199,7 +201,11 @@
+             }
+             let run = try await rig.scheduler.create(.init(title: "步骤恢复", goal: "检查文件并通过配置测试", projectID: "project",
+                                                           directRoleID: "engineer", budgetMinutes: 0))
+-            try await rig.wait { try rig.store.run(run.id).status.isTerminal }
++            // Check each transition separately: the real retry backoff consumes three seconds itself.
++            for (index, phase) in ["首次执行", "第一次重试", "第二次重试"].enumerated() {
++                try await rig.wait(for: phase) { rig.client.requests.count > index }
++            }
++            try await rig.wait(for: "最终验收") { try rig.store.run(run.id).status.isTerminal }
+             let finished = try rig.store.run(run.id)
+             #expect(finished.status == .succeeded)
+             #expect(rig.client.requests.count == 3)
+--- a/platforms/desktop/Tests/RelayCoreTests/ConversationRoutingTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/ConversationRoutingTests.swift
+@@ -41,10 +41,12 @@
+         host = try RelayWorkforceHost(store: store, scheduler: scheduler, executor: client)
+         host.agentMemoryHome = root; host.employeeMemoryHome = root
+     }
+-    func wait(_ condition: () throws -> Bool) async throws {
+-        let deadline = Date().addingTimeInterval(5)
++    func wait(for phase: String = "状态变化", _ condition: () throws -> Bool) async throws {
++        let deadline = ContinuousClock.now + .seconds(5)
+         while !(try condition()) {
+-            guard Date() < deadline else { throw RelayError.invalid("隔离会话等待超时：\(host.lastError ?? "无宿主错误")") }
++            guard ContinuousClock.now < deadline else {
++                throw RelayError.invalid("隔离会话等待\(phase)超时：已发出 \(client.requests.count) 次调用；\(host.lastError ?? "无宿主错误")")
++            }
+             try await Task.sleep(for: .milliseconds(10))
+         }
+     }
+@@ -146,7 +148,11 @@
+             }
+             #expect(rig.host.sendDirect("engineer", text: "你跟 deep seek 一起执行完成"))
+             #expect(rig.host.sendDirect("engineer", text: "第二条消息"))
+-            try await rig.wait { rig.client.requests.count == 4 && rig.host.running.isEmpty }
++            // Each host handoff has its own completion boundary; all four calls still share the runner's hard limit.
++            for (index, phase) in ["负责人派单", "协作者执行", "负责人汇总", "下一条消息"].enumerated() {
++                try await rig.wait(for: phase) { rig.client.requests.count > index }
++            }
++            try await rig.wait(for: "最终回写") { rig.client.requests.count == 4 && rig.host.running.isEmpty }
+             #expect(rig.client.requests.map { $0.role.id } == ["engineer", "deepseek-engineer", "engineer", "engineer"])
+             let all = try rig.host.assignments()
+             #expect(all.filter { $0.routeParentID != nil }.count == 1)
+--- a/platforms/desktop/Tests/RelayCoreTests/SessionRecoveryTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/SessionRecoveryTests.swift
+@@ -47,14 +47,27 @@
+         client = SessionRecoveryClient()
+         hostStorage = try RelayWorkforceHost(store: store, scheduler: RelayScheduler(store: store, executor: client), executor: client)
+     }
++    func wait(for phase: String, on activeHost: RelayWorkforceHost? = nil, _ condition: () -> Bool) async throws {
++        let observedHost = activeHost ?? host
++        let deadline = ContinuousClock.now + .seconds(3)
++        while !condition() {
++            guard ContinuousClock.now < deadline else {
++                throw RelayError.invalid("会话恢复等待\(phase)超时：已发出 \(client.requests.count) 次调用，仍有 \(observedHost.running.count) 项运行；\(observedHost.lastError ?? "无宿主错误")")
++            }
++            try await Task.sleep(for: .milliseconds(10))
++        }
++    }
+     func settle(_ activeHost: RelayWorkforceHost? = nil) async throws {
+         let observedHost = activeHost ?? host
+-        let deadline = ContinuousClock.now + .seconds(3)
+-        while !observedHost.running.isEmpty && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+-        #expect(observedHost.running.isEmpty)
+-    }
+-    func send(_ text: String, channel: String? = nil) async throws {
+-        #expect(channel.map { host.postAccepted($0, text: text) } ?? host.sendDirect("engineer", text: text))
++        try await wait(for: "最终回写", on: observedHost) { observedHost.running.isEmpty }
++    }
++    func send(_ text: String, channel: String? = nil, attempts: Int = 1) async throws {
++        let previousCount = client.requests.count
++        try #require(channel.map { host.postAccepted($0, text: text) } ?? host.sendDirect("engineer", text: text))
++        // Recovery crosses separate checkpoint captures; bound each transition instead of the whole chain.
++        for index in 0..<attempts {
++            try await wait(for: "第 \(index + 1) 次调用") { client.requests.count > previousCount + index }
++        }
+         try await settle()
+     }
+     func restart() throws {
+@@ -82,7 +95,7 @@
+         }
+         try await rig.send("此前约定：保留已有改动", channel: channel)
+         rig.client.failure = encryptedSessionFailure
+-        try await rig.send("按此前约定继续", channel: channel)
++        try await rig.send("按此前约定继续", channel: channel, attempts: 2)
+         #expect(rig.client.requests.count == 3)
+         let retry = try #require(rig.client.requests.last)
+         #expect(retry.sessionID == nil)
+@@ -120,7 +133,7 @@
+         defer { rig.close() }
+         try await rig.send("先建立会话")
+         rig.client.failure = encryptedSessionFailure; rig.client.failFresh = true
+-        try await rig.send("重复错误必须停止")
++        try await rig.send("重复错误必须停止", attempts: 2)
+         #expect(rig.client.requests.count == 3)
+         let assignment = try #require(rig.host.allAssignments().first { $0.instruction == "重复错误必须停止" })
+         #expect(assignment.state == .failed && assignment.attempts == 2)
+@@ -242,7 +255,7 @@
+             _ = try rig.host.database.append(.init(id: "future-user", channelID: RelayWorkforceHost.directChannel("engineer"), seq: 0,
+                 authorKind: .user, authorID: "user", text: "尚未轮到的未来消息"))
+         }
+-        try await rig.send("只处理本轮请求")
++        try await rig.send("只处理本轮请求", attempts: 2)
+         let prompt = try #require(rig.client.requests.last?.prompt)
+         #expect(rig.client.requests.count == 3)
+         #expect(!prompt.contains("尚未轮到的未来消息"))
+--- a/platforms/desktop/Tests/RelaySessionTests/RelayNotchPlacementTests.swift
++++ b/platforms/desktop/Tests/RelaySessionTests/RelayNotchPlacementTests.swift
+@@ -157,20 +157,22 @@
+         }
+     }
+ 
++    private func waitForExpansion(_ interaction: RelayNotchInteraction) async throws {
++        let deadline = ContinuousClock.now + .seconds(1)
++        while !interaction.expanded, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
++        try #require(interaction.expanded, "悬停展开未在 1 秒内完成")
++    }
++
+     @Test func closingAHoveredPanelAllowsTheNextHoverToOpenItAgain() async throws {
+         let interaction = RelayNotchInteraction(expandDelay: .milliseconds(10), exitDelay: .milliseconds(10))
+         defer { interaction.stop() }
+-        func waitForExpansion() async throws {
+-            let deadline = ContinuousClock.now + .seconds(1)
+-            while !interaction.expanded, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+-        }
+-        interaction.hover(true, expands: true)
+-        try await waitForExpansion()
++        interaction.hover(true, expands: true)
++        try await waitForExpansion(interaction)
+         #expect(interaction.expanded)
+         interaction.collapse()
+         #expect(!interaction.expanded && !interaction.hovered)
+         interaction.hover(true, expands: true)
+-        try await waitForExpansion()
++        try await waitForExpansion(interaction)
+         #expect(interaction.expanded)
+     }
+ 
+@@ -203,7 +205,7 @@
+         #expect(!interaction.expanded && !interaction.hovered)
+         interaction.release()
+         interaction.hover(true, expands: true)
+-        try await Task.sleep(for: .milliseconds(50))
++        try await waitForExpansion(interaction)
+         #expect(interaction.expanded && !interaction.pressed)
+     }
+ 
+--- a/platforms/desktop/Tests/RelayCoreTests/EmployeeSkillsTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/EmployeeSkillsTests.swift
+@@ -51,7 +51,11 @@
+         host = try RelayWorkforceHost(store: store, scheduler: scheduler, executor: client)
+     }
+ 
+-    func close() { host.shutdown(); try? FileManager.default.removeItem(at: root) }
++    func close() {
++        // A throwing restart leaves no host; cleanup must preserve that original error.
++        host?.shutdown(); host = nil; client.during = nil
++        try? FileManager.default.removeItem(at: root)
++    }
+ }
+ 
+ @MainActor @Suite(.serialized) struct EmployeeSkillsTests {

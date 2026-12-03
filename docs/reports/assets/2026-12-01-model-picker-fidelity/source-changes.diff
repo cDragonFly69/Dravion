@@ -1,0 +1,1617 @@
+--- a/src/renderer/src/components/ui/model-picker.tsx
++++ b/src/renderer/src/components/ui/model-picker.tsx
+@@ -1,5 +1,5 @@
+ import { useState, type ReactNode, type RefObject } from 'react'
+-import { Check, RefreshCw, X } from 'lucide-react'
++import { Check, X } from 'lucide-react'
+ import { useTranslate } from '@/i18n/use-translate'
+ import { Button } from '@/components/ui/button'
+ import { cn } from '@/lib/class-names'
+@@ -7,8 +7,6 @@
+ 
+ export function ModelPicker({
+   rail,
+-  onRefresh,
+-  refreshing,
+   footer,
+   children,
+   searchRef,
+@@ -19,11 +17,10 @@
+   busy,
+   defaultValue,
+   filter,
+-  notice
++  notice,
++  pageKey
+ }: {
+   rail?: ReactNode
+-  onRefresh?: () => void
+-  refreshing?: boolean
+   footer?: ReactNode
+   children: ReactNode
+   searchRef: RefObject<HTMLInputElement | null>
+@@ -35,6 +32,7 @@
+   defaultValue?: string
+   filter: (value: string, search: string, keywords?: string[]) => number
+   notice?: ReactNode
++  pageKey?: string
+ }) {
+   const t = useTranslate()
+   const [keyboardBrowsing, setKeyboardBrowsing] = useState(false)
+@@ -54,7 +52,7 @@
+       }}
+       className={cn(
+         'group/model-picker flex min-h-0 min-w-0 flex-auto overflow-hidden',
+-        rail ? 'bg-muted' : 'bg-muted/30'
++        rail ? 'min-h-52 bg-muted' : 'bg-muted/30'
+       )}
+     >
+       {rail}
+@@ -86,26 +84,14 @@
+                 {query && (
+                   <Button
+                     variant="ghost"
+-                    size="icon-xs"
++                    size="model-search-clear"
+                     aria-label={t('workspace.links.clearSearch', 'Clear search')}
+                     onClick={() => {
+                       onQueryChange('')
+                       searchRef.current?.focus({ preventScroll: true })
+                     }}
+                   >
+-                    <X aria-hidden className="size-3.5" />
+-                  </Button>
+-                )}
+-                {onRefresh && (
+-                  <Button
+-                    variant="ghost"
+-                    size="icon-xs"
+-                    aria-label={t('modelRoute.refreshSources', 'Refresh model sources')}
+-                    onClick={onRefresh}
+-                  >
+-                    <RefreshCw
+-                      className={cn('size-3.5', refreshing && 'motion-safe:animate-spin')}
+-                    />
++                    <X aria-hidden className="size-3" />
+                   </Button>
+                 )}
+               </>
+@@ -113,10 +99,11 @@
+           />
+           {notice}
+           <CommandList
++            key={pageKey}
+             animateHeight={!rail && !fillHeight}
+             className={cn(
+               rail
+-                ? 'max-h-[min(16rem,42dvh)] min-h-0 overscroll-contain'
++                ? 'max-h-[min(19rem,48dvh)] min-h-0 flex-1 overscroll-contain'
+                 : fillHeight
+                   ? 'min-h-0 max-h-none flex-1 overflow-hidden [&_[cmdk-list-sizer]]:h-full'
+                   : 'max-h-[min(16rem,42dvh)]'
+--- a/src/renderer/src/components/ui/effort-slider.tsx
++++ b/src/renderer/src/components/ui/effort-slider.tsx
+@@ -45,7 +45,7 @@
+   }
+   const rollStyle: EffortSliderStyle = { '--effort-roll-direction': word.direction }
+   return (
+-    <span className={styles.levelName} style={rollStyle} aria-hidden="true">
++    <span data-effort-level-name className={styles.levelName} style={rollStyle} aria-hidden="true">
+       {word.previous !== null && (
+         <span
+           key={`${word.index}:previous`}
+@@ -97,6 +97,7 @@
+   const canvas = useRef<HTMLCanvasElement>(null)
+   const effects = useRef<HTMLCanvasElement>(null)
+   const knob = useRef<HTMLSpanElement>(null)
++  const panel = useRef<HTMLDivElement>(null)
+   const noteId = useId()
+   const reasonId = useId()
+   const confirmed = levels.findIndex((level) => level.value === value)
+@@ -106,7 +107,7 @@
+   }
+   const active = locked ? confirmed : (preview ?? confirmed)
+   const current = levels[active]
+-  const lit = current?.value === 'ultracode'
++  const lit = active === levels.length - 1 && levels.length > 1 && current?.value !== 'default'
+   const captionIndex = levels.findIndex((level) => level.value === 'default')
+   // An unlisted value must still allow committing the first real stop.
+   const min = confirmed === -1 && !locked ? -1 : 0
+@@ -114,6 +115,7 @@
+   const extended = min < 0
+   const shownValue = current?.label ?? value ?? '—'
+   const motion = useEffortSliderMotion({
++    panel,
+     track,
+     canvas,
+     effects,
+@@ -138,14 +140,15 @@
+ 
+   return (
+     <div
++      ref={panel}
+       data-slot="effort-slider"
+       data-layout={layout}
+       data-disabled={locked || undefined}
+       className={cn(
+         styles.root,
+-        'grid max-w-full min-w-0 gap-2.5 text-sm leading-normal',
++        'model-picker-reference grid max-w-full min-w-0 gap-2.5',
+         layout === 'card'
+-          ? 'w-62 rounded-xl border border-border bg-card px-3 pt-3 pb-2.5 text-card-foreground shadow-xs'
++          ? 'w-62 rounded-xl border border-border bg-card px-3 pt-3 pb-2.5 text-card-foreground'
+           : 'w-full text-popover-foreground'
+       )}
+     >
+@@ -171,7 +174,10 @@
+       >
+         {copy.note}
+       </p>
+-      <div aria-hidden="true" className="flex justify-between text-xs text-muted-foreground">
++      <div
++        aria-hidden="true"
++        className="flex justify-between text-xs leading-[inherit] text-muted-foreground"
++      >
+         <span>{copy.faster}</span>
+         <span>{copy.smarter}</span>
+       </div>
+@@ -262,7 +268,11 @@
+             ))}
+             <canvas ref={effects} className={styles.effects} />
+             <span ref={knob} hidden={!current} className={styles.knob}>
+-              <span className={styles.knobSurface} />
++              <span data-effort-flash className={styles.flash} />
++              {[0, 1, 2].map((index) => (
++                <span key={index} data-effort-ring className={styles.ring} />
++              ))}
++              <span data-effort-knob-surface className={styles.knobSurface} />
+             </span>
+           </SliderPrimitive.Track>
+           <SliderPrimitive.Thumb
+@@ -277,7 +287,7 @@
+         </SliderPrimitive.Root>
+       </div>
+       {captionIndex !== -1 && (
+-        <div aria-hidden="true" className="relative h-4 text-2xs text-muted-foreground">
++        <div aria-hidden="true" className={cn(styles.caption, 'relative text-muted-foreground')}>
+           <span
+             className="absolute -translate-x-1/2 truncate"
+             style={{ left: `clamp(2.5rem, ${stopOffset(captionIndex, max)}, calc(100% - 2.5rem))` }}
+--- a/src/renderer/src/components/ui/effort-slider.module.css
++++ b/src/renderer/src/components/ui/effort-slider.module.css
+@@ -1,5 +1,20 @@
+ .root {
+   -webkit-tap-highlight-color: transparent;
++  font-size: 13px;
++  line-height: 1.3;
++}
++
++.root[data-layout='card'] {
++  box-shadow: var(--effort-slider-shadow);
++}
++
++.root[data-motion-paused] * {
++  animation-play-state: paused !important;
++}
++
++.caption {
++  height: 15px;
++  font-size: 11.5px;
+ }
+ 
+ .root[data-disabled] {
+@@ -97,11 +112,38 @@
+ .knobSurface {
+   position: absolute;
+   inset: 0;
+-  border-radius: 6px;
+-  background: var(--lumesec-foreground);
+-  box-shadow: var(--shadow-xs);
+-  outline: 1px solid var(--border);
++  border-radius: var(--radius-md);
++  background: var(--brand-mark);
++  box-shadow:
++    0 1px 2px rgb(0 0 0 / 28%),
++    0 0 0 0.5px rgb(0 0 0 / 18%);
+   transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
++}
++
++.flash {
++  position: absolute;
++  top: 50%;
++  left: 50%;
++  width: 64px;
++  height: 64px;
++  margin-top: -32px;
++  margin-left: -32px;
++  border-radius: 50%;
++  background: radial-gradient(
++    circle,
++    var(--lumesec-glint) 0%,
++    color-mix(in srgb, var(--lumesec) 70%, transparent) 30%,
++    transparent 68%
++  );
++  opacity: 0;
++}
++
++.ring {
++  position: absolute;
++  inset: 0;
++  border-radius: 7px;
++  border: 2px solid var(--lumesec);
++  opacity: 0;
+ }
+ 
+ .track[data-dragging] .knobSurface {
+--- a/src/renderer/src/components/ui/use-effort-slider-motion.ts
++++ b/src/renderer/src/components/ui/use-effort-slider-motion.ts
+@@ -1,5 +1,6 @@
+ import { useLayoutEffect, useRef, type RefObject } from 'react'
+ import { usePrefersReducedMotion } from '@/hooks/theme/usePrefersReducedMotion'
++import { playEffortSliderArrival } from './effort-slider-arrival'
+ import {
+   arrivalSparks,
+   buildLattice,
+@@ -25,6 +26,7 @@
+ }
+ 
+ export function useEffortSliderMotion({
++  panel,
+   track,
+   canvas,
+   effects,
+@@ -34,6 +36,7 @@
+   ultracode,
+   disabled
+ }: {
++  panel: RefObject<HTMLDivElement | null>
+   track: RefObject<HTMLSpanElement | null>
+   canvas: RefObject<HTMLCanvasElement | null>
+   effects: RefObject<HTMLCanvasElement | null>
+@@ -51,7 +54,8 @@
+     const canvasNode = canvas.current
+     const effectsNode = effects.current
+     const knobNode = knob.current
+-    if (!trackNode || !canvasNode || !effectsNode || !knobNode) {
++    const panelNode = panel.current
++    if (!trackNode || !canvasNode || !effectsNode || !knobNode || !panelNode) {
+       return
+     }
+     const context = canvasNode.getContext('2d')
+@@ -76,6 +80,7 @@
+     let visible = true
+     let frame = 0
+     let previous = 0
++    let arrival: Animation[] = []
+     const trail: TrailMotion = {
+       ultra: 0,
+       growing: false,
+@@ -122,6 +127,10 @@
+       if (ultra && !landed && Math.abs(position - target) < 0.02) {
+         landed = true
+         if (!reduce && !locked) {
++          for (const animation of arrival) {
++            animation.cancel()
++          }
++          arrival = playEffortSliderArrival(panelNode!, knobNode!)
+           trail.burstStart = now
+           trail.sparks = arrivalSparks(x + FX_X, layout.height / 2 + FX_Y)
+         }
+@@ -216,6 +225,10 @@
+           initialized = true
+         }
+         if (reduce || locked) {
++          for (const animation of arrival) {
++            animation.cancel()
++          }
++          arrival = []
+           trail.sparks = []
+           trail.burstStart = -1
+         }
+@@ -234,6 +247,14 @@
+     }
+     const intersection = new IntersectionObserver(([entry]) => {
+       visible = entry.isIntersecting
++      panelNode.toggleAttribute('data-motion-paused', !visible || document.hidden)
++      for (const animation of arrival) {
++        if (!visible || document.hidden) {
++          animation.pause()
++        } else if (animation.playState === 'paused') {
++          animation.play()
++        }
++      }
+       if (visible) {
+         kick()
+       } else {
+@@ -244,6 +265,14 @@
+     })
+     intersection.observe(trackNode)
+     const onVisibility = () => {
++      panelNode.toggleAttribute('data-motion-paused', !visible || document.hidden)
++      for (const animation of arrival) {
++        if (!visible || document.hidden) {
++          animation.pause()
++        } else if (animation.playState === 'paused') {
++          animation.play()
++        }
++      }
+       if (document.hidden) {
+         cancelAnimationFrame(frame)
+         frame = 0
+@@ -257,6 +286,9 @@
+     measure()
+     return () => {
+       controller.current = null
++      for (const animation of arrival) {
++        animation.cancel()
++      }
+       cancelAnimationFrame(frame)
+       resize.disconnect()
+       theme.disconnect()
+@@ -264,7 +296,7 @@
+       document.removeEventListener('visibilitychange', onVisibility)
+       window.removeEventListener('resize', measure)
+     }
+-  }, [track, canvas, effects, knob])
++  }, [panel, track, canvas, effects, knob])
+ 
+   useLayoutEffect(() => {
+     controller.current?.update(index, max, ultracode, disabled, reduced)
+--- a/src/renderer/src/components/ui/command-list-variants.ts
++++ b/src/renderer/src/components/ui/command-list-variants.ts
+@@ -3,9 +3,10 @@
+ 
+ export const BRAND_MODEL_LIST_CLASSES = [
+   '[&_[cmdk-list]]:rounded-tl-lg [&_[cmdk-list]]:bg-popover [&_[cmdk-list]]:p-2',
++  'motion-safe:[&_[cmdk-list]]:animate-in motion-safe:[&_[cmdk-list]]:fade-in-0 motion-safe:[&_[cmdk-list]]:duration-300',
+   '[&_[cmdk-group]]:p-0 [&_[cmdk-group-items]]:flex [&_[cmdk-group-items]]:flex-col [&_[cmdk-group-items]]:gap-0.5',
+   '[&_[cmdk-group]_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group]_[cmdk-group-heading]]:pt-1 [&_[cmdk-group]_[cmdk-group-heading]]:pb-1.5',
+-  '[&_[cmdk-group]_[cmdk-group-heading]]:font-mono [&_[cmdk-group]_[cmdk-group-heading]]:text-2xs [&_[cmdk-group]_[cmdk-group-heading]]:leading-4 [&_[cmdk-group]_[cmdk-group-heading]]:font-normal'
++  '[&_[cmdk-group]_[cmdk-group-heading]]:font-mono [&_[cmdk-group]_[cmdk-group-heading]]:text-2xs [&_[cmdk-group]_[cmdk-group-heading]]:leading-[1.42857143] [&_[cmdk-group]_[cmdk-group-heading]]:font-normal'
+ ]
+ 
+ export const commandGroupVariants = cva(
+@@ -31,7 +32,7 @@
+       default: '',
+       palette: 'jump-palette-item',
+       'model-brand': [
+-        'min-h-11 cursor-pointer rounded-xl px-2.5 py-2 hover:bg-muted aria-[current=true]:bg-muted',
++        'min-h-11 cursor-pointer rounded-xl px-2.5 py-2 transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-muted aria-[current=true]:bg-muted motion-reduce:transition-none',
+         'data-[selected=true]:bg-transparent aria-[current=true]:data-[selected=true]:bg-muted data-[selected=true]:hover:bg-muted',
+         'group-data-[keyboard-browsing=true]/model-picker:data-[selected=true]:bg-accent group-data-[keyboard-browsing=true]/model-picker:data-[selected=true]:ring-1 group-data-[keyboard-browsing=true]/model-picker:data-[selected=true]:ring-inset group-data-[keyboard-browsing=true]/model-picker:data-[selected=true]:ring-ring'
+       ],
+--- a/src/renderer/src/components/ui/popover.tsx
++++ b/src/renderer/src/components/ui/popover.tsx
+@@ -15,7 +15,14 @@
+ // React delegates wheel passively, so native defaultPrevented may not reflect synthetic cancellation.
+ const consumerPreventedWheelEvents = new WeakSet<WheelEvent>()
+ 
+-type PopoverTone = 'default' | 'inverted' | 'menu' | 'readout' | 'model-picker' | 'source-picker'
++type PopoverTone =
++  | 'default'
++  | 'inverted'
++  | 'menu'
++  | 'readout'
++  | 'model-picker'
++  | 'source-picker'
++  | 'effort-slider'
+ 
+ const popoverToneVariants = cva('', {
+   variants: {
+@@ -27,7 +34,9 @@
+         'overflow-visible rounded-lg bg-foreground p-2.5 text-xs text-background shadow-floating',
+       menu: cn('overflow-hidden backdrop-blur-2xl', MENU_SURFACE_CLASS),
+       'model-picker':
+-        'overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-floating',
++        'model-picker-reference overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100',
++      'effort-slider':
++        'model-picker-reference w-62 max-w-(--radix-popover-content-available-width) bg-transparent p-0 duration-100',
+       'source-picker':
+         'overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-floating',
+       readout:
+--- a/src/renderer/src/components/ui/button.tsx
++++ b/src/renderer/src/components/ui/button.tsx
+@@ -34,7 +34,9 @@
+         'model-rail':
+           'rounded-xl text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground',
+         'model-brand':
+-          'rounded-xl text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-popover aria-pressed:text-secondary-foreground aria-pressed:ring-1 aria-pressed:ring-border/60 aria-pressed:ring-inset',
++          'rounded-xl text-muted-foreground transition-[background-color,color,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-popover/70 hover:text-foreground aria-pressed:bg-popover aria-pressed:text-foreground aria-pressed:ring-1 aria-pressed:ring-border/60 aria-pressed:ring-inset motion-reduce:transition-none',
++        'model-picker':
++          'model-picker-reference rounded-full bg-background font-medium tracking-tight text-foreground ring-1 ring-inset ring-border/80 transition-[background-color,box-shadow,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-muted/70 active:scale-[0.98] aria-expanded:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none motion-reduce:active:scale-100',
+         'orchestration-tab': `${outlineButtonClasses} border-(--crew-border) bg-(--crew-surface) text-card-foreground shadow-floating dark:border-(--crew-border) dark:bg-(--crew-surface) dark:hover:bg-accent dark:hover:text-accent-foreground`,
+         // An outline that must read as a control on a card: its border reaches 3:1 in both themes.
+         'outline-strong': `${outlineButtonClasses} border-muted-foreground/75 hover:border-muted-foreground dark:border-muted-foreground/60 dark:hover:border-muted-foreground`,
+@@ -120,6 +122,7 @@
+         toolbar: 'h-8 min-w-8 gap-1.5 px-2 text-xs has-[>svg]:px-2',
+         'composer-picker':
+           'h-6 min-w-6 gap-1 px-1.5 text-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11',
++        'model-picker': 'h-11 max-w-full gap-2 px-3 text-sm sm:px-4',
+         'model-brand':
+           'icon-control size-11 [--icon-control-target:2.75rem] [--icon-control-glyph:1rem]',
+         'responsive-sm':
+@@ -133,6 +136,7 @@
+         'icon-navigation':
+           'icon-control size-11 [--icon-control-target:2.75rem] [--icon-control-glyph:1.5rem]',
+         'icon-xs': 'icon-control size-8 rounded-md',
++        'model-search-clear': 'icon-control size-5 rounded-full [--icon-control-target:1.25rem]',
+         // The dictation pill's round finish button.
+         'icon-xs-round': 'icon-control size-8 rounded-full',
+         'icon-sm':
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx
+@@ -1,8 +1,10 @@
+ import { ChevronDown } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
++import { ModelPickerEffortMeter } from '@/components/ui/model-picker-thinking'
+ import { PopoverTrigger } from '@/components/ui/popover'
+ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+ import { useTranslate, type Translate } from '@/i18n/use-translate'
++import { cn } from '@/lib/class-names'
+ 
+ export function nativeChatPickerAccessibleName(title: string, value: string, t: Translate): string {
+   return value === title
+@@ -36,6 +38,7 @@
+   icon: React.ReactNode
+   label: string
+   presentation?: 'model'
++  meter?: { choices: readonly { value: string }[]; currentValue?: string }
+   accessibleName: string
+   tooltipLabel: string
+   disabled: boolean
+@@ -52,11 +55,14 @@
+           <Button
+             ref={triggerRef}
+             type="button"
+-            variant="chat-tool-inset"
+-            size="composer-picker"
++            variant={props.presentation === 'model' ? 'model-picker' : 'chat-tool-inset'}
++            size={props.presentation === 'model' ? 'model-picker' : 'composer-picker'}
+             aria-label={props.accessibleName}
+             aria-disabled={props.disabled || undefined}
+-            className="group/model-trigger max-w-40 shrink"
++            className={cn(
++              'group/model-trigger shrink',
++              props.presentation !== 'model' && 'max-w-40'
++            )}
+             onClick={(event) => {
+               if (props.disabled) {
+                 event.preventDefault()
+@@ -75,15 +81,41 @@
+               }
+             }}
+           >
+-            <span data-composer-label className="flex min-w-0 items-center gap-1">
+-              {props.presentation !== 'model' && props.icon}
+-              <span className="truncate text-chat-foreground">{props.label}</span>
++            <span
++              data-composer-label={props.presentation === 'model' ? undefined : ''}
++              className={cn(
++                'flex min-w-0 items-center',
++                props.presentation === 'model' ? 'gap-2' : 'gap-1'
++              )}
++            >
++              {props.presentation === 'model' ? (
++                <span className="inline-flex size-6 shrink-0 items-center justify-center sm:size-7">
++                  {props.icon}
++                </span>
++              ) : (
++                props.icon
++              )}
++              <span className="min-w-0 truncate">{props.label}</span>
++              {props.meter && props.meter.choices.length > 0 ? (
++                <span className="hidden shrink-0 items-center rounded-full px-2 py-0.5 sm:inline-flex">
++                  <ModelPickerEffortMeter
++                    levels={props.meter.choices}
++                    value={props.meter.currentValue}
++                  />
++                </span>
++              ) : null}
+               <ChevronDown
+                 aria-hidden
+-                className="size-2.5 transition-transform group-aria-expanded/model-trigger:rotate-180 motion-reduce:transition-none"
++                className={cn(
++                  'shrink-0 text-muted-foreground transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-aria-expanded/model-trigger:rotate-180 motion-reduce:transition-none',
++                  props.presentation === 'model' ? 'size-3.5' : 'size-2.5'
++                )}
+               />
+             </span>
+-            <span data-composer-compact-icon className="hidden shrink-0">
++            <span
++              data-composer-compact-icon={props.presentation === 'model' ? undefined : ''}
++              className="hidden shrink-0"
++            >
+               {props.icon}
+             </span>
+           </Button>
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx
+@@ -1,6 +1,7 @@
+ import { useTranslate } from '@/i18n/use-translate'
+ import { EffortSlider } from '@/components/ui/effort-slider'
+-import { cn } from '@/lib/class-names'
++import { ModelPickerThinking, ModelPickerEffortMeter } from '@/components/ui/model-picker-thinking'
++import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+ import type {
+   SessionOptionDescriptor,
+   SessionOptionValue
+@@ -56,26 +57,63 @@
+       props.onSet(effort, value)
+     }
+   }
++  const label = t('components.native-chat.composer.thinking', 'Thinking')
++  const slider = (
++    <EffortSlider
++      key={JSON.stringify(choices.map((choice) => choice.value))}
++      levels={levels}
++      value={current}
++      disabled={disabled}
++      disabledReason={disabledReason}
++      label={label}
++      copy={{
++        faster: t('modelRoute.effortFaster', 'Faster'),
++        smarter: t('modelRoute.effortSmarter', 'Smarter'),
++        help: t('modelRoute.effortHelp', 'About thinking levels'),
++        note: t('modelRoute.effortHelpNote', 'Higher thinking levels can take longer.')
++      }}
++      onValueChange={onValueChange}
++    />
++  )
+   return (
+-    <div className={cn('w-full min-w-0', props.compact && 'px-3 py-2')}>
+-      <div className="space-y-2 px-1">
++    <div className="w-full min-w-0">
++      <div className="space-y-2">
+         <div data-option-id="effort">
+-          <EffortSlider
+-            key={JSON.stringify(choices.map((choice) => choice.value))}
+-            levels={levels}
+-            value={current}
+-            disabled={disabled}
+-            disabledReason={disabledReason}
+-            label={t('components.native-chat.composer.thinking', 'Thinking')}
+-            layout={props.compact ? 'embedded' : 'card'}
+-            copy={{
+-              faster: t('modelRoute.effortFaster', 'Faster'),
+-              smarter: t('modelRoute.effortSmarter', 'Smarter'),
+-              help: t('modelRoute.effortHelp', 'About thinking levels'),
+-              note: t('modelRoute.effortHelpNote', 'Higher thinking levels can take longer.')
+-            }}
+-            onValueChange={onValueChange}
+-          />
++          {props.compact ? (
++            <ModelPickerThinking
++              levels={levels}
++              value={current}
++              label={label}
++              disabled={Boolean(disabled)}
++              disabledReason={disabledReason}
++              onValueChange={onValueChange}
++              control={
++                <Popover>
++                  <PopoverTrigger asChild>
++                    <button
++                      type="button"
++                      aria-label={t('modelRoute.effortHelp', 'About thinking levels')}
++                      className="flex shrink-0 cursor-pointer items-center gap-2 rounded-md px-1 text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring sm:px-0"
++                    >
++                      <ModelPickerEffortMeter levels={levels} value={current} />
++                      <span className="font-mono text-2xs text-muted-foreground">{label}</span>
++                    </button>
++                  </PopoverTrigger>
++                  <PopoverContent
++                    tone="effort-slider"
++                    side="top"
++                    align="center"
++                    sideOffset={10}
++                    collisionPadding={12}
++                  >
++                    {slider}
++                  </PopoverContent>
++                </Popover>
++              }
++            />
++          ) : (
++            slider
++          )}
+         </div>
+         {props.error ? (
+           <p role="alert" className="text-xs text-destructive">
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+@@ -107,8 +107,15 @@
+   const availableBrands = new Set(
+     [...catalog.keys(), ...(cliUpdate?.models.map((model) => model.id) ?? [])].map(brandOf)
+   )
+-  const brand = browsedBrand ?? 'all'
+-  const matchesBrand = (value: string) => !brandBrowser || searching || brandOf(value) === brand
++  const currentBrand = currentValue ? brandOf(currentValue) : undefined
++  const brand =
++    browsedBrand && availableBrands.has(browsedBrand)
++      ? browsedBrand
++      : currentBrand && availableBrands.has(currentBrand)
++        ? currentBrand
++        : (availableBrands.values().next().value ?? 'all')
++  const matchesBrand = (value: string) =>
++    !brandBrowser || brand === 'all' || searching || brandOf(value) === brand
+   const sourceCurrent = sourceChoices.some((choice) => choice.value === currentValue)
+   const canAddModel =
+     allowCustomModel &&
+@@ -176,8 +183,6 @@
+           />
+         )
+       }
+-      onRefresh={brandBrowser?.onRefresh}
+-      refreshing={brandBrowser?.refreshing}
+       footer={footer}
+       searchRef={search}
+       searchLabel={searchLabel}
+@@ -185,6 +190,7 @@
+       onQueryChange={setQuery}
+       fillHeight={fillHeight}
+       busy={busy}
++      pageKey={brandBrowser ? (searching ? 'search' : brand) : undefined}
+       filter={modelChoiceFilter}
+       defaultValue={!brandBrowser && sourceCurrent ? `ccs:${currentValue}` : currentValue}
+       notice={
+@@ -194,7 +200,11 @@
+       }
+     >
+       <CommandEmpty>
+-        {!searching && !listed.length && !needsUpdate.length && brandBrowser?.onBrowseSources ? (
++        {brandBrowser?.refreshing && !catalogRows.length ? (
++          <span role="status">
++            {t('modelRoute.loadingProviderModels', 'Fetching provider models…')}
++          </span>
++        ) : !searching && !listed.length && !needsUpdate.length && brandBrowser?.onBrowseSources ? (
+           <Button
+             size="sm"
+             variant="ghost"
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteSidebar.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteSidebar.tsx
+@@ -1,3 +1,4 @@
++import { useEffect, useRef, type KeyboardEvent } from 'react'
+ import { Button } from '@/components/ui/button'
+ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+ import { cn } from '@/lib/class-names'
+@@ -25,8 +26,10 @@
+   const rail = useRef<HTMLDivElement>(null)
+   const buttons = useRef<(HTMLButtonElement | null)[]>([])
+   const fixed = new Set<NativeChatModelBrand>(CORE_MODEL_BRANDS)
+-  const brands: Brand[] = MODEL_BRAND_ORDER.filter(
+-    (id) => fixed.has(id) || id === 'other' || props.available.has(id) || props.brand === id
++  const brands: Brand[] = MODEL_BRAND_ORDER.filter((id) =>
++    props.compact
++      ? props.available.has(id)
++      : fixed.has(id) || id === 'other' || props.available.has(id)
+   )
+   if (props.includeAll) {
+     brands.unshift('all')
+@@ -82,7 +85,7 @@
+     >
+       <div
+         ref={rail}
+-        className="flex min-h-0 flex-1 basis-0 flex-col gap-1.5 overflow-y-auto overflow-x-hidden overscroll-contain p-1.5 scrollbar-sleek"
++        className="absolute inset-0 flex min-h-0 flex-col gap-1.5 overflow-y-auto overflow-x-hidden overscroll-contain p-1.5 scrollbar-sleek [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+       >
+         {brands.map((id, index) => {
+           const label = modelBrandName(id, t)
+@@ -117,8 +120,9 @@
+           )
+         })}
+       </div>
+-      {props.footer ? <div className="shrink-0 p-1.5">{props.footer}</div> : null}
++      {props.footer ? (
++        <div className="relative mt-auto shrink-0 bg-muted p-1.5">{props.footer}</div>
++      ) : null}
+     </div>
+   )
+ }
+-import { useEffect, useRef, type KeyboardEvent } from 'react'
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+@@ -37,10 +37,7 @@
+ } from './NativeChatPickerTrigger'
+ import { nativeChatModelSettings } from './native-chat-model-settings'
+ import { NativeChatSessionSpeedButton } from './NativeChatSessionSpeedButton'
+-import {
+-  nativeChatRouteModelChoices,
+-  nativeChatModelRoute
+-} from './native-chat-route-model-choices'
++import { nativeChatModelRoute } from './native-chat-route-model-choices'
+ 
+ function preserveCurrentModelEffort<T extends { effort?: string }>(route: T, effort: unknown): T {
+   return route.effort || !isCcSwitchEffort(effort) ? route : { ...route, effort }
+@@ -213,6 +210,11 @@
+       key={`${selectedClient}:${route?.providerId ?? 'native'}`}
+       surface="models"
+       browse={sourceBrowse}
++      onManageAccount={
++        selectedClient && sourceControls.manageAccount
++          ? () => sourceControls.manageAccount?.(selectedClient)
++          : undefined
++      }
+       onBrowseSources={
+         ccSwitch.available && selectedClient
+           ? () => {
+@@ -226,10 +228,7 @@
+           ? { current: ccSwitch.app, value: selectedClient }
+           : undefined
+       }
+-      choices={nativeChatRouteModelChoices(
+-        browsingCurrent && model.kind.type === 'select' ? model.kind.choices : [],
+-        selectedClient
+-      )}
++      choices={browsingCurrent && model.kind.type === 'select' ? model.kind.choices : []}
+       currentValue={browsingCurrent ? currentModel : undefined}
+       currentProvider={browsingCurrent ? route?.providerId : undefined}
+       providers={browsingProviders}
+@@ -238,7 +237,6 @@
+       nativeReadOnlyReason={modelReason}
+       readOnlyReason={ccSwitch.available ? sourceControls.routeReason : modelReason}
+       sourceError={browsingCurrent ? ccSwitch.error : alternateCatalog.error}
+-      catalogFallback={model.kind.type === 'select' && model.kind.choices.length === 0}
+       onRefresh={ccSwitch.available ? refreshSources : undefined}
+       busy={
+         pendingIds.has(model.id) || ccSwitch.busy || (!browsingCurrent && alternateCatalog.loading)
+@@ -339,9 +337,10 @@
+         onOpenChange={(next) => onOpenChange('models', next && canOpenModel)}
+       >
+         <NativeChatPickerTrigger
+-          icon={<NativeChatModelIcon model={currentModel} />}
++          icon={<NativeChatModelIcon model={currentModel} size={16} />}
+           label={modelLabel}
+           presentation="model"
++          meter={effort?.kind.type === 'select' ? effort.kind : undefined}
+           tooltipLabel={modelName}
+           accessibleName={modelName}
+           disabled={!canOpenModel}
+@@ -357,7 +356,7 @@
+           tone="model-picker"
+           align="center"
+           side="bottom"
+-          sideOffset={9}
++          sideOffset={10}
+           collisionPadding={8}
+           className="flex max-h-(--radix-popover-content-available-height) w-[min(26rem,calc(100vw-1.5rem))] max-w-(--radix-popover-content-available-width) flex-col"
+           onEscapeKeyDown={(event) => {
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelReference.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelReference.fixture.tsx
+@@ -26,6 +26,8 @@
+   },
+   { value: 'claude-haiku-4.5', label: 'Claude Haiku 4.5', description: 'Quick drafts at low cost' },
+   { value: 'grok-4.6', label: 'Grok 4.6', description: 'Flagship with live search' },
++  { value: 'grok-4.20', label: 'Grok 4.20', description: 'Extended reasoning for tough prompts' },
++  { value: 'grok-4.5', label: 'Grok 4.5', description: 'Previous generation, broad knowledge' },
+   {
+     value: 'gemini-3.8-flash',
+     label: 'Gemini 3.8 Flash',
+@@ -57,15 +59,17 @@
+   height = '389px',
+   pending = false,
+   noEffort = false,
+-  manyModels = false
++  manyModels = false,
++  fidelity = false
+ }: {
+   height?: string
+   pending?: boolean
+   noEffort?: boolean
+   manyModels?: boolean
++  fidelity?: boolean
+ }): React.JSX.Element {
+   const [model, setModel] = useState('grok-4.6')
+-  const [effort, setEffort] = useState('max')
++  const [effort, setEffort] = useState(fidelity ? 'high' : 'max')
+   const modelOption: SessionOptionDescriptor = {
+     id: 'model',
+     label: 'Model',
+@@ -94,7 +98,13 @@
+     transport: 'agent-session',
+     settable: true,
+     valueSource: 'applied',
+-    kind: { type: 'select', currentValue: effort, choices: effortChoices }
++    kind: {
++      type: 'select',
++      currentValue: effort,
++      choices: fidelity
++        ? effortChoices.filter((choice) => choice.value !== 'default')
++        : effortChoices
++    }
+   }
+ 
+   return (
+@@ -147,6 +157,11 @@
+ })
+ 
+ export const narrow = defineFixture({ ...reference, width: 320 })
++export const fidelity = defineFixture({
++  ...reference,
++  width: 800,
++  render: () => <ModelReferenceFixture fidelity />
++})
+ 
+ export const pending = defineFixture({
+   ...reference,
+--- a/src/renderer/src/components/native-chat/session/options/controls/native-chat-model-brand.ts
++++ b/src/renderer/src/components/native-chat/session/options/controls/native-chat-model-brand.ts
+@@ -6,8 +6,12 @@
+ 
+ export const CORE_MODEL_BRANDS = ['openai', 'anthropic', 'google', 'deepseek', 'zhipu'] as const
+ export const MODEL_BRAND_ORDER = [
+-  ...CORE_MODEL_BRANDS,
++  'openai',
++  'anthropic',
+   'xai',
++  'google',
++  'deepseek',
++  'zhipu',
+   'qwen',
+   'kimi',
+   'minimax',
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -3,6 +3,22 @@
+ <a id="r97"></a>
+ 
+ ## R97　保留 Tavro 桌面基线，迁入指定工具能力
++
++<a id="r97-network-connections-clarity-20261201"></a>
++
++### 2026-12-01 优先显示有远端地址的连接，并明确受管空状态
++
++用户反馈网络侧栏几乎全是“无固定远端地址”，切换“受管连接”时也看不出结果。macOS 整机采样应在返回数量上限内优先保留已报告远端地址的连接；未绑定远端的套接字集中在可展开的分组，搜索时可看见匹配项。
++
++侧栏和设置共用两种连接视图。切换到“受管连接”应显示选中状态和此范围的数据；没有记录时明确说明只涉及本机 Tavro 受管代理。整机采样仍只展示系统报告的数据，不将缺失路线解释为直连或代理。[实现与截图](reports/2026-12-01-network-connections-clarity.md)
++
++<a id="r97-model-picker-fidelity-20261201"></a>
++
++### 2026-12-01 原版模型菜单与真实接口目录
++
++用户要求普通聊天与 Code 的模型菜单按 21st.dev AdiKodez Model Picker 的尺寸、像素细节和动画还原，并指出旧菜单太小且没有型号。以实际网页预览及所附源码为基准，恢复 416px 菜单、44px 胶囊按钮、56px 品牌栏、原版行距与分段等级；旁边的思考入口保留 lumesec Effort Slider 原尺寸卡片和完整粒子、扩散圈及闪光动画。
++
++模型由所选来源真实接口自动获取，失败显式显示；官方订阅使用对应客户端目录，不将别的账号目录或演示型号作为可用模型。空客户端目录允许明确标注来源的 API 目录浏览，选择型号时才绑定执行来源。完成后构建签名新版、正常关闭旧版并打开新版。[实现与证据](reports/2026-12-01-model-picker-fidelity.md)
+ 
+ <a id="r97-chat-activity-dots-20261201"></a>
+ 
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -1,4 +1,22 @@
+ # OT　Orca 原生桌面与指定能力迁入
++
++<a id="model-picker-fidelity-20261201"></a>
++
++## 2026-12-01 原版菜单还原与模型目录修复
++
++对应 [R97](../requirements.md#r97-model-picker-fidelity-20261201)。直接核对 21st.dev 实际组件预览和用户原稿，恢复 Model Picker 的尺寸、排版、品牌切换与分段指示动画，嵌套思考入口保留 Effort Slider 原尺寸及到达最大真实档位的扩散圈、闪光、弹跳、光晕和粒子；实际模型档位不增加演示权限。
++
++最终组件复核在 800×600、DPR 1 下确认菜单 416×292.078125px、胶囊 185.78125×44px、品牌栏 56px、模型行高 53.125px、搜索输入 314×24px、分段栏 245.015625×31px。浅深主题、搜索与键盘、320／375／1440px 宽度、嵌套等级同步、到达动画和实时减少动态效果通过，页面异常为零。[原版测量](../reports/assets/2026-12-01-model-picker-fidelity/reference-measurements.json) · [组件回执](../reports/assets/2026-12-01-model-picker-fidelity/verification.json)
++
++模型接口 hook 修复初次打开不请求的问题，来源切换隔离迟到结果；空客户端可浏览明确标注的 current API，点击型号才保存来源。不同官方账号目录不混用。真实只读目录请求：当前 Codex 网关 HTTP 200 返回 4 个型号，DeepSeek 官方 HTTP 401，Claude API 连接失败；Claude 客户端实际返回 7 个，Codex 实时客户端探测受 SQLite 初始化权限限制。证据仅保存主机、状态和型号，不保存凭据。[真实接口](../reports/assets/2026-12-01-model-picker-fidelity/live-model-catalog.json) · [客户端目录](../reports/assets/2026-12-01-model-picker-fidelity/client-model-catalog.json)
++
++完整 release 构建通过，最终 JavaScript 构建 35.125 秒、固定证书签名打包 28.383 秒。版本 `1.4.214-local.1796101928393.c276d0b22a8a`，arm64，固定证书 SHA1 `A77F94A409470DB39D17639678DDAC3DB1BE6FDE`，CDHash `77bfb2ced39372e5c946d2f59e534ff61197e54e`。474 个 main、1 个 preload、1,740 个 renderer 与 5 个许可文件符合冻结构建清单；ASAR SHA256 `e6703264e26362fa959ae74850ce609b1f130f712961ae981cb745d5778314a0`。共享 out 曾被其他任务重建，最终逐项对照本轮构建时清单，不用新的共享目录替代证据。[包校验](../reports/assets/2026-12-01-model-picker-fidelity/package-result.json)
++
++最终增量门禁 37.7 秒，31 类中 22 通过、9 失败。本轮 format、lint、代码质量、设计系统、CSS 作用域、导入边界通过；单独前端类型通过。失败为既有更新器 Node 类型、迁移基线、本地化及其他页面 React compiler，错误文件与本轮修改文件无交集。检查准备曾遇到并发删除测试文件，原失败留档后重跑；没有放宽规则。[最终门禁](../reports/assets/2026-12-01-model-picker-fidelity/scoped-gate-output.txt) · [回执](../reports/assets/2026-12-01-model-picker-fidelity/scoped-gate-result.json)
++
++最终签名包隐藏验收 15.191 秒通过：打开来源自动通过真实 IPC 请求本机 HTTP `/models`，接口独有型号可搜索；保存来源／模型／最大真实档位，Code 打开同一状态。使用合成账号和模型，线上目录另行验证；页面异常 0，临时资料和已跟踪进程清理完成。[包内回执](../reports/assets/2026-12-01-model-picker-fidelity/packaged-ui-frozen/result.json)
++
++旧版 PID 59466 正常退出，原子替换 `/Applications/Tavro.app` 并经桌面入口打开新版 PID 43144，1 个可见窗口稳定 10.38 秒。旧包保留 `.dravion/model-picker-fidelity/previous-Tavro.app`，用户资料未清理；安装后严格签名和 ASAR 再次核验。真实 Git index SHA256 保持 `a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`，未提交或推送。[安装回执](../reports/assets/2026-12-01-model-picker-fidelity/installation.json) · [可读报告](../reports/2026-12-01-model-picker-fidelity.md)
+ 
+ <a id="chat-activity-dots-20261201"></a>
+ 
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,4 +1,12 @@
+ # 源码来源登记
++
++## 2026-12-01 按网页原版还原两个模型控件
++
++已读取 [AdiKodez Model Picker](https://21st.dev/@AdiKodez/components/model-picker) 与 [lumesec Effort Slider](https://21st.dev/@lumesec/components/effort-slider) 实际预览；页面标明 MIT，原稿来自本聊天已保存的两份附件。保留此前来源与原件，补充 [网页及预览链接](reports/assets/2026-12-01-model-picker-fidelity/reference-page.json)、[原版测量](reports/assets/2026-12-01-model-picker-fidelity/reference-measurements.json) 和截图，不把本机合成目录称作线上模型。
++
++复用现有 ModelPicker、Popover、Button、RadioGroup、EffortSlider、品牌图标与生产模型目录 parser，没有新增依赖。原版系统字体、行距、圆角、阴影和动画参数限定于这两个组件；到达效果从原稿恢复为 Web Animations，保留离屏暂停、卸载清理与减少动态效果。不同于前轮仅识别 ultracode，效果现在适用于最高真实可用档位，文案和执行权限仍由模型目录决定。
++
++API 目录继续复用现有 CC Switch 来源认证、端点与 Electron IPC，修正自动请求及来源隔离，不复制凭据。签名构建、原子安装和隐藏 Electron 复核复用仓内既有报告脚本；完整范围见[交付报告](reports/2026-12-01-model-picker-fidelity.md)。
+ 
+ ## 2026-12-01 回复等待三点动画
+ 
+--- a/src/renderer/src/assets/main.css
++++ b/src/renderer/src/assets/main.css
+@@ -35,6 +35,29 @@
+ @custom-variant can-hover (@media (hover: hover));
+ /* Set by use-reduce-visual-effects for the setting or OS reduced transparency. */
+ @custom-variant reduce-effects (&:where(:root[data-reduce-effects] *));
++
++/* The supplied 21st components retain their measured typography and do not scale with chat text. */
++.model-picker-reference {
++  --spacing: 0.25rem;
++  --text-sm: 0.875rem;
++  --text-sm--line-height: calc(1.25 / 0.875);
++  --text-xs: 0.75rem;
++  --text-xs--line-height: calc(1 / 0.75);
++  --text-2xs: 0.6875rem;
++  --text-2xs--line-height: 1.5;
++  --muted-foreground: var(--model-picker-muted-foreground);
++  --font-mono:
++    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New',
++    monospace;
++  font-family:
++    ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol',
++    'Noto Color Emoji';
++  letter-spacing: normal;
++}
++
++[data-variant='model-picker'].model-picker-reference {
++  letter-spacing: -0.025em;
++}
+ 
+ .theme-transition-disabled *,
+ .theme-transition-disabled *::before,
+@@ -329,6 +352,8 @@
+   --lumesec-foreground: #fafafa;
+   --lumesec-glint: #c9bdff;
+   --model-image-capability: var(--color-teal-500);
++  --model-picker-muted-foreground: oklch(0.556 0 0);
++  --effort-slider-shadow: 0 10px 30px -10px rgb(20 18 30 / 25%), 0 2px 6px -2px rgb(20 18 30 / 12%);
+   /* Use one question hue across surfaces, distinct from working-yellow. */
+   --agent-question: var(--color-orange-600);
+   /* The working-state yellow every agent working/monitoring glyph paints. */
+@@ -492,6 +517,7 @@
+   --lumesec-foreground: #fafafa;
+   --lumesec-glint: #fff;
+   --model-image-capability: var(--color-teal-400);
++  --model-picker-muted-foreground: oklch(0.708 0 0);
+   --agent-question: var(--color-orange-500);
+   --agent-question-text: var(--color-orange-300);
+   --question-card-border-mix: 16%;
+--- a/src/renderer/src/components/ui/radio-group.tsx
++++ b/src/renderer/src/components/ui/radio-group.tsx
+@@ -12,7 +12,9 @@
+       // Why: an auto column widens to a row's nowrap text; grid-cols-1 lets rows truncate.
+       rows: 'grid grid-cols-1 gap-0.5',
+       cards: 'grid gap-3 md:grid-cols-2',
+-      inline: 'flex flex-wrap items-center gap-2.5'
++      inline: 'flex flex-wrap items-center gap-2.5',
++      segmented:
++        'relative grid min-w-0 flex-1 items-center rounded-full bg-muted/60 p-1 ring-1 ring-inset ring-border/60'
+     }
+   },
+   defaultVariants: { layout: 'default' }
+--- a/src/renderer/src/components/ui/model-picker-thinking.tsx
++++ b/src/renderer/src/components/ui/model-picker-thinking.tsx
+@@ -0,0 +1,104 @@
++import { useId, type ReactNode } from 'react'
++import { cn } from '@/lib/class-names'
++import { RadioGroup, RadioGroupItemSlot } from './radio-group'
++
++type ThinkingLevel = { value: string; label: string; shortLabel?: string }
++
++export function ModelPickerEffortMeter({
++  levels,
++  value
++}: {
++  levels: readonly { value: string }[]
++  value: string | undefined
++}) {
++  const active = levels.findIndex((level) => level.value === value)
++  const filled = value === 'none' || value === 'off' ? 0 : active + 1
++  return (
++    <span aria-hidden className="flex items-end gap-0.5">
++      {(levels.length ? levels : [null, null, null, null]).map((level, index) => (
++        <span
++          key={level?.value ?? index}
++          style={{ height: `${5 + index * 2.5}px` }}
++          className={cn(
++            'w-0.75 rounded-full transition-colors duration-300 motion-reduce:transition-none',
++            index < filled ? 'bg-foreground' : 'bg-border'
++          )}
++        />
++      ))}
++    </span>
++  )
++}
++
++export function ModelPickerThinking({
++  levels,
++  value,
++  label,
++  control,
++  disabled,
++  disabledReason,
++  onValueChange
++}: {
++  levels: readonly ThinkingLevel[]
++  value: string | undefined
++  label: string
++  control: ReactNode
++  disabled: boolean
++  disabledReason?: string | null
++  onValueChange: (value: string) => void
++}) {
++  const reasonId = useId()
++  const active = levels.findIndex((level) => level.value === value)
++  return (
++    <div
++      data-slot="model-picker-thinking"
++      className="flex min-w-0 flex-col gap-2 p-2 sm:flex-row sm:items-center sm:gap-3 sm:px-3 sm:py-2"
++    >
++      {control}
++      {levels.length > 0 ? (
++        <RadioGroup
++          layout="segmented"
++          aria-label={label}
++          aria-describedby={disabled && disabledReason ? reasonId : undefined}
++          value={active === -1 ? '' : value}
++          disabled={disabled}
++          orientation="horizontal"
++          onValueChange={onValueChange}
++          style={{ gridTemplateColumns: `repeat(${levels.length}, minmax(0, 1fr))` }}
++        >
++          {active !== -1 && (
++            <span
++              aria-hidden
++              style={{
++                width: `calc((100% - 0.5rem) / ${levels.length})`,
++                transform: `translateX(${active * 100}%)`
++              }}
++              className="pointer-events-none absolute inset-y-1 left-1 rounded-full bg-popover ring-1 ring-inset ring-border/70 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
++            />
++          )}
++          {levels.map((level) => (
++            <RadioGroupItemSlot key={level.value} value={level.value}>
++              <button
++                type="button"
++                aria-label={level.label}
++                title={level.label}
++                data-effort-level={level.value}
++                className="relative z-10 min-w-0 cursor-pointer touch-manipulation rounded-full px-1.5 py-1.5 text-center text-2xs leading-none font-medium text-muted-foreground outline-none transition-colors duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=checked]:text-foreground disabled:cursor-not-allowed motion-reduce:transition-none pointer-coarse:min-h-11"
++              >
++                <span className="block truncate">{level.shortLabel ?? level.label}</span>
++              </button>
++            </RadioGroupItemSlot>
++          ))}
++        </RadioGroup>
++      ) : (
++        <p id={reasonId} className="min-w-0 text-2xs text-muted-foreground">
++          {disabledReason}
++        </p>
++      )}
++      {levels.length > 0 && disabledReason && disabled ? (
++        <span id={reasonId} className="sr-only">
++          {disabledReason}
++        </span>
++      ) : null}
++    </div>
++  )
++}
+--- a/src/renderer/src/components/ui/effort-slider-arrival.ts
++++ b/src/renderer/src/components/ui/effort-slider-arrival.ts
+@@ -0,0 +1,66 @@
++const accentMix = (percent: number) => `color-mix(in srgb, var(--lumesec) ${percent}%, transparent)`
++const ringTimings = [
++  { duration: 900, delay: 80 },
++  { duration: 1050, delay: 180 },
++  { duration: 750, delay: 0 }
++]
++
++export function playEffortSliderArrival(panel: HTMLElement, thumb: HTMLElement): Animation[] {
++  const animations: Animation[] = []
++  function play(element: Element | null, frames: Keyframe[], options: KeyframeAnimationOptions) {
++    if (element) {
++      animations.push(element.animate(frames, options))
++    }
++  }
++  play(
++    thumb.querySelector('[data-effort-flash]'),
++    [
++      { opacity: 1, transform: 'scale(.3)' },
++      { opacity: 0, transform: 'scale(1.9)' }
++    ],
++    { duration: 550, easing: 'cubic-bezier(.1,.8,.3,1)' }
++  )
++  thumb.querySelectorAll('[data-effort-ring]').forEach((ring, index) => {
++    play(
++      ring,
++      [
++        { opacity: 1, transform: 'scale(1)' },
++        { opacity: 0, transform: 'scale(4.2, 2.8)' }
++      ],
++      { ...ringTimings[index], easing: 'cubic-bezier(.1,.75,.3,1)' }
++    )
++  })
++  play(
++    thumb.querySelector('[data-effort-knob-surface]'),
++    [
++      { transform: 'scale(.82)', easing: 'cubic-bezier(.2,1.5,.4,1)' },
++      { transform: 'scale(1.28, 1.16)', offset: 0.4, easing: 'cubic-bezier(.2,1.5,.4,1)' },
++      { transform: 'scale(1)' }
++    ],
++    { duration: 550 }
++  )
++  play(
++    panel,
++    [
++      {
++        borderColor: 'var(--lumesec)',
++        boxShadow: `var(--effort-slider-shadow), 0 0 0 1px ${accentMix(60)}, 0 0 48px 6px ${accentMix(38)}`
++      },
++      {
++        borderColor: 'var(--border)',
++        boxShadow: 'var(--effort-slider-shadow), 0 0 0 0 transparent, 0 0 0 0 transparent'
++      }
++    ],
++    { duration: 1000, easing: 'cubic-bezier(.2,.8,.2,1)' }
++  )
++  play(
++    panel.querySelector('[data-effort-level-name] > :last-child'),
++    [
++      { transform: 'scale(.75)', opacity: 0, filter: 'blur(3px)' },
++      { transform: 'scale(1.16)', opacity: 1, filter: 'blur(0) brightness(1.7)', offset: 0.45 },
++      { transform: 'scale(1)', opacity: 1, filter: 'blur(0) brightness(1)' }
++    ],
++    { duration: 560, easing: 'cubic-bezier(.2,.8,.2,1)' }
++  )
++  return animations
++}
+--- a/src/renderer/src/hooks/use-cc-switch-model-catalog.ts
++++ b/src/renderer/src/hooks/use-cc-switch-model-catalog.ts
+@@ -7,9 +7,7 @@
+ ) {
+   const key = `${app}:${providerId}`
+   const [revision, setRevision] = useState(0)
+-  const forceRefresh = useRef(false)
+-  const requestedKey = useRef<string | null>(null)
+-  const observedKey = useRef(key)
++  const forceRefreshKey = useRef<string | null>(null)
+   const [state, setState] = useState<{
+     key: string
+     models: CcSwitchModel[]
+@@ -17,23 +15,18 @@
+     loading: boolean
+   } | null>(null)
+   const refresh = useCallback(() => {
+-    requestedKey.current = key
+-    forceRefresh.current = true
++    forceRefreshKey.current = key
+     setRevision((value) => value + 1)
+   }, [key])
+   useEffect(() => {
+     const api = window.api?.ccSwitch
+-    if (observedKey.current !== key) {
+-      observedKey.current = key
+-      requestedKey.current = null
+-    }
+-    if (!api?.models || !app || !providerId || requestedKey.current !== key) {
++    if (!api?.models || !app || !providerId) {
+       return
+     }
+     let disposed = false
+     setState({ key, models: [], error: null, loading: true })
+-    const refresh = forceRefresh.current
+-    forceRefresh.current = false
++    const refresh = forceRefreshKey.current === key
++    forceRefreshKey.current = null
+     void api.models({ app, providerId, refresh }).then(
+       (models) => {
+         if (!disposed) {
+@@ -58,5 +51,14 @@
+       disposed = true
+     }
+   }, [app, providerId, key, revision])
+-  return { ...(state?.key === key ? state : { models: [], error: null, loading: false }), refresh }
++  return {
++    ...(state?.key === key
++      ? state
++      : {
++          models: [],
++          error: null,
++          loading: Boolean(window.api?.ccSwitch?.models && app && providerId)
++        }),
++    refresh
++  }
+ }
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+@@ -43,7 +43,6 @@
+   nativeAccount?: CcSwitchNativeAccount
+   onManageAccount?: () => void
+   sourceError?: string | null
+-  catalogFallback?: boolean
+   onRefresh?: () => void
+   busy: boolean
+   cliUpdate?: SessionOptionsCliUpdate
+@@ -62,8 +61,8 @@
+     codex: t('modelRoute.codexClient', 'Codex')
+   }
+   const [brand, setBrand] = useState<Brand>('all')
+-  const [providerId, setProviderId] = useState<string | null | undefined>(
+-    props.browse ? props.browse.providerId : props.currentProvider
++  const [chosenProviderId, setChosenProviderId] = useState<string | null | undefined>(
++    props.browse ? (props.browse.providerId ?? null) : undefined
+   )
+   const [error, setError] = useState<string | null>(null)
+   const [saving, setSaving] = useState(false)
+@@ -72,8 +71,26 @@
+   const matchesBrand = (model: string): boolean =>
+     brand === 'all' || nativeChatModelBrand(model) === brand
+   const suppliers = props.providers
+-  const nativeChoices = props.choices.filter((choice) => matchesBrand(choice.value))
++  const automaticProvider =
++    !props.browse &&
++    !props.currentProvider &&
++    chosenProviderId === undefined &&
++    props.choices.length === 0
++      ? suppliers.find(
++          (entry) => entry.current && entry.authentication === 'api' && !entry.unavailableReason
++        )
++      : undefined
++  const providerId =
++    chosenProviderId === null
++      ? undefined
++      : (chosenProviderId ?? props.currentProvider ?? automaticProvider?.id)
+   const provider = props.providers.find((entry) => entry.id === providerId)
++  const officialProvider = provider?.authentication === 'official' || provider?.subscription
++  const usesNativeCatalog =
++    currentClient && providerId === props.currentProvider && (!provider || officialProvider)
++  const nativeChoices = usesNativeCatalog
++    ? props.choices.filter((choice) => matchesBrand(choice.value))
++    : []
+   const app = props.client?.value ?? props.app
+   const sourceBrands = provider && app ? sourceModelBrands(provider, app) : undefined
+   const sourceBrand = sourceBrands?.size === 1 ? [...sourceBrands][0] : undefined
+@@ -89,14 +106,14 @@
+     })
+   const providerModels = [
+     ...remoteCatalog.models,
+-    ...(provider?.models.filter((entry) => entry.configured) ?? [])
++    ...(provider?.models.filter((entry) => officialProvider || entry.configured) ?? [])
+   ]
+   const providerChoices = [
+     ...new Map(
+       providerModels.map((entry) => [entry.id, { value: entry.id, label: entry.label }])
+     ).values()
+   ]
+-  const choices = [...props.choices, ...providerChoices]
++  const choices = [...nativeChoices, ...providerChoices]
+   const selected = providerId === undefined || provider !== undefined
+   const requiresNewChat = !currentClient
+   const unavailableReason = provider?.unavailableReason
+@@ -106,10 +123,14 @@
+       ? props.canChangeRoute
+       : props.canUseNative
+   const busy = saving || props.busy
+-  const reason =
+-    providerId === undefined && !props.currentProvider
+-      ? (props.nativeReadOnlyReason ?? null)
+-      : props.readOnlyReason
++  const reason = requiresNewChat
++    ? t('modelRoute.newChatUnavailable', 'A new chat cannot be started from this model menu.')
++    : provider || props.currentProvider
++      ? (props.readOnlyReason ??
++        t('modelRoute.routeUnavailable', 'This chat cannot change its model source.'))
++      : (props.nativeReadOnlyReason ??
++        props.readOnlyReason ??
++        t('modelRoute.modelUnavailable', 'Models cannot be changed in this chat.'))
+   const save = (model: string, startChat: boolean): void => {
+     setSaving(true)
+     setError(null)
+@@ -126,7 +147,7 @@
+     if (busy) {
+       return
+     }
+-    setProviderId(next?.id)
++    setChosenProviderId(next?.id ?? null)
+     setError(null)
+     setPendingModel(null)
+     if (
+@@ -205,6 +226,30 @@
+           </>
+         )}
+         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
++          {surface === 'models' && provider && provider.id !== props.currentProvider ? (
++            <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
++              <span className="min-w-0 flex-1 truncate">
++                {t('modelRoute.catalogFrom', 'From {{provider}}', { provider: provider.name })}
++              </span>
++              <Button
++                size="sm"
++                variant="ghost"
++                disabled={busy}
++                onClick={() => {
++                  setChosenProviderId(null)
++                  setError(null)
++                  setPendingModel(null)
++                }}
++              >
++                {t('modelRoute.backToClientModels', 'Client models')}
++              </Button>
++              {props.onBrowseSources && (
++                <Button size="sm" variant="ghost" disabled={busy} onClick={props.onBrowseSources}>
++                  {t('modelRoute.chooseSource', 'Choose source')}
++                </Button>
++              )}
++            </div>
++          ) : null}
+           {remoteCatalog.loading ? (
+             <p
+               role="status"
+@@ -241,6 +286,23 @@
+                 'This selection opens a new chat in this project. The current chat and draft are kept.'
+               )}
+             </p>
++          ) : null}
++          {officialProvider &&
++          providerChoices.length === 0 &&
++          (!usesNativeCatalog || props.choices.length === 0) ? (
++            <div className="shrink-0 px-3 py-2 text-xs text-muted-foreground">
++              <p role="status">
++                {t(
++                  'modelRoute.accountCatalogUnavailable',
++                  'This account has not provided a model catalog. Check its sign-in in account settings, or enter a model ID supported by this account.'
++                )}
++              </p>
++              {props.onManageAccount && (
++                <Button size="sm" variant="ghost" onClick={props.onManageAccount}>
++                  {t('modelRoute.manageAccount', 'Choose account…')}
++                </Button>
++              )}
++            </div>
+           ) : null}
+           {selected ? (
+             <NativeChatModelCombobox
+@@ -266,11 +328,7 @@
+                   : undefined
+               }
+               footer={props.footer}
+-              choices={
+-                surface === 'models' && provider?.authentication === 'api' && !provider.subscription
+-                  ? []
+-                  : nativeChoices
+-              }
++              choices={nativeChoices}
+               heading={
+                 props.client
+                   ? t('modelRoute.officialModels', '{{client}} official models', {
+@@ -279,7 +337,7 @@
+                   : undefined
+               }
+               sourceModels={
+-                provider && !provider.subscription && provider.authentication !== 'official'
++                provider
+                   ? {
+                       heading: t('modelRoute.providerModels', '{{provider}} · Provider models', {
+                         provider: provider.name
+@@ -304,7 +362,7 @@
+               readOnlyReason={unavailableReason ?? (!canSelect ? reason : null)}
+               busy={busy}
+               onSelect={(model) => void choose(model)}
+-              cliUpdate={providerId === undefined ? props.cliUpdate : undefined}
++              cliUpdate={usesNativeCatalog && !provider ? props.cliUpdate : undefined}
+               allowCustomModel
+             />
+           ) : (
+@@ -326,11 +384,6 @@
+         </div>
+       ) : null}
+       <NativeChatModelRouteStatus
+-        catalogLabel={
+-          providerId === undefined && props.catalogFallback
+-            ? t('modelRoute.builtinCatalog', 'Built-in client models')
+-            : undefined
+-        }
+         onRefresh={surface === 'models' ? undefined : refreshModels}
+         sourceError={props.sourceError}
+         error={error}
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
+@@ -1,6 +1,7 @@
+ import { useState } from 'react'
+ import { defineFixture } from '@/component-fixtures/component-fixture'
+ import { NativeChatModelRoutePicker } from './NativeChatModelRoutePicker'
++import type { CcSwitchProvider } from '../../../../../../../shared/cc-switch/cc-switch-types'
+ 
+ const sourceId = `ccs-${'a'.repeat(64)}`
+ 
+@@ -53,3 +54,119 @@
+   width: 420,
+   render: () => <GeminiModelFixture split />
+ })
++
++// IDs returned by the recorded /v1/models response; this fixture replays that catalog offline.
++const recordedModels = [
++  'codex-auto-review',
++  'gpt-5.3-codex-spark',
++  'gpt-6-astra',
++  'gpt-6.1-sol'
++].map((id) => ({ id, label: id, reasoningLevels: [] }))
++const apiProvider: CcSwitchProvider = {
++  id: sourceId,
++  name: 'Recorded API source',
++  authentication: 'api',
++  current: true,
++  models: []
++}
++const accountProvider: CcSwitchProvider = {
++  id: 'account:catalog-fixture',
++  name: 'Other subscription account',
++  authentication: 'official',
++  subscription: true,
++  current: true,
++  models: []
++}
++
++function CatalogFixture({
++  native = false,
++  official = false,
++  ownCatalog = false,
++  bound = false,
++  readOnly = false,
++  explicitNative = false
++}: {
++  native?: boolean
++  official?: boolean
++  ownCatalog?: boolean
++  bound?: boolean
++  readOnly?: boolean
++  explicitNative?: boolean
++}) {
++  const [selection, setSelection] = useState<{ model?: string; provider?: string; count: number }>({
++    count: 0
++  })
++  const [managed, setManaged] = useState(false)
++  const provider = official
++    ? { ...accountProvider, models: ownCatalog ? recordedModels.slice(2, 3) : [] }
++    : apiProvider
++  return (
++    <div className="flex h-[540px] flex-col">
++      <NativeChatModelRoutePicker
++        surface="models"
++        client={{ value: 'codex', current: 'codex' }}
++        choices={native ? [{ value: 'gpt-native-account', label: 'Native account model' }] : []}
++        currentValue={selection.model}
++        currentProvider={bound ? provider.id : undefined}
++        browse={
++          official
++            ? { app: 'codex', providerId: provider.id }
++            : explicitNative
++              ? { app: 'codex' }
++              : undefined
++        }
++        providers={[provider]}
++        canUseNative={!readOnly}
++        canChangeRoute={!readOnly}
++        readOnlyReason={null}
++        busy={false}
++        onManageAccount={() => setManaged(true)}
++        onSelect={async (model, supplier) =>
++          setSelection((previous) => ({ model, provider: supplier?.id, count: previous.count + 1 }))
++        }
++      />
++      <output className="sr-only" data-fixture-state={JSON.stringify({ ...selection, managed })} />
++    </div>
++  )
++}
++
++const catalogSetup = () => {
++  const requests: unknown[] = []
++  Reflect.set(window, '__modelCatalogRequests', requests)
++  Reflect.set(window.api, 'ccSwitch', {
++    models: async (request: unknown) => {
++      requests.push(request)
++      return recordedModels
++    }
++  })
++}
++
++export const emptyNativeCatalog = defineFixture({
++  width: 416,
++  setup: catalogSetup,
++  render: () => <CatalogFixture />
++})
++export const nativeCatalog = defineFixture({
++  ...emptyNativeCatalog,
++  render: () => <CatalogFixture native />
++})
++export const explicitNativeCatalog = defineFixture({
++  ...emptyNativeCatalog,
++  render: () => <CatalogFixture explicitNative />
++})
++export const otherAccountCatalog = defineFixture({
++  ...emptyNativeCatalog,
++  render: () => <CatalogFixture native official />
++})
++export const ownAccountCatalog = defineFixture({
++  ...emptyNativeCatalog,
++  render: () => <CatalogFixture native official ownCatalog />
++})
++export const boundAccountCatalog = defineFixture({
++  ...emptyNativeCatalog,
++  render: () => <CatalogFixture native official bound />
++})
++export const readOnlyCatalog = defineFixture({
++  ...emptyNativeCatalog,
++  render: () => <CatalogFixture readOnly />
++})
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -262,6 +262,13 @@
+     "noProviderModels": "No matching models are listed. Enter a model ID in search to use it.",
+     "loadingProviderModels": "Fetching provider models…",
+     "retryProviderModels": "Retry model catalog",
++    "catalogFrom": "From {{provider}}",
++    "backToClientModels": "Client models",
++    "chooseSource": "Choose source",
++    "newChatUnavailable": "A new chat cannot be started from this model menu.",
++    "routeUnavailable": "This chat cannot change its model source.",
++    "modelUnavailable": "Models cannot be changed in this chat.",
++    "accountCatalogUnavailable": "This account has not provided a model catalog. Check its sign-in in account settings, or enter a model ID supported by this account.",
+     "useModelId": "Use model ID: {{model}}",
+     "sources": "API providers and subscriptions",
+     "subscription": "Subscription account",
+@@ -274,8 +281,6 @@
+     "anthropic": "Claude · Anthropic",
+     "zhipu": "Zhipu · GLM",
+     "qwen": "Qwen",
+-    "noBrandSource": "No configured source lists this provider’s models.",
+-    "browseOtherSources": "Browse other configured APIs",
+     "effortFaster": "Faster",
+     "effortSmarter": "Smarter",
+     "recommendedEffort": "Recommended",
+@@ -294,7 +299,6 @@
+     "unknownAccount": "Account not identified",
+     "manageAccount": "Choose account…",
+     "busySource": "Finish or stop the current work and queued messages before changing the API provider.",
+-    "builtinCatalog": "Built-in client models",
+     "refreshSources": "Refresh model sources",
+     "chooseProvider": "Choose an API provider",
+     "protocolNotice": "Codex sends Responses requests to this source. Support is determined by the API response.",
+@@ -1160,6 +1164,8 @@
+       "filter": "Filter by application, PID or address",
+       "limited": "Showing {{shown}} of {{total}} sampled connections.",
+       "empty": "No matching connections.",
++      "emptyManaged": "No connections have been recorded through this desktop’s managed proxy.",
++      "emptyComputer": "The system reported no network sockets.",
+       "sampling": "Reading network connections…",
+       "sourceApp": "Tavro app",
+       "sourceBrowser": "Tavro browser",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -262,6 +262,13 @@
+     "noProviderModels": "暂无匹配模型，可在搜索框输入模型 ID 使用。",
+     "loadingProviderModels": "正在获取供应商模型…",
+     "retryProviderModels": "重新获取模型",
++    "catalogFrom": "来自 {{provider}}",
++    "backToClientModels": "返回客户端模型",
++    "chooseSource": "选择来源",
++    "newChatUnavailable": "当前无法从此模型菜单创建新会话。",
++    "routeUnavailable": "当前会话无法修改模型来源。",
++    "modelUnavailable": "当前会话无法更换型号。",
++    "accountCatalogUnavailable": "此账号尚未返回模型目录，可在账号设置中检查登录状态，或输入该账号支持的模型 ID。",
+     "useModelId": "使用模型 ID：{{model}}",
+     "sources": "API 供应商与订阅账号",
+     "subscription": "订阅账号",
+@@ -274,8 +281,6 @@
+     "anthropic": "Claude · Anthropic",
+     "zhipu": "智谱 · GLM",
+     "qwen": "通义千问",
+-    "noBrandSource": "已配置的来源中还没有列出该厂商的模型。",
+-    "browseOtherSources": "在其他已配置的 API 中查找",
+     "effortFaster": "更快",
+     "effortSmarter": "更深入",
+     "recommendedEffort": "推荐",
+@@ -294,7 +299,6 @@
+     "unknownAccount": "未识别到账号",
+     "manageAccount": "选择账号…",
+     "busySource": "当前工作和排队消息结束或停止后，可更换 API 供应商。",
+-    "builtinCatalog": "客户端内置模型",
+     "refreshSources": "刷新模型来源",
+     "chooseProvider": "选择 API 供应商",
+     "protocolNotice": "Codex 会向此来源发送 Responses 请求，是否支持以 API 实际返回为准。",
+@@ -439,6 +443,8 @@
+       "filter": "按应用、PID 或地址筛选",
+       "limited": "显示已采样的 {{total}} 条连接中的 {{shown}} 条。",
+       "empty": "没有匹配的连接。",
++      "emptyManaged": "尚无经过本机受管代理的连接记录。",
++      "emptyComputer": "系统本次未报告网络套接字。",
+       "sampling": "正在读取网络连接…",
+       "sourceApp": "Tavro 应用",
+       "sourceBrowser": "Tavro 浏览器",

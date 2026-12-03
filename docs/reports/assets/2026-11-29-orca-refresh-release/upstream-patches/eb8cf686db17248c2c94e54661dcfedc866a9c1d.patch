@@ -1,0 +1,75 @@
+diff --git a/src/main/ssh/filesystem/ssh-remote-directory-browse.test.ts b/src/main/ssh/filesystem/ssh-remote-directory-browse.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/main/ssh/filesystem/ssh-remote-directory-browse.test.ts
+@@ -0,0 +1,30 @@
++import { EventEmitter } from 'node:events'
++import { describe, expect, it } from 'vitest'
++import type { SshConnectionManager } from '../connection/ssh-connection-manager'
++import { browseSshDirectory } from './ssh-remote-directory-browse'
++
++function fakeManager(stdoutPackets: Buffer[]) {
++  const channel = Object.assign(new EventEmitter(), { stderr: new EventEmitter() })
++  setImmediate(() => {
++    for (const packet of stdoutPackets) {
++      channel.emit('data', packet)
++    }
++    channel.emit('exit', 0)
++    channel.emit('close', 0)
++  })
++  const conn = { execWithClosedStdin: async () => channel }
++  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: browseSshDirectory only reads getConnection(...).execWithClosedStdin
++  return { getConnection: () => conn } as unknown as SshConnectionManager
++}
++
++describe('browseSshDirectory', () => {
++  it('keeps a multibyte name intact when an SSH packet splits it mid-character', async () => {
++    const bytes = Buffer.from('/home/me\n项目/\n')
++    const split = bytes.indexOf(Buffer.from('项')) + 1
++    const manager = fakeManager([bytes.subarray(0, split), bytes.subarray(split)])
++
++    const result = await browseSshDirectory(manager, 'target', '/home/me')
++
++    expect(result.entries).toEqual([{ name: '项目', isDirectory: true }])
++  })
++})
+diff --git a/src/main/ssh/filesystem/ssh-remote-directory-browse.ts b/src/main/ssh/filesystem/ssh-remote-directory-browse.ts
+--- a/src/main/ssh/filesystem/ssh-remote-directory-browse.ts
++++ b/src/main/ssh/filesystem/ssh-remote-directory-browse.ts
+@@ -1,3 +1,4 @@
++import { StringDecoder } from 'node:string_decoder'
+ import { quotePosixShell } from '../../../shared/shell/launch/shell-argument-quoting'
+ import type { SshConnectionManager } from '../connection/ssh-connection-manager'
+ import type { SshExecOptions } from '../connection/ssh-exec-options'
+@@ -127,6 +128,9 @@ async function runBrowseCommand(
+   return new Promise((resolve, reject) => {
+     let stdout = ''
+     let stderr = ''
++    // SSH packets can end mid-character; decoders carry partial bytes into the next packet.
++    const stdoutDecoder = new StringDecoder('utf8')
++    const stderrDecoder = new StringDecoder('utf8')
+     let exitCode: number | null = null
+     let exitObserved = false
+     let settled = false
+@@ -177,10 +181,10 @@ async function runBrowseCommand(
+     }
+ 
+     const onStdoutData = (data: Buffer): void => {
+-      stdout += data.toString()
++      stdout += stdoutDecoder.write(data)
+     }
+     const onStderrData = (data: Buffer): void => {
+-      stderr += data.toString()
++      stderr += stderrDecoder.write(data)
+     }
+     // Capture exit before close to distinguish failed ls plus successful pwd from empty directory.
+     const onExit = (code: number | null): void => {
+@@ -195,6 +199,8 @@ async function runBrowseCommand(
+       if (!exitObserved && typeof code === 'number') {
+         exitCode = code
+       }
++      stdout += stdoutDecoder.end()
++      stderr += stderrDecoder.end()
+       stdout = fence?.readStdout(stdout) ?? stdout
+       // Missing exit status is unknown, never successful empty directory.
+       if (exitCode !== 0) {

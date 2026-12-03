@@ -1,0 +1,261 @@
+import { Folder } from 'lucide-react'
+import { defineFixture } from '../../../../component-fixtures/component-fixture'
+import { getDefaultSettings } from '../../../../../../shared/tavro-profiles/constants'
+import type { AgentDotState } from '@/components/agent/status/AgentStateDot'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { TEST_REPO } from '@/store/repos/repo.test-fixture'
+import { makeWorktree } from '@/store/slices/worktrees/worktree.test-fixture'
+import { acceptedAgentStatuses } from '@/store/slices/agent-status/status-ownership/accepted-agent-statuses'
+import { structuredAgentSessionPaneKey } from '../../../../../../shared/agent-session/view/structured-agent-session-projection'
+import type { Tab } from '../../../../../../shared/workspace-layout/tab-groups/tab-types'
+import WorktreeCard from '../surface/WorktreeCard'
+import {
+  CompactAgentBranchSubtitle,
+  CompactAgentBrandAvatar,
+  CompactAgentStatusPill
+} from './CompactAgentBrandAvatar'
+
+type RowSpec = {
+  id: string
+  agentType: string
+  title: string
+  branch?: string
+  state: AgentDotState
+  unread?: boolean
+  reviewReady?: boolean
+  shortTime?: string
+  highlighted?: boolean
+}
+
+const ROWS: readonly RowSpec[] = [
+  {
+    id: 'working',
+    agentType: 'codex',
+    title: '重构侧边栏渐进折叠与状态标识',
+    branch: 'dragonfly/turban',
+    state: 'working',
+    shortTime: '1m',
+    highlighted: true
+  },
+  {
+    id: 'permission',
+    agentType: 'claude',
+    title: '执行数据库迁移前请求写入权限',
+    branch: 'feat/schema-v4',
+    state: 'permission',
+    shortTime: '3m'
+  },
+  {
+    id: 'waiting',
+    agentType: 'codex',
+    title: '确认发布版本号与回滚策略',
+    state: 'waiting',
+    shortTime: '5m'
+  },
+  {
+    id: 'done-unread',
+    agentType: 'claude',
+    title: '补全 T3 Code 用量弹窗与配额限制',
+    state: 'done',
+    unread: true,
+    shortTime: '8m'
+  },
+  {
+    id: 'review',
+    agentType: 'codex',
+    title: '验证 ARM64 签名脚本优化方案',
+    branch: 'fix/mac-sign',
+    state: 'done',
+    reviewReady: true,
+    shortTime: '15m'
+  },
+  {
+    id: 'failed',
+    agentType: 'codex',
+    title: '构建旧版原生扩展模块',
+    state: 'failed',
+    shortTime: '41m'
+  },
+  {
+    id: 'done-read',
+    agentType: 'claude',
+    title: '优化发送与暂停按钮视觉样式',
+    state: 'done',
+    unread: false,
+    shortTime: '2h'
+  },
+  {
+    id: 'interrupted',
+    agentType: 'codex',
+    title: '全量回归扫描任务',
+    state: 'interrupted',
+    shortTime: '5h'
+  },
+  {
+    id: 'idle',
+    agentType: 'claude',
+    title: '历史架构调研笔记',
+    state: 'idle',
+    shortTime: '1d'
+  }
+]
+
+export const allStates = defineFixture({
+  width: 320,
+  store: { settings: { ...getDefaultSettings('/fixture'), uiLanguage: 'zh' } },
+  render: () => (
+    <div className="space-y-1 bg-worktree-sidebar p-3 text-worktree-sidebar-foreground">
+      {ROWS.map((row) => (
+        <div
+          key={row.id}
+          className={`flex min-h-8 gap-2 rounded-md px-2 py-1.5 text-[13px] leading-5 ${
+            row.branch ? 'items-start' : 'items-center'
+          } ${row.highlighted ? 'bg-worktree-sidebar-accent' : ''}`}
+        >
+          <span className={row.branch ? 'pt-0.5' : undefined}>
+            <CompactAgentBrandAvatar
+              agentType={row.agentType}
+              state={row.state}
+              unread={row.unread}
+              reviewReady={row.reviewReady}
+            />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span
+                className={`min-w-0 flex-1 truncate ${
+                  row.unread || row.state === 'permission' || row.state === 'waiting'
+                    ? 'font-semibold text-foreground'
+                    : row.highlighted
+                      ? 'font-normal text-foreground'
+                      : 'font-normal text-foreground/85'
+                }`}
+              >
+                {row.title}
+              </span>
+              <CompactAgentStatusPill
+                state={row.state}
+                unread={row.unread}
+                reviewReady={row.reviewReady}
+                shortTime={row.shortTime}
+                highlighted={row.highlighted}
+              />
+            </span>
+            {row.branch ? <CompactAgentBranchSubtitle branch={row.branch} /> : null}
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+})
+
+const FIXTURE_NOW = Date.now()
+const KERNEX_REPO = {
+  ...TEST_REPO,
+  id: 'repo-kernex',
+  displayName: 'Kernex',
+  path: '/Users/dev/code/Kernex',
+  badgeColor: '#22c55e'
+}
+const KERNEX_MAIN = makeWorktree({
+  id: `${KERNEX_REPO.id}::/Users/dev/code/Kernex`,
+  repoId: KERNEX_REPO.id,
+  path: '/Users/dev/code/Kernex',
+  displayName: 'main',
+  branch: 'refs/heads/main',
+  isMainWorktree: true,
+  lastActivityAt: FIXTURE_NOW - 120_000
+})
+const TAB_IDLE: Tab = {
+  id: 'tab-kernex-idle',
+  entityId: '11111111-1111-4111-8111-111111111101',
+  contentType: 'agent-session',
+  agentSessionAgent: 'codex',
+  worktreeId: KERNEX_MAIN.id,
+  groupId: 'grp-kernex',
+  executionHostId: 'local',
+  label: 'Codex Chat',
+  customLabel: null,
+  color: null,
+  sortOrder: 0,
+  createdAt: FIXTURE_NOW - 12 * 3_600_000
+}
+const TAB_WORKING: Tab = {
+  id: 'tab-kernex-working',
+  entityId: '11111111-1111-4111-8111-111111111102',
+  contentType: 'agent-session',
+  agentSessionAgent: 'codex',
+  worktreeId: KERNEX_MAIN.id,
+  groupId: 'grp-kernex',
+  executionHostId: 'local',
+  label: '你好',
+  customLabel: '你好',
+  color: null,
+  sortOrder: 1,
+  createdAt: FIXTURE_NOW - 2 * 3_600_000
+}
+const PANE_IDLE = structuredAgentSessionPaneKey(TAB_IDLE.id, TAB_IDLE.entityId)
+const PANE_WORKING = structuredAgentSessionPaneKey(TAB_WORKING.id, TAB_WORKING.entityId)
+
+export const multiSessionTree = defineFixture({
+  width: 310,
+  store: {
+    settings: { ...getDefaultSettings('/fixture'), uiLanguage: 'zh' },
+    repos: [KERNEX_REPO],
+    worktreesByRepo: { [KERNEX_REPO.id]: [KERNEX_MAIN] },
+    activeWorktreeId: KERNEX_MAIN.id,
+    activeTabId: TAB_WORKING.id,
+    agentActivityDisplayMode: 'compact',
+    acknowledgedAgentsByPaneKey: { [PANE_IDLE]: FIXTURE_NOW },
+    unifiedTabsByWorktree: { [KERNEX_MAIN.id]: [TAB_IDLE, TAB_WORKING] },
+    agentStatusByPaneKey: acceptedAgentStatuses([
+      [
+        PANE_IDLE,
+        {
+          paneKey: PANE_IDLE,
+          worktreeId: KERNEX_MAIN.id,
+          agentType: 'codex',
+          state: 'done',
+          prompt: 'Codex Chat',
+          updatedAt: FIXTURE_NOW - 12 * 3_600_000,
+          stateStartedAt: FIXTURE_NOW - 12 * 3_600_000,
+          stateHistory: []
+        }
+      ],
+      [
+        PANE_WORKING,
+        {
+          paneKey: PANE_WORKING,
+          worktreeId: KERNEX_MAIN.id,
+          agentType: 'codex',
+          state: 'working',
+          prompt: '你好',
+          updatedAt: FIXTURE_NOW - 10_000,
+          stateStartedAt: FIXTURE_NOW - 10_000,
+          stateHistory: []
+        }
+      ]
+    ])
+  },
+  render: () => (
+    <TooltipProvider>
+      <div className="space-y-1.5 bg-worktree-sidebar p-3 text-worktree-sidebar-foreground">
+        <div className="flex items-center gap-2 px-1.5 py-0.5">
+          <span className="grid size-5 place-items-center rounded-md border border-emerald-500/35 bg-emerald-500/12 text-emerald-500">
+            <Folder className="size-3.5 fill-emerald-500/40" aria-hidden="true" />
+          </span>
+          <span className="truncate text-[13px] font-semibold text-foreground">
+            {KERNEX_REPO.displayName}
+          </span>
+        </div>
+        <WorktreeCard
+          worktree={KERNEX_MAIN}
+          repo={KERNEX_REPO}
+          isActive
+          hideRepoBadge
+          nativeDragEnabled={false}
+        />
+      </div>
+    </TooltipProvider>
+  )
+})

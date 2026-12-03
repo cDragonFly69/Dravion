@@ -1,0 +1,37 @@
+2026-11-04 Codex writable roots and startup recovery verification
+Commands executed on macOS arm64; backend test process groups have a 60-second limit.
+
+RED: new and resumed directory regression before the argument fix
+✘ Test writableDirectoriesSurviveNewAndResumedCalls(resumed:) recorded an issue with 1 argument resumed → false at CodexCLITests.swift:16:9: Expectation failed: observed["directories"] as? [String] == request.writableDirectories
+✘ Test writableDirectoriesSurviveNewAndResumedCalls(resumed:) recorded an issue with 1 argument resumed → true at CodexCLITests.swift:16:9: Expectation failed: observed["directories"] as? [String] == request.writableDirectories
+✘ Test writableDirectoriesSurviveNewAndResumedCalls(resumed:) with 2 test cases failed after 1.265 seconds with 2 issues.
+✘ Test run with 1 test in 1 suite failed after 1.265 seconds with 2 issues.
+
+TARGETED: swift test --skip-build --filter CodexCLITests
+✔ Test writableDirectoriesSurviveNewAndResumedCalls(resumed:) with 2 test cases passed after 1.478 seconds.
+✔ Test readOnlyStagesNeverGainExtraWriteAccess(stage:) with 3 test cases passed after 0.769 seconds.
+✔ Test startupFailuresKeepTheirDiagnostics(command:diagnostic:) with 4 test cases passed after 1.886 seconds.
+✔ Test invalidMCPDiscoveryStopsBeforeExecution(output:) with 2 test cases passed after 0.771 seconds.
+✔ Test anErrorAfterTheThreadStartsKeepsItsExecutionFailure() passed after 0.250 seconds.
+✔ Test configurationFailurePausesOnceAndResumesTheSavedStep() passed after 0.060 seconds.
+✔ Test run with 6 tests in 1 suite passed after 5.218 seconds.
+
+FULL NATIVE: python3 Scripts/test.py
+✔ Test run with 12 tests in 3 suites passed after 0.011 seconds.
+✔ Test run with 322 tests in 28 suites passed after 27.077 seconds.
+
+ROOT: npm run verify; exit=0; total elapsed=17.36s
+ Test Files  28 passed (28)
+      Tests  231 passed (231)
+   Duration  15.78s (tests 84%, import 14%, transform 2%)
+
+BUNDLE: DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer python3 Scripts/bundle.py; exit=0
+Version=1.1.0; build=20261104211220
+codesign --verify --deep --strict --verbose=2: exit=0
+Executable SHA-256=1570659c7304da97228f61f6f42bc5ea752d0780b65ceb6051233ebe0e7dff1c
+
+SOURCE HASHES AT BUILD (existing uncommitted queue changes preserved)
+2d09372de58b65d330f07ac641a0e66c45e7cd971e3e61e5e7d0c16d2f06a7eb  platforms/desktop/Sources/RelayCore/Models.swift
+a2651b4f69b10face6cbd65e046856a486e2e1d65cc800c8a74b25b94bf34c42  platforms/desktop/Sources/RelayCore/Providers.swift
+8459b43ecdb21c3cfe0651f9c104345b36d71252842d3d887c327bf4907ddbba  platforms/desktop/Sources/RelayCore/Scheduler.swift
+862415075f999c7d0f1a2a91335246744c544330edd8b621baebc1d998f86463  platforms/desktop/Tests/RelayCoreTests/CodexCLITests.swift

@@ -1,0 +1,74 @@
+diff --git a/.dravion/effort-slider-layout/baseline/src/renderer/src/components/ui/effort-slider.tsx b/src/renderer/src/components/ui/effort-slider.tsx
+index ce96371ad..f285710a5 100644
+--- a/.dravion/effort-slider-layout/baseline/src/renderer/src/components/ui/effort-slider.tsx
++++ b/src/renderer/src/components/ui/effort-slider.tsx
+@@ -149,10 +149,10 @@ export function EffortSlider({
+         'model-picker-reference grid max-w-full min-w-0 gap-2.5',
+         layout === 'card'
+           ? 'w-62 rounded-xl border border-border bg-card px-3 pt-3 pb-2.5 text-card-foreground'
+-          : 'w-full max-w-72 text-popover-foreground'
++          : 'w-full text-popover-foreground'
+       )}
+     >
+-      <div className="flex min-h-5.5 min-w-0 items-center gap-1.5">
++      <div data-effort-heading className="flex min-h-5.5 min-w-0 items-center gap-1.5">
+         <span className="shrink-0 text-muted-foreground">{label}</span>
+         <LevelName index={active} text={shownValue} ultracode={lit} />
+         <button
+@@ -169,19 +169,21 @@ export function EffortSlider({
+       </div>
+       <p
+         id={noteId}
++        data-effort-note
+         hidden={!noteOpen}
+         className="-mt-1 text-xs leading-normal text-muted-foreground"
+       >
+         {copy.note}
+       </p>
+       <div
++        data-effort-directions
+         aria-hidden="true"
+         className="flex justify-between text-xs leading-[inherit] text-muted-foreground"
+       >
+         <span>{copy.faster}</span>
+         <span>{copy.smarter}</span>
+       </div>
+-      <div className="pointer-coarse:h-11 relative h-5.5 min-w-0" dir="ltr">
++      <div data-effort-rail className="pointer-coarse:h-11 relative h-5.5 min-w-0" dir="ltr">
+         <SliderPrimitive.Root
+           data-slot="slider"
+           className="group/effort-track pointer-events-none absolute inset-y-0 flex items-center select-none"
+diff --git a/.dravion/effort-slider-layout/baseline/src/renderer/src/components/ui/effort-slider.module.css b/src/renderer/src/components/ui/effort-slider.module.css
+index 3fca0dbae..b872d0f5f 100644
+--- a/.dravion/effort-slider-layout/baseline/src/renderer/src/components/ui/effort-slider.module.css
++++ b/src/renderer/src/components/ui/effort-slider.module.css
+@@ -8,6 +8,29 @@
+   box-shadow: var(--effort-slider-shadow);
+ }
+ 
++.root[data-layout='embedded'] {
++  gap: 4px;
++  padding: 4px 12px 6px;
++}
++
++.root[data-layout='embedded'] [data-effort-heading] {
++  grid-row: 1;
++}
++
++.root[data-layout='embedded'] [data-effort-rail] {
++  grid-row: 2;
++}
++
++.root[data-layout='embedded'] :is([data-effort-directions], .caption) {
++  grid-row: 3;
++  grid-column: 1;
++}
++
++.root[data-layout='embedded'] [data-effort-note] {
++  grid-row: 4;
++  margin-top: 0;
++}
++
+ .root[data-motion-paused] * {
+   animation-play-state: paused !important;
+ }

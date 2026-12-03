@@ -1,0 +1,290 @@
+# 实施计划
+
+2026-12-02 实施增量：按 [ADR-083](decisions.md#adr-083) 完成 [UA0–UA4](milestones/UA-unified-agent-workspace.md) 核心源码开发与本地构建验证。统一「新建智能体」入口、四模式路由、纯本地草稿首条发送按需建树、回合完成自动转「待审查」、宿主侧子工作区本地 Git 合并与可配置自动合并规则门控均已落地，11 项单测与真实 Git 回归、10 张浅深色组件截图及 Electron 生产构建通过；签名安装包与远程主机实机验收待后续执行，详见[交付报告](reports/2026-12-02-unified-agent-workspace-impl.md)。
+
+2026-11-27 桌面最终按 [OT 阶段](milestones/OT-desktop.md)收敛：保留 Orca 整体 UI 与原生功能，只迁入同步翻译、知识库、生图、网络查看、DNS 保护、Claude 代理及模型控件。源码统一移到仓库根，T3 时间线和旧员工协作系统不再迁入；验证与清理见[本轮报告](reports/2026-11-27-orca-migration.md)。
+
+## 此前实施记录
+
+2026-11-20：按用户分享的长程任务视频接入可选自动／确认批次、任务与批次会话隔离、只读执行计划和阶段快照。复用现有调度、真实项目测试、预算及未知调用保护；普通任务默认不变，不新增监督模型。Workspace 定向 35 项、原生定向 19 项、页面控制 6 项和全仓 1,157 项通过；旧 SwiftUI 两项滚动测试失败单列。签名包 `20261120012743` 通过原生长程流程、24 组窗口几何和官方头像验收并已安装，消息和配置指纹保持一致。使用入口、证据及未验范围见[交付报告](reports/2026-11-20-long-task-batches.md)和 [DSH 完成记录](milestones/DSH-local-first.md#long-task-batches-20261120)。
+
+2026-11-17：[CA Claude 账号与使用观察](milestones/CA-claude-accounts.md)已按 R96 的 Workspace 权威实现账号目录、官方登录适配、会话隔离和原工作流中的观察计划。定向回归 111 项、界面回归 12 项、仓库总验证 831 项通过；真实双账号和正式安装尚未验收。新功能不向旧 RelayCore 写入账号业务，详情与截图见[实施报告](reports/2026-11-17-claude-accounts-implementation.md)。
+
+2026-11-14 范围确认：用户已批准首版本地可用、个人服务器可选，团队共享和托管 SaaS 后置，并授权 DSH 源码二开、保留现有前端和长期员工协作的整体实施。按 R96／ADR-070 启动 [DSH0–DSH5](milestones/DSH-local-first.md)，不再等待同一范围的重复确认；实现、验证和发布状态分别以阶段完成记录为准。
+
+2026-11-14：按 FredTalk 调研继续实现的首批兼容修复已完成：任务续聊保留原子任务验收条件，MCP 重新发现与插件即时撤权一致。33 项定向测试、原生宿主构建与隔离冒烟通过；全仓验证在 Vitest 阶段达到 60 秒上限，未记为通过，也未替换安装包。见 [FT 计划与完成记录](milestones/FT-reuse-features.md)及[交付报告](reports/2026-11-14-fredtalk-reuse-plan.md)。
+
+完整功能、DSH 源码二开、长期员工协作及个人服务器部署按已确认的[产品整合方案](architecture/DSH_SELF_HOSTED_PRODUCT_PLAN.md)实施。FT1–FT6 分别承接执行器身份、规格验收、阶段资料包、按需模块、视频制作和多端入口；旧决策仅在 ADR-070 明确的部署或运行时方向被修订，权限、用量、完成及恢复约束继续有效。
+
+实施先固定来源、配置隔离、契约与迁移样例，再接通一名 Bot 的完整本地链路；之后迁移已有能力、扩展长期协作和可选个人服务器，最后分别验收支持的平台。DSH 阶段复用 A2.1 的审计与兼容任务，SDK、市场及团队平台后置。
+
+DSH0 首批交付：固定 0.2.2-rc.3 源码、Node 宿主与四个共享入口、CLI 和真实 profile 启停最终构建通过，17.291 秒。41／41 项 Node、4／4 项 Python 测试通过，其中 8 项为真实 DSH 与官方本地合成模型；验证步骤合计 11.708 秒，各进程组硬限 60 秒。关闭后的 stdin 句柄问题已修复，真实关闭对照为回执后 24 毫秒退出；永久证据见[交付报告](reports/2026-11-14-dsh-local-first-start.md)。
+
+2026-11-17 迁移续作：新 TypeScript 工作区业务权威、离线迁移与回滚、旧写入者封锁、Swift 系统边界及原前端选择入口已落地。真实 DeepSeek 经新 HTTP／SSE 两轮通过；原窗口经新权威、Swift 和固定 DSH 的合成模型链，以及旧权威回归分别通过。流式正文、文件回执、按次技能租约、工作流恢复、配置删除和员工多会话已有证据；最新专项 171 项、全仓 864 项通过，集合重叠不相加，见[迁移报告](reports/2026-11-16-dsh-workspace-migration.md)。
+
+DSH0–DSH3 均仍有退出条件未完成。经典开发流水线、完整 R92 协作、预算／候补、全部插件工具与知识维护按[十五域迁移矩阵](architecture/DSH_SELF_HOSTED_PRODUCT_PLAN.md#4-全功能清单及现状)继续实施；DSH4 个人服务器与 DSH5 最终生产包、其他平台实机未验。本批未升级日常数据、未安装或发布。11 月 14 日的全仓超时保留为历史，最新通过记录见迁移报告。
+
+2026-11-12：R94 的 GitHub 连接扩展已完成源码、20 项原生测试、12 项连接界面测试和签名包隔离验收。App `Dravionbot` 以公共 Client ID `Iv23lijyDLtGTufb4aPe` 配置 Device Flow，只安装到当前账号与 Dravion 仓库；令牌只进 Keychain，Issue／PR 写入逐次确认，unknown 不重放。真实 Bot 读取 `README.md` 的 SHA 和首行成功；测试 Issue 提案生成后被拒绝，远端 Issue 搜索为 0，详见[GitHub 连接扩展报告](reports/2026-11-12-github-connector.md)。同一构建修复了 `ultra` 等未翻译原生等级导致整页崩溃的问题，并替换安装版，详见[桌面续作修复报告](reports/2026-11-12-composer-unknown-effort-fix.md)。安装后真实点击又发现原生 `<dialog>` 位于窗口拖拽区，关闭按钮由辅助功能可点但鼠标点不到；全局 no-drag 规则已覆盖原生 dialog，并用真实鼠标坐标复验，详见[关闭按钮报告](reports/2026-11-12-dialog-close-drag-region.md)。
+
+2026-11-12：R90 已把私人 Bot 从员工调度中拆开，恢复“复制链接 → 右侧内置浏览器 → 读取页面/视频 → 汇总知识库”的完整工具链。Bot 不再获得 `route_work`，旧私人 Bot 路由可在“立即回答”时清理；浏览器改为持久隔离分区，并对并发工具、播放结束后的抽帧和跨域视频截图做了修正。模型仍从 CC Switch 读取地址与密钥，但尊重 Bot 选择的模型。Electron 实测连续三个视频帧通过，`npm run verify` 为 50 个文件／560 项测试通过；安装版真实模型最终被 CC Switch 当前 Key 的上游 401 阻塞，详见[私人 Bot 与浏览器学习报告](reports/2026-11-12-private-bot-browser-learning.md)。
+
+2026-11-12：R89 完成统一桌面的项目标识、员工部门二级导航、知识库索引／阅读工作台和思考过程头像位置调整；安装包专项 fixture 的 8 项检查通过。R88 将模型选择和原生思考等级移回输入框内部，专项 Electron fixture、浅深色截图和安装版辅助功能树已核对，详见[桌面工作空间视觉报告](reports/2026-11-12-desktop-workspace-refinement.md)与[输入框控件报告](reports/2026-11-12-composer-model-controls.md)。
+
+2026-11-12：WorkBuddy 在知识库问题后中断的问题已修复。根因是 30 天调用上限换算为 2,592,000,000 毫秒后超过 Node 定时器上限，Gateway 在提交后立即误报超时并删除运行流；现在发送值限制为 2,147,000,000 毫秒，并保留 Dravion 自己的 30 天保护。同一用户消息的最新失败或中断轮次也可以继续重试。安装版实际读取 3005 张知识卡片并返回完整正文，完整说明见[WorkBuddy 知识库续答报告](reports/2026-11-12-workbuddy-knowledge-continuation.md)。
+
+2026-11-12：R85／R86 已按 ADR-064 把安装版 Bot 迁到 Pi 1.5.2，真实写文件、native session 续接、`route_work` 分工和可见工具轨迹均通过验证，报告为 [Pi 原生 Super-agent 接入报告](reports/2026-11-12-pi-superagent.md)。Pi 的外部凭据默认读取本机 CC Switch 当前 Codex 服务商，地址、模型和密钥在调用前现读，不复制进 Dravion；手动配置仍保留。桌面真实对话、两轮会话和写文件，以及 1.5.2 容器真实外部模型写文件、2.114 秒取消和回收均已通过。没有新增运行时宿主或第二条 Agent 调度通道。
+
+## Pi Harness P0–P4 执行状态（2026-11-12）
+
+桌面 Pi 现在由 macOS Seatbelt 包住整个进程及其子命令，沙箱在 Pi 启动前绑定；无法建立边界时直接拒绝执行。可写轮只允许写工作区、artifact 和隔离的 Pi 配置/session 根，只读轮连工作区写入也被内核拒绝。`bash` 与文件工具共享这条边界。
+
+| 阶段 | 内容 | 当前状态 | 证据 |
+| --- | --- | --- | --- |
+| P0 基线复核 | Pi 1.5.2、工具事件、现有测试与全仓检查 | 已完成 | 原生 931 项通过；`npm run verify` 47 个文件、549 项通过 |
+| P1 真实模型验收 | CC Switch 当前配置、只读回答、两轮 session、真实写文件 | 已完成 | [桌面真实模型证据](reports/assets/2026-11-12-pi-superagent/ccswitch-real-model.json)：对话、续接、5 秒写文件和安装版回复均通过 |
+| P2 容器复验 | 1.5.2 镜像写文件、取消、回收；真实外部模型 | 已完成 | [容器真实模型证据](reports/assets/2026-11-12-pi-superagent/ccswitch-container-real.json)：写文件成功、取消 2.114 秒、容器回收；Docker 默认运行时，gVisor 待平台联调 |
+| P3 越界用例 | 工作区外写入、只读写文件、密钥落盘 | 已完成 | `PiSandboxTests`、只读工具参数测试、真实 Pi 测试密钥扫描 |
+| P4 收口 | 固定事件夹具、阶段记录、报告 | 已完成 | [Pi 1.5.2 事件夹具](fixtures/pi-1.5.2-tool-events.jsonl)，SHA-256 `5ef8855b59c66b5e2a9a4712d6ce144386b8a4a4b723148192486e2be3829926` |
+
+P1 和 P2 不再依赖用户另配一份 Pi Key。`CCSwitchConfiguration.swift` 只读打开 `~/.cc-switch/cc-switch.db`，选取 `app_type=codex AND is_current=1`，并把密钥限制在本次子进程环境；Pi 的 `models.json` 只保存环境变量引用。连接页和实际模型调用使用同一份解析结果，手动模式仍可用原地址与 Keychain 覆盖。
+
+2026-11-11：R84／ADR-063 的 Architecture 2.1 方案与 Phase 0／P0 基线已落盘。真实代码审计确认服务端 TypeScript、macOS RelayCore 与 Windows Portable 三条执行路径并存；新增 `npm run architecture:snapshot` 和 `npm run check:architecture`，从源码生成 60 条 API、88 个 Zod Schema、Host 命令、数据库表和模块依赖证据。P0 只增加只读审计工具与文档，不迁移目录、不替换协议、不改数据库。阶段记录见 [A2.1](milestones/A2.1-open-core.md)；后续 `A2.1-01` 至 `A2.1-10` 的依赖与验收见 [P0 任务拆分](architecture/P0_IMPLEMENTATION_PLAN.md)，2026-11-14 起按已确认的 R96／ADR-070 纳入 DSH 阶段实施。
+
+2026-11-11：R82／ADR-061 的统一桌面入口已实现，任务从 2026-11-10 开始。Mac 与 Windows 共用 OpenMausBot 原前端，分别复用 RelayCore 与 Portable 核心。客户端 206 项与原生宿主 12 项测试通过，两端目录包已生成，Mac 开发和打包窗口复验通过；Windows 实机未验收。完整证据见 [U 阶段](milestones/U-universal-desktop.md)第 9 节，用户可读说明见[本轮报告](reports/2026-11-10-universal-desktop.md)。
+
+2026-11-10：OpenManus 的步骤摘要、连续重复观察与一次性纠偏、工具失败语义已按 R68／R78／R80 和 ADR-060 适配既有宿主，首次实现与真实模型小样本范围见 [实施报告](reports/2026-11-10-openmanus-step-guidance.md)。
+
+同日续验已迁出独立研究仓库、修复文件锁重复关闭并完成验证遗留。登记源码快照的全量原生 878 项和完整 verify 的 248 项通过，归档时并行 R81 的后续变化单列；当前 20261110180240 安装包包含公共文件锁，本轮只读核对通过。历史迁移与锁证据见 [续验报告](reports/2026-11-10-openmanus-verification-followup.md)，最新验证与安装口径见 [完成报告](reports/2026-11-10-openmanus-regression-completion.md)。D／E／FE 仅更新对应记录，不提升其他未完成阶段。
+
+2026-11-10：R81 的[客户端按能力分工与异常接手](milestones/S-client-employee-routing.md)已在原 RelayCore 宿主实现，ADR-059 为 Accepted。S0–S5 覆盖私聊与群开关、项目按能力模式、手动档位与独立评测、负责人执行及改派、账户额度人工决定与重启恢复；模型和 effort 不自动改变。
+
+R81 最新 155 项原生定向回归通过，Codex 真实快测 6/6 首轮独立通过；题间预算暂停、显式追加及原批次续跑已实测。Claude 因钥匙串认证与评测隔离不兼容而暂停，尚无有效分数。此前 OpenManus 续验修正步骤观察条件，归档快照的 878 项全量通过；R81 后续生产修复以本轮定向证据为准。安装版本、标准测未运行及其他支持范围见[交付报告](reports/2026-11-10-client-employee-routing.md)，不用隔离测试代替真实模型验收。
+
+2026-11-08：R68／ADR-053 将 Super-agent 学习材料中的有效部分用于 Bot：确定性直接投递、执行前有界合批、持久归属与调用证据；已有调度器和代码 watchdog 继续负责准入与停滞。本轮实施与验收记录在 [P 阶段](milestones/P-personal-butler.md)，报告为 [Bot 消息优化](reports/2026-11-08-bot-superagent-inbox.md)。不把模拟调用数对照当成真实 token 账单或 Super-agent 性能对比。
+
+2026-11-07：R25／ADR-046 的本地工作树并发、批次审查、集成测试、失败保护与单人直接派发已实现，验证见 [交付报告](reports/2026-11-07-parallel-worktrees.md)。E5 的 PR／CI、自动解冲突与开发服务进程管理仍未完成，不将本次标为 E5 全部交付。
+
+依据：`docs/requirements.md`（目标与需求编号）、`docs/architecture.md` v1.2、`docs/decisions.md`。**每个阶段的完整开发文档见 `docs/milestones/`**（本文件只保留总览）。每个里程碑的退出条件都必须是可自动执行的验证；没有通过的项不能标为完成。
+
+2026-11-01 用户确认：保留现有功能，采纳数字员工、群聊、后台工作流、新完成策略与全部调研候选能力，且已取得相关授权。新增范围为 R19–R29、E0–E8，完整任务、依赖与 AC01–AC26 见 [E 开发文档](/Users/dragonfly/codeproject/Dravion/docs/milestones/E-digital-workforce.md)。当前仅完成文档纳入，功能与源码导入尚未开始。
+
+同日前端补充：R30／ADR-036 要求原有前端保持不变，完整引入 OpenBot／Lancer 已核对优势。具体按 [前端开发文档](/Users/dragonfly/codeproject/Dravion/docs/milestones/E-frontend-integration.md) 的 FE0–FE7 推进；独立协作工作台是 E 范围内的新增原生窗口，不替换原主窗口。本次仍只交付文档。
+
+## 总览
+
+DSH 是当前首版执行主线。M1–M8、E、U 与 A2.1 的历史范围和完成记录继续保留，尚未完成能力按 [DSH 范围映射](milestones/DSH-local-first.md#2-范围与原阶段衔接)承接。
+
+| 周 | 里程碑 | 平台 | 内容 | 退出条件 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| 2026-11-14 追加 | [DSH0–DSH5 本地首版](milestones/DSH-local-first.md) | 共用前端、本地宿主、可选个人服务器 | DSH 源码二开、兼容迁移、长期员工与个人部署 | 每阶段真实链路、权限／用量／恢复证据齐全，平台分别验收 | 11 月 17 日新业务权威、迁移、原前端与 DSH 调用已有证据；完整十五域、协作、服务器与最终发布未完成 |
+| 2026-11-14 追加 | [FT1–FT6 借鉴功能](milestones/FT-reuse-features.md) | 桌面与按需模块 | 执行器事实、规格验收、阶段资料、生命周期、视频 Pack 与多端 | 功能按真实入口验收，保留失败和不支持范围 | 两项兼容修复已验；完整功能按 DSH 衔接推进 |
+| 1 | **M1 内核骨架**（[文档](milestones/M1-kernel.md)） | ③ | 单仓、契约、状态机、审批策略、TaskWorkflow、边界检查 | `npm run verify` 通过 | **已完成**（compose 移到 M2） |
+| 2–3 | **M2 运行时 + 基础设施**（[文档](milestones/M2-runtime.md)） | ③ | compose（core profile）、Runtime Host（ACP）、Docker + gVisor 沙箱、Pi Agent 镜像、RunEvent 落库（Postgres + RLS） | 真实 Agent 在沙箱中完成写文件任务；取消在 5 秒内生效；沙箱回收 | **已完成**（`614be7b`） |
+| 4 | [M3 模型网关 + 工具网关](milestones/M3-gateways.md) | ②④ | new-api 服务账号与 Run 短期令牌；Tool Gateway、独立 runner、Squid；`research` Pack 与证据校验 | 真实调研完成；模型/工具预算、越权、出网拒绝有证据；长期凭据隔离；资源回收 | **已完成**（2026-10-28） |
+| 5–6 | M4 管理平台改造 | ① | 改造 A（多租户）、B（RS256 + JWKS）、C（Agent 平台页面骨架）；Dravion API 用 JWKS 验签；SeaweedFS 产物 | 跨租户越权测试（API / RLS / S3）全部失败；scaffold 原有测试通过 | 已验收，见 M4 完成记录 |
+| 7–8 | M5 总 Agent + 写操作 | ③④ | orchestration MCP、子工作流、AutomationWorkflow、Schedules、审批 UI；`wechat-mp`、`xiaohongshu`（Steel 实时画面登录）、`rea` Pack | “调研 → 写稿 → 审批 → 定时发布”全链路（测试账号）；REA 的 execute 类工具未经审批不执行 | 进行中；5.1–5.3 已完成，完整业务闭环以 M5 记录为准 |
+| 9–10 | M6 用户工作台 | ① | 已有任务／审批／用户操作页面保留；新用户能力转入原生桌面 | 原有已验收路径保持，新能力见 D／E | 用户网页冻结（ADR-029） |
+| 11 | M7 代码 Agent + 凭据模式 | ②③ | Codex / Claude Code profile；BYO Key 专属渠道；订阅模式（私有化开关） | 三种凭据模式各跑通一次；SaaS 配置下订阅模式不可用 | 未开始 |
+| 原第 12 周 | M8 旧平台交付 | 全部 | 保留 compose 全量平台、备份、OTel、架构验收清单 | 旧平台按原清单；个人首版另按 DSH5 | 未开始；全量平台部署不再是个人首版依赖 |
+| 2026-11-10 追加 | [U 统一桌面客户端](milestones/U-universal-desktop.md) | Mac、Windows | 共用原前端、平台宿主适配、Dravion 功能与品牌头像 | 契约、窗口与构建分别留证，明确两端能力差异 | 两端目录包完成，Mac 隔离验收通过；Windows 实机未验收 |
+| 2026-11-11 追加 | A2.1 开放式基础设施 P0 | 全部 | 实际代码审计、依赖图、Contract Inventory、Core／Host 边界、十项下一阶段任务 | 审计器可重跑，文档路径与符号可复核，现有 verify 不退步 | P0 方案与审计已落地；Phase 1–5 未开始 |
+
+## U 统一桌面客户端（R82，2026-11-11）
+
+新入口保留 OpenMausBot 的聊天、侧栏、主题和头像编辑，Dravion 扩展页承载助手、员工、项目任务与知识等功能。旧源码保留；Mac 的原生宿主使用原数据写锁，Windows 的聊天和项目复用现有执行核心。
+
+U0-U4 的源码与适配已落地，客户端 6 个测试文件共 206 项通过，类型检查通过，原生宿主 12 项测试通过。浅深色、连续聊天、停止、重新载入、旁聊、助手配置、知识、项目和独立浏览器已有隔离窗口证据；fixture 没有调用真实模型。
+
+U5 已归档两端目录包、签名和哈希、Mac 开发与打包窗口复验及进程清理结果，见[完成记录](milestones/U-universal-desktop.md#9-完成记录)与[报告](reports/2026-11-10-universal-desktop.md)。Windows 实机、真实模型回归及未接入新壳的原生功能分别保留未验收或未支持状态，不提升其他 D／E／FE 阶段的完成等级。
+
+## M1 完成记录（2026-10-28）
+
+| # | 任务 | 证据 |
+| --- | --- | --- |
+| 1.1 | 单仓脚手架（npm workspaces、TS 7、vitest） | `npm run verify` 通过 |
+| 1.2 | 契约（TaskSpec、RunEvent、RunOutcome、Verification、PackManifest、ToolEffect、AgentProfile、CredentialMode） | `packages/contracts/test` 8 个测试 |
+| 1.3 | 状态机 | `packages/core/test/task-state.test.ts`（穷举 11×11 迁移） |
+| 1.4 | 审批策略合并 | `packages/core/test/approval-policy.test.ts` |
+| 1.5 | TaskWorkflow | `apps/orchestrator/test/task-workflow.test.ts`：12 个场景（成功、准入拒绝、校验重试、partial、Run 失败、审批通过 / 拒绝 / 超时、用户操作完成 / 超时、运行中取消、审批中取消） |
+| 1.6 | compose core | **移到 M2**（v1.1 组件调整后再写） |
+| 1.7 | 边界检查 | `scripts/check-boundaries.mjs`，已纳入 `verify` |
+
+## 源码导入（2026-10-28，按 ADR-023）
+
+scaffold-master → `platforms/admin`；new-api → `platforms/model-gateway`；REA → `packs/rea/upstream`。详见 `docs/source-provenance.md`。建议的第一个提交是“原样导入”，以后的修改另外提交。
+
+## M2 实现索引（已完成）
+
+| # | 任务 | 位置 | 验收 |
+| --- | --- | --- | --- |
+| 2.1 | `infra/compose.yaml` core profile：Postgres（Dravion / Temporal）、Temporal + UI；new-api 在 M3 使用独立 MySQL 库 | `infra/` | `docker compose --profile core up` 后健康检查通过 |
+| 2.2 | `packages/db`：迁移（tasks、runs、run_events、approvals、artifacts、usage_records）+ RLS | `packages/db` | RLS 测试：工作区 A 读不到工作区 B 的数据 |
+| 2.3 | `packages/sandbox`：SandboxProvider（Docker；优先 runsc；降级需显式配置） | `packages/sandbox` | 创建 / 执行 / 销毁测试；超时强制销毁 |
+| 2.4 | `apps/runtime-host`：ACP 客户端（官方 TS SDK），映射 `session/update` → RunEvent | `apps/runtime-host` | 用一个最小 ACP 测试 Agent 跑契约测试 |
+| 2.5 | `agents/pi`：Pi Agent 镜像 | `agents/` | 真实 Pi 在沙箱中完成写文件任务（需要模型 Key） |
+| 2.6 | `runAgent` Activity 实现，接入 TaskWorkflow | `apps/orchestrator` | 端到端：提交任务 → completed，事件完整 |
+| 2.7 | 许可边界检查：C/D/E 类代码不得出现在 `apps/`、`packages/`、`third_party/` | `scripts/` | 纳入 `verify` |
+
+## M3 完成记录（2026-10-28）
+
+`npm run verify`（67 项单测）、`npm run test:integration`（19 项）和 `npm run e2e:m3` 全部通过。真实调研产出 `report.md` 并验证 3 个来源；模型预扣拒绝与工具额度用尽均触发 `BUDGET_EXCEEDED`；越权、SSRF、出网策略、幂等并发和资源回收有测试证据。详情及命令见 [M3 完成记录](milestones/M3-gateways.md#10-完成记录与复现)。工作区独立余额准入留在 M4，审批与 Connection 凭据注入留在 M5。
+
+## 外部配置与后续阶段输入
+
+- M2、M3：本地模型配置与 new-api 初始化已完成，凭据保存在忽略的 `.env`、`infra/compose.env`。
+- M5：公众号测试号的 AppID/Secret、小红书测试账号；REA 用的分析样本（使用你有权分析的文件）。
+
+## D1 桌面客户端交付（2026-10-30）
+
+本机桌面端已迁入 `platforms/desktop`。在先前的迁移、签名与 DeepSeek 压缩会话修复基础上，新增常驻会话池、Codex 连接器、员工拖放、提问续接、内嵌额度及完整执行输出，之后又加入时间预算检查点、并行执行、里程碑分阶段、失败续做、版本管理和微信远程。
+
+- **拖放与侧栏选中色已重新实现**：分工计算抽成 `RelayAssignment`（有单元测试），拖放与岗位菜单写回同一组绑定；侧栏不用 List 的系统选中，选中背景自绘为中性灰，键盘焦点下也不变蓝。
+- **D1 完成记录（最新一条）**：原生测试 70 项（Core、Codex、额度、分工 4 套件 65 项 + 会话 5 项），根仓库 `npm run verify` 130 项；签名包版本 `1.0.0`、构建号 `20261030130745`。
+- **当前交付状态（快照：2026-10-30 23:01 后，`desktop/scheduler-visuals` @ `29d2a83`，`platforms/desktop` 无未提交改动）**：`python3 Scripts/test.py` 95 项通过（4 套件 85 项 + 会话 2 套件 10 项），`npm run verify` 17 个文件 130 项通过。`platforms/desktop/release/Dravion.app` 为版本 `1.1.0`、构建号 `20261030224614`（22:48:34 打包，签名校验通过），打包时间在 `319eebe`（22:46）之后、`29d2a83`（23:01）之前，未确认包含 `29d2a83`。分支仍在提交，此后的数字以 D1 完成记录为准。
+- **与记录的差异**：多出的 25 项是记录之后的提交新增的测试。按源码中的 `@Test` 声明数：`a3d842f` 75、`c83166b`/`67c45d7` 77、`b461d83` 80、`5b3438d`/`0087747` 89、`28ea198` 90、`ee6fab0` 92、`b3428d6`/`1a44e2e`/`319eebe` 94、`29d2a83` 95。记录的 70 与 `a3d842f` 声明数 75 之间差 5 项，原因未追查。历史复验（均通过）：`67c45d7` 77 项、`28ea198` 90 项、`b3428d6` 94 项（构建号 `20261030221701`）。`c83166b` 至 `29d2a83` 的提交和 `1.1.0` 的打包还没写进 D1 完成记录，需在 [D-desktop-client.md](milestones/D-desktop-client.md) 补记。
+- **待用户在真实窗口核对四项**（会话无辅助功能和录屏权限，只有离屏渲染与单元测试）：员工拖放、键盘焦点下的侧栏选中色、用量页“按会话”详情（会话 ID、分类、搜索、分页）、调度台运行中动效（彗星环、流动连线、Live 横幅）。
+- 原客户端共享实时状态须由其开放同一控制服务。使用入口见 [桌面 README](../platforms/desktop/README.md)，证据与限制见 [D1 完成记录](milestones/D-desktop-client.md)。D2–D8 服务端联调未开始，QQ 登录本轮仅核对接入方案。
+
+## 2026-11-01 状态对齐与 E 扩展
+
+上文 D1 部分保留 2026-10-30 的交付快照。后续 D5 服务端设备／租约与 D6 桌面运行器首版已完成，详见 [2026-10-31 记录](/Users/dragonfly/codeproject/Dravion/docs/milestones/D-desktop-client.md)；Pack、产物上传、设备可用时段／管理与完整部署联调仍待做，归入 E7，不把临时 Postgres 契约联调等同完整生产验收。
+
+| 阶段 | 内容 | 状态 |
+| --- | --- | --- |
+| E0 | 旧功能基线、v2 契约、三种完成策略、来源／授权与抽取边界 | 需求与方案已写入；待实现 |
+| E1 | 长期员工、独立线程／记忆、原生执行器能力 | 待实现 |
+| E2 | 持久群聊、规则路由、邮箱、原子移交、分支回执 | 待实现 |
+| E3 | 文件 manifest、OpenCode 证据、Lancer 快照／Diff／报告 | 待实现 |
+| E4 | 版本化工作流、后台宿主、Routine、审批／定时／webhook／人工阶段门 | 待实现 |
+| E5 | 工作树、终端／开发预览、PR／CI 与集成后验收 | 待实现 |
+| E6 | Goose Recipe、MCP 统一配置、扩展视图与富产物 | 待实现 |
+| E7 | 本机／远程／容器后端与 D6 完整链路 | 待实现 |
+| E8 | 数据迁移、原有功能回归、全场景、签名交付与来源清单 | 待实现 |
+
+所有来源均已纳入，阶段排序不代表降为可选；业务依赖、任务编号和退出条件以 E 文档为详细计划，前端落点与保留验收由下列 FE 子计划细化。旧任务保持 verified，新 Routine／普通对话默认 turn，新委派分支默认 receipt，实施后通过策略矩阵验证。
+
+## 2026-11-01 前端子计划（原界面保持不变）
+
+| 阶段 | 内容 | 对应 E 阶段 | 状态 |
+| --- | --- | --- | --- |
+| FE0 | 现有界面基线、来源边界、共享投影与跨窗口契约 | E0 | 文档已纳入；截图、契约实现待做 |
+| FE1 | 独立原生工作台、菜单入口、窗口与资源生命周期 | E0、E1 | 待实现 |
+| FE2 | 员工私聊、常驻群、待处理与协作通知 | E1、E2 | 待实现 |
+| FE3 | 分支、报告、文件交接、快照 Diff、审查与完成显示 | E2、E3、E5 | 待实现 |
+| FE4 | 后台工作、触发设置、可视化画布、版本／运行记录、人工阶段交接 | E4 | 待实现 |
+| FE5 | 任务看板、代码工作区、模板、MCP、运行位置和扩展视图 | E5、E6、E7 | 待实现 |
+| FE6 | 真实事件、命令、后台与多端联调，失败恢复 | E1–E7 | 待实现 |
+| FE7 | FK01–FK08 保留验收、UI-AC01–UI-AC30、签名打包与回退 | E8 | 待实现 |
+
+FE 是 E 的前端子计划，不另算一套业务状态或放宽 E 的完成条件。完整能力为 UI01–UI17；原页面截图／交互、未打开工作台时的资源开销、双窗口一致性均须有证据，不能以新页面可展示代替原界面保留验收。
+
+## 2026-11-02 知识库阅读工作台与会话轨迹交付
+
+- R35：按用户已选方案落地知识库双栏阅读、窄窗口列表／正文切换、来源与修订、搜索筛选、入库记录、采集及编辑；面试与成长只使用已有知识，K2–K5 能力状态明确。详见 [K1 完成记录](/Users/dragonfly/codeproject/Dravion/docs/milestones/K-knowledge-base.md)。
+- R38：会话与轨迹共用事件分组；顶部图例、事件筛选和对话定位；原生移植 Lancer Light UI，修复旧节点重现时误播飞线。详见 [D 完成记录](/Users/dragonfly/codeproject/Dravion/docs/milestones/D-desktop-client.md)。
+- 自动验证：原生 142 项，项目级 163 项；边界、许可和类型检查通过。签名应用在 `platforms/desktop/release/Dravion.app`，最终构建号、校验和、30 张浅／深色布局图及日志在 `platforms/desktop/.build/knowledge-ui-20261102/`。
+- 实际点击和实时动效观感因 Mac 锁屏未验收。K2 自动提炼、K3 分析采集、K4 员工复用／FSRS、K5 同步继续按原计划推进；本轮不改变它们的完成状态。工作区未提交、未推送。
+
+## 2026-11-03 Q 源码复用执行（QR0–QR6）
+
+按 [Q 源码复用执行手册](milestones/Q-source-reuse-execution.md) 完成七个批次，每批都交付代码、可复现证据与报告，完成记录已追加到手册第 9 节。
+
+- QR0 固定源码与基线：33 个可取得源码的文件逐项复核 git blob 与 SHA-256（0 处不一致），8 个待查文件读完并记录判断，基线与工具链落盘。
+- QR1 能力快照与统一门控：七类执行器 × 四条传输的能力表带证据，门控接在调度器与执行器两侧，`ToolAllowlist` 改为快照投影，设备契约升 v2 且 v1 照常派单。
+- QR2 派发恢复：批准与派发意图同事务，意图 ID 由倡议算出并唯一约束，建任务按它查重；两个断点用真实子进程退出验证。
+- QR3 模块内容身份：脚本与 Pack 共用一套规范化与指纹，Swift／TypeScript 对齐同一份第三方生成的夹具；扩权不继承旧授权，副作用前重新核对。
+- QR4 逐级回执与快照覆盖：孙级回执先到直接父级，批次按回执身份去重、消费与唤醒同事务；快照补齐四态与跳过原因（含子模块、稀疏检出、合并冲突）。
+- QR5 会话归属与上下文预算：早到事件有界暂存并回放一次，原生恢复与分叉分开协商，预算保护约束与未完成事项，换会话写移交记录并在真实交付时记消费时间。
+- QR6 值班预算与去重：周期身份由员工＋日程版本＋计划时间确定且只认领一次，每日预算在调用模型前拦下，四种重复被识别。
+
+自动验证：原生 307 项 / 26 个 suite，项目级 206 项 / 23 个文件，边界与许可检查通过（33 个已登记来源），`swift build --product Relay` 通过。
+
+界面已补上四处：员工设置里的能力提示与每日值班预算（含当天用量）、已批准但派发未完成的卡片与「重新派发」、脚本卡片的内容身份与「按当前内容授权」、快照「部分／失败」的通知。
+
+真实模型评测已补跑：本机 Codex 0.166.0 与 DeepSeek Harness 0.2.1-rc.5 各跑四轮——连接冒烟（两轮调用＋续接）、值班（只提议）、完整任务（真改文件）、心跳→派发→执行全链路。DSH 全链路跑通（任务 36,266 token 完成并改了 README）；Codex 全链路先撞上真实限流（暂停并给出恢复时间），额度恢复后重跑成功（任务 38,125 token 跑完）。报告在 `docs/reports/2026-11-03-qr-real-model-eval.md`；顺带修掉 DSH 边界插件误拒别的目录会话、以及 /tmp 与 /private/tmp 判等的问题。
+
+多轮稳定性：完整任务模式跑了 8 轮（DSH 3 轮全成功；Codex 5 轮里前 3 轮撞出「测试阶段被当成要调模型」的预算暂停缺陷，修完后成功）。详见真实评测报告 §11。
+
+值班模式 4 轮、全链路模式 5 轮也跑过：13 轮真实调用成功 10 轮，3 次失败都有明确原因（1 次上游限流、2 次已修的预算暂停缺陷）。
+
+明确未验收的部分（不写成通过）：13 轮是逐模式小样本，不等于稳定；QR5 的跨进程 UDS 端到端与真实原生分叉没有夹具，早到事件隔离区与移交记录也只在模块日志里、没有界面；QR4 的超时与中断恢复没有真实计时测试；去重原因只在错误提示与通知里，没有列表视图。工作区未提交、未推送。
+
+报告见 `docs/reports/2026-11-03-qr0-…` 至 `…-qr6-…`，证据在各报告同名的 `docs/reports/assets/` 目录。
+
+## Windows 端的历史暂缓记录（ADR-041，2026-11-03）
+
+用户在 2026-11-03 问过「只适配 mac 能不能上 Windows」，当时按 [ADR-041](decisions.md)只记录、不实施。用户已在 2026-11-06 通过 R54／ADR-043 启动 [Windows 首版](milestones/D-windows-client.md)，又在 2026-11-10 通过 R82／ADR-061 授权统一桌面入口；本节保留早期评估依据。
+
+现状是一句话：逻辑可移植，界面不可移植。`Sources/RelayCore` 14,101 行，依赖 Foundation／CryptoKit／SQLite3 与少量 Darwin／Security；`Sources/Relay` 112,616 行，43 个文件直接依赖 AppKit／SwiftUI／WidgetKit／Accessibility，另有 Sparkle 与 WidgetKit 小组件，`Package.swift` 锁在 macOS 14。
+
+当时评估过复用 Node/TS 栈、移植 Swift 逻辑层、只做平台客户端三条路线。实际 R54 采用既有 Electron 核心，R82 继续复用该核心并共用界面，没有宣称 RelayCore 已能在 Windows 编译。目标平台构建与实机证据仍须分别记录。
+
+## D／FE 刘海屏任务状态（2026-11-05，R48）
+
+OpenBot 刘海屏组件已原生适配，提供任务摘要、待处理提醒、原会话／收件箱定位和显示开关。签名新版已启动，352 项桌面测试、231 项仓库测试通过，22 张离屏图与 7 张真实窗口图已留存。
+
+实物刘海遮挡、多屏热插拔与纯鼠标悬停仍需现场复核；本次不变更其他 D／FE 任务的验收状态。源码、长期证据和复核入口见 [R48 交付报告](reports/2026-11-05-openbot-notch.md)。
+
+## D WorkBuddy 会话定位与恢复（2026-11-05，R18、R26、R29、G3）
+
+已补齐 WorkBuddy 5.9.3 项目分组、自动标题关联、侧栏恢复、完整消息与轮次核对，以及发送意图持久化。读取失败、回执丢失或重启后接回原结果，保留未确认调用的项目锁。
+
+真实原任务的既有回答已读回，没有重发；签名新版已启动，应用内检测成功。原生 371 项和仓库 231 项测试通过，原业务任务未重新执行。证据、历史失败及未验证边界见 [修复报告](reports/2026-11-05-workbuddy-strict-adaptation.md)。
+
+## D／FE 小组件自由拖动与四边吸附（2026-11-05，R48）
+
+已实现标题条拖动、松手吸附四边、按屏幕记住位置与恢复默认；底部向上展开。组件 21 项、原生全量 382 项及仓库 231 项测试通过，签名包 `20261105113040` 已生成，代码、截图和验证记录已留存。
+
+解锁后已在构建 `20261105144328` 补查四边辅助功能移动和展开，底部向上显示；测试应用已退出，空闲的日常应用已更新。实际鼠标拖动仍在工具投递前报窗口定位失败，多屏和实体刘海尚无现场结论。证据性质、失败与复核步骤见 [拖动与吸附报告](reports/2026-11-05-notch-drag-snap.md)，不据此修改其他 D／FE 的验收状态。
+
+## D／FE 问题背景与醒目回答弹窗（2026-11-05，R49）
+
+已增加问题背景、选项影响、居中弹窗、持续回答入口与关闭后草稿保留。真实浅深色窗口确认初次／重开焦点、键盘输入、粘贴、选项及澄清草稿、遮罩和关闭行为；测试问题有明确预览标记。
+
+本轮构建 `20261105144328` 已签名并启动。34 项针对性、393 项显式串行原生全量和仓库 231 项测试通过；默认原生并发的 Codex／WorkBuddy 超时仍保留为未解决的测试限制。代码、18 张图片和可复核记录见 [回答弹窗报告](reports/2026-11-05-question-clarity.md)。并行开发的后续边缘收起样式按其自己的构建与证据验收。
+
+## P 私人管家与本地记忆（2026-11-05，R50–R52）
+
+私人管家已增加稳定聊天、本地个人记忆、原话与修订校验、项目背景和有界词法RAG。聊天复用当前回复提炼记忆，附加背景约3200 tokens以内；用户规则用于提醒冲突，执行工作沿用现有派任务入口。版本1.1.0／20261105204010已签名安装并现场核查。
+
+用户确认投资项目本人本地私人知识库书面授权后，文章中的七个项目合计导入2185份文档、2999个不同卡片，所有回执核对存在。投资项目新增935个片段，包括919篇正文、5篇图中文字和1份许可。授权与覆盖见 [追加报告](reports/2026-11-05-personal-butler-investment.md)；外链全文与图片全部视觉细节未声称读完。
+
+原生410项串行测试和真实DeepSeek管家调用通过；边界、许可、类型检查与182项非工作流测试通过。npm verify两次60秒超时，49项Temporal工作流组未完整结束；当前Codex上游403，均不写成通过。用户已明确选择管家“提醒和建议，由我决定”。P07资料范围与P08验证边界见 [P完成记录](milestones/P-personal-butler.md) 与 [私人管家报告](reports/2026-11-05-personal-butler.md)。本轮未提交、未推送。
+
+## 聊天消息排版（2026-11-06，R55）
+
+员工私聊、常驻群和私人管家的消息已共用原生 Markdown 正文，改善作者层级、段落、列表、代码和表格，保留原文复制与图片预览。六项新增正文测试、原生全量命令和仓库 231 项测试通过；签名包 `20261106105305` 已用隔离数据检查浅深色和关键操作，21 张截图及操作证据进入仓库。
+
+日常应用仍在执行及排队任务，本轮没有重启或替换；已验收包保留在 `platforms/desktop/release/chat-message-ui/Dravion.app`。详细完成范围与验证边界见 [前端完成记录](milestones/E-frontend-integration.md#2026-11-06r55-聊天消息排版) 和 [聊天排版报告](reports/2026-11-06-chat-message-ui.md)。未提交、未推送。
+
+## 私人管家交互（2026-11-06，R56）
+
+已按 21st.dev 的 AI Prompt Box 同类高收藏参考整理开场、输入与背景选择，增加记忆搜索／类型／状态筛选和本轮参考说明。原生串行命令与仓库 231 项测试通过；签名包 `20261106112909` 单独保存在 `release/personal-butler-ui/Dravion.app`。浅色真实交互通过，深色布局已离屏核对，剩余现场检查因锁屏等待解锁。
+
+日常应用有排队及待确认任务，尚未切换新版。来源、截图、测试及状态见 [管家界面报告](reports/2026-11-06-personal-butler-ui.md) 与 [P 完成记录](milestones/P-personal-butler.md)。未提交、未推送。
+
+同日解锁补验已完成：修复记忆页辅助功能读取崩溃，深色记忆操作与最终发行包的浅色重启保存、参考浮层均通过。原生串行回归退出 0（两项按条件跳过），完整仓库 231 项测试通过。最终签名包为 `platforms/desktop/release/Dravion.app`、构建 `20261106195337`，尚未安装；原独立包已由其他任务清理。当前状态与永久证据见 [记忆交互补验报告](reports/2026-11-06-butler-memory-validation.md)。
+
+## 输入历史与未发送草稿（2026-11-07，R60）
+
+↑／↓ 已可在消息和任务输入中恢复文字、图片、文件及未发送草稿，多行编辑、中文输入法和 @ 候选保持原行为。503 项原生测试、231 项仓库测试和十一项真实窗口操作通过，签名构建 `20261107125256` 已安装启动并验收，旧构建已清理。永久证据与交付状态见 [输入历史报告](reports/2026-11-07-input-history.md)。
+
+## Cindy 参考方案（2026-11-08 开始，2026-11-09 完成，R72—R76）
+
+本轮配置证据、异步设置版本校验、按需能力说明、员工专属技能和受限结果组件已接入原生桌面端。普通回复与通知不新增模型唤醒，既有明确子任务回执仍按批次投递一次。开发方案和逐项退出条件见 [P 完成记录](milestones/P-cindy-adaptation.md)。
+
+针对性 102 项通过；原生完整清单 659 项分五组覆盖，657 执行通过、2 条件跳过，各组均低于 60 秒；仓库 231 项及边界、许可、类型检查通过。已完成中文技能新增/编辑/启停、发行包重启保存和三个会话入口的只读结果检查，14 张离屏图及原生证据已归档。
+
+共享构建 `20261108235644` 已安装。本轮未发送真实模型请求，未量化节省效果；安装前后完整设置等价性受原始哈希口径限制，未声称全部一致。证据、复核命令和局限见 [落地报告](reports/2026-11-08-cindy-adaptation.md)。未提交、未推送。
+
+## 本机交互终端（2026-11-09，R79）
+
+macOS 右上角按钮已接入输入框下方的真实 PTY 终端，支持多标签、目录、字号与高度，收起和切页保留 shell 及草稿。固定复用 SwiftTerm MIT 源码；终端由用户操作，既有 Agent 调度与权限保持。终端六项、会话目标 94 项和仓库 231 项测试通过，浅深色真实窗口及进程回收已验证。
+
+原生全量六项调度／本地 HTTP 超时，独立复跑通过，未宣称全量通过。签名调试包 1.1.0／20261109123359 保留在 `platforms/desktop/release/local-terminal/Dravion.app`，本轮未覆盖安装、提交或推送。证据见 [终端报告](reports/2026-11-09-local-terminal.md) 与 [D 完成记录](milestones/D-desktop-client.md)。
+
+## OpenManus 三项机制（2026-11-10 已实施，替代 H5 原草案）
+
+[OpenManus 调研](research/openmanus-2026-11-10.md) 的三项建议已按用户确认的 ADR-060 适配现有宿主。[H 阶段文档](milestones/H-autonomous-employees.md) 保留原草案的历史，但默认关闭开关、连续两次重复和新增 RelayToolObservation 的旧设计不再作为待办。
+
+当前实现为每次宿主调用的五字段摘要、连续三次完整结果重复后的单次纠偏，以及工具失败分类与长输出证据保留。权限、预算及未知结果保护继续有效，不引入 OpenManus 的 Flow 或运行时。代码与首次发行见 [实施报告](reports/2026-11-10-openmanus-step-guidance.md)；来源阻断已解除、文件锁已修复，完整原生与仓库验证现已通过，当前安装状态见 [完成报告](reports/2026-11-10-openmanus-regression-completion.md)。

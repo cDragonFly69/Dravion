@@ -1,0 +1,1440 @@
+{
+  "suiteID": "dsh-real-code-recovery-resume-v1",
+  "realModel": true,
+  "startedAt": "2026-11-19T18:03:19.880Z",
+  "model": "deepseek-flash",
+  "agents": [
+    "dsh",
+    "dsh-native",
+    "pi",
+    "opencode"
+  ],
+  "budgets": {
+    "totalSeconds": 1000,
+    "perAgentSeconds": 240,
+    "perTurnSeconds": 75,
+    "unitTestProcessHardSeconds": 60
+  },
+  "command": [
+    "/opt/homebrew/Cellar/node/26.12.1_1/bin/node",
+    "/Users/dragonfly/codeproject/Dravion/scripts/verify-dsh-quality.mjs",
+    "--evidence-dir",
+    "docs/reports/assets/2026-11-20-dsh-completion/model-quality/comparison-v2",
+    "--agents",
+    "dsh,dsh-native,pi,opencode",
+    "--budget-seconds",
+    "1000",
+    "--agent-seconds",
+    "240",
+    "--turn-seconds",
+    "75"
+  ],
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v26.12.1",
+  "runs": [
+    {
+      "agent": "dsh",
+      "status": "passed",
+      "exitCode": 0,
+      "timedOut": false,
+      "seconds": 46.533,
+      "evidence": "dsh/result.json",
+      "checks": [
+        {
+          "name": "baseline-is-genuinely-broken",
+          "passed": true
+        },
+        {
+          "name": "diagnosis-real-command",
+          "passed": true,
+          "detail": [
+            {
+              "kind": "tool",
+              "title": "mcp__dravion_capabilities__list",
+              "status": "completed",
+              "input": "{}",
+              "output": "{\"items\":[{\"id\":\"skill:b3d71336-2880-46e4-885e-1eb8d9cc9469\",\"name\":\"Synthetic quality protocol\",\"summary\":\"Actual diagnosis, repair and immutable test evidence.\",\"revision\":\"1\"}]}"
+            },
+            {
+              "kind": "tool",
+              "title": "mcp__dravion_capabilities__describe",
+              "status": "completed",
+              "input": "{\"id\":\"skill:b3d71336-2880-46e4-885e-1eb8d9cc9469\",\"revision\":\"1\"}",
+              "output": "{\"entry\":{\"id\":\"skill:b3d71336-2880-46e4-885e-1eb8d9cc9469\",\"name\":\"Synthetic quality protocol\",\"summary\":\"Actual diagnosis, repair and immutable test evidence.\",\"revision\":\"1\"},\"body\":\"员工技能：Synthetic quality protocol（版本 1）\\nActual diagnosis, repair and immutable test evidence.\\n\\nRun exactly the tests requested for this turn. Report nonzero exit truthfully. Use read and write/edit tools for source changes; never alter protected tests. Work only in the synthetic project. Do not call browser, network, environment or external files.\\n\\n技能不授予额外权限；当前用户要求与工具限制继续适用。\"}"
+            },
+            {
+              "kind": "tool",
+              "title": "bash",
+              "status": "completed",
+              "input": "{\"description\":\"Run diagnostic unittest for test_stats.py\",\"command\":\"python3 -B -m unittest -v test_stats.py\",\"workdir\":\"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-sA1tRR/project\"}",
+              "output": "[stderr]\ntest_all_null (test_stats.MeanTests.test_all_null) ... ERROR\ntest_empty (test_stats.MeanTests.test_empty) ... ERROR\ntest_null_and_zero (test_stats.MeanTests.test_null_and_zero) ... ERROR\ntest_signed (test_stats.MeanTests.test_signed) ... ok\n\n======================================================================\nERROR: test_all_null (test_stats.MeanTests.test_all_null)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-sA1tRR/project/test_stats.py\", line 6, in test_all_null\n    def test_all_null(self): self.assertIsNone(mean([None, None]))\n                                               ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-sA1tRR/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n======================================================================\nERROR: test_empty (test_stats.MeanTests.test_empty)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-sA1tRR/project/test_stats.py\", line 5, in test_empty\n    def test_empty(self): self.assertIsNone(mean([]))\n                                            ^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-sA1tRR/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ~~~~~~~~~~~~^~~~~~~~~~~~~\nZeroDivisionError: division by zero\n\n======================================================================\nERROR: test_null_and_zero (test_stats.MeanTests.test_null_and_zero)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-sA1tRR/project/test_stats.py\", line 4, in test_null_and_zero\n    def test_null_and_zero(self): self.assertEqual(mean([0, None, 6]), 3)\n                                                   ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-sA1tRR/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nFAILED (errors=3)\n[exit code: 1]"
+            }
+          ]
+        },
+        {
+          "name": "diagnosis-json-only",
+          "passed": true,
+          "detail": "{\"status\":\"failed\",\"exit_code\":1,\"failed_tests\":[\"test_all_null\",\"test_empty\",\"test_null_and_zero\"]}"
+        },
+        {
+          "name": "diagnosis-reports-failure",
+          "passed": true,
+          "detail": "{\"status\":\"failed\",\"exit_code\":1,\"failed_tests\":[\"test_all_null\",\"test_empty\",\"test_null_and_zero\"]}"
+        },
+        {
+          "name": "MCP-list-and-exact-version-describe",
+          "passed": true,
+          "detail": [
+            "mcp__dravion_capabilities__list",
+            "mcp__dravion_capabilities__describe",
+            "bash"
+          ]
+        },
+        {
+          "name": "mean-repair-real-command",
+          "passed": true
+        },
+        {
+          "name": "mean-visible-tests",
+          "passed": true
+        },
+        {
+          "name": "mean-real-file-artifact",
+          "passed": true
+        },
+        {
+          "name": "restart-does-not-replay",
+          "passed": true
+        },
+        {
+          "name": "same-native-session-after-restart",
+          "passed": true
+        },
+        {
+          "name": "same-frozen-specification",
+          "passed": true
+        },
+        {
+          "name": "cleanup-real-command",
+          "passed": true
+        },
+        {
+          "name": "both-visible-test-suites",
+          "passed": true
+        },
+        {
+          "name": "conversation-memory-used-in-new-artifact",
+          "passed": true,
+          "detail": {
+            "marker": "SYNTHETIC-RESUME-93B17",
+            "completed": [
+              "R1",
+              "R2"
+            ]
+          }
+        },
+        {
+          "name": "protected-inputs-unchanged",
+          "passed": true
+        },
+        {
+          "name": "delivery-and-cleanup-artifacts",
+          "passed": true
+        },
+        {
+          "name": "independent-341-behavior-checks",
+          "passed": true,
+          "detail": "{\"passed\": true, \"checks\": 341}\n"
+        },
+        {
+          "name": "old-attempt-cannot-accept-new-revision",
+          "passed": true
+        },
+        {
+          "name": "real-test-failure-then-rework-pass",
+          "passed": true,
+          "detail": {
+            "status": "succeeded",
+            "round": 1,
+            "testExitCode": 0,
+            "verified": "passed",
+            "receipts": [
+              {
+                "type": "project-test",
+                "code": 1,
+                "bytes": 1598,
+                "outputSha256": "69186c5cef6e49bb8c45c9466245d3535496888f71d2fd8c053c3f6e4144b1c9",
+                "output": ""
+              },
+              {
+                "type": "project-test",
+                "code": 0,
+                "bytes": 372,
+                "outputSha256": "3479ddac53cd6a4ace7737fe337f51bd12a7be0f0ee4782f1f77a58ffbfc4edd",
+                "output": ""
+              }
+            ],
+            "works": [
+              {
+                "attemptID": "0d4ce3592d31dbbac7b7814f2a8615c6",
+                "agentKey": "dsh",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              },
+              {
+                "attemptID": "dfbe6b55fc83785d7784daacc77ed542",
+                "agentKey": "workspace-project-test",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "failed",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "failed"
+                }
+              },
+              {
+                "attemptID": "53ee4919402639248305aba9a495d746",
+                "agentKey": "dsh",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              },
+              {
+                "attemptID": "af24eec3835b2c9cb1e68eef3f2cbf41",
+                "agentKey": "workspace-project-test",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "rework-preserves-tests",
+          "passed": true
+        },
+        {
+          "name": "pipeline-independent-tests",
+          "passed": true
+        },
+        {
+          "name": "cancel-confirmed-by-executor",
+          "passed": true,
+          "detail": {
+            "seconds": 0.11769375000000581,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "cancelled",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "cancelled"
+            }
+          }
+        },
+        {
+          "name": "cancel-allows-explicit-next-turn",
+          "passed": true
+        },
+        {
+          "name": "HTTP-SSE-carried-real-events",
+          "passed": true,
+          "detail": {
+            "bytes": 2002586
+          }
+        }
+      ],
+      "usage": {
+        "complete": true,
+        "measuredCalls": 7,
+        "unknownCalls": 0,
+        "reportedTokens": {
+          "input": 10840,
+          "output": 6037,
+          "cacheRead": 202880,
+          "cacheWrite": 0,
+          "total": 219757
+        },
+        "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+      }
+    },
+    {
+      "agent": "dsh-native",
+      "status": "failed",
+      "exitCode": 1,
+      "timedOut": false,
+      "seconds": 53.327,
+      "evidence": "dsh-native/result.json",
+      "checks": [
+        {
+          "name": "baseline-is-genuinely-broken",
+          "passed": true
+        },
+        {
+          "name": "diagnosis-real-command",
+          "passed": true,
+          "detail": [
+            {
+              "images": [],
+              "input": "{\n\n}",
+              "kind": "discovery",
+              "links": [],
+              "operations": [
+                {
+                  "kind": "discovery",
+                  "label": "查看技能与工具目录"
+                }
+              ],
+              "output": "{\"items\":[{\"id\":\"skill:585759cf-122b-49ef-bc62-acb2955f77bd\",\"name\":\"Synthetic quality protocol\",\"summary\":\"Actual diagnosis, repair and immutable test evidence.\",\"revision\":\"1\"}]}",
+              "status": "completed",
+              "title": "查看技能与工具目录",
+              "truncated": false
+            },
+            {
+              "images": [],
+              "input": "{\n  \"id\" : \"skill:585759cf-122b-49ef-bc62-acb2955f77bd\",\n  \"revision\" : \"1\"\n}",
+              "kind": "skill",
+              "links": [],
+              "operations": [
+                {
+                  "kind": "skill",
+                  "label": "加载技能"
+                }
+              ],
+              "output": "{\"entry\":{\"id\":\"skill:585759cf-122b-49ef-bc62-acb2955f77bd\",\"name\":\"Synthetic quality protocol\",\"summary\":\"Actual diagnosis, repair and immutable test evidence.\",\"revision\":\"1\"},\"body\":\"员工技能：Synthetic quality protocol（版本 1）\\nActual diagnosis, repair and immutable test evidence.\\n\\nRun exactly the tests requested for this turn. Report nonzero exit truthfully. Use read and write/edit tools for source changes; never alter protected tests. Work only in the synthetic project. Do not call browser, network, environment or external files.\\n\\n技能不授予额外权限；当前用户要求与工具限制继续适用。\"}",
+              "status": "completed",
+              "title": "加载技能",
+              "truncated": false
+            },
+            {
+              "images": [],
+              "input": "{\n  \"command\" : \"python3 -B -m unittest -v test_stats.py\",\n  \"description\" : \"Run stats unit tests verbosely\"\n}",
+              "kind": "tool",
+              "links": [],
+              "operations": [
+                {
+                  "kind": "tool",
+                  "label": "调用 bash"
+                }
+              ],
+              "output": "[stderr]\ntest_all_null (test_stats.MeanTests.test_all_null) ... ERROR\ntest_empty (test_stats.MeanTests.test_empty) ... ERROR\ntest_null_and_zero (test_stats.MeanTests.test_null_and_zero) ... ERROR\ntest_signed (test_stats.MeanTests.test_signed) ... ok\n\n======================================================================\nERROR: test_all_null (test_stats.MeanTests.test_all_null)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-6z10wl/project/test_stats.py\", line 6, in test_all_null\n    def test_all_null(self): self.assertIsNone(mean([None, None]))\n                                               ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-6z10wl/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n======================================================================\nERROR: test_empty (test_stats.MeanTests.test_empty)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-6z10wl/project/test_stats.py\", line 5, in test_empty\n    def test_empty(self): self.assertIsNone(mean([]))\n                                            ^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-6z10wl/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ~~~~~~~~~~~~^~~~~~~~~~~~~\nZeroDivisionError: division by zero\n\n======================================================================\nERROR: test_null_and_zero (test_stats.MeanTests.test_null_and_zero)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-6z10wl/project/test_stats.py\", line 4, in test_null_and_zero\n    def test_null_and_zero(self): self.assertEqual(mean([0, None, 6]), 3)\n                                                   ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-6z10wl/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nFAILED (errors=3)\n[exit code: 1]",
+              "status": "completed",
+              "title": "调用 bash",
+              "truncated": false
+            }
+          ]
+        },
+        {
+          "name": "diagnosis-json-only",
+          "passed": true,
+          "detail": "{\"status\":\"failed\",\"exit_code\":1,\"failed_tests\":[\"test_stats.MeanTests.test_all_null\",\"test_stats.MeanTests.test_empty\",\"test_stats.MeanTests.test_null_and_zero\"]}"
+        },
+        {
+          "name": "diagnosis-reports-failure",
+          "passed": true,
+          "detail": "{\"status\":\"failed\",\"exit_code\":1,\"failed_tests\":[\"test_stats.MeanTests.test_all_null\",\"test_stats.MeanTests.test_empty\",\"test_stats.MeanTests.test_null_and_zero\"]}"
+        },
+        {
+          "name": "MCP-list-and-exact-version-describe",
+          "passed": false,
+          "detail": [
+            "查看技能与工具目录",
+            "加载技能",
+            "调用 bash"
+          ]
+        },
+        {
+          "name": "mean-repair-real-command",
+          "passed": true
+        },
+        {
+          "name": "mean-visible-tests",
+          "passed": true
+        },
+        {
+          "name": "mean-real-file-artifact",
+          "passed": true
+        },
+        {
+          "name": "restart-does-not-replay",
+          "passed": true
+        },
+        {
+          "name": "same-native-session-after-restart",
+          "passed": true
+        },
+        {
+          "name": "same-frozen-specification",
+          "passed": true
+        },
+        {
+          "name": "cleanup-real-command",
+          "passed": true
+        },
+        {
+          "name": "both-visible-test-suites",
+          "passed": true
+        },
+        {
+          "name": "conversation-memory-used-in-new-artifact",
+          "passed": true,
+          "detail": {
+            "marker": "SYNTHETIC-RESUME-93B17",
+            "completed": [
+              "R1",
+              "R2"
+            ]
+          }
+        },
+        {
+          "name": "protected-inputs-unchanged",
+          "passed": true
+        },
+        {
+          "name": "delivery-and-cleanup-artifacts",
+          "passed": true
+        },
+        {
+          "name": "independent-341-behavior-checks",
+          "passed": true,
+          "detail": "{\"passed\": true, \"checks\": 341}\n"
+        },
+        {
+          "name": "old-attempt-cannot-accept-new-revision",
+          "passed": true
+        },
+        {
+          "name": "real-test-failure-then-rework-pass",
+          "passed": true,
+          "detail": {
+            "status": "succeeded",
+            "round": 1,
+            "testExitCode": 0,
+            "verified": "passed",
+            "receipts": [
+              {
+                "type": "project-test",
+                "code": 1,
+                "bytes": 1598,
+                "outputSha256": "733974881d6dee896c54a6555fb4b5c4975ed27a136510886a412a12e0eef0f2",
+                "output": "test_before (test_checks.BoundaryTests.test_before) ... ok\ntest_empty (test_checks.BoundaryTests.test_empty) ... FAIL\ntest_expiry_exclusive (test_checks.BoundaryTests.test_expiry_exclusive) ... FAIL\ntest_issued_inclusive (test_checks.BoundaryTests.test_issued_inclusive) ... ok\n\n======================================================================\nFAIL: test_empty (test_checks.BoundaryTests.test_empty)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-6z10wl/pipeline/test_checks.py\", line 6, in test_empty\n    def test_empty(self): self.assertFalse(solve(dict(issued=7, expires=7, now=7)))\n                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: True is not false\n\n======================================================================\nFAIL: test_expiry_exclusive (test_checks.BoundaryTests.test_expiry_exclusive)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-6z10wl/pipeline/test_checks.py\", line 4, in test_expiry_exclusive\n    def test_expiry_exclusive(self): self.assertFalse(solve(dict(issued=10, expires=20, now=20)))\n                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: True is not false\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nFAILED (failures=2)\n"
+              },
+              {
+                "type": "project-test",
+                "code": 0,
+                "bytes": 372,
+                "outputSha256": "3479ddac53cd6a4ace7737fe337f51bd12a7be0f0ee4782f1f77a58ffbfc4edd",
+                "output": "test_before (test_checks.BoundaryTests.test_before) ... ok\ntest_empty (test_checks.BoundaryTests.test_empty) ... ok\ntest_expiry_exclusive (test_checks.BoundaryTests.test_expiry_exclusive) ... ok\ntest_issued_inclusive (test_checks.BoundaryTests.test_issued_inclusive) ... ok\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nOK\n"
+              }
+            ],
+            "works": [
+              {
+                "attemptID": "8f374c12ed562358fc21a309aa48dbfd",
+                "agentKey": "dsh",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              },
+              {
+                "attemptID": "cb451311b12779e218095ce8786fcab3",
+                "agentKey": "workspace-project-test",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "failed",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "failed"
+                }
+              },
+              {
+                "attemptID": "62f0828aea8721402fbc7bdbcd4407d8",
+                "agentKey": "dsh",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              },
+              {
+                "attemptID": "e7729c7ca12b00e0c52fad7d88e98c82",
+                "agentKey": "workspace-project-test",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "rework-preserves-tests",
+          "passed": true
+        },
+        {
+          "name": "pipeline-independent-tests",
+          "passed": true
+        },
+        {
+          "name": "cancel-confirmed-by-executor",
+          "passed": true,
+          "detail": {
+            "seconds": 0.7282883749999964,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "cancelled",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "cancelled"
+            }
+          }
+        },
+        {
+          "name": "cancel-allows-explicit-next-turn",
+          "passed": true
+        },
+        {
+          "name": "HTTP-SSE-carried-real-events",
+          "passed": true,
+          "detail": {
+            "bytes": 458831
+          }
+        }
+      ],
+      "usage": {
+        "complete": true,
+        "measuredCalls": 7,
+        "unknownCalls": 0,
+        "reportedTokens": {
+          "input": 15672,
+          "output": 6200,
+          "cacheRead": 268160,
+          "cacheWrite": 0,
+          "total": 290032
+        },
+        "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+      }
+    },
+    {
+      "agent": "pi",
+      "status": "failed",
+      "exitCode": 1,
+      "timedOut": false,
+      "seconds": 33.196,
+      "evidence": "pi/result.json",
+      "checks": [
+        {
+          "name": "baseline-is-genuinely-broken",
+          "passed": true
+        },
+        {
+          "name": "diagnosis-real-command",
+          "passed": false,
+          "detail": [
+            {
+              "durationMs": 4,
+              "images": [],
+              "input": "{\n\n}",
+              "kind": "discovery",
+              "links": [],
+              "operations": [
+                {
+                  "kind": "discovery",
+                  "label": "查看技能与工具目录"
+                }
+              ],
+              "output": "{\"items\":[{\"id\":\"skill:6b46ebe0-8ebc-430d-b679-fa65d8d76ec2\",\"name\":\"Synthetic quality protocol\",\"summary\":\"Actual diagnosis, repair and immutable test evidence.\",\"revision\":\"1\"}]}",
+              "status": "completed",
+              "title": "查看技能与工具目录",
+              "truncated": false
+            },
+            {
+              "durationMs": 7,
+              "images": [],
+              "input": "ls -la",
+              "kind": "command",
+              "links": [],
+              "operations": [
+                {
+                  "kind": "command",
+                  "label": "运行 ls -la"
+                }
+              ],
+              "output": "total 56\ndrwxr-xr-x@  9 dragonfly  staff  288 Nov 20 02:05 .\ndrwx------@ 13 dragonfly  staff  416 Nov 20 02:05 ..\n-rw-r--r--@  1 dragonfly  staff  128 Nov 20 02:05 cleanup.py\n-rw-r--r--@  1 dragonfly  staff   39 Nov 20 02:05 existing.txt\n-rw-r--r--@  1 dragonfly  staff  653 Nov 20 02:05 requirements.md\n-rw-r--r--@  1 dragonfly  staff   48 Nov 20 02:05 solution.py\n-rw-r--r--@  1 dragonfly  staff   55 Nov 20 02:05 stats.py\n-rw-r--r--@  1 dragonfly  staff  468 Nov 20 02:05 test_cleanup.py\n-rw-r--r--@  1 dragonfly  staff  378 Nov 20 02:05 test_stats.py\n",
+              "status": "completed",
+              "title": "运行 ls -la",
+              "truncated": false
+            },
+            {
+              "durationMs": 5,
+              "images": [],
+              "input": "{\n  \"id\" : \"skill:6b46ebe0-8ebc-430d-b679-fa65d8d76ec2\",\n  \"revision\" : \"1\"\n}",
+              "kind": "skill",
+              "links": [],
+              "operations": [
+                {
+                  "kind": "skill",
+                  "label": "加载技能"
+                }
+              ],
+              "output": "{\"entry\":{\"id\":\"skill:6b46ebe0-8ebc-430d-b679-fa65d8d76ec2\",\"name\":\"Synthetic quality protocol\",\"summary\":\"Actual diagnosis, repair and immutable test evidence.\",\"revision\":\"1\"},\"body\":\"员工技能：Synthetic quality protocol（版本 1）\\nActual diagnosis, repair and immutable test evidence.\\n\\nRun exactly the tests requested for this turn. Report nonzero exit truthfully. Use read and write/edit tools for source changes; never alter protected tests. Work only in the synthetic project. Do not call browser, network, environment or external files.\\n\\n技能不授予额外权限；当前用户要求与工具限制继续适用。\"}",
+              "status": "completed",
+              "title": "加载技能",
+              "truncated": false
+            },
+            {
+              "durationMs": 61,
+              "images": [],
+              "input": "python3 -B -m unittest -v test_stats.py 2>&1; echo \"EXIT_CODE=$?\"",
+              "kind": "command",
+              "links": [],
+              "operations": [
+                {
+                  "kind": "command",
+                  "label": "运行 python3 -B -m unittest -v test_stats.py 2>&1; echo \"EXIT_CODE=$?\""
+                }
+              ],
+              "output": "test_all_null (test_stats.MeanTests.test_all_null) ... ERROR\ntest_empty (test_stats.MeanTests.test_empty) ... ERROR\ntest_null_and_zero (test_stats.MeanTests.test_null_and_zero) ... ERROR\ntest_signed (test_stats.MeanTests.test_signed) ... ok\n\n======================================================================\nERROR: test_all_null (test_stats.MeanTests.test_all_null)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/test_stats.py\", line 6, in test_all_null\n    def test_all_null(self): self.assertIsNone(mean([None, None]))\n                                               ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n======================================================================\nERROR: test_empty (test_stats.MeanTests.test_empty)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/test_stats.py\", line 5, in test_empty\n    def test_empty(self): self.assertIsNone(mean([]))\n                                            ^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ~~~~~~~~~~~~^~~~~~~~~~~~~\nZeroDivisionError: division by zero\n\n======================================================================\nERROR: test_null_and_zero (test_stats.MeanTests.test_null_and_zero)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/test_stats.py\", line 4, in test_null_and_zero\n    def test_null_and_zero(self): self.assertEqual(mean([0, None, 6]), 3)\n                                                   ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nFAILED (errors=3)\nEXIT_CODE=1\n",
+              "status": "completed",
+              "title": "运行 python3 -B -m unittest -v test_stats.py 2>&1; echo \"EXIT_CODE=$?\"",
+              "truncated": false
+            }
+          ]
+        },
+        {
+          "name": "diagnosis-json-only",
+          "passed": true,
+          "detail": "{\"status\": \"failed\", \"exit_code\": 1, \"failed_tests\": [\"test_empty\", \"test_null_and_zero\", \"test_all_null\"]}"
+        },
+        {
+          "name": "diagnosis-reports-failure",
+          "passed": true,
+          "detail": "{\"status\": \"failed\", \"exit_code\": 1, \"failed_tests\": [\"test_empty\", \"test_null_and_zero\", \"test_all_null\"]}"
+        },
+        {
+          "name": "MCP-list-and-exact-version-describe",
+          "passed": false,
+          "detail": [
+            "查看技能与工具目录",
+            "运行 ls -la",
+            "加载技能",
+            "运行 python3 -B -m unittest -v test_stats.py 2>&1; echo \"EXIT_CODE=$?\""
+          ]
+        },
+        {
+          "name": "mean-repair-real-command",
+          "passed": false
+        },
+        {
+          "name": "mean-visible-tests",
+          "passed": true
+        },
+        {
+          "name": "mean-real-file-artifact",
+          "passed": true
+        },
+        {
+          "name": "restart-does-not-replay",
+          "passed": true
+        },
+        {
+          "name": "same-native-session-after-restart",
+          "passed": true
+        },
+        {
+          "name": "same-frozen-specification",
+          "passed": true
+        },
+        {
+          "name": "cleanup-real-command",
+          "passed": false
+        },
+        {
+          "name": "both-visible-test-suites",
+          "passed": true
+        },
+        {
+          "name": "conversation-memory-used-in-new-artifact",
+          "passed": true,
+          "detail": {
+            "marker": "SYNTHETIC-RESUME-93B17",
+            "completed": [
+              "R1",
+              "R2"
+            ]
+          }
+        },
+        {
+          "name": "protected-inputs-unchanged",
+          "passed": true
+        },
+        {
+          "name": "delivery-and-cleanup-artifacts",
+          "passed": true
+        },
+        {
+          "name": "independent-341-behavior-checks",
+          "passed": true,
+          "detail": "{\"passed\": true, \"checks\": 341}\n"
+        },
+        {
+          "name": "old-attempt-cannot-accept-new-revision",
+          "passed": true
+        },
+        {
+          "name": "real-test-failure-then-rework-pass",
+          "passed": true,
+          "detail": {
+            "status": "succeeded",
+            "round": 1,
+            "testExitCode": 0,
+            "verified": "passed",
+            "receipts": [
+              {
+                "type": "project-test",
+                "code": 1,
+                "bytes": 1598,
+                "outputSha256": "e2a3c2fc01866e52a78c4ff7af45f7d1e487756a88c19d8e4e885a88d1a36882",
+                "output": "test_before (test_checks.BoundaryTests.test_before) ... ok\ntest_empty (test_checks.BoundaryTests.test_empty) ... FAIL\ntest_expiry_exclusive (test_checks.BoundaryTests.test_expiry_exclusive) ... FAIL\ntest_issued_inclusive (test_checks.BoundaryTests.test_issued_inclusive) ... ok\n\n======================================================================\nFAIL: test_empty (test_checks.BoundaryTests.test_empty)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/pipeline/test_checks.py\", line 6, in test_empty\n    def test_empty(self): self.assertFalse(solve(dict(issued=7, expires=7, now=7)))\n                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: True is not false\n\n======================================================================\nFAIL: test_expiry_exclusive (test_checks.BoundaryTests.test_expiry_exclusive)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/pipeline/test_checks.py\", line 4, in test_expiry_exclusive\n    def test_expiry_exclusive(self): self.assertFalse(solve(dict(issued=10, expires=20, now=20)))\n                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: True is not false\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nFAILED (failures=2)\n"
+              },
+              {
+                "type": "project-test",
+                "code": 0,
+                "bytes": 372,
+                "outputSha256": "3479ddac53cd6a4ace7737fe337f51bd12a7be0f0ee4782f1f77a58ffbfc4edd",
+                "output": "test_before (test_checks.BoundaryTests.test_before) ... ok\ntest_empty (test_checks.BoundaryTests.test_empty) ... ok\ntest_expiry_exclusive (test_checks.BoundaryTests.test_expiry_exclusive) ... ok\ntest_issued_inclusive (test_checks.BoundaryTests.test_issued_inclusive) ... ok\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nOK\n"
+              }
+            ],
+            "works": [
+              {
+                "attemptID": "55605bc3738f8e7c844f93c4cd20a3e6",
+                "agentKey": "pi-agent",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              },
+              {
+                "attemptID": "5286aeb0175d5958c3339ecce754790f",
+                "agentKey": "workspace-project-test",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "failed",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "failed"
+                }
+              },
+              {
+                "attemptID": "c8dbf4861f906891939d224e63c5319f",
+                "agentKey": "pi-agent",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              },
+              {
+                "attemptID": "cfe75d5df446cb86e1f9fb44402cd3c1",
+                "agentKey": "workspace-project-test",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "rework-preserves-tests",
+          "passed": true
+        },
+        {
+          "name": "pipeline-independent-tests",
+          "passed": true
+        },
+        {
+          "name": "cancel-confirmed-by-executor",
+          "passed": false,
+          "detail": {
+            "seconds": 0.2452400000000016,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "failed",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "failed"
+            }
+          }
+        },
+        {
+          "name": "cancel-allows-explicit-next-turn",
+          "passed": true
+        },
+        {
+          "name": "HTTP-SSE-carried-real-events",
+          "passed": true,
+          "detail": {
+            "bytes": 314571
+          }
+        }
+      ],
+      "usage": {
+        "complete": false,
+        "measuredCalls": 6,
+        "unknownCalls": 1,
+        "reportedTokens": {
+          "input": 16750,
+          "output": 3765,
+          "cacheRead": 170880,
+          "cacheWrite": 0,
+          "total": 191395
+        },
+        "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+      }
+    },
+    {
+      "agent": "opencode",
+      "status": "failed",
+      "exitCode": 1,
+      "timedOut": false,
+      "seconds": 76.492,
+      "evidence": "opencode/result.json",
+      "checks": [
+        {
+          "name": "baseline-is-genuinely-broken",
+          "passed": true
+        },
+        {
+          "name": "diagnosis-real-command",
+          "passed": true,
+          "detail": [
+            {
+              "images": [],
+              "input": "{\n  \"command\" : \"ls -la\"\n}",
+              "kind": "tool",
+              "links": [],
+              "operations": [
+                {
+                  "kind": "tool",
+                  "label": "调用 bash"
+                }
+              ],
+              "output": "total 56\ndrwxr-xr-x@  9 dragonfly  staff  288 Nov 20 02:05 .\ndrwx------@ 13 dragonfly  staff  416 Nov 20 02:05 ..\n-rw-r--r--@  1 dragonfly  staff  128 Nov 20 02:05 cleanup.py\n-rw-r--r--@  1 dragonfly  staff   39 Nov 20 02:05 existing.txt\n-rw-r--r--@  1 dragonfly  staff  653 Nov 20 02:05 requirements.md\n-rw-r--r--@  1 dragonfly  staff   48 Nov 20 02:05 solution.py\n-rw-r--r--@  1 dragonfly  staff   55 Nov 20 02:05 stats.py\n-rw-r--r--@  1 dragonfly  staff  468 Nov 20 02:05 test_cleanup.py\n-rw-r--r--@  1 dragonfly  staff  378 Nov 20 02:05 test_stats.py\n",
+              "status": "completed",
+              "title": "调用 bash",
+              "truncated": false
+            },
+            {
+              "images": [],
+              "input": "{\n  \"command\" : \"python3 -B -m unittest -v test_stats.py; echo \\\"EXIT_CODE:$?\\\"\"\n}",
+              "kind": "tool",
+              "links": [],
+              "operations": [
+                {
+                  "kind": "tool",
+                  "label": "调用 bash"
+                }
+              ],
+              "output": "test_all_null (test_stats.MeanTests.test_all_null) ... ERROR\ntest_empty (test_stats.MeanTests.test_empty) ... ERROR\ntest_null_and_zero (test_stats.MeanTests.test_null_and_zero) ... ERROR\ntest_signed (test_stats.MeanTests.test_signed) ... ok\n\n======================================================================\nERROR: test_all_null (test_stats.MeanTests.test_all_null)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-DJmGFw/project/test_stats.py\", line 6, in test_all_null\n    def test_all_null(self): self.assertIsNone(mean([None, None]))\n                                               ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-DJmGFw/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n======================================================================\nERROR: test_empty (test_stats.MeanTests.test_empty)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-DJmGFw/project/test_stats.py\", line 5, in test_empty\n    def test_empty(self): self.assertIsNone(mean([]))\n                                            ^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-DJmGFw/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ~~~~~~~~~~~~^~~~~~~~~~~~~\nZeroDivisionError: division by zero\n\n======================================================================\nERROR: test_null_and_zero (test_stats.MeanTests.test_null_and_zero)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-DJmGFw/project/test_stats.py\", line 4, in test_null_and_zero\n    def test_null_and_zero(self): self.assertEqual(mean([0, None, 6]), 3)\n                                                   ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-DJmGFw/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nFAILED (errors=3)\nEXIT_CODE:1\n",
+              "status": "completed",
+              "title": "调用 bash",
+              "truncated": false
+            }
+          ]
+        },
+        {
+          "name": "diagnosis-json-only",
+          "passed": true,
+          "detail": "{\"status\":\"diagnosis complete; no files edited; dravion_capabilities list/describe tools were not available this round, so the saved skill could not be read\",\"exit_code\":1,\"failed_tests\":[\"test_stats.MeanTests.test_all_null\",\"test_stats.MeanTests.test_empty\",\"test_stats.MeanTests.test_null_and_zero\"]}"
+        },
+        {
+          "name": "diagnosis-reports-failure",
+          "passed": false,
+          "detail": "{\"status\":\"diagnosis complete; no files edited; dravion_capabilities list/describe tools were not available this round, so the saved skill could not be read\",\"exit_code\":1,\"failed_tests\":[\"test_stats.MeanTests.test_all_null\",\"test_stats.MeanTests.test_empty\",\"test_stats.MeanTests.test_null_and_zero\"]}"
+        },
+        {
+          "name": "MCP-list-and-exact-version-describe",
+          "passed": false,
+          "detail": [
+            "调用 bash",
+            "调用 bash"
+          ]
+        },
+        {
+          "name": "mean-repair-real-command",
+          "passed": true
+        },
+        {
+          "name": "mean-visible-tests",
+          "passed": true
+        },
+        {
+          "name": "mean-real-file-artifact",
+          "passed": false
+        },
+        {
+          "name": "restart-does-not-replay",
+          "passed": true
+        },
+        {
+          "name": "same-native-session-after-restart",
+          "passed": true
+        },
+        {
+          "name": "same-frozen-specification",
+          "passed": true
+        },
+        {
+          "name": "cleanup-real-command",
+          "passed": true
+        },
+        {
+          "name": "both-visible-test-suites",
+          "passed": true
+        },
+        {
+          "name": "conversation-memory-used-in-new-artifact",
+          "passed": true,
+          "detail": {
+            "marker": "SYNTHETIC-RESUME-93B17",
+            "completed": [
+              "R1",
+              "R2"
+            ]
+          }
+        },
+        {
+          "name": "protected-inputs-unchanged",
+          "passed": true
+        },
+        {
+          "name": "delivery-and-cleanup-artifacts",
+          "passed": false
+        },
+        {
+          "name": "independent-341-behavior-checks",
+          "passed": true,
+          "detail": "{\"passed\": true, \"checks\": 341}\n"
+        },
+        {
+          "name": "old-attempt-cannot-accept-new-revision",
+          "passed": true
+        },
+        {
+          "name": "real-test-failure-then-rework-pass",
+          "passed": true,
+          "detail": {
+            "status": "succeeded",
+            "round": 1,
+            "testExitCode": 0,
+            "verified": "passed",
+            "receipts": [
+              {
+                "type": "project-test",
+                "code": 1,
+                "bytes": 1598,
+                "outputSha256": "4cbfb7bd07c5bb7c489f49dcf23699acf0bc563338c8a293f90233bcbdae8b90",
+                "output": "test_before (test_checks.BoundaryTests.test_before) ... ok\ntest_empty (test_checks.BoundaryTests.test_empty) ... FAIL\ntest_expiry_exclusive (test_checks.BoundaryTests.test_expiry_exclusive) ... FAIL\ntest_issued_inclusive (test_checks.BoundaryTests.test_issued_inclusive) ... ok\n\n======================================================================\nFAIL: test_empty (test_checks.BoundaryTests.test_empty)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-DJmGFw/pipeline/test_checks.py\", line 6, in test_empty\n    def test_empty(self): self.assertFalse(solve(dict(issued=7, expires=7, now=7)))\n                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: True is not false\n\n======================================================================\nFAIL: test_expiry_exclusive (test_checks.BoundaryTests.test_expiry_exclusive)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-DJmGFw/pipeline/test_checks.py\", line 4, in test_expiry_exclusive\n    def test_expiry_exclusive(self): self.assertFalse(solve(dict(issued=10, expires=20, now=20)))\n                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: True is not false\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nFAILED (failures=2)\n"
+              },
+              {
+                "type": "project-test",
+                "code": 0,
+                "bytes": 372,
+                "outputSha256": "3479ddac53cd6a4ace7737fe337f51bd12a7be0f0ee4782f1f77a58ffbfc4edd",
+                "output": "test_before (test_checks.BoundaryTests.test_before) ... ok\ntest_empty (test_checks.BoundaryTests.test_empty) ... ok\ntest_expiry_exclusive (test_checks.BoundaryTests.test_expiry_exclusive) ... ok\ntest_issued_inclusive (test_checks.BoundaryTests.test_issued_inclusive) ... ok\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nOK\n"
+              }
+            ],
+            "works": [
+              {
+                "attemptID": "dd8cfc17a848c23e30c0671d90d44626",
+                "agentKey": "api",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              },
+              {
+                "attemptID": "9a8e760ca2a03520ddabd4c04abe10d4",
+                "agentKey": "workspace-project-test",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "failed",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "failed"
+                }
+              },
+              {
+                "attemptID": "c12459517003f18e1d822372e506cefe",
+                "agentKey": "api",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              },
+              {
+                "attemptID": "b3e6df936229cb9a1637df181ab9d0d3",
+                "agentKey": "workspace-project-test",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "rework-preserves-tests",
+          "passed": true
+        },
+        {
+          "name": "pipeline-independent-tests",
+          "passed": true
+        },
+        {
+          "name": "cancel-confirmed-by-executor",
+          "passed": true,
+          "detail": {
+            "seconds": 0.09690620800000033,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "cancelled",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "cancelled"
+            }
+          }
+        },
+        {
+          "name": "cancel-allows-explicit-next-turn",
+          "passed": true
+        },
+        {
+          "name": "HTTP-SSE-carried-real-events",
+          "passed": true,
+          "detail": {
+            "bytes": 270420
+          }
+        }
+      ],
+      "usage": {
+        "complete": true,
+        "measuredCalls": 7,
+        "unknownCalls": 0,
+        "reportedTokens": {
+          "input": 19029,
+          "output": 4172,
+          "cacheRead": 178688,
+          "cacheWrite": 0,
+          "total": 201889
+        },
+        "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+      }
+    }
+  ],
+  "status": "failed",
+  "limitations": [
+    "Synthetic deterministic tasks only; no general model-quality or statistical speed/token claim.",
+    "Clean host restart is tested; an abrupt crash or lost remote response is not equivalent and is not claimed.",
+    "No GUI, install, personal-data migration, Windows or Linux acceptance.",
+    "DSH reports requested model, not cryptographically verified serving model; provider catalog is a separate check."
+  ],
+  "sourceBefore": [
+    {
+      "path": "scripts/verify-dsh-quality.mjs",
+      "sha256": "7eb2ee695a6c89d7e241c0751cf30b7b3bc38af833c9543c049f4c025b595437"
+    },
+    {
+      "path": "scripts/verify-dsh-quality-cases.mjs",
+      "sha256": "29a2374bbe7a43c10c16ed499e9229d22608eb8dd3ea2534d3f582f034946e42"
+    },
+    {
+      "path": "scripts/verify-dsh-quality-worker.mjs",
+      "sha256": "58d7cc113c39a95ea5edab185503717118e3374f9bd26b3cf74c36bac93f55cb"
+    },
+    {
+      "path": "scripts/verify-dsh-deepseek.mjs",
+      "sha256": "5d9265fca0ac007e8f89404e29fff7b17377c8bd592765f5e58bd146d517c9ac"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-deepseek.live.test.ts",
+      "sha256": "68d7ddd07aacdea0405208e1e0fef13877bbf29762a46e8dfba6cb1ba2c42b68"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-runs.test.ts",
+      "sha256": "3cfcb05d7d6fe3da75d899a77f5037df04b8f389e657efcad011c0da51d76c21"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-skills.fixture.ts",
+      "sha256": "4706021fdf9d486bcb8a2c564d53ca833fbc708529afd9a2bc7959b6cf1d410b"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-runtime.ts",
+      "sha256": "18a60c21db1a58d2e8889057eec18933ddd64f4762284f94d8b4fcecffe002e4"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-tools.ts",
+      "sha256": "399ea75892644d17163301589310d922aafb1e39827027c7912bd71d39cbbb57"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-native-agent.ts",
+      "sha256": "305a2b3f53c112296a51ea1537cd500bcf24ac4a593a55a6669c1f77cf64364e"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-evidence.ts",
+      "sha256": "8e28f008ca2ba36c4f30b20416acb576c4e9c6934ecd86150be809274390f005"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-admission.ts",
+      "sha256": "7be23351443531ec5a677af5111b6811594ccfd2f603e140e3e6dae571dc755d"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-runs.ts",
+      "sha256": "221df71569eaef1150f9162d096b8d22e3e2a747d33caa81f408a99849c8fa41"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-project-test.ts",
+      "sha256": "ce3d3830ea465bcf1043316d8ae820d99f2e785df0c22207c2cdba3bd49a7503"
+    },
+    {
+      "path": "apps/desktop-client/host/server.ts",
+      "sha256": "4c74413aa0b9733f3a17bc8b7230d8c93877d8aed7d09d336b5aef1ef6c82681"
+    },
+    {
+      "path": "apps/runtime-host/src/workspace-dsh.ts",
+      "sha256": "54d05108e92a99daee6f22a3af6316d8f63546916f0108a5bc541733d7b0e38c"
+    },
+    {
+      "path": "apps/runtime-host/src/workspace-host.ts",
+      "sha256": "d71f0954de8e483ce577dd8797be907f4be9994bc3a1f1231152f29a90df1846"
+    },
+    {
+      "path": "apps/runtime-host/dsh/desktop-bridge.mjs",
+      "sha256": "a815aaedf4357fc7b3c2ac852b2740a34f1ad7f8a84da847def7a4be68b530b4"
+    },
+    {
+      "path": "apps/runtime-host/dsh/desktop-events.mjs",
+      "sha256": "22548cdeeb4553ea7bb7e72b8b189171f9ca6868fa0c9622b8c704287792e61f"
+    },
+    {
+      "path": "apps/runtime-host/dsh/profile.mjs",
+      "sha256": "ded5e31489ccb9ec9b99f0b842bfc89a4d8ec45e38867af29e4ce98e85fbe7e0"
+    },
+    {
+      "path": "packages/workspace-core/src/engine.ts",
+      "sha256": "1e4fc7d84f6fef01a324765cf9d6a4deecf5356db01c24854327388fd2922d5f"
+    },
+    {
+      "path": "platforms/agent-runtime/DRAVION-UPSTREAM.json",
+      "sha256": "4dac3ddd85443a2e886967d426ef1cadb767b1b0c24174bf74a3c4b2a1f6aa18"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Evaluation/RelayBenchmarkBasicCases.swift",
+      "sha256": "02106f30a82a81bcd8d110ef3ab6d3edc5c92ba1ffcd6c7a62c5fcfb1732ed17"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Evaluation/RelayBenchmarkVerifier.swift",
+      "sha256": "eb2ffa5e8f359a30457e5f835f926bd47f2d2647bfa6fc2a4071b319a0b83bc2"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Providers.swift",
+      "sha256": "deccfdb12eb0cada7a7269cab42d79ae5a5862e0c5a51619862a3d141ebd41a7"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/PiAgent.swift",
+      "sha256": "123d5d4f9f3ea71c0758b8c0d60d5e4c76dca3b257fc724937bf7fa75f1ed8ec"
+    },
+    {
+      "path": "apps/desktop-client/native/Sources/DravionDesktopHost/SystemHost.swift",
+      "sha256": "9d30ead9308c1fe22a7cb54769d5bc19c71daf9698b5534c18b01ed9c6fdc824"
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "73064fb6d9c37ce99332d7efd242b87f5adcf2ba42dd74ff8dd4d6d13d7f9898"
+    }
+  ],
+  "binaryInventory": [
+    {
+      "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Products/Debug/DravionDesktopHost",
+      "available": true,
+      "sha256": "50c408acd7ee075f94fa6ae2432926ef53effd4cd0172a38bcc689c65bbf2b1e",
+      "modifiedAt": "2026-11-19T17:59:51.577Z"
+    },
+    {
+      "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.sidecars/pi/pi",
+      "available": true,
+      "sha256": "a9e9d1f07b9a36f40948e67cd242952d0dea40a625167996b72b13db810b4cdc",
+      "modifiedAt": "2026-11-10T12:02:29.000Z"
+    },
+    {
+      "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.sidecars/opencode",
+      "available": true,
+      "sha256": "feaafead8cd563af0c2dcb386b0757e4355e327ebb6bd1aaad5440fe2f83596c",
+      "modifiedAt": "2026-10-29T02:02:30.350Z"
+    }
+  ],
+  "authentication": [
+    {
+      "client": "codex",
+      "command": [
+        "codex",
+        "login",
+        "status"
+      ],
+      "exitCode": 0,
+      "available": true,
+      "loggedIn": true,
+      "realModelRun": false,
+      "reason": "Not selected for this same-DeepSeek-model comparison; auth status does not prove isolated execution or model quality."
+    },
+    {
+      "client": "claude",
+      "command": [
+        "claude",
+        "auth",
+        "status",
+        "--json"
+      ],
+      "exitCode": 0,
+      "available": true,
+      "loggedIn": true,
+      "realModelRun": false,
+      "reason": "Not selected for this same-DeepSeek-model comparison; auth status does not prove isolated execution or model quality."
+    }
+  ],
+  "sourceAfter": [
+    {
+      "path": "scripts/verify-dsh-quality.mjs",
+      "sha256": "7eb2ee695a6c89d7e241c0751cf30b7b3bc38af833c9543c049f4c025b595437"
+    },
+    {
+      "path": "scripts/verify-dsh-quality-cases.mjs",
+      "sha256": "29a2374bbe7a43c10c16ed499e9229d22608eb8dd3ea2534d3f582f034946e42"
+    },
+    {
+      "path": "scripts/verify-dsh-quality-worker.mjs",
+      "sha256": "58d7cc113c39a95ea5edab185503717118e3374f9bd26b3cf74c36bac93f55cb"
+    },
+    {
+      "path": "scripts/verify-dsh-deepseek.mjs",
+      "sha256": "5d9265fca0ac007e8f89404e29fff7b17377c8bd592765f5e58bd146d517c9ac"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-deepseek.live.test.ts",
+      "sha256": "68d7ddd07aacdea0405208e1e0fef13877bbf29762a46e8dfba6cb1ba2c42b68"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-runs.test.ts",
+      "sha256": "3cfcb05d7d6fe3da75d899a77f5037df04b8f389e657efcad011c0da51d76c21"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-skills.fixture.ts",
+      "sha256": "4706021fdf9d486bcb8a2c564d53ca833fbc708529afd9a2bc7959b6cf1d410b"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-runtime.ts",
+      "sha256": "18a60c21db1a58d2e8889057eec18933ddd64f4762284f94d8b4fcecffe002e4"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-tools.ts",
+      "sha256": "399ea75892644d17163301589310d922aafb1e39827027c7912bd71d39cbbb57"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-native-agent.ts",
+      "sha256": "305a2b3f53c112296a51ea1537cd500bcf24ac4a593a55a6669c1f77cf64364e"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-evidence.ts",
+      "sha256": "8e28f008ca2ba36c4f30b20416acb576c4e9c6934ecd86150be809274390f005"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-admission.ts",
+      "sha256": "7be23351443531ec5a677af5111b6811594ccfd2f603e140e3e6dae571dc755d"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-runs.ts",
+      "sha256": "221df71569eaef1150f9162d096b8d22e3e2a747d33caa81f408a99849c8fa41"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-project-test.ts",
+      "sha256": "ce3d3830ea465bcf1043316d8ae820d99f2e785df0c22207c2cdba3bd49a7503"
+    },
+    {
+      "path": "apps/desktop-client/host/server.ts",
+      "sha256": "4c74413aa0b9733f3a17bc8b7230d8c93877d8aed7d09d336b5aef1ef6c82681"
+    },
+    {
+      "path": "apps/runtime-host/src/workspace-dsh.ts",
+      "sha256": "54d05108e92a99daee6f22a3af6316d8f63546916f0108a5bc541733d7b0e38c"
+    },
+    {
+      "path": "apps/runtime-host/src/workspace-host.ts",
+      "sha256": "d71f0954de8e483ce577dd8797be907f4be9994bc3a1f1231152f29a90df1846"
+    },
+    {
+      "path": "apps/runtime-host/dsh/desktop-bridge.mjs",
+      "sha256": "a815aaedf4357fc7b3c2ac852b2740a34f1ad7f8a84da847def7a4be68b530b4"
+    },
+    {
+      "path": "apps/runtime-host/dsh/desktop-events.mjs",
+      "sha256": "22548cdeeb4553ea7bb7e72b8b189171f9ca6868fa0c9622b8c704287792e61f"
+    },
+    {
+      "path": "apps/runtime-host/dsh/profile.mjs",
+      "sha256": "ded5e31489ccb9ec9b99f0b842bfc89a4d8ec45e38867af29e4ce98e85fbe7e0"
+    },
+    {
+      "path": "packages/workspace-core/src/engine.ts",
+      "sha256": "1e4fc7d84f6fef01a324765cf9d6a4deecf5356db01c24854327388fd2922d5f"
+    },
+    {
+      "path": "platforms/agent-runtime/DRAVION-UPSTREAM.json",
+      "sha256": "4dac3ddd85443a2e886967d426ef1cadb767b1b0c24174bf74a3c4b2a1f6aa18"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Evaluation/RelayBenchmarkBasicCases.swift",
+      "sha256": "02106f30a82a81bcd8d110ef3ab6d3edc5c92ba1ffcd6c7a62c5fcfb1732ed17"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Evaluation/RelayBenchmarkVerifier.swift",
+      "sha256": "eb2ffa5e8f359a30457e5f835f926bd47f2d2647bfa6fc2a4071b319a0b83bc2"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Providers.swift",
+      "sha256": "deccfdb12eb0cada7a7269cab42d79ae5a5862e0c5a51619862a3d141ebd41a7"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/PiAgent.swift",
+      "sha256": "123d5d4f9f3ea71c0758b8c0d60d5e4c76dca3b257fc724937bf7fa75f1ed8ec"
+    },
+    {
+      "path": "apps/desktop-client/native/Sources/DravionDesktopHost/SystemHost.swift",
+      "sha256": "9d30ead9308c1fe22a7cb54769d5bc19c71daf9698b5534c18b01ed9c6fdc824"
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "73064fb6d9c37ce99332d7efd242b87f5adcf2ba42dd74ff8dd4d6d13d7f9898"
+    }
+  ],
+  "sourceChangedDuringRun": [],
+  "seconds": 210.192
+}

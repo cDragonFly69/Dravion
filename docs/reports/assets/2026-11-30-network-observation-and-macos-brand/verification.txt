@@ -1,0 +1,19 @@
+Direct checks run on the changed UI copy:
+
+node_modules/.bin/oxlint src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx
+exit 0
+
+node_modules/.bin/oxfmt --check src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx src/renderer/src/i18n/locales/zh.json src/renderer/src/i18n/locales/en.json
+exit 0; all three files formatted
+
+python3 JSON parse and revised-label assertions for en.json and zh.json
+exit 0
+
+node config/scripts/localization/catalog-validation/verify-localization-catalogs.mjs
+exit 1; pre-existing catalog problems remain: en-runtime-required.json omits the en.json key dravionTools.tools, and locale coverage is incomplete (zh.json 430 missing entries). The check found no mismatch for the edited strings; no locale keys were added or removed.
+
+System network sample:
+/usr/bin/nettop -L 1 -n -x -J interface,state,bytes_in,bytes_out
+exit 70 in this command environment; the returned output was not recorded because it contains local socket metadata.
+
+Full check:changed was not run: the existing checkout contains 42,085 tracked working-tree changes plus the untracked Orca migration tree, so its mandatory path selector would expand this copy-only correction into a repository-wide migration gate. The touched renderer file was linted and formatted directly.

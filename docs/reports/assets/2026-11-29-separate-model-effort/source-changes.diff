@@ -1,0 +1,3263 @@
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+@@ -1,8 +1,8 @@
+ import { useEffect, useState } from 'react'
++import { Server } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+ import { Popover, PopoverContent } from '@/components/ui/popover'
+-import { translate } from '@/i18n/i18n'
+-import { useTranslate, type Translate } from '@/i18n/use-translate'
++import { useTranslate } from '@/i18n/use-translate'
+ import { useCcSwitchProviders } from '@/hooks/use-cc-switch-providers'
+ import { useNativeChatModelSourceControls } from './use-native-chat-model-source-controls'
+ import type {
+@@ -17,38 +17,30 @@
+ } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+ import {
+   nativeChatModelPillLabel,
+-  nativeChatOptionValuesLabel,
+-  nativeChatOptionsPillTitle,
+   nativeChatSessionOptionActionLabel,
+-  nativeChatSessionChoiceLabel,
+-  selectedNativeChatChoice,
+   nativeChatSessionOptionDisabledReason
+ } from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
+ import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
+ import type { NativeChatOptionPickerRequest } from './native-chat-option-picker-request'
+ import { runSessionOptionSurfaceCall } from './native-chat-session-option-surface-call'
+ import { NativeChatModelRoutePicker } from './NativeChatModelRoutePicker'
+-import { NativeChatModelPickerNavigation } from './NativeChatModelPickerNavigation'
++import { NativeChatModelIcon } from './NativeChatModelIcon'
+ import { NativeChatReasoningCard } from './NativeChatReasoningCard'
+ import type { NativeChatCcSwitchControl } from './use-native-chat-cc-switch'
+ import { useNativeChatPickerFocusReturn } from '../../../composer/focus/native-chat-picker-focus-return'
+ import { NativeChatSessionOptionRows } from './NativeChatSessionOptionRows'
+ import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWriteGroup'
+-import { NativeChatPickerTrigger } from './NativeChatPickerTrigger'
++import {
++  NativeChatPickerTrigger,
++  focusNativeChatPicker,
++  nativeChatPickerAccessibleName
++} from './NativeChatPickerTrigger'
++import { nativeChatModelSettings } from './native-chat-model-settings'
++import { NativeChatSessionSpeedButton } from './NativeChatSessionSpeedButton'
+ import {
+   nativeChatRouteModelChoices,
+   nativeChatModelRoute
+ } from './native-chat-route-model-choices'
+-
+-// Keep visible value text inside the accessible name for voice control (WCAG 2.5.3).
+-function pillAccessibleName(title: string, value: string, t: Translate = translate): string {
+-  return value === title
+-    ? title
+-    : t('components.native-chat.composer.pillAccessibleName', '{{value0}} {{value1}}', {
+-        value0: title,
+-        value1: value
+-      })
+-}
+ 
+ export function NativeChatSessionOptionPopover(props: {
+   cliUpdate?: SessionOptionsCliUpdate
+@@ -57,7 +49,6 @@
+   model: SessionOptionDescriptor
+   options: readonly SessionOptionDescriptor[]
+   isWorking: boolean
+-  /** Only the descriptor being saved holds its write controls. */
+   pendingIds: ReadonlySet<string>
+   request: NativeChatOptionPickerRequest | null
+   onSet: (descriptor: SessionOptionDescriptor, value: SessionOptionValue) => void
+@@ -66,99 +57,74 @@
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const { model, options, pendingIds, ccSwitch } = props
++  const [view, setView] = useState<'sources' | 'models' | null>(null)
+   const [browsingClient, setBrowsingClient] = useState<CcSwitchApp | undefined>(ccSwitch.app)
++  const [browsingProvider, setBrowsingProvider] = useState<string | undefined>()
+   const selectedClient = browsingClient ?? ccSwitch.app
+-  const alternateCatalog = useCcSwitchProviders(
+-    selectedClient !== ccSwitch.app ? selectedClient : undefined
+-  )
+   const browsingCurrent = selectedClient === ccSwitch.app
++  const alternateCatalog = useCcSwitchProviders(browsingCurrent ? undefined : selectedClient)
+   const browsingProviders = browsingCurrent ? ccSwitch.providers : alternateCatalog.providers
+   const route = ccSwitch.selection?.route
+-  const localModels = selectedClient ? nativeChatRouteModelChoices([], selectedClient) : []
+-  const canOpen =
+-    Boolean(route || ccSwitch.selection?.canChange) ||
+-    [model, ...options].some(
+-      (descriptor) =>
+-        descriptor.settable &&
+-        !pendingIds.has(descriptor.id) &&
+-        (!props.isWorking || descriptor.transport === 'agent-session')
+-    )
+-  // Why here: this unmounts with the pill, so a picker that went away comes back closed.
+-  const [open, setOpen] = useState(false)
+-  const sourceControls = useNativeChatModelSourceControls(ccSwitch, selectedClient, setOpen)
+-  const [view, setView] = useState<'models' | 'reasoning'>('models')
++  const provider = ccSwitch.providers.find((entry) => entry.id === route?.providerId)
++  const ccModel = provider?.models.find((entry) => entry.id === route?.model)
++  const nativeValue = model.kind.type === 'select' ? model.kind.currentValue : undefined
++  const currentModel = route?.model ?? model.fallbackModel ?? nativeValue
++  const modelLabel = ccModel?.label ?? route?.model ?? nativeChatModelPillLabel(model, say)
++  const { shownOptions, effort, speed, effortLabel, effortRatio } = nativeChatModelSettings(
++    options,
++    ccSwitch.selection,
++    ccModel,
++    t
++  )
++  const canOpenModel =
++    Boolean(route || ccSwitch.selection?.canChange || shownOptions.length) ||
++    (model.settable &&
++      !pendingIds.has(model.id) &&
++      (!props.isWorking || model.transport === 'agent-session'))
++  const close = () => setView(null)
++  const sourceControls = useNativeChatModelSourceControls(ccSwitch, selectedClient, (open) => {
++    if (!open) {
++      close()
++    }
++  })
+   const { refresh } = ccSwitch
+   useEffect(() => {
+-    if (open) {
++    if (view !== null) {
+       refresh()
+     }
+-  }, [open, props.isWorking, refresh])
++  }, [view, props.isWorking, refresh])
+   const [seenRequest, setSeenRequest] = useState<NativeChatOptionPickerRequest | null>(null)
+-  // The option a slash command asked for, focused in place of the search by that opening only.
+   const [requestedOptionId, setRequestedOptionId] = useState<string | null>(null)
+   if (props.request !== seenRequest) {
+     setSeenRequest(props.request)
+-    if (props.request && canOpen) {
+-      setOpen(true)
+-      setView(props.request.id === 'effort' ? 'reasoning' : 'models')
++    if (props.request && canOpenModel) {
++      setView('models')
+       setRequestedOptionId(props.request.id === model.id ? null : props.request.id)
+     }
+   }
+-  const focusReturn = useNativeChatPickerFocusReturn(props.focusComposer)
+-  const modelTitle = t('components.native-chat.composer.model', 'Model')
+-  const provider = ccSwitch.providers.find((entry) => entry.id === route?.providerId)
+-  const ccModel = provider?.models.find((entry) => entry.id === route?.model)
+-  const modelLabel = ccModel?.label ?? route?.model ?? nativeChatModelPillLabel(model, say)
+-  const shownOptions: readonly SessionOptionDescriptor[] = route
+-    ? [
+-        ...options.filter((option) => option.id !== 'effort'),
+-        {
+-          id: 'effort',
+-          label: t('modelRoute.reasoning', 'Reasoning level'),
+-          category: 'thought_level',
+-          transport: 'agent-session',
+-          valueSource: 'applied',
+-          settable: ccSwitch.selection?.canChange === true,
+-          kind: {
+-            type: 'select',
+-            currentValue: route.effort ?? 'default',
+-            choices: ccModel?.reasoningLevels.length
+-              ? [
+-                  { value: 'default', label: t('modelRoute.defaultEffort', 'Default') },
+-                  ...ccModel.reasoningLevels.map((value) => ({ value, label: value }))
+-                ]
+-              : []
+-          }
+-        }
+-      ]
+-    : options
+-  const effort = shownOptions.find((option) => option.id === 'effort')
+-  const effortChoice =
+-    effort && effort.valueSource !== 'unknown' ? selectedNativeChatChoice(effort) : null
+-  const knownModel = route || (model.valueSource !== 'unknown' && selectedNativeChatChoice(model))
+-  const tooltipLabel = knownModel
+-    ? effortChoice
+-      ? t('components.native-chat.composer.modelAndEffortValue', '{{model}} · {{effort}}', {
+-          model: modelLabel,
+-          effort: nativeChatSessionChoiceLabel(effortChoice, say, 'effort')
+-        })
+-      : modelLabel
+-    : t('components.native-chat.composer.modelAndEffort', 'Model and effort')
+-  const modelName = knownModel ? pillAccessibleName(modelTitle, tooltipLabel, t) : tooltipLabel
+-  const optionsTitle = nativeChatOptionsPillTitle(options, say)
+-  const optionsLabel = nativeChatOptionValuesLabel(shownOptions, say)
++  const modelFocus = useNativeChatPickerFocusReturn(props.focusComposer)
++  const sourceFocus = useNativeChatPickerFocusReturn(props.focusComposer)
++  const sourceLabel = provider?.name ?? t('modelRoute.nativeSource', 'Client configuration')
++  const sourceName = nativeChatPickerAccessibleName(
++    t('modelRoute.sources', 'API providers and subscriptions'),
++    sourceLabel,
++    t
++  )
++  const modelName = nativeChatPickerAccessibleName(
++    t('components.native-chat.composer.model', 'Model'),
++    [modelLabel, effortLabel].filter(Boolean).join(' '),
++    t
++  )
+   const modelReason = nativeChatSessionOptionDisabledReason(model.disabledReason, say)
+   const optionsReason =
+-    options.length > 0 && options.every((descriptor) => !descriptor.settable)
+-      ? nativeChatSessionOptionDisabledReason(options[0]?.disabledReason, say)
++    shownOptions.length > 0 && shownOptions.every((option) => !option.settable)
++      ? nativeChatSessionOptionDisabledReason(shownOptions[0]?.disabledReason, say)
+       : null
+-
+-  // Different descriptors can save together; hold only a repeat of the same pick.
+   const set = (descriptor: SessionOptionDescriptor, value: SessionOptionValue): void => {
+     if (pendingIds.has(descriptor.id)) {
+       return
+     }
+-    focusReturn.notePick()
++    modelFocus.notePick()
+     if (route && descriptor.id === 'effort' && typeof value === 'string') {
+       runSessionOptionSurfaceCall(
+         null,
+@@ -170,7 +136,6 @@
+       )
+       return
+     }
+-    // During a provider fallback, picking the saved model is a real change.
+     if (
+       descriptor.valueSource === 'unknown' ||
+       descriptor.valueSource === 'default' ||
+@@ -183,11 +148,10 @@
+     if (pendingIds.has(descriptor.id)) {
+       return
+     }
+-    // Why: agent-picker opens the TUI, and that picker owns focus.
+     if (descriptor.action?.type !== 'agent-picker') {
+-      focusReturn.notePick()
+-    }
+-    setOpen(false)
++      modelFocus.notePick()
++    }
++    close()
+     props.onAction(descriptor)
+   }
+   const routeFor = (value: string, supplier: CcSwitchProvider, app: CcSwitchApp) =>
+@@ -197,214 +161,238 @@
+       app,
+       browsingCurrent ? effort?.kind.currentValue : undefined
+     )
+-
+-  return (
+-    <Popover
+-      open={open}
+-      onOpenChange={(next) => {
+-        if (next) {
+-          setView('models')
+-          setBrowsingClient(ccSwitch.app)
++  const onOpenChange = (target: 'sources' | 'models', next: boolean): void => {
++    if (next) {
++      setBrowsingClient(ccSwitch.app)
++      setBrowsingProvider(undefined)
++    }
++    setView((current) => (next ? target : current === target ? null : current))
++  }
++  const renderRoutePicker = (surface: 'sources' | 'models') => (
++    <NativeChatModelRoutePicker
++      key={`${selectedClient}:${route?.providerId ?? 'native'}`}
++      surface={surface}
++      client={
++        ccSwitch.available && ccSwitch.app && selectedClient
++          ? {
++              current: ccSwitch.app,
++              value: selectedClient,
++              onChange: (app) => {
++                setBrowsingClient(app)
++                setBrowsingProvider(undefined)
++              }
++            }
++          : undefined
++      }
++      choices={nativeChatRouteModelChoices(
++        browsingCurrent && model.kind.type === 'select' ? model.kind.choices : [],
++        selectedClient
++      )}
++      currentValue={browsingCurrent ? currentModel : undefined}
++      currentProvider={browsingCurrent ? route?.providerId : browsingProvider}
++      providers={browsingProviders}
++      canUseNative={route ? ccSwitch.selection?.canChange === true : model.settable}
++      canChangeRoute={ccSwitch.selection?.canChange === true}
++      nativeReadOnlyReason={modelReason}
++      nativeAccount={browsingCurrent ? ccSwitch.selection?.nativeAccount : undefined}
++      onManageAccount={sourceControls.manageAccount}
++      readOnlyReason={ccSwitch.available ? sourceControls.routeReason : modelReason}
++      sourceError={browsingCurrent ? ccSwitch.error : alternateCatalog.error}
++      catalogFallback={model.kind.type === 'select' && model.kind.choices.length === 0}
++      onRefresh={
++        ccSwitch.available
++          ? () => {
++              ccSwitch.refresh()
++              alternateCatalog.refresh()
++            }
++          : undefined
++      }
++      busy={
++        pendingIds.has(model.id) || ccSwitch.busy || (!browsingCurrent && alternateCatalog.loading)
++      }
++      onBrowseSource={(supplier) => {
++        setBrowsingProvider(supplier?.id)
++        setView('models')
++      }}
++      onStartChat={
++        ccSwitch.available && selectedClient
++          ? async (value, supplier) => {
++              await ccSwitch.startChat(
++                selectedClient,
++                supplier ? routeFor(value, supplier, selectedClient) : null,
++                value
++              )
++              close()
++            }
++          : undefined
++      }
++      onSelect={async (value, supplier, sourceOnly) => {
++        if (
++          value !== currentModel ||
++          supplier?.id !== route?.providerId ||
++          (!route && model.valueSource !== 'applied')
++        ) {
++          if (supplier && ccSwitch.app) {
++            await ccSwitch.select(routeFor(value, supplier, ccSwitch.app))
++          } else {
++            await (route ? ccSwitch.select(null, value) : props.onPickModel(value))
++          }
+         }
+-        setOpen(next && canOpen)
++        if (sourceOnly) {
++          sourceFocus.notePick()
++          close()
++        } else {
++          modelFocus.notePick()
++        }
+       }}
+-    >
+-      <NativeChatPickerTrigger
+-        modelId={
+-          route?.model ??
+-          model.fallbackModel ??
+-          (model.kind.type === 'select' ? model.kind.currentValue : undefined)
+-        }
+-        modelLabel={modelLabel}
+-        optionsLabel={optionsLabel}
+-        tooltipLabel={tooltipLabel}
+-        accessibleName={
+-          optionsLabel
+-            ? `${modelName}, ${pillAccessibleName(optionsTitle, optionsLabel, t)}`
+-            : modelName
+-        }
+-        disabled={!canOpen}
+-        disabledReason={modelReason ?? optionsReason}
+-        dispatched={
+-          sessionOptionDispatchUnconfirmed(model) || options.some(sessionOptionDispatchUnconfirmed)
+-        }
+-        triggerRef={focusReturn.triggerRef}
+-        // Why: a popover trigger opens on Enter and Space only; a menu also takes ArrowDown.
+-        onKeyDown={(event) => {
+-          if (event.key === 'ArrowDown' && canOpen) {
+-            event.preventDefault()
+-            setView('models')
+-            setOpen(true)
+-          }
+-        }}
+-      />
+-      <PopoverContent
+-        // Why end: the pill's label changes under an open picker; only its right edge stays put.
+-        align="end"
+-        side="top"
+-        collisionPadding={8}
+-        className={
+-          view === 'models'
+-            ? 'flex max-h-(--radix-popover-content-available-height) w-[34rem] max-w-(--radix-popover-content-available-width) flex-col'
+-            : 'flex max-h-(--radix-popover-content-available-height) w-64 max-w-(--radix-popover-content-available-width) flex-col overflow-hidden'
+-        }
+-        onOpenAutoFocus={(event) => {
+-          const content = event.currentTarget
+-          const optionId = requestedOptionId
+-          setRequestedOptionId(null)
+-          if (!optionId || !(content instanceof HTMLElement)) {
+-            return
+-          }
+-          const row = content.querySelector(`[data-option-id="${CSS.escape(optionId)}"]`)
+-          const control =
+-            row?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') ??
+-            row?.querySelector<HTMLElement>('button:not(:disabled)')
+-          if (control) {
+-            event.preventDefault()
+-            control.focus()
+-          }
+-        }}
+-        onInteractOutside={focusReturn.onInteractOutside}
+-        onCloseAutoFocus={focusReturn.onCloseAutoFocus}
+-        // Close through a level tooltip’s first Escape; let Radix handle search Escape after IME.
+-        // Escape from a portaled child (the speed list) closes only that child.
+-        onKeyDown={(event) => {
+-          if (
+-            event.key === 'Escape' &&
+-            !(event.target instanceof HTMLInputElement) &&
+-            event.target instanceof Node &&
+-            event.currentTarget.contains(event.target)
+-          ) {
+-            setOpen(false)
+-          }
+-        }}
+-      >
+-        {model.kind.type === 'select' && !model.action ? (
+-          <NativeChatModelPickerNavigation view={view} onChange={setView} />
+-        ) : null}
+-        {view === 'reasoning' && model.kind.type === 'select' && !model.action ? (
+-          <div className="min-h-0 overflow-y-auto scrollbar-sleek">
+-            <NativeChatReasoningCard
+-              modelLabel={modelLabel}
+-              providerLabel={provider?.name}
+-              options={shownOptions}
+-              pendingIds={ccSwitch.busy ? new Set([...pendingIds, 'effort']) : pendingIds}
+-              error={ccSwitch.error}
+-              onModels={() => setView('models')}
+-              onSet={set}
+-              onAction={act}
++      cliUpdate={props.cliUpdate}
++      railFooter={
++        surface === 'models' ? (
++          <div data-option-id={speed?.id ?? 'speed'}>
++            <NativeChatSessionSpeedButton
++              descriptor={browsingCurrent ? speed : undefined}
++              presentation="rail"
++              disabled={
++                !browsingCurrent || ccSwitch.busy || (speed ? pendingIds.has(speed.id) : true)
++              }
++              onSet={(value) => {
++                if (speed) {
++                  set(speed, value)
++                }
++              }}
++              onAction={speed?.action ? () => act(speed) : undefined}
+             />
+           </div>
+-        ) : model.kind.type === 'select' && !model.action ? (
+-          <NativeChatModelRoutePicker
+-            key={`${selectedClient}:${route?.providerId ?? 'native'}`}
+-            client={
+-              ccSwitch.available && ccSwitch.app && selectedClient
+-                ? {
+-                    current: ccSwitch.app,
+-                    value: selectedClient,
+-                    onChange: setBrowsingClient
+-                  }
+-                : undefined
+-            }
+-            choices={nativeChatRouteModelChoices(
+-              browsingCurrent ? model.kind.choices : localModels,
+-              selectedClient
+-            )}
+-            currentValue={
+-              browsingCurrent
+-                ? (route?.model ?? model.fallbackModel ?? model.kind.currentValue)
+-                : undefined
+-            }
+-            currentProvider={browsingCurrent ? route?.providerId : undefined}
+-            providers={browsingProviders}
+-            canUseNative={route ? ccSwitch.selection?.canChange === true : model.settable}
+-            canChangeRoute={ccSwitch.selection?.canChange === true}
+-            nativeReadOnlyReason={modelReason}
+-            nativeAccount={browsingCurrent ? ccSwitch.selection?.nativeAccount : undefined}
+-            onManageAccount={sourceControls.manageAccount}
+-            readOnlyReason={ccSwitch.available ? sourceControls.routeReason : modelReason}
+-            sourceError={browsingCurrent ? ccSwitch.error : alternateCatalog.error}
+-            catalogFallback={model.kind.choices.length === 0 && localModels.length > 0}
+-            onRefresh={
+-              ccSwitch.available
+-                ? () => {
+-                    ccSwitch.refresh()
+-                    alternateCatalog.refresh()
+-                  }
+-                : undefined
+-            }
+-            busy={
+-              pendingIds.has(model.id) ||
+-              ccSwitch.busy ||
+-              (!browsingCurrent && alternateCatalog.loading)
+-            }
+-            onStartChat={
+-              ccSwitch.available && selectedClient
+-                ? async (value, supplier) => {
+-                    await ccSwitch.startChat(
+-                      selectedClient,
+-                      supplier ? routeFor(value, supplier, selectedClient) : null,
+-                      value
+-                    )
+-                    setOpen(false)
+-                  }
+-                : undefined
+-            }
+-            onSelect={async (value, supplier, sourceOnly) => {
+-              const currentValue = route?.model ?? model.fallbackModel ?? model.kind.currentValue
+-              if (
+-                value === currentValue &&
+-                supplier?.id === route?.providerId &&
+-                (route || model.valueSource === 'applied')
+-              ) {
+-                if (!sourceOnly) {
+-                  setView('reasoning')
+-                }
+-                return
+-              }
+-              if (supplier && ccSwitch.app) {
+-                await ccSwitch.select(routeFor(value, supplier, ccSwitch.app))
+-              } else {
+-                await (route ? ccSwitch.select(null, value) : props.onPickModel(value))
+-              }
+-              focusReturn.notePick()
+-              if (!sourceOnly) {
+-                setView('reasoning')
+-              }
+-            }}
+-            cliUpdate={props.cliUpdate}
+-          />
+-        ) : (
+-          <NativeChatSessionOptionWriteGroup
+-            busy={pendingIds.has(model.id)}
+-            className="flex flex-col p-1"
+-          >
+-            {modelReason && !model.settable ? (
+-              <div className="px-2 py-1 text-xs text-muted-foreground">{modelReason}</div>
+-            ) : null}
+-            <Button
+-              type="button"
+-              variant="ghost"
+-              size="xs"
+-              disabled={!model.settable}
+-              className="w-full justify-start"
+-              onClick={() => act(model)}
+-            >
+-              {nativeChatSessionOptionActionLabel(model, say)}
+-            </Button>
+-          </NativeChatSessionOptionWriteGroup>
+-        )}
+-        {model.action ? (
+-          <NativeChatSessionOptionRows
+-            options={options}
+-            shownReason={model.settable ? null : modelReason}
+-            pendingIds={pendingIds}
++        ) : undefined
++      }
++      footer={
++        surface === 'models' && browsingCurrent && shownOptions.length > 0 ? (
++          <NativeChatReasoningCard
++            options={shownOptions.filter((option) => option.id !== speed?.id)}
++            pendingIds={ccSwitch.busy ? new Set([...pendingIds, 'effort']) : pendingIds}
++            error={ccSwitch.error ?? optionsReason}
+             onSet={set}
+             onAction={act}
+           />
+-        ) : null}
+-      </PopoverContent>
+-    </Popover>
++        ) : undefined
++      }
++    />
++  )
++  return (
++    <>
++      <Popover
++        open={view === 'sources'}
++        onOpenChange={(next) => onOpenChange('sources', next && ccSwitch.available)}
++      >
++        <NativeChatPickerTrigger
++          icon={<Server className="size-4" />}
++          label={sourceLabel}
++          tooltipLabel={sourceName}
++          accessibleName={sourceName}
++          disabled={!ccSwitch.available}
++          disabledReason={sourceControls.routeReason}
++          dispatched={false}
++          triggerRef={sourceFocus.triggerRef}
++          onKeyDown={(event) => {
++            if (event.key === 'ArrowDown' && ccSwitch.available) {
++              event.preventDefault()
++              onOpenChange('sources', true)
++            }
++          }}
++        />
++        <PopoverContent
++          tone="model-picker"
++          align="end"
++          side="top"
++          collisionPadding={8}
++          className="flex max-h-(--radix-popover-content-available-height) w-80 max-w-(--radix-popover-content-available-width) flex-col"
++          onInteractOutside={sourceFocus.onInteractOutside}
++          onCloseAutoFocus={(event) => {
++            if (view === 'models') {
++              event.preventDefault()
++            }
++            sourceFocus.onCloseAutoFocus(event)
++          }}
++        >
++          {renderRoutePicker('sources')}
++        </PopoverContent>
++      </Popover>
++      <Popover
++        open={view === 'models'}
++        onOpenChange={(next) => onOpenChange('models', next && canOpenModel)}
++      >
++        <NativeChatPickerTrigger
++          icon={<NativeChatModelIcon model={currentModel} />}
++          label={modelLabel}
++          detail={effortLabel}
++          effortRatio={effortRatio}
++          tooltipLabel={modelName}
++          accessibleName={modelName}
++          disabled={!canOpenModel}
++          disabledReason={modelReason}
++          dispatched={
++            sessionOptionDispatchUnconfirmed(model) ||
++            shownOptions.some(sessionOptionDispatchUnconfirmed)
++          }
++          triggerRef={modelFocus.triggerRef}
++          onKeyDown={(event) => {
++            if (event.key === 'ArrowDown' && canOpenModel) {
++              event.preventDefault()
++              onOpenChange('models', true)
++            }
++          }}
++        />
++        <PopoverContent
++          tone="model-picker"
++          align="end"
++          side="top"
++          collisionPadding={8}
++          className="flex max-h-(--radix-popover-content-available-height) w-[26rem] max-w-(--radix-popover-content-available-width) flex-col"
++          onOpenAutoFocus={(event) => {
++            focusNativeChatPicker(event, requestedOptionId)
++            setRequestedOptionId(null)
++          }}
++          onInteractOutside={modelFocus.onInteractOutside}
++          onCloseAutoFocus={(event) => {
++            if (view === 'sources') {
++              event.preventDefault()
++            }
++            modelFocus.onCloseAutoFocus(event)
++          }}
++        >
++          {model.kind.type === 'select' && !model.action ? (
++            renderRoutePicker('models')
++          ) : (
++            <>
++              <NativeChatSessionOptionWriteGroup
++                busy={pendingIds.has(model.id)}
++                className="flex flex-col p-1"
++              >
++                {modelReason && !model.settable ? (
++                  <div className="px-2 py-1 text-xs text-muted-foreground">{modelReason}</div>
++                ) : null}
++                <Button
++                  type="button"
++                  variant="ghost"
++                  size="xs"
++                  disabled={!model.settable}
++                  className="w-full justify-start"
++                  onClick={() => act(model)}
++                >
++                  {nativeChatSessionOptionActionLabel(model, say)}
++                </Button>
++              </NativeChatSessionOptionWriteGroup>
++              <NativeChatSessionOptionRows
++                options={shownOptions}
++                shownReason={null}
++                pendingIds={pendingIds}
++                onSet={set}
++                onAction={act}
++              />
++            </>
++          )}
++        </PopoverContent>
++      </Popover>
++    </>
+   )
+ }
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx
+@@ -1,15 +1,43 @@
+-import { ChevronDown, SlidersHorizontal } from 'lucide-react'
++import { ChevronDown } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+ import { PopoverTrigger } from '@/components/ui/popover'
+ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+-import { useTranslate } from '@/i18n/use-translate'
+-import { NativeChatModelIcon } from './NativeChatModelIcon'
++import { useTranslate, type Translate } from '@/i18n/use-translate'
++import { cn } from '@/lib/class-names'
+ 
+-export function NativeChatPickerTrigger(props: {
+-  modelId: string | undefined
+-  modelLabel: string
+-  /** The options' values, shown after the model; empty when there are none to show. */
+-  optionsLabel: string
++export function nativeChatPickerAccessibleName(title: string, value: string, t: Translate): string {
++  return value === title
++    ? title
++    : t('components.native-chat.composer.pillAccessibleName', '{{value0}} {{value1}}', {
++        value0: title,
++        value1: value
++      })
++}
++
++export function focusNativeChatPicker(event: Event, optionId: string | null): void {
++  const content = event.currentTarget
++  if (!(content instanceof HTMLElement)) {
++    return
++  }
++  const control = optionId
++    ? content.querySelector<HTMLElement>(
++        `[data-option-id="${CSS.escape(optionId)}"] [role="slider"]:not([data-disabled]), [data-option-id="${CSS.escape(optionId)}"] button:not(:disabled)`
++      )
++    : content.querySelector<HTMLElement>('[role="combobox"]')
++  if (control) {
++    event.preventDefault()
++    control.focus()
++  }
++}
++
++export function NativeChatPickerTrigger({
++  triggerRef,
++  ...props
++}: {
++  icon: React.ReactNode
++  label: string
++  detail?: string
++  effortRatio?: number
+   accessibleName: string
+   tooltipLabel: string
+   disabled: boolean
+@@ -24,13 +52,13 @@
+       <TooltipTrigger asChild>
+         <PopoverTrigger asChild>
+           <Button
+-            ref={props.triggerRef}
++            ref={triggerRef}
+             type="button"
+-            variant="ghost"
+-            size="toolbar"
++            variant="model-picker"
++            size="toolbar-pill"
+             aria-label={props.accessibleName}
+             aria-disabled={props.disabled || undefined}
+-            className="max-w-64"
++            className="min-w-0 max-w-64 shrink"
+             onClick={(event) => {
+               if (props.disabled) {
+                 event.preventDefault()
+@@ -46,13 +74,41 @@
+               props.onKeyDown(event)
+             }}
+           >
+-            <span data-composer-label className="flex min-w-0 items-center gap-1">
+-              <NativeChatModelIcon model={props.modelId} />
+-              <span className="truncate text-chat-foreground">{props.modelLabel}</span>
+-              {props.optionsLabel ? <span className="shrink-0">{props.optionsLabel}</span> : null}
+-              <ChevronDown className="size-3" />
++            <span data-composer-label className="flex min-w-0 items-center gap-2">
++              {props.icon}
++              <span className="truncate text-chat-foreground">{props.label}</span>
++              {props.detail ? (
++                <span
++                  className={
++                    props.effortRatio === undefined
++                      ? 'shrink-0 text-xs text-chat-foreground-faint'
++                      : 'sr-only'
++                  }
++                >
++                  {props.detail}
++                </span>
++              ) : null}
++              {props.effortRatio !== undefined ? (
++                <span aria-hidden className="flex h-3.5 shrink-0 items-end gap-0.5">
++                  {['h-1', 'h-1.5', 'h-2.5', 'h-3.5'].map((height, index) => (
++                    <span
++                      key={height}
++                      className={cn(
++                        'w-0.5 rounded-full',
++                        height,
++                        index <= props.effortRatio! * 3
++                          ? 'bg-chat-foreground'
++                          : 'bg-chat-foreground/20'
++                      )}
++                    />
++                  ))}
++                </span>
++              ) : null}
++              <ChevronDown className="size-3 transition-transform in-data-[state=open]:rotate-180 motion-reduce:transition-none" />
+             </span>
+-            <SlidersHorizontal data-composer-compact-icon className="hidden size-4" />
++            <span data-composer-compact-icon className="hidden shrink-0">
++              {props.icon}
++            </span>
+           </Button>
+         </PopoverTrigger>
+       </TooltipTrigger>
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx
+@@ -1,8 +1,5 @@
+-import { useState } from 'react'
+ import { useTranslate } from '@/i18n/use-translate'
+-import { ChevronRight } from 'lucide-react'
+-import { Button } from '@/components/ui/button'
+-import { Slider } from '@/components/ui/slider'
++import { EffortSlider } from '@/components/ui/effort-slider'
+ import type {
+   SessionOptionDescriptor,
+   SessionOptionValue
+@@ -13,12 +10,9 @@
+ import { NativeChatSessionOptionRows } from './NativeChatSessionOptionRows'
+ 
+ export function NativeChatReasoningCard(props: {
+-  modelLabel: string
+-  providerLabel?: string
+   options: readonly SessionOptionDescriptor[]
+   pendingIds: ReadonlySet<string>
+   error?: string | null
+-  onModels: () => void
+   onSet: (descriptor: SessionOptionDescriptor, value: SessionOptionValue) => void
+   onAction: (descriptor: SessionOptionDescriptor) => void
+ }): React.JSX.Element {
+@@ -33,56 +27,28 @@
+           ...orderEffortLevels(effort.kind.choices.filter((choice) => choice.value !== 'default'))
+         ]
+       : []
+-  const current = effort?.kind.currentValue
+-  const [preview, setPreview] = useState<string | null>(null)
+-  const index = choices.findIndex((choice) => choice.value === (preview ?? current))
+-  const label =
+-    index !== -1
+-      ? nativeChatSessionChoiceLabel(choices[index], say, 'effort')
+-      : t('modelRoute.defaultEffort', 'Default')
++  const current = effort?.kind.type === 'select' ? effort.kind.currentValue : undefined
+   const disabled = !effort?.settable || props.pendingIds.has('effort') || choices.length < 2
+   return (
+-    <div className="w-64 max-w-full">
+-      <div className="space-y-2 p-3">
+-        <div className="text-center text-sm font-medium">
+-          {choices.length ? label : t('modelRoute.modelSettings', 'Model settings')}
+-        </div>
+-        <Button
+-          variant="ghost"
+-          size="xs"
+-          className="w-full justify-center"
+-          onClick={props.onModels}
+-        >
+-          <span className="truncate">{props.modelLabel}</span>
+-          <ChevronRight className="size-3.5 shrink-0" />
+-        </Button>
+-        {props.providerLabel ? (
+-          <p className="truncate text-center text-2xs text-muted-foreground">
+-            {props.providerLabel}
+-          </p>
+-        ) : null}
++    <div className="w-full min-w-0">
++      <div className="space-y-2">
+         {choices.length > 0 ? (
+-          <div className="space-y-2 py-1" data-option-id="effort">
+-            <Slider
+-              min={0}
+-              max={Math.max(1, choices.length - 1)}
+-              step={1}
+-              value={[Math.max(0, index)]}
++          <div data-option-id="effort">
++            <EffortSlider
++              key={choices.map((choice) => choice.value).join(':')}
++              levels={choices.map((choice) => ({
++                value: choice.value,
++                label: nativeChatSessionChoiceLabel(choice, say, 'effort')
++              }))}
++              value={current}
+               disabled={disabled}
+-              thumbLabels={[t('modelRoute.reasoning', 'Reasoning level')]}
+-              thumbValueLabels={[label]}
+-              onValueChange={([value]) => setPreview(choices[value]?.value ?? null)}
+-              onValueCommit={([value]) => {
+-                setPreview(null)
+-                if (effort && choices[value]) {
+-                  props.onSet(effort, choices[value].value)
++              label={t('modelRoute.reasoning', 'Reasoning level')}
++              onValueChange={(value) => {
++                if (effort) {
++                  props.onSet(effort, value)
+                 }
+               }}
+             />
+-            <div className="flex justify-between text-3xs text-muted-foreground">
+-              <span>{nativeChatSessionChoiceLabel(choices[0], say, 'effort')}</span>
+-              <span>{nativeChatSessionChoiceLabel(choices.at(-1)!, say, 'effort')}</span>
+-            </div>
+           </div>
+         ) : (
+           <p className="text-center text-xs text-muted-foreground">
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelPickerNavigation.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelPickerNavigation.tsx
+@@ -1,29 +0,0 @@
+-import { Button } from '@/components/ui/button'
+-import { useTranslate } from '@/i18n/use-translate'
+-
+-export function NativeChatModelPickerNavigation(props: {
+-  view: 'models' | 'reasoning'
+-  onChange: (view: 'models' | 'reasoning') => void
+-}): React.JSX.Element {
+-  const t = useTranslate()
+-  return (
+-    <div className="flex shrink-0 gap-1 border-b border-border p-1">
+-      <Button
+-        variant={props.view === 'models' ? 'secondary' : 'ghost'}
+-        size="sm"
+-        aria-pressed={props.view === 'models'}
+-        onClick={() => props.onChange('models')}
+-      >
+-        {t('components.native-chat.composer.model', 'Model')}
+-      </Button>
+-      <Button
+-        variant={props.view === 'reasoning' ? 'secondary' : 'ghost'}
+-        size="sm"
+-        aria-pressed={props.view === 'reasoning'}
+-        onClick={() => props.onChange('reasoning')}
+-      >
+-        {t('modelRoute.reasoning', 'Reasoning level')}
+-      </Button>
+-    </div>
+-  )
+-}
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPickers.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPickers.tsx
+@@ -87,7 +87,7 @@
+   }
+ 
+   return (
+-    <div className="flex min-w-0 items-center text-chat-foreground-faint">
++    <div className="flex min-w-0 items-center gap-1 text-chat-foreground-faint">
+       <NativeChatSessionOptionPopover
+         ccSwitch={ccSwitch}
+         onPickModel={async (value) => {
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -3,6 +3,22 @@
+ <a id="r97"></a>
+ 
+ ## R97　保留 Orca 原生桌面，迁入指定工具能力
++
++<a id="r97-separate-model-effort-20261129"></a>
++
++### 2026-11-29 API 来源与模型设置分离
++
++输入框保留两个入口：第一个选择 API 提供商或订阅账号；第二个选择模型并调节思考等级。第二个菜单采用用户第一份组件的品牌图标栏、搜索和模型列表，底部使用第二份组件的粗轨道滑动器，左下角放原有快速模式。Gemini 使用所给四色标识；实际 Grok 模型使用所给 xAI 标识。
++
++提供商、模型、等级与速度沿用原会话保存入口。仅展示实际目录或会话声明的档位，不导入演示模型，不新增 Gemini CLI 或把最高等级解释为额外执行权限。普通聊天和 Code 右栏使用同一组件；换菜单保留草稿及正确焦点。[实现与验收](reports/2026-11-29-separate-model-effort.md)
++
++<a id="r97-code-auto-save-20261129"></a>
++
++### 2026-11-29 Code 默认自动保存
++
++用户要求编辑代码默认保存，无需每次手动保存。内嵌本机 Code 默认停止输入 1 秒后使用 VS Code 原生自动保存，既有项目也生效；用户或工作区显式关闭自动保存时保留选择，不改写个人设置文件。
++
++编辑后立即退出须先等待原生自动保存完成，再读取实际脏稿状态；未命名文件、写入失败、磁盘冲突和连接未知仍保留内容并明确提示。不能通过强制覆盖或忽略脏稿来取消弹窗。实现与验收见[报告](reports/2026-11-29-code-auto-save.md)。
+ 
+ <a id="r97-code-save-state-20261129"></a>
+ 
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -1,4 +1,30 @@
+ # OT　Orca 原生桌面与指定能力迁入
++
++<a id="separate-model-effort-20261129"></a>
++
++## 2026-11-29 API 来源与模型设置分离
++
++对应 [R97](../requirements.md#r97-separate-model-effort-20261129)及 ADR-076。聊天工具栏分成 API 来源、模型与等级两个入口，模型菜单采用用户第一份组件的布局，粗轨道滑动器按第二份组件适配，左下角接原生 Fast／serviceTier；Gemini／Grok 使用用户提供标识。保持原 session options 与 CCS 保存权威，移除旧模型／等级导航及重复速度入口。
++
++隐藏 Chromium 浅深主题、280px 窄栏、来源与模型保存独立、Default 清除覆盖、拖动仅松手保存、菜单互切焦点、Claude／Codex Fast、Flex、禁用与拒绝回滚、Gemini 过滤及键盘选择已通过。无新增 UI 单元测试；夹具和截图仅证明合成状态下的交互，不证明在线模型可用。[界面回执](../reports/assets/2026-11-29-separate-model-effort/split-ui-result.json) · [报告](../reports/2026-11-29-separate-model-effort.md)
++
++桌面构建 22.074 秒、Web 投影 3.558 秒通过。最终 scoped gate 的格式、lint、变更代码质量、桌面类型与导入边界通过，6 类全仓失败均位于本轮以外模块或既有残留词条，完整输出见[门禁](../reports/assets/2026-11-29-separate-model-effort/scoped-gate-output.txt)。早期样式覆盖、文件长度、遗漏导入与无用词条已修正；旧门禁回执以 first／second／third 前缀保留。临时 Git 目录已移除，真实索引 SHA256 保持 `a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`。
++
++arm64 固定证书打包 66.852 秒通过。源码及包内真实隐藏 Electron 验收均通过：合成 provider 的 fixture-model 与 high 保存、Code 同一编辑器／React host／portal 保留、Default 清除 effort、API 菜单切换、草稿及消息历史保留。两个验收都报告临时目录移除、已观测进程 remaining 为空；不证明真实线上模型响应。受限沙箱 codesign 返回 CSSMERR_TP_NOT_TRUSTED，随后在可访问系统证书服务的环境只读校验通过，未更换证书。[包内验收](../reports/assets/2026-11-29-separate-model-effort/packaged/result.json) · [签名](../reports/assets/2026-11-29-separate-model-effort/package-result.json)
++
++已正常退出旧包并安装、后台启动 `/Applications/Tavro.app`，版本 `1.4.214-local.1795962252414.c276d0b22a8a`，ASAR SHA256 `faf91b56eba166c60c4a6750133d132664dbfc02c2d0c648ca0a9abc48308b96`；没有强杀或读写用户资料。删除本轮候选和旧包副本，删除前分配合计 2,857,975,808 字节，安装包哈希与固定签名记录保留。[安装](../reports/assets/2026-11-29-separate-model-effort/installation.json) · [运行](../reports/assets/2026-11-29-separate-model-effort/installed-launch.json) · [清理](../reports/assets/2026-11-29-separate-model-effort/cleanup.json)
++
++<a id="code-auto-save-20261129"></a>
++
++## 2026-11-29 Code 默认自动保存
++
++对应 [R97](../requirements.md#r97-code-auto-save-20261129)和 ADR-077。内置扩展贡献 1000 毫秒延迟自动保存，保留用户和工作区覆盖；退出先等原生保存通知，最多 5 秒，再核对最新会话与实际脏稿。未命名、冲突、失败和断线不放行。[报告](../reports/2026-11-29-code-auto-save.md)
++
++9 项扩展保存／权限边界测试通过；命令现在返回主进程最新保存状态并核对 owner/session，新增定向检查合计 2 文件／18 项通过。完整 verify 覆盖 291 文件／1,572 项，各测试批次硬超时 60 秒；该回归早于最后的命令状态修正，修正后以定向测试、最终增量类型／关联测试和真实流程复验。完整桌面构建 46.391 秒通过。最终增量门禁 33/42 通过，9 类全局失败保留，未隐藏。[测试](../reports/assets/2026-11-29-code-auto-save/verification/state-tests.txt) · [完整回归](../reports/assets/2026-11-29-code-auto-save/verification/migration-final/result.json) · [构建](../reports/assets/2026-11-29-code-auto-save/verification/build-verified.result.json) · [门禁](../reports/assets/2026-11-29-code-auto-save/scoped-gate-output.txt)
++
++开发版和包内隐藏真实验收均通过：默认落盘、重载后保存、用户／工作区 off、外部冲突、写入失败、未命名草稿及立即退出。既有主题和字号保持，Restricted Mode 保留；测试进程 remaining 为空、临时数据已移除。打包 68.130 秒通过，固定证书及 designated requirement 与既有身份一致，1341 个 renderer 资源与构建一致，桥 1.1.4 两份包内资源与源码一致。[开发版](../reports/assets/2026-11-29-code-auto-save/development-complete/result.json) · [包内验收](../reports/assets/2026-11-29-code-auto-save/packaged-complete/result.json) · [签名和资源](../reports/assets/2026-11-29-code-auto-save/package-result.json)
++
++旧版正常退出后安装 `/Applications/Tavro.app`，版本 `1.4.214-local.1795960980113.c276d0b22a8a`，ASAR SHA256 `aec5bf7a94f5c54e77d668b6365f71bb770c8b11fc486fc8c55ec289c3057510`。旧包保留于本机构建目录 `.dravion/code-auto-save/previous-Tavro.app`；未强制终止，安装器未修改用户数据。新进程 PID 23823，窗口 1811×990、onScreen=true。真实 Git index 未变；报告和可复验证据齐全。[安装](../reports/assets/2026-11-29-code-auto-save/installation.json) · [窗口](../reports/assets/2026-11-29-code-auto-save/installed-window.json) · [最终核对](../reports/assets/2026-11-29-code-auto-save/final-audit.json)
+ 
+ <a id="code-save-state-20261129"></a>
+ 
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -74,6 +74,8 @@
+ 
+ ## ADR-077　Code 工作台采用独立 code-server 回环进程（2026-11-28，Accepted；本机最终包验收通过）
+ 
++2026-11-29 自动保存修订：内置工作台扩展通过 `configurationDefaults` 将 `files.autoSave` 设为 `afterDelay`、延迟设为 1000 毫秒，用户和工作区设置仍优先。退出前最多等待 5 秒，让当前开启延迟保存的已命名文档完成原生保存；命令完成后由主进程返回最新保存状态，并重新核对 owner/session，避免依赖界面状态事件的到达时序，再进入原有确认或关闭路径。宿主不另造写盘计时器，不强制保存冲突或未命名内容，状态未知继续阻止退出。本机 code-server 与远程 Monaco 原型边界保持不变。[报告](reports/2026-11-29-code-auto-save.md)
++
+ 2026-11-29 连接失败修订：VS Code 在受限模式下禁止激活位于项目内的扩展；用户打开整个 HOME 时，原 profile 内的连接桥因此无法运行。桥改为 App 资源中的内置扩展，构建时复制、启动前逐字节校验；旧 profile 副本仅通过官方 CLI 定向卸载，迁移 CLI 隔离内置扫描以避免上游拒绝卸载系统扩展。此条取代下述早期“每次通过 VSIX 安装桥”的流程，不关闭工作区信任，不修改其他扩展或草稿保护。[修复与迁移验收](reports/2026-11-29-code-bridge-builtin.md)
+ 
+ 2026-11-29 用户进一步要求会话进入工作台内部。桥扩展注册原生 Secondary Sidebar 视图，布局归 VS Code；宿主通过受限几何消息将既有会话 portal 合成在原生正文内，保留执行与凭据边界，不向扩展 webview 注入 API。删除本机外部分栏及双状态栏，保留原生拖动／恢复和远程原型。宿主只采信当前受管 frame、来源、会话与视口内矩形。[报告](reports/2026-11-29-code-native-chat.md)
+@@ -101,6 +103,8 @@
+ <a id="adr-076"></a>
+ 
+ ## ADR-076　以 Orca 原生桌面承载限定迁入能力（2026-11-27，Accepted）
++
++2026-11-29 模型控件修订：按用户最新截图，聊天工具栏改为 API 来源、模型与等级两个独立入口；原三列组合仍供 Bot 等既有界面使用。模型菜单复用 Command 搜索与品牌过滤，底部复用 Slider 适配用户粗轨道组件，左下角复用 Fast／serviceTier 的原生保存与审批状态。只有一个弹层状态负责两个菜单的焦点交接，不新增配置权威或模型执行器。演示模型、固定六档及演示多智能体说明不进入产品。[报告](reports/2026-11-29-separate-model-effort.md)
+ 
+ 用户最终决定保留 Orca 整体 UI 与原生功能，直接在其源码上迁入同步翻译、知识库、生图、网络连接查看、DNS 防泄漏和 Claude 全局代理。模型入口采用三列菜单与推理等级滑条；其余窗口、会话时间线、输入区和原生能力沿用 Orca。此决策取代 ADR-070 中继续沿用旧 Dravion 前端的桌面方向。
+ 
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,4 +1,18 @@
+ # 源码来源登记
++
++## 2026-11-29 用户模型选择器与等级滑动器
++
++按用户明确提供并要求集成的两份 React 组件改造模型控件。第一份用于品牌栏、圆角模型列表、胶囊触发器与 Gemini／Grok SVG；第二份用于粗轨道、刻度、白色滑块、即时预览及松手保存语义。原稿来源和 SHA256 见[组件指纹](reports/assets/2026-11-29-separate-model-effort/user-components.json)，用户授权范围为本项目集成；未获得独立上游许可证声明，不将其标为新第三方 MIT 库。
++
++保留既有 Orca MIT 来源的 Command、Popover、Tooltip、Slider、Fast 与 session option 保存入口，不新增依赖。第二份缺少导入的 canvas／motion 等辅助文件，因此用仓内 Slider 与 CSS 适配，不引入持续粒子循环；没有宣称完整移植原稿的全部动画。未导入演示模型、固定六档或 Ultracode 的多智能体权限描述。实现、隐藏验收与边界见[报告](reports/2026-11-29-separate-model-effort.md)。
++
++<a id="code-auto-save-20261129"></a>
++
++## 2026-11-29 Code 原生自动保存
++
++复用已登记 MIT 来源的 VS Code `configurationDefaults`、`files.autoSave` 与原生文件保存／冲突机制；核对固定 code-server 4.146.0 内的 Code OSS 1.146.0 配置贡献实现，确认两个设置允许默认值贡献。GitHub 官方源码抓取未返回可用内容，没有据此新增第三方源码或依赖。
++
++退出等待复用现有扩展桥脏稿通知、会话所有权检查和窗口关闭协调器，只等待原生保存事件，不实现第二套写盘逻辑。真实隐藏验收扩展既有 save-state／exit／theme 夹具，使用合成文件与隔离项目配置；原 mock UI 接线测试由真实文件落盘与退出流程替代。实现与证据见[报告](reports/2026-11-29-code-auto-save.md)。
+ 
+ <a id="code-save-state-20261129"></a>
+ 
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteSidebar.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteSidebar.tsx
+@@ -1,7 +1,12 @@
+-import { Layers, Sparkle, Sparkles } from 'lucide-react'
++import { Layers, Sparkles } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+-import { ClaudeIcon, OpenAIIcon } from '@/components/status-bar/accounts/provider-icons'
++import {
++  ClaudeIcon,
++  GeminiIcon,
++  GrokIcon,
++  OpenAIIcon
++} from '@/components/status-bar/accounts/provider-icons'
+ import { useTranslate } from '@/i18n/use-translate'
+ import type { CcSwitchApp } from '../../../../../../../shared/cc-switch/cc-switch-types'
+ import { nativeChatModelBrand, type NativeChatModelBrand } from './native-chat-model-brand'
+@@ -14,6 +19,8 @@
+   brand: Brand
+   onBrand: (brand: Brand) => void
+   busy: boolean
++  showBrandFilter?: boolean
++  footer?: React.ReactNode
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const clients = {
+@@ -24,12 +31,13 @@
+     { id: 'all', label: t('modelRoute.allBrands', 'All AI providers') },
+     { id: 'openai', label: t('modelRoute.openai', 'OpenAI') },
+     { id: 'anthropic', label: t('modelRoute.anthropic', 'Anthropic') },
++    { id: 'xai', label: t('modelRoute.xai', 'xAI') },
+     { id: 'google', label: t('modelRoute.gemini', 'Gemini') },
+     { id: 'other', label: t('modelRoute.otherBrands', 'Other AI providers') }
+   ]
+   return (
+     <div
+-      className="flex w-11 shrink-0 flex-col gap-1 bg-muted/30 p-1"
++      className="flex w-14 shrink-0 flex-col bg-muted/30"
+       role="toolbar"
+       aria-label={
+         props.client
+@@ -38,57 +46,86 @@
+       }
+       aria-orientation="vertical"
+     >
+-      {props.client
+-        ? (['codex', 'claude'] as const).map((app) => (
+-            <Tooltip key={app}>
+-              <TooltipTrigger asChild>
+-                <Button
+-                  size="icon-sm"
+-                  variant={props.client?.value === app ? 'secondary' : 'ghost'}
+-                  aria-label={clients[app]}
+-                  aria-pressed={props.client?.value === app}
+-                  disabled={props.busy}
+-                  onClick={() => props.client?.onChange(app)}
+-                >
+-                  {app === 'claude' ? <ClaudeIcon size={18} /> : <OpenAIIcon size={18} />}
+-                </Button>
+-              </TooltipTrigger>
+-              <TooltipContent side="top">{clients[app]}</TooltipContent>
+-            </Tooltip>
+-          ))
+-        : brands
+-            .filter(
+-              (entry) =>
+-                entry.id === 'all' ||
+-                props.models.some((model) => nativeChatModelBrand(model) === entry.id)
+-            )
+-            .map((entry) => (
+-              <Tooltip key={entry.id}>
++      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-1.5 scrollbar-sleek">
++        {props.client
++          ? (['codex', 'claude'] as const).map((app) => (
++              <Tooltip key={app}>
+                 <TooltipTrigger asChild>
+                   <Button
+-                    size="icon-sm"
+-                    variant={props.brand === entry.id ? 'secondary' : 'ghost'}
+-                    aria-label={entry.label}
+-                    aria-pressed={props.brand === entry.id}
+-                    data-current={props.brand === entry.id || undefined}
+-                    onClick={() => props.onBrand(entry.id)}
++                    size="icon-lg"
++                    className="shrink-0"
++                    variant="model-rail"
++                    aria-label={clients[app]}
++                    aria-pressed={props.client?.value === app}
++                    disabled={props.busy}
++                    onClick={() => {
++                      props.onBrand('all')
++                      props.client?.onChange(app)
++                    }}
+                   >
+-                    {entry.id === 'openai' ? (
+-                      <OpenAIIcon size={18} />
+-                    ) : entry.id === 'anthropic' ? (
+-                      <ClaudeIcon size={18} />
+-                    ) : entry.id === 'all' ? (
+-                      <Layers className="size-4" />
+-                    ) : entry.id === 'google' ? (
+-                      <Sparkle className="size-4" fill="currentColor" strokeWidth={0} />
+-                    ) : (
+-                      <Sparkles className="size-4" />
+-                    )}
++                    {app === 'claude' ? <ClaudeIcon size={18} /> : <OpenAIIcon size={18} />}
+                   </Button>
+                 </TooltipTrigger>
+-                <TooltipContent side="top">{entry.label}</TooltipContent>
++                <TooltipContent side="top">{clients[app]}</TooltipContent>
+               </Tooltip>
+-            ))}
++            ))
++          : brands
++              .filter(
++                (entry) =>
++                  entry.id === 'all' ||
++                  props.models.some((model) => nativeChatModelBrand(model) === entry.id)
++              )
++              .map((entry) => (
++                <Tooltip key={entry.id}>
++                  <TooltipTrigger asChild>
++                    <Button
++                      size="icon-lg"
++                      className="shrink-0"
++                      variant="model-rail"
++                      aria-label={entry.label}
++                      aria-pressed={props.brand === entry.id}
++                      data-current={props.brand === entry.id || undefined}
++                      disabled={props.busy}
++                      onClick={() => props.onBrand(entry.id)}
++                    >
++                      {entry.id === 'openai' ? (
++                        <OpenAIIcon size={18} />
++                      ) : entry.id === 'anthropic' ? (
++                        <ClaudeIcon size={18} />
++                      ) : entry.id === 'all' ? (
++                        <Layers className="size-4" />
++                      ) : entry.id === 'google' ? (
++                        <GeminiIcon />
++                      ) : entry.id === 'xai' ? (
++                        <GrokIcon />
++                      ) : (
++                        <Sparkles className="size-4" />
++                      )}
++                    </Button>
++                  </TooltipTrigger>
++                  <TooltipContent side="top">{entry.label}</TooltipContent>
++                </Tooltip>
++              ))}
++        {props.client && props.showBrandFilter !== false ? (
++          <Tooltip>
++            <TooltipTrigger asChild>
++              <Button
++                size="icon-lg"
++                className="shrink-0"
++                variant="model-rail"
++                aria-label={t('modelRoute.gemini', 'Gemini')}
++                aria-pressed={props.brand === 'google'}
++                disabled={props.busy}
++                onClick={() => props.onBrand(props.brand === 'google' ? 'all' : 'google')}
++              >
++                <GeminiIcon />
++              </Button>
++            </TooltipTrigger>
++            <TooltipContent side="top">{t('modelRoute.gemini', 'Gemini')}</TooltipContent>
++          </Tooltip>
++        ) : null}
++      </div>
++      {props.footer ? <div className="shrink-0 p-1.5">{props.footer}</div> : null}
+     </div>
+   )
+ }
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+@@ -1,7 +1,8 @@
+-import { useState } from 'react'
++import { useState, type ReactNode } from 'react'
+ import { useTranslate } from '@/i18n/use-translate'
+-import { Check, RefreshCw, Sparkle, Loader2 } from 'lucide-react'
++import { Check, Loader2 } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
++import { cn } from '@/lib/class-names'
+ import type {
+   SessionOptionSelectChoice,
+   SessionOptionsCliUpdate
+@@ -16,6 +17,7 @@
+ import { getManagedAccountInlineLabel } from '../../../../../../../shared/agent-accounts/managed-account-display-names'
+ import { useCcSwitchModelCatalog } from '@/hooks/use-cc-switch-model-catalog'
+ import { NativeChatModelRouteSidebar } from './NativeChatModelRouteSidebar'
++import { NativeChatModelRouteStatus } from './NativeChatModelRouteStatus'
+ 
+ type Brand = 'all' | NativeChatModelBrand
+ 
+@@ -43,8 +45,13 @@
+   cliUpdate?: SessionOptionsCliUpdate
+   onSelect: (model: string, provider?: CcSwitchProvider, sourceOnly?: boolean) => Promise<void>
+   onStartChat?: (model: string, provider?: CcSwitchProvider) => Promise<void>
++  surface?: 'combined' | 'sources' | 'models'
++  footer?: ReactNode
++  railFooter?: ReactNode
++  onBrowseSource?: (provider?: CcSwitchProvider) => void
+ }): React.JSX.Element {
+   const t = useTranslate()
++  const surface = props.surface ?? 'combined'
+   const clientLabels = {
+     claude: t('modelRoute.claudeClient', 'Claude Code'),
+     codex: t('modelRoute.codexClient', 'Codex')
+@@ -55,8 +62,8 @@
+   const [saving, setSaving] = useState(false)
+   const [pendingModel, setPendingModel] = useState<string | null>(null)
+   const currentClient = !props.client || props.client.value === props.client.current
+-  const matchesBrand = (model: string, selected = brand): boolean =>
+-    selected === 'all' || nativeChatModelBrand(model) === selected
++  const matchesBrand = (model: string): boolean =>
++    brand === 'all' || nativeChatModelBrand(model) === brand
+   const suppliers = props.providers
+   const nativeChoices = props.choices.filter((choice) => matchesBrand(choice.value))
+   const provider = props.providers.find((entry) => entry.id === providerId)
+@@ -109,6 +116,13 @@
+       .finally(() => setSaving(false))
+   }
+   const chooseSource = (next?: CcSwitchProvider): void => {
++    if (busy) {
++      return
++    }
++    if (surface === 'sources' && !currentClient && props.onBrowseSource) {
++      props.onBrowseSource(next)
++      return
++    }
+     setProviderId(next?.id)
+     setError(null)
+     setPendingModel(null)
+@@ -144,200 +158,209 @@
+   return (
+     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+       <div
+-        className="flex h-[60vh] min-h-0 flex-1 divide-x divide-border overflow-hidden"
++        className={cn(
++          'flex min-h-0 flex-1 overflow-hidden',
++          surface === 'models'
++            ? 'h-[min(32rem,70vh)]'
++            : 'h-[min(28rem,60vh)] divide-x divide-border'
++        )}
+         aria-label={t('modelRoute.catalogLabel', 'Models and API providers')}
+       >
+-        <NativeChatModelRouteSidebar
+-          client={props.client}
+-          models={choices.map((choice) => choice.value)}
+-          brand={brand}
+-          busy={busy}
+-          onBrand={(next) => {
+-            setBrand(next)
+-            setError(null)
+-            setPendingModel(null)
+-            if (!choices.some((choice) => matchesBrand(choice.value, next))) {
+-              setProviderId(null)
+-            }
+-          }}
+-        />
+-        <div
+-          className="w-1/3 min-w-28 max-w-44 shrink-0 overflow-y-auto p-2 scrollbar-sleek"
+-          role="group"
+-          aria-label={t('modelRoute.sources', 'API providers and subscriptions')}
+-        >
+-          <div className="mb-2 text-2xs font-semibold text-muted-foreground">
+-            {t('modelRoute.sources', 'API providers and subscriptions')}
+-          </div>
+-          {nativeChoices.length > 0 || props.client ? (
+-            <Button
+-              variant={providerId === undefined ? 'secondary' : 'ghost-inset'}
+-              size="sm"
+-              className="h-auto min-h-10 w-full justify-start whitespace-normal text-left pointer-coarse:min-h-11"
+-              data-current={providerId === undefined || undefined}
+-              aria-pressed={providerId === undefined}
+-              onClick={() => chooseSource()}
+-            >
+-              <span className="min-w-0 flex-1">
+-                <span className="block">
+-                  {t('modelRoute.nativeSource', 'Client configuration')}
+-                </span>
+-                {accountLabel ? (
+-                  <span className="mt-1 block break-words text-xs font-normal text-muted-foreground">
+-                    {accountLabel}
+-                  </span>
+-                ) : null}
+-              </span>
+-              {currentClient && !props.currentProvider ? (
+-                <Check className="size-3.5 shrink-0" />
+-              ) : null}
+-            </Button>
+-          ) : null}
+-          {props.onManageAccount ? (
+-            <Button
+-              variant="ghost-inset"
+-              size="sm"
+-              className="my-1 min-h-10 w-full justify-start pointer-coarse:min-h-11"
+-              onClick={props.onManageAccount}
+-            >
+-              {t('modelRoute.manageAccount', 'Choose account…')}
+-            </Button>
+-          ) : null}
+-          {suppliers.map((provider) => (
+-            <div key={provider.id}>
++        {surface !== 'models' ? (
++          <NativeChatModelRouteSidebar
++            client={props.client}
++            showBrandFilter={surface !== 'sources'}
++            models={choices.map((choice) => choice.value)}
++            brand={brand}
++            busy={busy}
++            onBrand={(next) => {
++              setBrand(next)
++              setError(null)
++              setPendingModel(null)
++            }}
++          />
++        ) : null}
++        {surface !== 'models' ? (
++          <div
++            className={cn(
++              'min-w-0 shrink-0 overflow-y-auto p-2 scrollbar-sleek',
++              surface === 'sources' ? 'flex-1' : 'w-1/3 min-w-28 max-w-44'
++            )}
++            role="group"
++            aria-label={t('modelRoute.sources', 'API providers and subscriptions')}
++          >
++            <div className="mb-2 text-2xs font-semibold text-muted-foreground">
++              {t('modelRoute.sources', 'API providers and subscriptions')}
++            </div>
++            {nativeChoices.length > 0 || props.client ? (
+               <Button
+-                variant={providerId === provider.id ? 'secondary' : 'ghost-inset'}
++                variant={providerId === undefined ? 'secondary' : 'ghost-inset'}
+                 size="sm"
+-                className="h-auto min-h-10 w-full justify-start whitespace-normal break-words text-left pointer-coarse:min-h-11"
+-                data-current={providerId === provider.id || undefined}
+-                aria-pressed={providerId === provider.id}
+-                onClick={() => chooseSource(provider)}
++                className="h-auto min-h-10 w-full justify-start whitespace-normal text-left pointer-coarse:min-h-11"
++                data-current={providerId === undefined || undefined}
++                aria-pressed={providerId === undefined}
++                disabled={busy || (surface === 'sources' && currentClient && !props.canChangeRoute)}
++                onClick={() => chooseSource()}
+               >
+                 <span className="min-w-0 flex-1">
+-                  {provider.name}
+-                  {provider.subscription ? (
+-                    <span className="block text-xs font-normal text-muted-foreground">
+-                      {t('modelRoute.subscription', 'Subscription account')}
++                  <span className="block">
++                    {t('modelRoute.nativeSource', 'Client configuration')}
++                  </span>
++                  {accountLabel ? (
++                    <span className="mt-1 block break-words text-xs font-normal text-muted-foreground">
++                      {accountLabel}
+                     </span>
+                   ) : null}
+                 </span>
+-                {currentClient && props.currentProvider === provider.id ? (
++                {currentClient && !props.currentProvider ? (
+                   <Check className="size-3.5 shrink-0" />
+                 ) : null}
+               </Button>
+-            </div>
+-          ))}
+-          {nativeChoices.length === 0 && suppliers.length === 0 ? (
+-            <p className="text-xs text-muted-foreground">
+-              {t('modelRoute.noSupplier', 'No API provider is configured')}
+-            </p>
+-          ) : null}
+-        </div>
+-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+-          {props.client ? (
+-            <div
+-              className="flex shrink-0 gap-1 border-b border-border px-2 py-1"
+-              role="group"
+-              aria-label={t('modelRoute.brands', 'AI providers')}
+-            >
++            ) : null}
++            {props.onManageAccount ? (
+               <Button
++                variant="ghost-inset"
+                 size="sm"
+-                variant={brand === 'all' ? 'secondary' : 'ghost'}
+-                aria-pressed={brand === 'all'}
+-                onClick={() => setBrand('all')}
++                className="my-1 min-h-10 w-full justify-start pointer-coarse:min-h-11"
++                onClick={props.onManageAccount}
+               >
+-                {t('modelRoute.allBrands', 'All AI providers')}
++                {t('modelRoute.manageAccount', 'Choose account…')}
+               </Button>
+-              <Button
+-                size="sm"
+-                variant={brand === 'google' ? 'secondary' : 'ghost'}
+-                aria-pressed={brand === 'google'}
+-                onClick={() => setBrand('google')}
++            ) : null}
++            {suppliers.map((provider) => (
++              <div key={provider.id}>
++                <Button
++                  variant={providerId === provider.id ? 'secondary' : 'ghost-inset'}
++                  size="sm"
++                  className="h-auto min-h-10 w-full justify-start whitespace-normal break-words text-left pointer-coarse:min-h-11"
++                  data-current={providerId === provider.id || undefined}
++                  aria-pressed={providerId === provider.id}
++                  disabled={
++                    busy ||
++                    (surface === 'sources' &&
++                      ((currentClient && !props.canChangeRoute) ||
++                        Boolean(provider.unavailableReason)))
++                  }
++                  onClick={() => chooseSource(provider)}
++                >
++                  <span className="min-w-0 flex-1">
++                    {provider.name}
++                    {provider.subscription ? (
++                      <span className="block text-xs font-normal text-muted-foreground">
++                        {t('modelRoute.subscription', 'Subscription account')}
++                      </span>
++                    ) : null}
++                  </span>
++                  {currentClient && props.currentProvider === provider.id ? (
++                    <Check className="size-3.5 shrink-0" />
++                  ) : null}
++                </Button>
++              </div>
++            ))}
++            {nativeChoices.length === 0 && suppliers.length === 0 ? (
++              <p className="text-xs text-muted-foreground">
++                {t('modelRoute.noSupplier', 'No API provider is configured')}
++              </p>
++            ) : null}
++            {surface === 'sources' && !props.canChangeRoute && props.readOnlyReason ? (
++              <p className="px-2 py-2 text-xs text-muted-foreground">{props.readOnlyReason}</p>
++            ) : null}
++          </div>
++        ) : null}
++        {surface !== 'sources' ? (
++          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
++            {remoteCatalog.loading ? (
++              <p
++                role="status"
++                className="flex shrink-0 items-center gap-2 px-3 py-2 text-xs text-muted-foreground"
+               >
+-                <Sparkle className="size-4" fill="currentColor" strokeWidth={0} />
+-                {t('modelRoute.gemini', 'Gemini')}
+-              </Button>
+-            </div>
+-          ) : null}
+-          {remoteCatalog.loading ? (
+-            <p
+-              role="status"
+-              className="flex shrink-0 items-center gap-2 px-3 py-2 text-xs text-muted-foreground"
+-            >
+-              <Loader2 className="size-4 animate-spin" />
+-              {t('modelRoute.loadingProviderModels', 'Fetching provider models…')}
+-            </p>
+-          ) : null}
+-          {remoteCatalog.error ? (
+-            <div className="shrink-0 px-3 py-2 text-xs text-muted-foreground">
+-              <p role="alert">{remoteCatalog.error}</p>
+-              <Button size="sm" variant="ghost" onClick={remoteCatalog.refresh}>
+-                {t('modelRoute.retryProviderModels', 'Retry model catalog')}
+-              </Button>
+-            </div>
+-          ) : null}
+-          {provider?.cliProtocolNotice ? (
+-            <p className="shrink-0 px-3 py-2 text-xs text-muted-foreground">
+-              {t(
+-                'modelRoute.protocolNotice',
+-                'Codex sends Responses requests to this source. Support is determined by the API response.'
+-              )}
+-            </p>
+-          ) : null}
+-          {requiresNewChat && props.onStartChat ? (
+-            <p className="shrink-0 px-3 py-2 text-xs text-muted-foreground">
+-              {t(
+-                'modelRoute.newChatNotice',
+-                'This selection opens a new chat in this project. The current chat and draft are kept.'
+-              )}
+-            </p>
+-          ) : null}
+-          {selected ? (
+-            <NativeChatModelCombobox
+-              key={providerId ?? 'native'}
+-              choices={nativeChoices}
+-              heading={
+-                props.client
+-                  ? t('modelRoute.officialModels', '{{client}} official models', {
+-                      client: clientLabels[props.client.value]
+-                    })
+-                  : undefined
+-              }
+-              sourceModels={
+-                provider && !provider.subscription && provider.authentication !== 'official'
+-                  ? {
+-                      heading: t('modelRoute.providerModels', '{{provider}} · Provider models', {
+-                        provider: provider.name
+-                      }),
+-                      choices: providerChoices.filter((choice) => matchesBrand(choice.value)),
+-                      empty: t(
+-                        'modelRoute.noProviderModels',
+-                        'No matching models are listed. Enter a model ID in search to use it.'
+-                      )
+-                    }
+-                  : undefined
+-              }
+-              fillHeight
+-              density="default"
+-              currentValue={
+-                pendingModel ??
+-                (currentClient && providerId === props.currentProvider
+-                  ? props.currentValue
+-                  : undefined)
+-              }
+-              readOnly={busy || !canSelect || Boolean(unavailableReason)}
+-              readOnlyReason={unavailableReason ?? (!canSelect ? reason : null)}
+-              busy={busy}
+-              onSelect={(model) => void choose(model)}
+-              cliUpdate={providerId === undefined ? props.cliUpdate : undefined}
+-              allowCustomModel
+-            />
+-          ) : (
+-            <p className="px-3 py-4 text-xs text-muted-foreground">
+-              {t('modelRoute.chooseProvider', 'Choose an API provider')}
+-            </p>
+-          )}
+-        </div>
++                <Loader2 className="size-4 animate-spin" />
++                {t('modelRoute.loadingProviderModels', 'Fetching provider models…')}
++              </p>
++            ) : null}
++            {remoteCatalog.error ? (
++              <div className="shrink-0 px-3 py-2 text-xs text-muted-foreground">
++                <p role="alert">{remoteCatalog.error}</p>
++                <Button size="sm" variant="ghost" onClick={remoteCatalog.refresh}>
++                  {t('modelRoute.retryProviderModels', 'Retry model catalog')}
++                </Button>
++              </div>
++            ) : null}
++            {provider?.cliProtocolNotice ? (
++              <p className="shrink-0 px-3 py-2 text-xs text-muted-foreground">
++                {t(
++                  'modelRoute.protocolNotice',
++                  'Codex sends Responses requests to this source. Support is determined by the API response.'
++                )}
++              </p>
++            ) : null}
++            {requiresNewChat && props.onStartChat ? (
++              <p className="shrink-0 px-3 py-2 text-xs text-muted-foreground">
++                {t(
++                  'modelRoute.newChatNotice',
++                  'This selection opens a new chat in this project. The current chat and draft are kept.'
++                )}
++              </p>
++            ) : null}
++            {selected ? (
++              <NativeChatModelCombobox
++                key={providerId ?? 'native'}
++                rail={
++                  surface === 'models' ? (
++                    <NativeChatModelRouteSidebar
++                      footer={props.railFooter}
++                      models={choices.map((choice) => choice.value)}
++                      brand={brand}
++                      busy={busy}
++                      onBrand={setBrand}
++                    />
++                  ) : undefined
++                }
++                footer={props.footer}
++                choices={nativeChoices}
++                heading={
++                  props.client
++                    ? t('modelRoute.officialModels', '{{client}} official models', {
++                        client: clientLabels[props.client.value]
++                      })
++                    : undefined
++                }
++                sourceModels={
++                  provider && !provider.subscription && provider.authentication !== 'official'
++                    ? {
++                        heading: t('modelRoute.providerModels', '{{provider}} · Provider models', {
++                          provider: provider.name
++                        }),
++                        choices: providerChoices.filter((choice) => matchesBrand(choice.value)),
++                        empty: t(
++                          'modelRoute.noProviderModels',
++                          'No matching models are listed. Enter a model ID in search to use it.'
++                        )
++                      }
++                    : undefined
++                }
++                fillHeight
++                density="default"
++                currentValue={
++                  pendingModel ??
++                  (currentClient && providerId === props.currentProvider
++                    ? props.currentValue
++                    : undefined)
++                }
++                readOnly={busy || !canSelect || Boolean(unavailableReason)}
++                readOnlyReason={unavailableReason ?? (!canSelect ? reason : null)}
++                busy={busy}
++                onSelect={(model) => void choose(model)}
++                cliUpdate={providerId === undefined ? props.cliUpdate : undefined}
++                allowCustomModel
++              />
++            ) : (
++              <p className="px-3 py-4 text-xs text-muted-foreground">
++                {t('modelRoute.chooseProvider', 'Choose an API provider')}
++              </p>
++            )}
++          </div>
++        ) : null}
+       </div>
+       {requiresNewChat && props.onStartChat && pendingModel ? (
+         <div className="shrink-0 border-t border-border p-2">
+@@ -350,42 +373,25 @@
+           </Button>
+         </div>
+       ) : null}
+-      {props.catalogFallback || props.onRefresh ? (
+-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-3 py-1 text-xs text-muted-foreground">
+-          <span>
+-            {providerId === undefined && props.catalogFallback
++      <NativeChatModelRouteStatus
++        catalogLabel={
++          props.catalogFallback || props.onRefresh
++            ? providerId === undefined && props.catalogFallback
+               ? t('modelRoute.builtinCatalog', 'Built-in client models')
+-              : t('ccSwitchAccounts.title', 'CC Switch')}
+-          </span>
+-          {props.onRefresh ? (
+-            <Button
+-              variant="ghost"
+-              size="icon-xs"
+-              aria-label={t('modelRoute.refreshSources', 'Refresh model sources')}
+-              onClick={() => {
++              : t('ccSwitchAccounts.title', 'CC Switch')
++            : undefined
++        }
++        onRefresh={
++          props.onRefresh
++            ? () => {
+                 props.onRefresh?.()
+                 remoteCatalog.refresh()
+-              }}
+-            >
+-              <RefreshCw />
+-            </Button>
+-          ) : null}
+-        </div>
+-      ) : null}
+-      {props.sourceError || error ? (
+-        <div className="max-h-32 shrink-0 space-y-1 overflow-y-auto border-t border-border px-3 py-2 text-xs text-muted-foreground scrollbar-sleek">
+-          {props.sourceError ? (
+-            <p>
+-              {t('modelRoute.sourceError', 'CC Switch: {{error}}', { error: props.sourceError })}
+-            </p>
+-          ) : null}
+-          {error ? (
+-            <p role="alert" className="text-destructive">
+-              {error}
+-            </p>
+-          ) : null}
+-        </div>
+-      ) : null}
++              }
++            : undefined
++        }
++        sourceError={props.sourceError}
++        error={error}
++      />
+     </div>
+   )
+ }
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelIcon.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelIcon.tsx
+@@ -1,5 +1,10 @@
+-import { Sparkle, Sparkles } from 'lucide-react'
+-import { ClaudeIcon, OpenAIIcon } from '@/components/status-bar/accounts/provider-icons'
++import { Sparkles } from 'lucide-react'
++import {
++  ClaudeIcon,
++  GeminiIcon,
++  GrokIcon,
++  OpenAIIcon
++} from '@/components/status-bar/accounts/provider-icons'
+ import { nativeChatModelBrand } from './native-chat-model-brand'
+ 
+ export function NativeChatModelIcon({ model }: { model: string | undefined }): React.JSX.Element {
+@@ -11,7 +16,9 @@
+       ) : brand === 'anthropic' ? (
+         <ClaudeIcon className="size-3.5" />
+       ) : brand === 'google' ? (
+-        <Sparkle className="size-3.5" fill="currentColor" strokeWidth={0} />
++        <GeminiIcon className="size-3.5" />
++      ) : brand === 'xai' ? (
++        <GrokIcon className="size-3.5" />
+       ) : (
+         <Sparkles className="size-3.5" />
+       )}
+--- a/src/renderer/src/components/status-bar/accounts/provider-icons.tsx
++++ b/src/renderer/src/components/status-bar/accounts/provider-icons.tsx
+@@ -1,5 +1,47 @@
+ import React from 'react'
++
++export function GrokIcon({
++  size = 18,
++  className
++}: {
++  size?: number
++  className?: string
++}): React.JSX.Element {
++  return (
++    <svg
++      xmlns="http://www.w3.org/2000/svg"
++      viewBox="0 0 1024 1024"
++      fill="currentColor"
++      width={size}
++      height={size}
++      className={className}
++    >
++      <path d="M395.479 633.828 735.91 381.105c16.689-12.39 40.544-7.557 48.496 11.687 41.854 101.493 23.155 223.461-60.118 307.204-83.272 83.743-199.137 102.108-305.041 60.281l-115.691 53.866c165.934 114.059 367.431 85.852 493.345-40.861 99.875-100.439 130.807-237.345 101.884-360.806l.262.263c-41.942-181.369 10.311-253.865 117.353-402.107 2.53-3.515 5.07-7.03 7.6-10.632L883.144 141.651v-.439L395.392 633.916" />
++      <path d="M325.226 695.251C206.128 580.84 226.662 403.776 328.285 301.668c75.146-75.571 198.264-106.414 305.741-61.072l115.428-53.602c-20.797-15.114-47.448-31.371-78.03-42.794-138.234-57.206-303.731-28.735-416.101 84.182C147.234 337.081 113.244 504.215 171.613 646.833c43.603 106.59-27.874 181.985-99.875 258.083C46.224 931.893 20.622 958.87 0 987.429l325.139-292.09" />
++    </svg>
++  )
++}
+ import minimaxIconUrl from '../../../../../../resources/minimax-icon.svg?url'
++import geminiIconUrl from '@/assets/connector-brands/gemini.svg?url'
++
++export function GeminiIcon({
++  size = 18,
++  className
++}: {
++  size?: number
++  className?: string
++}): React.JSX.Element {
++  return (
++    <img
++      src={geminiIconUrl}
++      alt=""
++      aria-hidden="true"
++      width={size}
++      height={size}
++      className={className}
++    />
++  )
++}
+ 
+ export function OpenAIIcon({
+   size = 14,
+--- a/src/renderer/src/components/native-chat/composer/focus/native-chat-picker-focus-return.ts
++++ b/src/renderer/src/components/native-chat/composer/focus/native-chat-picker-focus-return.ts
+@@ -47,6 +47,9 @@
+         document.activeElement !== document.body
+       picked.current = false
+       interactedOutside.current = false
++      if (event.defaultPrevented) {
++        return
++      }
+       if (restoreDisappearingTrigger && !used && !focusedElsewhere) {
+         event.preventDefault()
+         setReturnAfterClose(true)
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+@@ -1,13 +1,6 @@
+-import { useRef, useState } from 'react'
+-import { Check } from 'lucide-react'
+-import {
+-  Command,
+-  CommandEmpty,
+-  CommandGroup,
+-  CommandInput,
+-  CommandItem,
+-  CommandList
+-} from '@/components/ui/command'
++import { useRef, useState, type ReactNode } from 'react'
++import { CommandEmpty, CommandGroup, CommandItem } from '@/components/ui/command'
++import { ModelPicker, ModelPickerItem } from '@/components/ui/model-picker'
+ import { nativeChatModelDescription } from './native-chat-model-description'
+ import { useTranslate } from '@/i18n/use-translate'
+ import type {
+@@ -45,6 +38,8 @@
+   cliUpdate?: SessionOptionsCliUpdate
+   allowCustomModel?: boolean
+   density?: 'default' | 'menu'
++  rail?: ReactNode
++  footer?: ReactNode
+ }
+ 
+ // Why not cmdk's scorer: it matches scattered letters and reorders the host's list.
+@@ -66,7 +61,9 @@
+   onSelect,
+   cliUpdate,
+   allowCustomModel = false,
+-  density = 'menu'
++  density = 'menu',
++  rail,
++  footer
+ }: NativeChatModelComboboxProps): React.JSX.Element {
+   const t = useTranslate()
+   const searchLabel = t('components.native-chat.composer.searchModels', 'Search models…')
+@@ -100,145 +97,123 @@
+     const label = nativeChatSessionChoiceLabel(choice, say)
+     const current = choice.value === currentValue
+     return (
+-      <CommandItem
++      <ModelPickerItem
+         key={choice.value}
+         value={fromSource ? `ccs:${choice.value}` : choice.value}
+         keywords={[choice.value, label, choice.description ?? '']}
+-        selection="palette"
+-        className={density === 'default' ? 'min-h-11' : 'min-h-9'}
+         disabled={busy || (readOnly && !current)}
+-        aria-current={current || undefined}
++        current={current}
+         onSelect={() => onSelect(choice.value)}
+-      >
+-        <NativeChatModelIcon model={choice.value} />
+-        <NativeChatSessionOptionChoiceBody
+-          label={label}
+-          description={
+-            fromSource
+-              ? label !== choice.value
+-                ? choice.value
+-                : choice.description
+-              : nativeChatModelDescription(choice.value, choice.description, t)
+-          }
+-        />
+-        {/* Reserve the check slot so selecting a model cannot rewrap its label. */}
+-        <span className="ml-auto flex size-3.5 shrink-0 items-center justify-center">
+-          {current ? <Check className="size-3.5 text-muted-foreground" /> : null}
+-        </span>
+-      </CommandItem>
++        icon={searching ? <NativeChatModelIcon model={choice.value} /> : undefined}
++        label={label}
++        description={
++          fromSource
++            ? label !== choice.value
++              ? choice.value
++              : choice.description
++            : nativeChatModelDescription(choice.value, choice.description, t)
++        }
++      />
+     )
+   }
+   return (
+-    <Command
+-      surface="inline"
+-      density={density}
+-      className={fillHeight ? 'h-auto min-h-0 flex-1' : undefined}
+-      label={searchLabel}
++    <ModelPicker
++      rail={rail}
++      footer={footer}
++      searchRef={search}
++      searchLabel={searchLabel}
++      query={query}
++      onQueryChange={setQuery}
++      fillHeight={fillHeight}
++      busy={busy}
+       filter={modelChoiceFilter}
+       defaultValue={sourceCurrent ? `ccs:${currentValue}` : currentValue}
++      notice={
++        readOnly && readOnlyReason ? (
++          <div className="px-3 py-1.5 text-xs text-muted-foreground">{readOnlyReason}</div>
++        ) : null
++      }
+     >
+-      <CommandInput ref={search} placeholder={searchLabel} value={query} onValueChange={setQuery} />
+-      {readOnly && readOnlyReason ? (
+-        <div className="px-3 py-1.5 text-xs text-muted-foreground">{readOnlyReason}</div>
+-      ) : null}
+-      <CommandList
+-        animateHeight={!fillHeight}
+-        className={
+-          fillHeight
+-            ? 'min-h-0 max-h-none flex-1 overflow-hidden [&_[cmdk-list-sizer]]:h-full'
+-            : 'max-h-[min(233px,60vh)] h-[min(var(--cmdk-list-height),233px,60vh)]'
+-        }
+-        // cmdk rows override inherited aria-disabled, so announce pending writes on the list too.
+-        aria-busy={busy}
+-        // Keep focus in search; model changes can remove or disable the clicked option.
+-        onMouseDown={(event) => {
+-          event.preventDefault()
+-          search.current?.focus({ preventScroll: true })
+-        }}
++      <CommandEmpty>
++        {t('components.native-chat.composer.noModelsMatch', 'No models match your search.')}
++      </CommandEmpty>
++      <NativeChatSessionOptionWriteGroup
++        busy={busy}
++        className={fillHeight ? 'flex h-full min-h-0 flex-col' : undefined}
+       >
+-        <CommandEmpty>
+-          {t('components.native-chat.composer.noModelsMatch', 'No models match your search.')}
+-        </CommandEmpty>
+-        <NativeChatSessionOptionWriteGroup
+-          busy={busy}
+-          className={fillHeight ? 'flex h-full min-h-0 flex-col' : undefined}
+-        >
+-          {canAddModel ? (
+-            <CommandGroup className="shrink-0">
+-              <CommandItem
+-                value={customModel}
+-                selection="palette"
+-                className={density === 'default' ? 'min-h-11' : 'min-h-9'}
+-                disabled={busy || readOnly}
+-                onSelect={() => onSelect(customModel)}
+-              >
+-                <NativeChatModelIcon model={customModel} />
+-                <NativeChatSessionOptionChoiceBody
+-                  label={t('modelRoute.useModelId', 'Use model ID: {{model}}', {
+-                    model: customModel
+-                  })}
++        {canAddModel ? (
++          <CommandGroup className="shrink-0">
++            <CommandItem
++              value={customModel}
++              selection="palette"
++              className={density === 'default' ? 'min-h-11' : 'min-h-9'}
++              disabled={busy || readOnly}
++              onSelect={() => onSelect(customModel)}
++            >
++              <NativeChatModelIcon model={customModel} />
++              <NativeChatSessionOptionChoiceBody
++                label={t('modelRoute.useModelId', 'Use model ID: {{model}}', {
++                  model: customModel
++                })}
++              />
++            </CommandItem>
++          </CommandGroup>
++        ) : null}
++        {listed.length > 0 || needsUpdate.length > 0 ? (
++          <div
++            data-model-section="official"
++            className={
++              fillHeight
++                ? 'min-h-0 flex-1 overflow-y-auto scrollbar-sleek [&:has(>[cmdk-group][hidden])]:hidden'
++                : undefined
++            }
++          >
++            <CommandGroup heading={heading}>
++              {/* One keyed array, so a row moving between sections keeps its highlight. */}
++              {[
++                ...(cliUpdate
++                  ? needsUpdate.map((model) => (
++                      <NativeChatModelNeedsCliUpdateRow
++                        key={`cli-update:${model.id}`}
++                        model={model}
++                        update={cliUpdate}
++                      />
++                    ))
++                  : []),
++                ...listed.filter((choice) => !folded(choice)).map((choice) => renderChoice(choice)),
++                ...(legacyExpanded ? legacyChoices.map((choice) => renderChoice(choice)) : []),
++                <AgentPickerLegacyModelsToggle
++                  key="legacy-toggle"
++                  total={legacyChoices.length}
++                  expanded={legacyExpanded}
++                  selection="palette"
++                  onToggle={toggleLegacy}
+                 />
+-              </CommandItem>
++              ]}
+             </CommandGroup>
+-          ) : null}
+-          {listed.length > 0 || needsUpdate.length > 0 ? (
+-            <div
+-              data-model-section="official"
+-              className={
+-                fillHeight
+-                  ? 'min-h-0 flex-1 overflow-y-auto scrollbar-sleek [&:has(>[cmdk-group][hidden])]:hidden'
+-                  : undefined
+-              }
++          </div>
++        ) : null}
++        {sourceModels ? (
++          <div
++            data-model-section="ccs"
++            className={
++              fillHeight
++                ? 'min-h-0 flex-1 overflow-y-auto border-t border-border scrollbar-sleek [&:has(>[cmdk-group][hidden])]:hidden'
++                : 'border-t border-border'
++            }
++          >
++            <CommandGroup
++              heading={sourceModels.heading}
++              forceMount={!searching && sourceChoices.length === 0}
+             >
+-              <CommandGroup heading={heading}>
+-                {/* One keyed array, so a row moving between sections keeps its highlight. */}
+-                {[
+-                  ...(cliUpdate
+-                    ? needsUpdate.map((model) => (
+-                        <NativeChatModelNeedsCliUpdateRow
+-                          key={`cli-update:${model.id}`}
+-                          model={model}
+-                          update={cliUpdate}
+-                        />
+-                      ))
+-                    : []),
+-                  ...listed
+-                    .filter((choice) => !folded(choice))
+-                    .map((choice) => renderChoice(choice)),
+-                  ...(legacyExpanded ? legacyChoices.map((choice) => renderChoice(choice)) : []),
+-                  <AgentPickerLegacyModelsToggle
+-                    key="legacy-toggle"
+-                    total={legacyChoices.length}
+-                    expanded={legacyExpanded}
+-                    selection="palette"
+-                    onToggle={toggleLegacy}
+-                  />
+-                ]}
+-              </CommandGroup>
+-            </div>
+-          ) : null}
+-          {sourceModels ? (
+-            <div
+-              data-model-section="ccs"
+-              className={
+-                fillHeight
+-                  ? 'min-h-0 flex-1 overflow-y-auto border-t border-border scrollbar-sleek [&:has(>[cmdk-group][hidden])]:hidden'
+-                  : 'border-t border-border'
+-              }
+-            >
+-              <CommandGroup
+-                heading={sourceModels.heading}
+-                forceMount={!searching && sourceChoices.length === 0}
+-              >
+-                {sourceChoices.map((choice) => renderChoice(choice, true))}
+-                {!searching && sourceChoices.length === 0 ? (
+-                  <p className="px-2 py-3 text-xs text-muted-foreground">{sourceModels.empty}</p>
+-                ) : null}
+-              </CommandGroup>
+-            </div>
+-          ) : null}
+-        </NativeChatSessionOptionWriteGroup>
+-      </CommandList>
+-    </Command>
++              {sourceChoices.map((choice) => renderChoice(choice, true))}
++              {!searching && sourceChoices.length === 0 ? (
++                <p className="px-2 py-3 text-xs text-muted-foreground">{sourceModels.empty}</p>
++              ) : null}
++            </CommandGroup>
++          </div>
++        ) : null}
++      </NativeChatSessionOptionWriteGroup>
++    </ModelPicker>
+   )
+ }
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
+@@ -4,12 +4,13 @@
+ 
+ const sourceId = `ccs-${'a'.repeat(64)}`
+ 
+-function GeminiModelFixture() {
++function GeminiModelFixture({ split = false }: { split?: boolean }) {
+   const [model, setModel] = useState('claude-sonnet-4-5-20250929')
+   const [provider, setProvider] = useState<string | undefined>(sourceId)
+   return (
+     <div className="flex h-[540px] flex-col">
+       <NativeChatModelRoutePicker
++        surface={split ? 'models' : 'combined'}
+         client={{ value: 'claude', current: 'claude', onChange: () => undefined }}
+         choices={[{ value: 'claude-sonnet-4-5-20250929', label: 'Sonnet' }]}
+         currentValue={model}
+@@ -25,6 +26,10 @@
+           setModel(next)
+           setProvider(source?.id)
+         }}
++      />
++      <output
++        className="sr-only"
++        data-fixture-state={JSON.stringify({ client: 'claude', provider, model })}
+       />
+     </div>
+   )
+@@ -43,3 +48,8 @@
+     }),
+   render: () => <GeminiModelFixture />
+ })
++export const geminiPicker = defineFixture({
++  ...geminiModels,
++  width: 420,
++  render: () => <GeminiModelFixture split />
++})
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionSpeedButton.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionSpeedButton.tsx
+@@ -1,5 +1,8 @@
+ import { ChevronDown, Zap } from 'lucide-react'
++import { Button } from '@/components/ui/button'
+ import { Toggle, toggleVariants } from '@/components/ui/toggle'
++import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
++import { useTranslate } from '@/i18n/use-translate'
+ import {
+   DropdownMenu,
+   DropdownMenuContent,
+@@ -8,74 +11,134 @@
+   DropdownMenuTrigger
+ } from '@/components/ui/dropdown-menu'
+ import type {
+-  SessionOptionSelectChoice,
++  SessionOptionDescriptor,
+   SessionOptionValue
+ } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+-import { nativeChatSessionChoiceLabel } from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
++import {
++  nativeChatSessionChoiceLabel,
++  nativeChatSessionOptionDisabledReason
++} from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
+ import { isFastServiceTier } from '../../../../../../../shared/agent-session/options/model-catalog/structured-agent-session-discovered-model'
+-import { loneFastTier } from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-speed-tiers'
++import {
++  loneFastTier,
++  speedButtonTiers
++} from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-speed-tiers'
+ import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
+ 
+-/** A lone Fast tier toggles like Claude's Fast; anything else opens a list instead of a segmented switcher. */
++export function isNativeChatSpeedOption(descriptor: SessionOptionDescriptor): boolean {
++  return (
++    (descriptor.id === 'fastMode' && descriptor.kind.type === 'boolean') ||
++    (!descriptor.action && speedButtonTiers(descriptor) !== null)
++  )
++}
++
+ export function NativeChatSessionSpeedButton(props: {
+-  label: string
+-  standard: SessionOptionSelectChoice
+-  tiers: SessionOptionSelectChoice[]
+-  current: string | undefined
++  descriptor?: SessionOptionDescriptor
++  gone?: boolean
++  presentation?: 'chip' | 'rail'
+   disabled: boolean
+   onSet: (value: SessionOptionValue) => void
++  onAction?: () => void
+ }): React.JSX.Element {
+-  const { label, standard, tiers, current, disabled, onSet } = props
+-  const picked = tiers.find((choice) => choice.value === current)
+-  // An unknown tier names no choice, rather than claiming Standard.
+-  const shown = picked ?? (current === standard.value ? standard : undefined)
+-  const nameOf = (choice: SessionOptionSelectChoice) =>
++  const t = useTranslate()
++  const { descriptor, gone = false, disabled, onSet, onAction } = props
++  const rail = props.presentation === 'rail'
++  const speed = descriptor ? speedButtonTiers(descriptor) : null
++  const only = speed ? loneFastTier(speed.tiers) : undefined
++  const current = gone ? undefined : descriptor?.kind.currentValue
++  const picked = speed?.tiers.find((choice) => choice.value === current)
++  const shown = picked ?? (current === speed?.standard.value ? speed?.standard : undefined)
++  const nameOf = (choice: NonNullable<typeof shown>) =>
+     nativeChatSessionChoiceLabel(choice, say, 'serviceTier')
+-  // Only Fast takes the toggle and bolt; Flex and other tiers are picked from the list.
+-  const only = loneFastTier(tiers)
+-  if (only) {
+-    return (
++  const label = speed && !only ? say('speed') : say('fast')
++  const reason = descriptor
++    ? nativeChatSessionOptionDisabledReason(descriptor.disabledReason, say)
++    : t('modelRoute.noFast', 'This model has no adjustable fast mode')
++  const off = disabled || !descriptor?.settable || gone
++  const variant = rail ? 'rail' : 'chip'
++  const size = rail ? 'icon' : 'xs'
++  const icon = <Zap className={rail ? 'size-5' : 'size-3'} />
++  let control: React.ReactNode
++  if (!descriptor || descriptor.action) {
++    control = (
++      <Button
++        variant={rail ? 'model-rail' : 'ghost'}
++        size={rail ? 'icon-lg' : 'xs'}
++        aria-label={label}
++        disabled={off || !onAction}
++        onClick={onAction}
++      >
++        {icon}
++        {!rail ? label : null}
++      </Button>
++    )
++  } else if (descriptor.kind.type === 'boolean' || only) {
++    control = (
+       <Toggle
+-        variant="chip"
+-        size="xs"
+-        pressed={Boolean(picked)}
+-        disabled={disabled}
+-        onPressedChange={(pressed) => onSet(pressed ? only.value : standard.value)}
++        variant={variant}
++        size={size}
++        aria-label={label}
++        pressed={descriptor.kind.type === 'boolean' ? current === true : current === only?.value}
++        disabled={off}
++        onPressedChange={(pressed) =>
++          onSet(only && speed ? (pressed ? only.value : speed.standard.value) : pressed)
++        }
+       >
+-        <Zap className="size-3" />
+-        {nameOf(only)}
++        {icon}
++        {!rail ? label : null}
+       </Toggle>
+     )
++  } else if (speed) {
++    control = (
++      <DropdownMenu>
++        <DropdownMenuTrigger asChild disabled={off}>
++          <button
++            type="button"
++            aria-label={shown ? `${label}: ${nameOf(shown)}` : label}
++            // A menu trigger's data-state names open, not on, so pressed rides on data-pressed.
++            data-pressed={Boolean(picked && isFastServiceTier(picked))}
++            className={toggleVariants({ variant, size })}
++          >
++            {rail || (picked && isFastServiceTier(picked)) ? icon : null}
++            {!rail ? (
++              <>
++                {shown ? nameOf(shown) : label}
++                <ChevronDown className="size-3 opacity-70" />
++              </>
++            ) : null}
++          </button>
++        </DropdownMenuTrigger>
++        <DropdownMenuContent align="end" collisionPadding={8} className="min-w-56">
++          <DropdownMenuRadioGroup
++            aria-label={label}
++            value={shown?.value ?? ''}
++            onValueChange={onSet}
++          >
++            {[speed.standard, ...speed.tiers].map((choice) => (
++              <DropdownMenuRadioItem key={choice.value} value={choice.value}>
++                <span className="flex min-w-0 flex-col gap-0.5">
++                  <span>{nameOf(choice)}</span>
++                  {choice.description ? (
++                    <span className="text-xs text-muted-foreground">{choice.description}</span>
++                  ) : null}
++                </span>
++              </DropdownMenuRadioItem>
++            ))}
++          </DropdownMenuRadioGroup>
++        </DropdownMenuContent>
++      </DropdownMenu>
++    )
+   }
+-  return (
+-    <DropdownMenu>
+-      <DropdownMenuTrigger asChild disabled={disabled}>
+-        <button
+-          type="button"
+-          aria-label={shown ? `${label}: ${nameOf(shown)}` : label}
+-          // A menu trigger's data-state names open, not on, so pressed rides on data-pressed.
+-          data-pressed={Boolean(picked && isFastServiceTier(picked))}
+-          className={toggleVariants({ variant: 'chip', size: 'xs' })}
+-        >
+-          {picked && isFastServiceTier(picked) ? <Zap className="size-3" /> : null}
+-          {shown ? nameOf(shown) : label}
+-          <ChevronDown className="size-3 opacity-70" />
+-        </button>
+-      </DropdownMenuTrigger>
+-      <DropdownMenuContent align="end" collisionPadding={8} className="min-w-56">
+-        <DropdownMenuRadioGroup aria-label={label} value={shown?.value ?? ''} onValueChange={onSet}>
+-          {[standard, ...tiers].map((choice) => (
+-            <DropdownMenuRadioItem key={choice.value} value={choice.value}>
+-              <span className="flex min-w-0 flex-col gap-0.5">
+-                <span>{nameOf(choice)}</span>
+-                {choice.description ? (
+-                  <span className="text-xs text-muted-foreground">{choice.description}</span>
+-                ) : null}
+-              </span>
+-            </DropdownMenuRadioItem>
+-          ))}
+-        </DropdownMenuRadioGroup>
+-      </DropdownMenuContent>
+-    </DropdownMenu>
++  return rail ? (
++    <Tooltip>
++      <TooltipTrigger asChild>
++        <span className="inline-flex">{control}</span>
++      </TooltipTrigger>
++      <TooltipContent side="top" sideOffset={4}>
++        {off && reason ? reason : shown ? `${label}: ${nameOf(shown)}` : label}
++      </TooltipContent>
++    </Tooltip>
++  ) : (
++    <>{control}</>
+   )
+ }
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionRows.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionRows.tsx
+@@ -1,9 +1,7 @@
+ import { useId, useLayoutEffect, useRef } from 'react'
+-import { Zap } from 'lucide-react'
+ import { cn } from '@/lib/class-names'
+ import { Button } from '@/components/ui/button'
+ import { Switch } from '@/components/ui/switch'
+-import { Toggle } from '@/components/ui/toggle'
+ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+ import { sortNativeChatSessionOptions } from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-snapshot'
+@@ -22,8 +20,10 @@
+ } from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
+ import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
+ import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWriteGroup'
+-import { NativeChatSessionSpeedButton } from './NativeChatSessionSpeedButton'
+-import { speedButtonTiers } from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-speed-tiers'
++import {
++  isNativeChatSpeedOption,
++  NativeChatSessionSpeedButton
++} from './NativeChatSessionSpeedButton'
+ import { orderEffortLevels } from '../../../../../../../shared/agent-session/options/view/effort-level-order'
+ 
+ type NativeChatSessionOptionRowsProps = {
+@@ -130,29 +130,14 @@
+     )
+   }
+   // Every agent's speed is one button: Fast on/off for two modes, a list for more.
+-  const speed = speedButtonTiers(descriptor)
+-  const speedButton =
+-    descriptor.kind.type === 'boolean' && descriptor.id === 'fastMode' ? (
+-      <Toggle
+-        variant="chip"
+-        size="xs"
+-        pressed={!gone && descriptor.kind.currentValue}
+-        disabled={off}
+-        onPressedChange={onSet}
+-      >
+-        <Zap className="size-3" />
+-        {say('fast')}
+-      </Toggle>
+-    ) : speed && descriptor.kind.type === 'select' ? (
+-      <NativeChatSessionSpeedButton
+-        label={say('speed')}
+-        standard={speed.standard}
+-        tiers={speed.tiers}
+-        current={gone ? undefined : descriptor.kind.currentValue}
+-        disabled={off}
+-        onSet={onSet}
+-      />
+-    ) : null
++  const speedButton = isNativeChatSpeedOption(descriptor) ? (
++    <NativeChatSessionSpeedButton
++      descriptor={descriptor}
++      gone={gone}
++      disabled={off}
++      onSet={onSet}
++    />
++  ) : null
+   if (speedButton) {
+     return layout === 'inline' ? (
+       speedButton
+--- a/src/renderer/src/components/native-chat/session/options/controls/native-chat-model-brand.ts
++++ b/src/renderer/src/components/native-chat/session/options/controls/native-chat-model-brand.ts
+@@ -1,6 +1,9 @@
+-export type NativeChatModelBrand = 'openai' | 'anthropic' | 'google' | 'other'
++export type NativeChatModelBrand = 'openai' | 'anthropic' | 'google' | 'xai' | 'other'
+ 
+ export function nativeChatModelBrand(model: string | undefined): NativeChatModelBrand {
++  if (model && /grok/i.test(model)) {
++    return 'xai'
++  }
+   if (model && /gemini/i.test(model)) {
+     return 'google'
+   }
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -272,6 +272,7 @@
+     "useInNewChat": "Use {{model}} in a new chat",
+     "openai": "OpenAI",
+     "anthropic": "Anthropic",
++    "xai": "xAI",
+     "allBrands": "All AI providers",
+     "otherBrands": "Other AI providers",
+     "catalogLabel": "Models and API providers",
+@@ -289,9 +290,9 @@
+     "noSupplier": "No API provider is configured",
+     "sourceError": "CC Switch: {{error}}",
+     "defaultEffort": "Default",
+-    "modelSettings": "Model settings",
+     "reasoning": "Reasoning level",
+-    "noEffort": "This provider has no adjustable reasoning level"
++    "noEffort": "This provider has no adjustable reasoning level",
++    "noFast": "This model has no adjustable fast mode"
+   },
+   "ccSwitchAccounts": {
+     "title": "CC Switch",
+@@ -22045,8 +22046,6 @@
+         "noOtherChats": "No other chats",
+         "retryChats": "Retry",
+         "permissionAppliesNextMessage": "{{saved}} applies to your next message; currently using {{active}}",
+-        "modelAndEffortValue": "{{model}} · {{effort}}",
+-        "modelAndEffort": "Model and effort",
+         "modelsLoading": "Loading models…",
+         "signInForModels": "Sign in to see the models you can use."
+       },
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -272,6 +272,7 @@
+     "useInNewChat": "在新会话中使用 {{model}}",
+     "openai": "OpenAI",
+     "anthropic": "Anthropic",
++    "xai": "xAI",
+     "allBrands": "全部 AI 提供商",
+     "otherBrands": "其他 AI 提供商",
+     "catalogLabel": "模型和 API 供应商",
+@@ -289,9 +290,9 @@
+     "noSupplier": "没有已配置的 API 来源",
+     "sourceError": "CC Switch：{{error}}",
+     "defaultEffort": "默认",
+-    "modelSettings": "模型设置",
+     "reasoning": "思考等级",
+-    "noEffort": "此来源未提供可调的推理等级"
++    "noEffort": "此来源未提供可调的推理等级",
++    "noFast": "当前模型未提供可调的快速模式"
+   },
+   "ccSwitchAccounts": {
+     "title": "CC Switch",
+@@ -20792,8 +20793,6 @@
+         "noOtherChats": "没有其他聊天",
+         "retryChats": "重试",
+         "permissionAppliesNextMessage": "{{saved}} 从下一条消息起生效；当前使用 {{active}}",
+-        "modelAndEffortValue": "{{model}} · {{effort}}",
+-        "modelAndEffort": "模型和推理强度",
+         "modelsLoading": "正在加载模型…",
+         "signInForModels": "登录以查看你可以使用的模型",
+         "draftNotSaved": "此草稿尚未保存成功，Tavro 会继续尝试",
+--- a/src/renderer/src/components/ui/model-picker.tsx
++++ b/src/renderer/src/components/ui/model-picker.tsx
+@@ -0,0 +1,107 @@
++import type { ReactNode, RefObject } from 'react'
++import { Check } from 'lucide-react'
++import { cn } from '@/lib/class-names'
++import { Command, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
++
++export function ModelPicker({
++  rail,
++  footer,
++  children,
++  searchRef,
++  searchLabel,
++  query,
++  onQueryChange,
++  fillHeight,
++  busy,
++  defaultValue,
++  filter,
++  notice
++}: {
++  rail?: ReactNode
++  footer?: ReactNode
++  children: ReactNode
++  searchRef: RefObject<HTMLInputElement | null>
++  searchLabel: string
++  query: string
++  onQueryChange: (query: string) => void
++  fillHeight: boolean
++  busy: boolean
++  defaultValue?: string
++  filter: (value: string, search: string, keywords?: string[]) => number
++  notice?: ReactNode
++}) {
++  return (
++    <div
++      data-slot="model-picker"
++      className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-muted/30"
++    >
++      {rail}
++      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
++        <Command
++          surface="inline"
++          density="model-picker"
++          className={cn('min-h-0', fillHeight && 'h-auto flex-1')}
++          label={searchLabel}
++          filter={filter}
++          defaultValue={defaultValue}
++        >
++          <CommandInput
++            ref={searchRef}
++            placeholder={searchLabel}
++            value={query}
++            onValueChange={onQueryChange}
++          />
++          {notice}
++          <CommandList
++            animateHeight={!fillHeight}
++            className={cn(
++              fillHeight
++                ? 'min-h-0 max-h-none flex-1 overflow-hidden [&_[cmdk-list-sizer]]:h-full'
++                : 'max-h-[min(16rem,42dvh)]'
++            )}
++            aria-busy={busy}
++            onMouseDown={(event) => {
++              event.preventDefault()
++              searchRef.current?.focus({ preventScroll: true })
++            }}
++          >
++            {children}
++          </CommandList>
++        </Command>
++        {footer ? (
++          <div className="shrink-0 border-t border-border bg-popover p-2">{footer}</div>
++        ) : null}
++      </div>
++    </div>
++  )
++}
++
++export function ModelPickerItem({
++  label,
++  description,
++  icon,
++  current,
++  ...props
++}: React.ComponentProps<typeof CommandItem> & {
++  label: string
++  description?: string
++  icon?: ReactNode
++  current: boolean
++}) {
++  return (
++    <CommandItem {...props} selection="palette" aria-current={current || undefined}>
++      {icon}
++      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
++        <span className="flex min-w-0 items-center gap-1.5">
++          <span className="truncate text-sm font-medium" translate="no">
++            {label}
++          </span>
++          {current ? <Check aria-hidden className="size-3.5 shrink-0" /> : null}
++        </span>
++        {description ? (
++          <span className="truncate text-2xs text-muted-foreground">{description}</span>
++        ) : null}
++      </span>
++    </CommandItem>
++  )
++}
+--- a/src/renderer/src/components/ui/effort-slider.tsx
++++ b/src/renderer/src/components/ui/effort-slider.tsx
+@@ -0,0 +1,76 @@
++import { useState } from 'react'
++import { Slider } from '@/components/ui/slider'
++
++export type EffortSliderLevel = { value: string; label: string }
++
++export function EffortSlider({
++  levels,
++  value,
++  label,
++  disabled = false,
++  onValueChange
++}: {
++  levels: readonly EffortSliderLevel[]
++  value: string | undefined
++  label: string
++  disabled?: boolean
++  onValueChange: (value: string) => void
++}) {
++  const [preview, setPreview] = useState<string | null>(null)
++  const index = levels.findIndex((level) => level.value === (preview ?? value))
++  const current = levels[index]
++  const last = levels.length - 1
++  const locked = disabled || last < 1
++  const strongest = last > 0 && index === last && current?.value !== 'default'
++  return (
++    <div
++      data-slot="effort-slider"
++      data-disabled={locked || undefined}
++      className="grid w-full gap-2 rounded-xl border border-border bg-card px-3 py-2.5 text-card-foreground data-[disabled=true]:opacity-50"
++    >
++      <div className="flex min-h-6 items-center gap-2 text-xs">
++        <span className="text-muted-foreground">{label}</span>
++        <span
++          key={current?.value ?? value}
++          className="min-w-0 truncate font-semibold motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1 motion-safe:duration-150"
++        >
++          {current?.label ?? value ?? '—'}
++        </span>
++      </div>
++      <div aria-hidden className="flex justify-between gap-2 text-2xs text-muted-foreground">
++        <span>{levels[0]?.label}</span>
++        <span>{levels.at(-1)?.label}</span>
++      </div>
++      <div className="relative px-2">
++        <Slider
++          min={0}
++          max={Math.max(1, last)}
++          step={1}
++          value={[Math.max(0, index)]}
++          disabled={locked}
++          thumbLabels={[label]}
++          thumbValueLabels={[current?.label ?? value ?? '—']}
++          onValueChange={([next]) => setPreview(levels[next]?.value ?? null)}
++          onValueCommit={([next]) => {
++            setPreview(null)
++            if (!locked && levels[next]) {
++              onValueChange(levels[next].value)
++            }
++          }}
++          onPointerCancel={() => setPreview(null)}
++          onLostPointerCapture={() => setPreview(null)}
++          variant="effort"
++          highlight={strongest}
++        />
++        <div
++          aria-hidden
++          className="pointer-events-none absolute inset-x-2 top-1.5 flex h-6 items-center justify-between"
++        >
++          {levels.map((level) => (
++            <span key={level.value} className="h-1.5 w-px bg-muted-foreground/40" />
++          ))}
++        </div>
++      </div>
++    </div>
++  )
++}
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPickers.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPickers.fixture.tsx
+@@ -0,0 +1,226 @@
++import { useState } from 'react'
++import { Toaster } from '@/components/ui/sonner'
++import { defineFixture } from '@/component-fixtures/component-fixture'
++import type { SessionOptionDescriptor } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
++import type { CcSwitchRoute } from '../../../../../../../shared/cc-switch/cc-switch-types'
++import { NativeChatSessionOptionPickers } from './NativeChatSessionOptionPickers'
++import { NativeChatSessionOptionPopover } from './NativeChatSessionOptionPopover'
++
++const models = [
++  { value: 'gpt-6.2-astra', label: 'gpt-6.2-astra' },
++  { value: 'gpt-6-astra', label: 'gpt-6-astra' }
++]
++const levels = ['low', 'medium', 'high', 'max']
++const providerId = `ccs-${'b'.repeat(64)}`
++const provider = {
++  id: providerId,
++  name: 'Fixture API',
++  current: false,
++  models: models.map(({ value, label }) => ({
++    id: value,
++    label,
++    configured: true as const,
++    reasoningLevels: levels
++  }))
++}
++const otherProvider = { ...provider, id: `ccs-${'c'.repeat(64)}`, name: 'Second API' }
++const snapshot: SessionOptionDescriptor[] = [
++  {
++    id: 'model',
++    label: 'Model',
++    category: 'model',
++    transport: 'agent-session',
++    settable: true,
++    valueSource: 'applied',
++    kind: { type: 'select', currentValue: models[0].value, choices: models }
++  },
++  {
++    id: 'effort',
++    label: 'Effort',
++    category: 'thought_level',
++    transport: 'agent-session',
++    settable: true,
++    valueSource: 'applied',
++    kind: {
++      type: 'select',
++      currentValue: 'max',
++      choices: levels.map((value) => ({ value, label: value }))
++    }
++  }
++]
++
++function NativePickerFixture({
++  noEffort = false,
++  speed,
++  locked = false,
++  fail = false
++}: {
++  noEffort?: boolean
++  speed?: 'claude' | 'codex' | 'tiers'
++  locked?: boolean
++  fail?: boolean
++}) {
++  const speedOption: SessionOptionDescriptor | undefined = speed
++    ? {
++        id: speed === 'claude' ? 'fastMode' : 'serviceTier',
++        label: 'Speed',
++        category: 'mode',
++        transport: 'agent-session',
++        settable: !locked,
++        valueSource: 'applied',
++        kind:
++          speed === 'claude'
++            ? { type: 'boolean', currentValue: false }
++            : {
++                type: 'select',
++                currentValue: 'default',
++                choices: [
++                  { value: 'default', label: 'Standard' },
++                  { value: 'fast', label: 'Fast' },
++                  ...(speed === 'tiers' ? [{ value: 'flex', label: 'Flex' }] : [])
++                ]
++              }
++      }
++    : undefined
++  const [options, setOptions] = useState([
++    ...(noEffort ? snapshot.slice(0, 1) : snapshot),
++    ...(speedOption ? [speedOption] : [])
++  ])
++  return (
++    <div className="native-chat-appearance flex min-h-[480px] flex-col justify-end gap-3 bg-background p-4">
++      <Toaster />
++      <textarea
++        aria-label="Draft"
++        defaultValue="Preserve this draft"
++        className="rounded-md bg-input p-3"
++      />
++      <NativeChatSessionOptionPickers
++        surface={{
++          getSnapshot: () => options,
++          subscribe: () => () => {},
++          setOption: async (id, value) => {
++            if (fail) {
++              throw new Error('Synthetic speed refusal')
++            }
++            const next = options.map((option) =>
++              option.id !== id
++                ? option
++                : option.kind.type === 'select' && typeof value === 'string'
++                  ? { ...option, kind: { ...option.kind, currentValue: value } }
++                  : option.kind.type === 'boolean' && typeof value === 'boolean'
++                    ? { ...option, kind: { ...option.kind, currentValue: value } }
++                    : option
++            )
++            setOptions(next)
++            return { snapshot: next }
++          },
++          invokeAction: async () => ({ snapshot: options })
++        }}
++        snapshot={options}
++        isWorking={false}
++      />
++      <output
++        data-fixture-state={JSON.stringify(
++          options.map(({ id, kind }) => ({ id, value: kind.currentValue }))
++        )}
++        className="sr-only"
++      />
++    </div>
++  )
++}
++
++function RoutedPickerFixture({
++  locked = false,
++  fail = false
++}: {
++  locked?: boolean
++  fail?: boolean
++}) {
++  const [route, setRoute] = useState<CcSwitchRoute | null>({
++    app: 'codex',
++    providerId,
++    model: models[0].value,
++    effort: 'max'
++  })
++  const [busy, setBusy] = useState(false)
++  const [error, setError] = useState<string | null>(null)
++  return (
++    <div className="native-chat-appearance flex min-h-[480px] flex-col justify-end gap-3 bg-background p-4">
++      <textarea
++        aria-label="Draft"
++        defaultValue="Preserve this draft"
++        className="rounded-md bg-input p-3"
++      />
++      <div className="flex min-w-0 items-center gap-1">
++        <NativeChatSessionOptionPopover
++          ccSwitch={{
++            app: 'codex',
++            available: true,
++            providers: [provider, otherProvider],
++            busy,
++            error,
++            selection: { route, canChange: !locked },
++            refresh: () => {},
++            select: async (next) => {
++              setBusy(true)
++              try {
++                if (fail) {
++                  setError('Synthetic provider refusal')
++                  throw new Error('Synthetic provider refusal')
++                }
++                setRoute(next)
++              } finally {
++                setBusy(false)
++              }
++            },
++            startChat: async () => {}
++          }}
++          onPickModel={async () => {}}
++          model={snapshot[0]}
++          options={snapshot}
++          isWorking={locked}
++          pendingIds={new Set()}
++          request={null}
++          onSet={() => {}}
++          onAction={() => {}}
++        />
++      </div>
++      <output data-fixture-state={JSON.stringify(route)} className="sr-only" />
++    </div>
++  )
++}
++
++export const native = defineFixture({ width: 420, render: () => <NativePickerFixture /> })
++export const narrow = defineFixture({ width: 280, render: native.render })
++export const claudeFast = defineFixture({
++  width: 420,
++  render: () => <NativePickerFixture speed="claude" />
++})
++export const codexFast = defineFixture({
++  width: 420,
++  render: () => <NativePickerFixture speed="codex" />
++})
++export const speedTiers = defineFixture({
++  width: 420,
++  render: () => <NativePickerFixture speed="tiers" />
++})
++export const speedLocked = defineFixture({
++  width: 420,
++  render: () => <NativePickerFixture speed="codex" locked />
++})
++export const speedRefused = defineFixture({
++  width: 420,
++  render: () => <NativePickerFixture speed="codex" fail />
++})
++export const noEffort = defineFixture({
++  width: 420,
++  render: () => <NativePickerFixture noEffort />
++})
++export const routed = defineFixture({
++  width: 620,
++  setup: () => Reflect.set(window.api, 'ccSwitch', { models: async () => provider.models }),
++  render: () => <RoutedPickerFixture />
++})
++export const locked = defineFixture({ ...routed, render: () => <RoutedPickerFixture locked /> })
++export const refused = defineFixture({ ...routed, render: () => <RoutedPickerFixture fail /> })
++export const routedNarrow = defineFixture({ ...routed, width: 280 })
+--- a/src/renderer/src/assets/connector-brands/gemini.svg
++++ b/src/renderer/src/assets/connector-brands/gemini.svg
+@@ -0,0 +1,23 @@
++<svg viewBox="0 0 296 298" xmlns="http://www.w3.org/2000/svg" fill="none">
++      <mask id="gemini-mask" width="296" height="298" x="0" y="0" maskUnits="userSpaceOnUse" style="mask-type:alpha">
++        <path fill="#3186FF" d="M141.201 4.886c2.282-6.17 11.042-6.071 13.184.148l5.985 17.37a184.004 184.004 0 0 0 111.257 113.049l19.304 6.997c6.143 2.227 6.156 10.91.02 13.155l-19.35 7.082a184.001 184.001 0 0 0-109.495 109.385l-7.573 20.629c-2.241 6.105-10.869 6.121-13.133.025l-7.908-21.296a184 184 0 0 0-109.02-108.658l-19.698-7.239c-6.102-2.243-6.118-10.867-.025-13.132l20.083-7.467A183.998 183.998 0 0 0 133.291 26.28l7.91-21.394Z" />
++      </mask>
++      <g mask="url(#gemini-mask)">
++        <g filter="url(#gemini-b)"><ellipse cx="163" cy="149" fill="#3689FF" rx="196" ry="159" /></g>
++        <g filter="url(#gemini-c)"><ellipse cx="33.5" cy="142.5" fill="#F6C013" rx="68.5" ry="72.5" /></g>
++        <g filter="url(#gemini-d)"><ellipse cx="19.5" cy="148.5" fill="#F6C013" rx="68.5" ry="72.5" /></g>
++        <g filter="url(#gemini-e)"><path fill="#FA4340" d="M194 10.5C172 82.5 65.5 134.333 22.5 135L144-66l50 76.5Z" /></g>
++        <g filter="url(#gemini-f)"><path fill="#FA4340" d="M190.5-12.5C168.5 59.5 62 111.333 19 112L140.5-89l50 76.5Z" /></g>
++        <g filter="url(#gemini-g)"><path fill="#14BB69" d="M194.5 279.5C172.5 207.5 66 155.667 23 155l121.5 201 50-76.5Z" /></g>
++        <g filter="url(#gemini-h)"><path fill="#14BB69" d="M196.5 320.5C174.5 248.5 68 196.667 25 196l121.5 201 50-76.5Z" /></g>
++      </g>
++      <defs>
++        <filter id="gemini-b" width="464" height="390" x="-69" y="-46" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix" /><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" /><feGaussianBlur result="effect1_foregroundBlur_69_17998" stdDeviation="18" /></filter>
++        <filter id="gemini-c" width="265" height="273" x="-99" y="6" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix" /><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" /><feGaussianBlur result="effect1_foregroundBlur_69_17998" stdDeviation="32" /></filter>
++        <filter id="gemini-d" width="265" height="273" x="-113" y="12" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix" /><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" /><feGaussianBlur result="effect1_foregroundBlur_69_17998" stdDeviation="32" /></filter>
++        <filter id="gemini-e" width="299.5" height="329" x="-41.5" y="-130" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix" /><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" /><feGaussianBlur result="effect1_foregroundBlur_69_17998" stdDeviation="32" /></filter>
++        <filter id="gemini-f" width="299.5" height="329" x="-45" y="-153" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix" /><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" /><feGaussianBlur result="effect1_foregroundBlur_69_17998" stdDeviation="32" /></filter>
++        <filter id="gemini-g" width="299.5" height="329" x="-41" y="91" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix" /><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" /><feGaussianBlur result="effect1_foregroundBlur_69_17998" stdDeviation="32" /></filter>
++        <filter id="gemini-h" width="299.5" height="329" x="-39" y="132" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse"><feFlood flood-opacity="0" result="BackgroundImageFix" /><feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape" /><feGaussianBlur result="effect1_foregroundBlur_69_17998" stdDeviation="32" /></filter>
++      </defs>
++    </svg>
+--- a/src/renderer/src/components/ui/button.tsx
++++ b/src/renderer/src/components/ui/button.tsx
+@@ -31,6 +31,10 @@
+         destructive:
+           'bg-destructive text-white hover:bg-destructive/90 focus-visible:border-destructive focus-visible:ring-destructive/40 dark:bg-destructive/60 dark:focus-visible:ring-destructive/50',
+         outline: outlineButtonClasses,
++        'model-picker':
++          'rounded-full border border-border bg-muted/30 text-foreground hover:bg-accent hover:text-accent-foreground',
++        'model-rail':
++          'rounded-xl text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground',
+         'orchestration-tab': `${outlineButtonClasses} border-(--crew-border) bg-(--crew-surface) text-card-foreground shadow-floating dark:border-(--crew-border) dark:bg-(--crew-surface) dark:hover:bg-accent dark:hover:text-accent-foreground`,
+         // An outline that must read as a control on a card: its border reaches 3:1 in both themes.
+         'outline-strong': `${outlineButtonClasses} border-muted-foreground/75 hover:border-muted-foreground dark:border-muted-foreground/60 dark:hover:border-muted-foreground`,
+@@ -114,6 +118,7 @@
+         inlineChip: 'h-6 gap-1 px-1.5',
+         sm: 'h-8 gap-1.5 rounded-md px-3 has-[>svg]:px-2.5',
+         toolbar: 'h-8 min-w-8 gap-1.5 px-2 text-xs has-[>svg]:px-2',
++        'toolbar-pill': 'h-8 min-w-8 gap-2 rounded-full px-3 text-xs',
+         'responsive-sm':
+           'h-8 gap-1.5 rounded-md px-3 has-[>svg]:px-2.5 @max-xs:gap-1 @max-xs:px-1.5 @max-xs:text-xs @max-xs:has-[>svg]:px-1.5',
+         pill: "h-7 gap-1.5 rounded-full px-3 text-xs [&_svg:not([class*='size-'])]:size-3",
+--- a/src/renderer/src/components/ui/toggle.tsx
++++ b/src/renderer/src/components/ui/toggle.tsx
+@@ -10,6 +10,7 @@
+     variants: {
+       variant: {
+         default: 'bg-transparent',
++        rail: 'rounded-xl bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring data-[pressed=true]:bg-accent data-[pressed=true]:text-accent-foreground',
+         outline:
+           'border border-input bg-transparent shadow-xs hover:bg-accent hover:text-accent-foreground',
+         // Why not bg-accent: on a light popover it is nearly the surface colour (STYLEGUIDE, list rows).
+@@ -22,6 +23,7 @@
+       },
+       size: {
+         default: 'h-9 min-w-9 px-2',
++        icon: 'size-11 shrink-0 p-0',
+         xs: 'h-8 min-w-8 px-2 text-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11',
+         sm: 'h-8 min-w-8 px-1.5',
+         lg: 'h-10 min-w-10 px-2.5'
+--- a/src/renderer/src/components/ui/slider.tsx
++++ b/src/renderer/src/components/ui/slider.tsx
+@@ -6,6 +6,8 @@
+ type SliderProps = React.ComponentProps<typeof SliderPrimitive.Root> & {
+   thumbLabels?: readonly string[]
+   thumbValueLabels?: readonly string[]
++  variant?: 'default' | 'effort'
++  highlight?: boolean
+ }
+ 
+ function Slider({
+@@ -14,6 +16,8 @@
+   defaultValue,
+   thumbLabels,
+   thumbValueLabels,
++  variant = 'default',
++  highlight = false,
+   ...props
+ }: SliderProps): React.ReactElement {
+   const thumbCount = Math.max((value ?? defaultValue)?.length ?? 1, 1)
+@@ -24,6 +28,7 @@
+       className={cn(
+         'relative flex w-full touch-none select-none items-center',
+         'data-[disabled]:opacity-50',
++        variant === 'effort' && 'h-9 pointer-coarse:h-11',
+         className
+       )}
+       value={value}
+@@ -32,9 +37,24 @@
+     >
+       <SliderPrimitive.Track
+         data-slot="slider-track"
+-        className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-primary/20"
++        className={cn(
++          'relative w-full grow overflow-hidden',
++          variant === 'effort'
++            ? 'h-6 rounded-md bg-muted bg-[radial-gradient(var(--border)_0.5px,transparent_0.5px)] bg-size-[4px_4px]'
++            : 'h-1.5 rounded-full bg-primary/20'
++        )}
+       >
+-        <SliderPrimitive.Range data-slot="slider-range" className="absolute h-full bg-primary" />
++        <SliderPrimitive.Range
++          data-slot="slider-range"
++          className={cn(
++            'absolute h-full',
++            variant === 'effort'
++              ? highlight
++                ? 'bg-linear-to-r from-transparent to-foreground/15'
++                : 'bg-transparent'
++              : 'bg-primary'
++          )}
++        />
+       </SliderPrimitive.Track>
+       {Array.from({ length: thumbCount }, (_, index) => (
+         <SliderPrimitive.Thumb
+@@ -43,7 +63,10 @@
+           aria-label={thumbLabels?.[index]}
+           aria-valuetext={thumbValueLabels?.[index]}
+           className={cn(
+-            'block size-4 rounded-full border border-primary/40 bg-background shadow-sm',
++            'block border',
++            variant === 'effort'
++              ? 'relative z-10 h-6 w-4 rounded-md border-border bg-popover shadow-xs dark:bg-foreground'
++              : 'size-4 rounded-full border-primary/40 bg-background shadow-sm',
+             'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+             'disabled:pointer-events-none disabled:opacity-50'
+           )}
+--- a/src/renderer/src/components/ui/command.tsx
++++ b/src/renderer/src/components/ui/command.tsx
+@@ -33,6 +33,8 @@
+     },
+     density: {
+       default: '',
++      'model-picker':
++        '[&_[cmdk-list]]:rounded-tl-lg [&_[cmdk-list]]:bg-popover [&_[cmdk-list]]:p-1 [&_[cmdk-item]]:min-h-11 [&_[cmdk-item]]:rounded-xl [&_[cmdk-item]]:px-2.5 [&_[cmdk-item]]:py-2',
+       // Why: matches DropdownMenuItem type so a searchable picker reads like its sibling menus.
+       menu: '[&_[cmdk-item]]:py-[4px] [&_[cmdk-item]]:text-[12px]',
+       // Why: the agent picker's flat pane: a 36px search row over full-width 36px model rows.
+--- a/src/renderer/src/components/ui/popover.tsx
++++ b/src/renderer/src/components/ui/popover.tsx
+@@ -15,7 +15,7 @@
+ // React delegates wheel passively, so native defaultPrevented may not reflect synthetic cancellation.
+ const consumerPreventedWheelEvents = new WeakSet<WheelEvent>()
+ 
+-type PopoverTone = 'default' | 'inverted' | 'menu' | 'readout'
++type PopoverTone = 'default' | 'inverted' | 'menu' | 'readout' | 'model-picker'
+ 
+ const popoverToneVariants = cva('', {
+   variants: {
+@@ -26,6 +26,8 @@
+       inverted:
+         'overflow-visible rounded-lg bg-foreground p-2.5 text-xs text-background shadow-floating',
+       menu: cn('overflow-hidden backdrop-blur-2xl', MENU_SURFACE_CLASS),
++      'model-picker':
++        'overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-floating',
+       readout:
+         'overflow-hidden rounded-xl border border-border bg-muted text-foreground shadow-floating'
+     }
+--- a/src/renderer/src/i18n/locales/tr.json
++++ b/src/renderer/src/i18n/locales/tr.json
+@@ -21576,8 +21576,6 @@
+         "noMatchingChats": "Eşleşen sohbet yok",
+         "noOtherChats": "Başka sohbet yok",
+         "retryChats": "Yeniden dene",
+-        "modelAndEffortValue": "{{model}} · {{effort}}",
+-        "modelAndEffort": "Model ve akıl yürütme düzeyi",
+         "modelsLoading": "Modeller yükleniyor…",
+         "signInForModels": "Kullanabileceğiniz modelleri görmek için oturum açın."
+       },
+--- a/src/renderer/src/i18n/locales/ja.json
++++ b/src/renderer/src/i18n/locales/ja.json
+@@ -20323,8 +20323,6 @@
+         "moreControls": "その他のチャット操作",
+         "exitPlanMode": "プランモードを終了",
+         "permissionAppliesNextMessage": "{{saved}} は次のメッセージから適用されます。現在は {{active}} を使用しています",
+-        "modelAndEffortValue": "{{model}} · {{effort}}",
+-        "modelAndEffort": "モデルと推論レベル",
+         "modelsLoading": "モデルを読み込み中…",
+         "signInForModels": "使用できるモデルを表示するにはサインインしてください。",
+         "bots": "ボット",
+--- a/src/renderer/src/i18n/locales/de.json
++++ b/src/renderer/src/i18n/locales/de.json
+@@ -21295,8 +21295,6 @@
+         "moreControls": "Weitere Chat-Steuerelemente",
+         "exitPlanMode": "Planungsmodus verlassen",
+         "permissionAppliesNextMessage": "{{saved}} gilt für deine nächste Nachricht; derzeit wird {{active}} verwendet",
+-        "modelAndEffortValue": "{{model}} · {{effort}}",
+-        "modelAndEffort": "Modell und Denkaufwand",
+         "modelsLoading": "Modelle werden geladen…",
+         "signInForModels": "Anmelden, um die verfügbaren Modelle zu sehen.",
+         "bots": "Bots",
+--- a/src/renderer/src/i18n/locales/ru.json
++++ b/src/renderer/src/i18n/locales/ru.json
+@@ -20952,8 +20952,6 @@
+         "exitPlanMode": "Выйти из режима планирования",
+         "moreControls": "Другие элементы управления чатом",
+         "permissionAppliesNextMessage": "{{saved}} применяется со следующего сообщения; сейчас используется: {{active}}",
+-        "modelAndEffortValue": "{{model}} · {{effort}}",
+-        "modelAndEffort": "Модель и усилие",
+         "modelsLoading": "Загрузка моделей…",
+         "signInForModels": "Войдите, чтобы увидеть доступные вам модели.",
+         "bots": "Боты",
+--- a/src/renderer/src/i18n/locales/pt.json
++++ b/src/renderer/src/i18n/locales/pt.json
+@@ -22129,8 +22129,6 @@
+         "exitPlanMode": "Sair do modo de planejamento",
+         "moreControls": "Mais controles do chat",
+         "permissionAppliesNextMessage": "{{saved}} vale para a próxima mensagem; usando {{active}} no momento",
+-        "modelAndEffortValue": "{{model}} · {{effort}}",
+-        "modelAndEffort": "Modelo e esforço",
+         "modelsLoading": "Carregando modelos…",
+         "signInForModels": "Entre para ver os modelos que você pode usar.",
+         "bots": "Bots",
+--- a/src/renderer/src/i18n/locales/fr.json
++++ b/src/renderer/src/i18n/locales/fr.json
+@@ -20422,8 +20422,6 @@
+         "moreControls": "Plus de commandes de conversation",
+         "exitPlanMode": "Quitter le mode plan",
+         "permissionAppliesNextMessage": "{{saved}} s’applique à votre prochain message ; réglage utilisé actuellement : {{active}}",
+-        "modelAndEffortValue": "{{model}} · {{effort}}",
+-        "modelAndEffort": "Modèle et effort",
+         "modelsLoading": "Chargement des modèles…",
+         "signInForModels": "Connectez-vous pour voir les modèles utilisables.",
+         "bots": "Bots",
+--- a/src/renderer/src/i18n/locales/ko.json
++++ b/src/renderer/src/i18n/locales/ko.json
+@@ -20550,8 +20550,6 @@
+         "moreControls": "더 많은 채팅 제어",
+         "exitPlanMode": "계획 모드 종료",
+         "permissionAppliesNextMessage": "{{saved}}은(는) 다음 메시지부터 적용됩니다. 현재 {{active}} 사용 중",
+-        "modelAndEffortValue": "{{model}} · {{effort}}",
+-        "modelAndEffort": "모델 및 추론 수준",
+         "modelsLoading": "모델 로드 중…",
+         "signInForModels": "사용할 수 있는 모델을 보려면 로그인하세요.",
+         "agents": "에이전트",
+--- a/src/renderer/src/i18n/locales/es.json
++++ b/src/renderer/src/i18n/locales/es.json
+@@ -20734,8 +20734,6 @@
+         "moreControls": "Más controles de chat",
+         "exitPlanMode": "Salir del modo de planificación",
+         "permissionAppliesNextMessage": "{{saved}} se aplica a tu próximo mensaje; actualmente se usa {{active}}",
+-        "modelAndEffortValue": "{{model}} · {{effort}}",
+-        "modelAndEffort": "Modelo y esfuerzo",
+         "modelsLoading": "Cargando modelos…",
+         "signInForModels": "Inicia sesión para ver los modelos que puedes usar.",
+         "bots": "Bots",
+--- a/src/renderer/src/i18n/locales/zh-Hant.json
++++ b/src/renderer/src/i18n/locales/zh-Hant.json
+@@ -21042,8 +21042,6 @@
+         "moreControls": "更多聊天控制項",
+         "exitPlanMode": "結束計畫模式",
+         "permissionAppliesNextMessage": "{{saved}} 將從下一則訊息生效；目前使用 {{active}}",
+-        "modelAndEffortValue": "{{model}} · {{effort}}",
+-        "modelAndEffort": "模型與推理強度",
+         "modelsLoading": "正在載入模型…",
+         "signInForModels": "登入後即可查看可用的模型。",
+         "bots": "機器人",
+--- a/src/renderer/src/components/native-chat/session/options/controls/native-chat-model-settings.ts
++++ b/src/renderer/src/components/native-chat/session/options/controls/native-chat-model-settings.ts
+@@ -0,0 +1,66 @@
++import type { Translate } from '@/i18n/use-translate'
++import type { CcSwitchModel } from '../../../../../../../shared/cc-switch/cc-switch-types'
++import type { SessionOptionDescriptor } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
++import {
++  nativeChatSessionChoiceLabel,
++  selectedNativeChatChoice
++} from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
++import { orderEffortLevels } from '../../../../../../../shared/agent-session/options/view/effort-level-order'
++import type { NativeChatCcSwitchControl } from './use-native-chat-cc-switch'
++import { isNativeChatSpeedOption } from './NativeChatSessionSpeedButton'
++import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
++
++export function nativeChatModelSettings(
++  options: readonly SessionOptionDescriptor[],
++  selection: NativeChatCcSwitchControl['selection'],
++  ccModel: CcSwitchModel | undefined,
++  t: Translate
++) {
++  const route = selection?.route
++  const modelOptions = options.filter((option) => option.category !== 'model')
++  const shownOptions: readonly SessionOptionDescriptor[] = route
++    ? [
++        ...modelOptions.filter((option) => option.id !== 'effort'),
++        {
++          id: 'effort',
++          label: t('modelRoute.reasoning', 'Reasoning level'),
++          category: 'thought_level',
++          transport: 'agent-session',
++          valueSource: 'applied',
++          settable: selection?.canChange === true,
++          kind: {
++            type: 'select',
++            currentValue: route.effort ?? 'default',
++            choices: ccModel?.reasoningLevels.length
++              ? [
++                  { value: 'default', label: t('modelRoute.defaultEffort', 'Default') },
++                  ...ccModel.reasoningLevels.map((value) => ({ value, label: value }))
++                ]
++              : []
++          }
++        }
++      ]
++    : modelOptions
++  const effort = shownOptions.find((option) => option.id === 'effort')
++  const speed = shownOptions.find(isNativeChatSpeedOption)
++  const effortChoice =
++    effort && effort.valueSource !== 'unknown' ? selectedNativeChatChoice(effort) : null
++  const effortLabel = effortChoice
++    ? effortChoice.value === 'default'
++      ? t('modelRoute.defaultEffort', 'Default')
++      : nativeChatSessionChoiceLabel(effortChoice, say, 'effort')
++    : undefined
++  const effortChoices =
++    effort?.kind.type === 'select'
++      ? orderEffortLevels(effort.kind.choices.filter((choice) => choice.value !== 'default'))
++      : []
++  const effortIndex = effortChoices.findIndex((choice) => choice.value === effortChoice?.value)
++  return {
++    shownOptions,
++    effort,
++    speed,
++    effortLabel,
++    effortRatio:
++      effortIndex !== -1 ? effortIndex / Math.max(1, effortChoices.length - 1) : undefined
++  }
++}
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteStatus.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteStatus.tsx
+@@ -0,0 +1,45 @@
++import { RefreshCw } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import { useTranslate } from '@/i18n/use-translate'
++
++export function NativeChatModelRouteStatus(props: {
++  catalogLabel?: string
++  onRefresh?: () => void
++  sourceError?: string | null
++  error: string | null
++}) {
++  const t = useTranslate()
++  return (
++    <>
++      {props.catalogLabel ? (
++        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-3 py-1 text-xs text-muted-foreground">
++          <span>{props.catalogLabel}</span>
++          {props.onRefresh ? (
++            <Button
++              variant="ghost"
++              size="icon-xs"
++              aria-label={t('modelRoute.refreshSources', 'Refresh model sources')}
++              onClick={props.onRefresh}
++            >
++              <RefreshCw />
++            </Button>
++          ) : null}
++        </div>
++      ) : null}
++      {props.sourceError || props.error ? (
++        <div className="max-h-32 shrink-0 space-y-1 overflow-y-auto border-t border-border px-3 py-2 text-xs text-muted-foreground scrollbar-sleek">
++          {props.sourceError ? (
++            <p>
++              {t('modelRoute.sourceError', 'CC Switch: {{error}}', { error: props.sourceError })}
++            </p>
++          ) : null}
++          {props.error ? (
++            <p role="alert" className="text-destructive">
++              {props.error}
++            </p>
++          ) : null}
++        </div>
++      ) : null}
++    </>
++  )
++}

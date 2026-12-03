@@ -1,0 +1,54 @@
+{
+  "date": "2026-11-23",
+  "scope": "输入框顶部工作环境工具栏与员工、私人 Bot、旁聊的实际工作目录绑定",
+  "host": {
+    "command": "npm test -w @dravion/desktop-client -- test/workspace-composer.test.ts test/workspace-project-conversations.test.ts test/workspace-conversations.test.ts test/workspace-configuration.test.ts",
+    "hardTimeoutSeconds": 60,
+    "exitCode": 0,
+    "filesPassed": 4,
+    "testsPassed": 47,
+    "durationSeconds": 2.18,
+    "coverage": [
+      "普通员工、私人 Bot、旁聊实际执行 binding.workspaceDirectory 与所选目录一致",
+      "目录绑定持久化且不更改其他员工或旁聊归属",
+      "拒绝相对路径、缺失路径、普通文件与 NUL；解析符号链接并复用已有项目",
+      "同一版本并发保存仅一次成功；员工或目录版本变化拒绝旧请求",
+      "持久化失败回滚项目登记、会话关联及审计事件",
+      "员工 queued、running、unconfirmed 时拒绝修改目录并保持原 work 完全一致",
+      "同群其他成员存在排队工作时拒绝修改目录",
+      "任务创建时目录只读；项目原忙碌保护保留",
+      "员工选新目录后，已失败消息重试仍执行原冻结目录"
+    ]
+  },
+  "renderer": {
+    "command": "npx vitest run --config apps/desktop-client/renderer/composer-workspace.vitest.config.ts",
+    "hardTimeoutSeconds": 60,
+    "exitCode": 0,
+    "filesPassed": 1,
+    "testsPassed": 11,
+    "durationSeconds": 0.44,
+    "coverage": [
+      "员工、Bot、旁聊展示宿主目录与执行员工，并打开既有电脑面板",
+      "单个翻译组件位于输入框顶部，底部权限、模型、发送入口保留",
+      "保存使用宿主员工与 revision，展示宿主回传的规范路径",
+      "取消、重复点击、切换会话、同会话配置变化丢弃旧目录选择",
+      "较新的宿主刷新不会被迟到的保存响应覆盖",
+      "保存失败保留原目录并显示重新读取入口",
+      "历史任务目录只读，畸形宿主响应不启用目录绑定"
+    ]
+  },
+  "typecheck": {
+    "command": "npm run typecheck -w @dravion/desktop-client",
+    "hardTimeoutSeconds": 60,
+    "exitCode": 1,
+    "unrelatedErrorAtTimeOfCheck": "renderer/use-quota-sync.ts(21,134): polling does not exist in type { method: quota.visible; visible: boolean; }",
+    "composerErrors": 0,
+    "note": "共享工作区另有并行修改；最终类型检查由根任务汇总。"
+  },
+  "limits": [
+    "本次证据使用合成执行器与 happy-dom，未发起真实模型调用，不替代打包应用浅深色截图。",
+    "普通员工和 Bot 的新增目录绑定入口用于 workspace 宿主；旧 native 兼容宿主继续使用原项目群目录控件。",
+    "工作流目录由工作流定义管理，不在输入框中改写。",
+    "执行员工来自当前会话身份；要指定某员工，进入该员工会话再选择文件夹。"
+  ]
+}

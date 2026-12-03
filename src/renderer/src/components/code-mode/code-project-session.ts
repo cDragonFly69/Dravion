@@ -1,0 +1,312 @@
+import { create } from 'zustand'
+import { toast } from 'sonner'
+import { useAppStore } from '@/store'
+import { translate } from '@/i18n/i18n'
+import { selectKnownWorktreeById } from '@/store/workspaces/selection/known-worktree-selection'
+import { getEditorFileOperationContext } from '@/lib/editor/file-operations/editor-file-operation-owner'
+import {
+  captureEditorFileOperationProvenance,
+  assertEditorFileOperationCurrent
+} from '@/lib/editor/file-operations/editor-file-operation-provenance'
+import { createNonSecureContextUuid } from '../../../../shared/identifiers/non-secure-context-uuid'
+import {
+  getRuntimePathBasename,
+  relativePathInsideRoot
+} from '../../../../shared/file-access/cross-platform-path'
+import type { ExecutionHostId } from '../../../../shared/execution-host/execution-host'
+import {
+  selectWorktreesByRepo,
+  selectDetectedWorktreesByRepo
+} from '@/store/workspaces/catalog/workspace-record-fields'
+import type { RuntimeFileOperationArgs } from '@/runtime/files/runtime-file-client-types'
+import type { CodeServerState } from '../../../../shared/code-workbench/code-server-api'
+import type { CodeWorkbenchTheme } from '../../../../shared/code-workbench/code-workbench-theme'
+import { showCodeDraftWarning } from './code-draft-feedback'
+
+export type CodeProjectSession = {
+  id: string
+  name: string
+  root: string
+  worktreeId: string
+  executionHostId: ExecutionHostId
+  source: 'workspace' | 'folder'
+  context: RuntimeFileOperationArgs
+  assertCurrent: () => void
+}
+
+type CodeModeState = {
+  session: CodeProjectSession | null
+  visible: boolean
+  dirtyCount: number | null
+  dirtyFiles: string[]
+  ready: boolean
+  error: string | null
+  latestPath: string | null
+  openingFolder: boolean
+  switchingProject: boolean
+  phase: CodeServerState['phase']
+  conversationsOpen: boolean
+  editorRatio: number
+  conversationDock: { sessionId: string; element: HTMLDivElement; visible: boolean } | null
+  theme: { sessionId: string; colors: CodeWorkbenchTheme } | null
+}
+
+export const useCodeMode = create<CodeModeState>(() => ({
+  session: null,
+  visible: false,
+  dirtyCount: 0,
+  dirtyFiles: [],
+  ready: false,
+  error: null,
+  latestPath: null,
+  openingFolder: false,
+  switchingProject: false,
+  phase: 'stopped',
+  conversationsOpen: true,
+  editorRatio: 0.62,
+  conversationDock: null,
+  theme: null
+}))
+
+export function activateCodeWorkspace(session: CodeProjectSession): void {
+  session.assertCurrent()
+  const state = useAppStore.getState()
+  state.setActiveWorktree(session.worktreeId, session.executionHostId)
+  state.setActiveView('terminal')
+}
+
+export async function retryCodeProject(): Promise<void> {
+  const state = useCodeMode.getState()
+  if (!state.session || state.dirtyCount !== 0 || state.switchingProject) {
+    return
+  }
+  useCodeMode.setState({ switchingProject: true })
+  try {
+    await closeCurrentCodeProject(state.session)
+    useCodeMode.setState({
+      session: { ...state.session, id: createNonSecureContextUuid() },
+      dirtyCount: null,
+      ready: false,
+      error: null,
+      phase: 'starting'
+    })
+  } catch (error) {
+    useCodeMode.setState({ error: error instanceof Error ? error.message : String(error) })
+  } finally {
+    useCodeMode.setState({ switchingProject: false })
+  }
+}
+
+async function closeCurrentCodeProject(session: CodeProjectSession | null): Promise<void> {
+  if (session?.executionHostId === 'local' && window.api.codeServer) {
+    await window.api.codeServer.close(session.id)
+  }
+  if (session && useCodeMode.getState().session?.id === session.id) {
+    useCodeMode.setState({
+      session: null,
+      dirtyCount: 0,
+      dirtyFiles: [],
+      ready: false,
+      phase: 'stopped'
+    })
+  }
+}
+
+export function openCurrentCodeProject(): void {
+  const state = useAppStore.getState()
+  const worktree = selectKnownWorktreeById(state, state.activeWorktreeId)
+  if (!worktree) {
+    void openCodeFolder()
+    return
+  }
+  void openCodeProject(worktree.id, worktree.path, 'workspace', worktree.hostId)
+}
+
+export function toggleCodeMode(): void {
+  const current = useCodeMode.getState()
+  if (current.visible) {
+    useCodeMode.setState({ visible: false })
+  } else if (current.session?.source === 'folder') {
+    void openCodeProject(
+      current.session.worktreeId,
+      current.session.root,
+      'folder',
+      current.session.executionHostId
+    )
+  } else {
+    openCurrentCodeProject()
+  }
+}
+
+function canReplaceCodeProject(): boolean {
+  if (useCodeMode.getState().switchingProject) {
+    return false
+  }
+  if (useCodeMode.getState().dirtyCount === 0) {
+    return true
+  }
+  useCodeMode.setState({ visible: true })
+  showCodeDraftWarning(
+    useCodeMode.getState(),
+    translate(
+      'codeMode.unsavedSwitch',
+      'Save or revert your Code mode edits before opening another project.'
+    )
+  )
+  return false
+}
+
+export async function openCodeFolder(pathFromWorkbench?: string): Promise<void> {
+  if (useCodeMode.getState().openingFolder || !canReplaceCodeProject()) {
+    return
+  }
+  useCodeMode.setState({ openingFolder: true })
+  try {
+    const session = useCodeMode.getState().session
+    const path =
+      pathFromWorkbench ??
+      (await window.api.shell.pickDirectory({
+        defaultPath:
+          session?.context.target.kind === 'local' && !session.context.connectionId
+            ? session.root
+            : undefined
+      }))
+    if (!path || !canReplaceCodeProject()) {
+      return
+    }
+    const result = await window.api.repos.add({ path, kind: 'auto' })
+    if ('error' in result) {
+      throw new Error(result.error)
+    }
+    await useAppStore.getState().fetchRepos({ runtimeEnvironmentId: null, throwOnError: true })
+    const loaded = await useAppStore
+      .getState()
+      .fetchWorktrees(result.repo.id, { executionHostId: 'local' })
+    if (!loaded) {
+      throw new Error(
+        translate('codeMode.folderUnavailable', 'The selected folder could not be loaded.')
+      )
+    }
+    const state = useAppStore.getState()
+    const worktree = [
+      ...(selectWorktreesByRepo(state)[result.repo.id] ?? []),
+      ...(selectDetectedWorktreesByRepo(state)[result.repo.id]?.worktrees ?? [])
+    ]
+      .filter((row) => row.hostId === 'local' && relativePathInsideRoot(row.path, path) !== null)
+      .sort((left, right) => right.path.length - left.path.length)[0]
+    if (!worktree) {
+      throw new Error(
+        translate('codeMode.folderUnavailable', 'The selected folder could not be loaded.')
+      )
+    }
+    await openCodeProject(worktree.id, path, 'folder', 'local')
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    useCodeMode.setState({ openingFolder: false })
+  }
+}
+
+async function openCodeProject(
+  worktreeId: string,
+  root: string,
+  source: CodeProjectSession['source'],
+  executionHostId?: ExecutionHostId
+): Promise<void> {
+  let switching = false
+  try {
+    const state = useAppStore.getState()
+    const worktree = selectKnownWorktreeById(state, worktreeId, executionHostId)
+    if (!worktree || relativePathInsideRoot(worktree.path, root) === null) {
+      throw new Error(
+        translate('codeMode.folderUnavailable', 'The selected folder could not be loaded.')
+      )
+    }
+    const provenance = captureEditorFileOperationProvenance(
+      state,
+      worktree.id,
+      undefined,
+      false,
+      executionHostId
+    )
+    const context = {
+      ...getEditorFileOperationContext(
+        state,
+        { worktreeId: worktree.id, operationProvenance: provenance },
+        worktree.path
+      ),
+      expectedEnvironmentPairingRevision: provenance.generation.runtimePairingRevision
+    }
+    const current = useCodeMode.getState()
+    if (
+      current.session?.worktreeId === worktree.id &&
+      current.session.root === root &&
+      JSON.stringify(current.session.context) === JSON.stringify(context)
+    ) {
+      activateCodeWorkspace(current.session)
+      useCodeMode.setState({
+        visible: true,
+        session:
+          current.session.source === source ? current.session : { ...current.session, source }
+      })
+      return
+    }
+    if (!canReplaceCodeProject()) {
+      return
+    }
+    const assertCurrent = (): void => {
+      const live = useAppStore.getState()
+      assertEditorFileOperationCurrent(live, worktree.id, provenance)
+      const row = selectKnownWorktreeById(
+        live,
+        worktree.id,
+        provenance.generation.route.executionHostId ?? undefined
+      )
+      if (row?.path !== worktree.path) {
+        throw new Error(
+          translate(
+            'codeMode.projectChanged',
+            'The project path has changed. Open the project again.'
+          )
+        )
+      }
+    }
+    switching = true
+    useCodeMode.setState({ switchingProject: true })
+    // Keep the existing iframe and its drafts until the extension host accepts closing it.
+    await closeCurrentCodeProject(current.session)
+    assertCurrent()
+    useCodeMode.setState({
+      session: {
+        id: createNonSecureContextUuid(),
+        name: getRuntimePathBasename(root),
+        root,
+        worktreeId: worktree.id,
+        executionHostId: provenance.generation.route.executionHostId!,
+        source,
+        context,
+        assertCurrent
+      },
+      visible: true,
+      dirtyCount: null,
+      dirtyFiles: [],
+      ready: false,
+      phase: 'starting',
+      error: null,
+      latestPath: null
+    })
+    activateCodeWorkspace(useCodeMode.getState().session!)
+  } catch (error) {
+    if (switching) {
+      useCodeMode.setState({
+        visible: useCodeMode.getState().session !== null,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
+    toast.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    if (switching) {
+      useCodeMode.setState({ switchingProject: false })
+    }
+  }
+}

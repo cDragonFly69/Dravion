@@ -1,0 +1,965 @@
+diff --git a/config/scripts/locale-catalog/locale-key-overrides.mjs b/config/scripts/locale-catalog/locale-key-overrides.mjs
+index dc43d5f..0c68675 100644
+--- a/config/scripts/locale-catalog/locale-key-overrides.mjs
++++ b/config/scripts/locale-catalog/locale-key-overrides.mjs
+@@ -173,7 +173,6 @@ const BASE_LOCALE_KEY_OVERRIDES = {
+   'auto.components.automations.AutomationDetail.active': { zh: '已启用' },
+   'auto.components.automations.ExternalAutomationManagers.b3feba84c7': { zh: '已启用' },
+   'bots.settingsPage.active': { zh: '已启用' },
+-  'settings.bots.active': { zh: '已启用' },
+   'settings.bots.tools.sourcePlaceholder': { zh: 'https://… 或 npx …' },
+   // Bots: "Next" labels the next run time; "New" badges an unseen chat or a just-added install.
+   'bots.automations.next': { zh: '下次运行', ja: '次回', ko: '다음 실행' },
+diff --git a/src/main/runtime/rpc/methods/bots-work.ts b/src/main/runtime/rpc/methods/bots-work.ts
+index 4e2832e..1c02a36 100644
+--- a/src/main/runtime/rpc/methods/bots-work.ts
++++ b/src/main/runtime/rpc/methods/bots-work.ts
+@@ -1,7 +1,14 @@
+ // A bot's work record over RPC: `orca bot work list`, and `forget` when its owner starts fresh.
+ import type { BotWorkListResult } from '../../../../shared/bots/bot-work-list'
+ import type { Bot } from '../../../../shared/bot-types'
+-import { BotWorkForget, BotWorkList } from '../../../../shared/rpc-contract/bots-work-params'
++import {
++  BotWorkForget,
++  BotWorkList,
++  BotWorkStatusQuery,
++  type BotWorkStatus
++} from '../../../../shared/rpc-contract/bots-work-params'
++import { botWorkingNow } from '../../../../shared/bots/bot-work-hours'
++import { botNeedsConfiguration } from '../../../../shared/bots/bot-configuration'
+ import { botOfSession } from '../../../bots/bot-session-tabs'
+ import { defineMethod, InvalidArgumentError, type RpcContext } from '../core'
+ 
+@@ -29,6 +36,25 @@ function botOf(params: { botId?: string; callerSessionId?: string }, context: Rp
+ }
+ 
+ export const BOT_WORK_METHODS = [
++  defineMethod({
++    name: 'bots.work.status',
++    permission: 'workspace',
++    params: BotWorkStatusQuery,
++    handler: async (params, context): Promise<BotWorkStatus> => {
++      context.runtime.bots.assertEnabled()
++      const bot = botOf(params, context)
++      const configurationBlocked = botNeedsConfiguration(bot)
++      return {
++        botId: bot.id,
++        paused: bot.paused,
++        configurationBlocked,
++        workingHours: {
++          available: !configurationBlocked && botWorkingNow(bot),
++          timeZone: bot.workHours?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
++        }
++      }
++    }
++  }),
+   defineMethod({
+     name: 'bots.work.list',
+     permission: 'workspace',
+diff --git a/src/main/runtime/rpc/server/runtime-rpc-mobile-bot-methods.ts b/src/main/runtime/rpc/server/runtime-rpc-mobile-bot-methods.ts
+index 36940b7..213f72b 100644
+--- a/src/main/runtime/rpc/server/runtime-rpc-mobile-bot-methods.ts
++++ b/src/main/runtime/rpc/server/runtime-rpc-mobile-bot-methods.ts
+@@ -123,6 +123,7 @@ export const MOBILE_BOT_RPC_METHODS = [
+   'bots.upNext.seen',
+   'bots.upNext.unseen',
+   'bots.update',
++  'bots.work.status',
+   'google.bot.set',
+   'google.client.export',
+   'google.client.import',
+diff --git a/src/renderer/src/components/bots/settings-view/BotLibraryFiles.tsx b/src/renderer/src/components/bots/settings-view/BotLibraryFiles.tsx
+new file mode 100644
+index 0000000..d3e60a8
+--- /dev/null
++++ b/src/renderer/src/components/bots/settings-view/BotLibraryFiles.tsx
+@@ -0,0 +1,54 @@
++import { useContext } from 'react'
++import { FolderOpen } from 'lucide-react'
++import { toast } from 'sonner'
++import { Button } from '@/components/ui/button'
++import { useTranslate } from '@/i18n/use-translate'
++import { openBotHome } from '@/lib/bot-catalog'
++import { useAppStore } from '@/store'
++import type { Bot } from '../../../../../shared/bot-types'
++import { SettingsControlsOffContext, SettingsInsetGroup } from './BotSettingsRows'
++
++export function BotLibraryFiles({
++  bot,
++  available
++}: {
++  bot: Bot
++  available: boolean
++}): React.JSX.Element {
++  const t = useTranslate()
++  const controlsOff = useContext(SettingsControlsOffContext)
++  const openFiles = (): void => {
++    if (!openBotHome(bot)) {
++      toast.error(
++        t('bots.settingsView.openFileFailed', 'Couldn’t open {{name}}’s folder.', {
++          name: bot.name
++        })
++      )
++      return
++    }
++    const store = useAppStore.getState()
++    store.closeSettingsPage()
++    store.showRightSidebarFiles()
++  }
++  return (
++    <SettingsInsetGroup>
++      <div className="space-y-2 p-3">
++        <p className="text-xs text-muted-foreground">
++          {t(
++            'bots.employeeSettings.libraryDescription',
++            'Files, memory and skills in this bot’s workspace.'
++          )}
++        </p>
++        <Button
++          variant="outline"
++          size="sm"
++          disabled={controlsOff || !available}
++          onClick={openFiles}
++        >
++          <FolderOpen />
++          {t('bots.employeeSettings.files', 'Open bot files')}
++        </Button>
++      </div>
++    </SettingsInsetGroup>
++  )
++}
+diff --git a/src/renderer/src/components/bots/settings-view/BotSettingsRoot.tsx b/src/renderer/src/components/bots/settings-view/BotSettingsRoot.tsx
+index e63eb3a..2647988 100644
+--- a/src/renderer/src/components/bots/settings-view/BotSettingsRoot.tsx
++++ b/src/renderer/src/components/bots/settings-view/BotSettingsRoot.tsx
+@@ -1,15 +1,10 @@
+-// The settings view's root: the bot's card, then Agent, Schedule, Soul and memory, Access and Notifications, then Delete.
++// Employee settings use the bot's existing model, schedule, files and host controls.
+ import { useContext, useState } from 'react'
+ import {
+-  Activity,
+   BookOpen,
+-  Bot as BotIcon,
+   Brain,
+-  Eye,
+-  Laptop,
+   Moon,
+   Plug,
+-  Server,
+   Share2,
+   Shield,
+   Smile,
+@@ -19,6 +14,7 @@ import {
+ } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+ import { Switch } from '@/components/ui/switch'
++import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+ import { useTranslate } from '@/i18n/use-translate'
+ import { useAccessRequests } from '@/lib/bot-access-requests'
+@@ -30,7 +26,6 @@ import {
+   savedChatPermissionMode
+ } from '../../../../../shared/agent-launch/permissions/agent-chat-permission-support'
+ import { botMembersFrom, tidyUpSupported, type Bot } from '../../../../../shared/bot-types'
+-import { botLookAround, lookAroundSupported } from '../../../../../shared/bots/bot-look-around'
+ import { botTidyUp } from '../../../../../shared/bots/bot-tidy-up'
+ import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
+ import { folderWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
+@@ -42,26 +37,20 @@ import { useBotPictureSetting } from '../../settings/bots/use-bot-picture-settin
+ import { BotNameInlineEdit } from '../BotNameInlineEdit'
+ import { BotPictureButton } from '../BotPictureButton'
+ import { ACCOUNT_CONNECTORS, useBotConnectorState } from '../bot-connectors'
+-import { botAgentLabel } from '../bot-presentation'
+-import {
+-  countValue,
+-  lookAroundValue,
+-  memoryValue,
+-  tidyUpValue,
+-  whoCanAskValue
+-} from '../bot-settings-row-states'
++import { countValue, memoryValue, tidyUpValue, whoCanAskValue } from '../bot-settings-row-states'
+ import { useBotTools } from '../bot-tool-checks'
+ import { useDeleteBot } from '../use-delete-bot'
+ import { BotShareFlow } from '../sharing/BotShareFlow'
+ import { BotSharedFromLine } from './BotSharedFromLine'
+ import { BotSharingGroup } from './BotSharingPage'
+-import { useBotComputerName } from './BotComputerPage'
+-import type { BotSettingsPage } from './bot-settings-place'
++import { BotComputerPage } from './BotComputerPage'
++import type { BotSettingsPage, BotSettingsSection } from './bot-settings-place'
+ import { SettingsControlsOffContext, SettingsInsetGroup, SettingsInsetRow } from './BotSettingsRows'
+ import { BotItemsSettingsGroup } from './BotItemsSettingsGroup'
+-import { BotWorkHoursRow } from './BotWorkHoursRow'
+-import { botNeedsConfiguration } from '../../../../../shared/bots/bot-configuration'
+ import { BotConfigurationNotice } from './BotConfigurationNotice'
++import { BotAgentSettings } from '../../settings/bots/BotGeneralSettings'
++import { BotWorkStatus } from './BotWorkStatus'
++import { BotLibraryFiles } from './BotLibraryFiles'
+ 
+ type Update = (updates: BotUpdateParams['updates']) => Promise<Bot | null>
+ 
+@@ -109,29 +98,10 @@ function ScheduleGroup({
+   open: (page: BotSettingsPage) => void
+ }): React.JSX.Element {
+   const t = useTranslate()
+-  const lookAround = botLookAround(bot)
+   const tidyUp = botTidyUp(bot)
+-  const lookAroundTitle = t('settings.bots.lookAround.title', 'Look around')
+   const tidyUpTitle = t('settings.bots.tidyUp.title', 'Memory upkeep')
+   return (
+     <SettingsInsetGroup title={t('bots.settingsView.schedule', 'Schedule')}>
+-      <BotWorkHoursRow bot={bot} update={update} />
+-      {lookAroundSupported(bot.agent) ? (
+-        <SettingsInsetRow
+-          icon={<Eye />}
+-          title={lookAroundTitle}
+-          value={lookAroundValue(lookAround)}
+-          page="look-around"
+-          onOpen={() => open('look-around')}
+-          end={
+-            <BotSettingsSwitch
+-              checked={lookAround.on}
+-              aria-label={lookAroundTitle}
+-              onCheckedChange={() => void update({ lookAround: { on: !lookAround.on } })}
+-            />
+-          }
+-        />
+-      ) : null}
+       <SettingsInsetRow
+         icon={<Moon />}
+         title={tidyUpTitle}
+@@ -290,16 +260,19 @@ export function BotSettingsRoot({
+   home,
+   update,
+   open,
++  section,
++  onSectionChange,
+   onDeleted
+ }: {
+   bot: Bot
+   home: BotHome | null
+   update: Update
+   open: (page: BotSettingsPage) => void
++  section: BotSettingsSection
++  onSectionChange: (section: BotSettingsSection) => void
+   onDeleted: () => void
+ }): React.JSX.Element {
+   const t = useTranslate()
+-  const computer = useBotComputerName(bot)
+   const deleteBot = useDeleteBot(bot)
+   const controlsOff = useContext(SettingsControlsOffContext)
+   const shareLabel = t('bots.settingsView.shareAction', 'Share')
+@@ -308,13 +281,13 @@ export function BotSettingsRoot({
+   return (
+     <>
+       {sharing ? <BotShareFlow bot={bot} onClose={() => setSharing(false)} /> : null}
+-      <div className="rounded-[10px] bg-foreground/[0.035] p-3">
++      <div className="rounded-lg bg-muted p-3 text-foreground">
+         <div className="flex min-w-0 items-center gap-2.5">
+           <fieldset disabled={controlsOff} className="contents">
+             <BotPictureButton
+               bot={bot}
+               picture={picture}
+-              avatarClassName="size-8 rounded-lg text-sm"
++              avatarClassName="size-12 rounded-lg text-sm"
+               className="rounded-lg"
+             />
+           </fieldset>
+@@ -336,12 +309,11 @@ export function BotSettingsRoot({
+                   <Button
+                     variant="muted-field-icon"
+                     size="icon-sm"
+-                    className="size-7"
+                     aria-label={shareLabel}
+                     disabled={controlsOff}
+                     onClick={() => setSharing(true)}
+                   >
+-                    <Share2 className="size-3.5" />
++                    <Share2 />
+                   </Button>
+                 </span>
+               </TooltipTrigger>
+@@ -351,58 +323,68 @@ export function BotSettingsRoot({
+         </div>
+       </div>
+       <BotConfigurationNotice bot={bot} />
+-      <SettingsInsetGroup title={t('settings.bots.agent', 'Agent')}>
+-        <SettingsInsetRow
+-          icon={<BotIcon />}
+-          title={t('settings.bots.agent', 'Agent')}
+-          value={botAgentLabel(bot.agent)}
+-          page="agent"
+-          onOpen={() => open('agent')}
+-        />
+-        <SettingsInsetRow
+-          icon={<Shield />}
+-          title={t('settings.bots.permissions', 'Permissions')}
+-          value={permissionLine(bot, t)}
+-          page="permissions"
+-          onOpen={() => open('permissions')}
+-        />
+-        <SettingsInsetRow
+-          icon={bot.hostId === 'local' ? <Laptop /> : <Server />}
+-          title={t('bots.settingsView.computer', 'Computer')}
+-          value={computer}
+-          page="computer"
+-          onOpen={() => open('computer')}
+-        />
+-        <SettingsInsetRow
+-          icon={<Activity />}
+-          title={t('settings.bots.active', 'Active')}
+-          end={
+-            <BotSettingsSwitch
+-              checked={!bot.paused}
+-              disabled={botNeedsConfiguration(bot)}
+-              aria-label={t('settings.bots.active', 'Active')}
+-              onCheckedChange={() => void update({ paused: !bot.paused })}
+-            />
++      <Tabs
++        className="min-w-0"
++        value={section}
++        onValueChange={(value) => {
++          if (value === 'details' || value === 'library' || value === 'computer') {
++            onSectionChange(value)
+           }
+-        />
+-      </SettingsInsetGroup>
+-      {tidyUpSupported(bot.agent) ? <ScheduleGroup bot={bot} update={update} open={open} /> : null}
+-      <BotItemsSettingsGroup bot={bot} update={update} />
+-      {home ? <SoulAndMemoryGroup home={home} open={open} /> : null}
+-      <AccessGroup bot={bot} open={open} />
+-      <BotSharingGroup bot={bot} open={open} />
+-      <NotificationsGroup bot={bot} update={update} />
+-      <div>
+-        <Button
+-          variant="ghost-destructive"
+-          size="sm"
+-          disabled={controlsOff}
+-          onClick={() => void deleteBot().then((deleted) => deleted && onDeleted())}
++        }}
++      >
++        <TabsList
++          className="w-full"
++          aria-label={t('bots.employeeSettings.sections', 'Bot settings sections')}
+         >
+-          <Trash2 />
+-          {t('bots.settingsView.deleteBot', 'Delete bot…')}
+-        </Button>
+-      </div>
++          <TabsTrigger value="details">{t('bots.employeeSettings.details', 'Details')}</TabsTrigger>
++          <TabsTrigger value="library">{t('bots.employeeSettings.library', 'Library')}</TabsTrigger>
++          <TabsTrigger value="computer">{t('bots.settingsView.computer', 'Computer')}</TabsTrigger>
++        </TabsList>
++        <TabsContent value="computer" className="min-w-0">
++          <BotComputerPage bot={bot} folderPath={home?.folderPath ?? null} />
++        </TabsContent>
++        <TabsContent value="library" className="min-w-0">
++          <div className="flex min-w-0 flex-col gap-3">
++            <BotLibraryFiles bot={bot} available={home !== null} />
++            {home ? <SoulAndMemoryGroup home={home} open={open} /> : null}
++            <AccessGroup bot={bot} open={open} />
++          </div>
++        </TabsContent>
++        <TabsContent value="details" className="min-w-0">
++          <div className="flex min-w-0 flex-col gap-3">
++            <fieldset disabled={controlsOff} className="min-w-0">
++              <BotAgentSettings bot={bot} update={update} />
++            </fieldset>
++            <BotWorkStatus bot={bot} update={update} open={open} />
++            <SettingsInsetGroup title={t('settings.bots.agent', 'Agent')}>
++              <SettingsInsetRow
++                icon={<Shield />}
++                title={t('settings.bots.permissions', 'Permissions')}
++                value={permissionLine(bot, t)}
++                page="permissions"
++                onOpen={() => open('permissions')}
++              />
++            </SettingsInsetGroup>
++            {tidyUpSupported(bot.agent) ? (
++              <ScheduleGroup bot={bot} update={update} open={open} />
++            ) : null}
++            <BotItemsSettingsGroup bot={bot} update={update} />
++            <BotSharingGroup bot={bot} open={open} />
++            <NotificationsGroup bot={bot} update={update} />
++            <div>
++              <Button
++                variant="ghost-destructive"
++                size="sm"
++                disabled={controlsOff}
++                onClick={() => void deleteBot().then((deleted) => deleted && onDeleted())}
++              >
++                <Trash2 />
++                {t('bots.settingsView.deleteBot', 'Delete bot…')}
++              </Button>
++            </div>
++          </div>
++        </TabsContent>
++      </Tabs>
+     </>
+   )
+ }
+diff --git a/src/renderer/src/components/bots/settings-view/BotSettingsSubpage.tsx b/src/renderer/src/components/bots/settings-view/BotSettingsSubpage.tsx
+index 628734b..0bca83a 100644
+--- a/src/renderer/src/components/bots/settings-view/BotSettingsSubpage.tsx
++++ b/src/renderer/src/components/bots/settings-view/BotSettingsSubpage.tsx
+@@ -57,6 +57,7 @@ export function BotSettingsSubpage({
+     case 'computer':
+       return <BotComputerPage bot={bot} folderPath={home?.folderPath ?? null} />
+     case 'look-around':
++    case 'duty':
+       return <BotLookAroundSection bot={bot} update={update} />
+     case 'tidy-up':
+       return <BotTidyUpSection bot={bot} update={update} />
+diff --git a/src/renderer/src/components/bots/settings-view/BotSettingsView.fixture.tsx b/src/renderer/src/components/bots/settings-view/BotSettingsView.fixture.tsx
+index 2c18091..8206e27 100644
+--- a/src/renderer/src/components/bots/settings-view/BotSettingsView.fixture.tsx
++++ b/src/renderer/src/components/bots/settings-view/BotSettingsView.fixture.tsx
+@@ -18,6 +18,7 @@ import type { Repo } from '../../../../../shared/repository/repo-types'
+ import {
+   type BotSettingsHost,
+   type BotSettingsPage,
++  type BotSettingsSection,
+   setBotSettingsPlace
+ } from './bot-settings-place'
+ import { BotSettingsView } from './BotSettingsView'
+@@ -68,6 +69,14 @@ function stub(bot: Bot = builder): void {
+     Reflect.set(window.api, api, unlinked)
+   }
+   const answers: Record<string, (params: Record<string, unknown>) => unknown> = {
++    'bots.work.status': () => ({
++      botId: bot.id,
++      paused: bot.paused,
++      configurationBlocked: false,
++      workingHours: { available: true, timeZone: 'Asia/Shanghai' }
++    }),
++    'bots.chatTree': () => ({ chats: [], workspaceChats: {} }),
++    'pairedServerAsks.list': () => ({ cards: [] }),
+     'bots.activity': () => ({
+       activity: {
+         workers: [],
+@@ -189,7 +198,8 @@ function at(
+   page: BotSettingsPage | null,
+   width = 380,
+   bot: Bot = builder,
+-  more?: () => void
++  more?: () => void,
++  section: BotSettingsSection = 'details'
+ ) {
+   return defineFixture({
+     width,
+@@ -197,7 +207,7 @@ function at(
+     setup: () => {
+       stub(bot)
+       more?.()
+-      setBotSettingsPlace(host, { botId: bot.id, page })
++      setBotSettingsPlace(host, { botId: bot.id, page, section })
+     },
+     render: () => <View host={host} bot={bot} />
+   })
+@@ -238,6 +248,10 @@ function linkedLinear(): void {
+ export const root = at('panel', null)
+ export const rootNarrow = at('panel', null, 260)
+ export const rootPage = at('page', null, 900)
++export const duty = at('panel', 'duty')
++export const paused = at('panel', null, 380, { ...builder, paused: true })
++export const library = at('panel', null, 380, builder, undefined, 'library')
++export const computerTab = at('panel', null, 380, builder, undefined, 'computer')
+ export const agent = at('panel', 'agent')
+ export const permissions = at('panel', 'permissions')
+ export const computer = at('panel', 'computer')
+diff --git a/src/renderer/src/components/bots/settings-view/BotSettingsView.tsx b/src/renderer/src/components/bots/settings-view/BotSettingsView.tsx
+index 06264d7..8960c31 100644
+--- a/src/renderer/src/components/bots/settings-view/BotSettingsView.tsx
++++ b/src/renderer/src/components/bots/settings-view/BotSettingsView.tsx
+@@ -21,7 +21,9 @@ import {
+ import {
+   type BotSettingsHost,
+   type BotSettingsPage,
++  type BotSettingsSection,
+   botSettingsPageTitle,
++  botSettingsPageSection,
+   setBotSettingsPlace,
+   useBotSettingsPlace
+ } from './bot-settings-place'
+@@ -143,6 +145,7 @@ export function BotSettingsView({
+   useResetOtherBotConnectorPage(bot)
+   const place = useBotSettingsPlace(host, bot.id)
+   const page = place?.page ?? null
++  const section = place?.section ?? botSettingsPageSection(page)
+   const home = useBotHome(bot)
+   const offline = useBotHostOffline(bot.hostId)
+   const computer = useBotComputerName(bot)
+@@ -166,7 +169,12 @@ export function BotSettingsView({
+       }
+     }
+     cameFrom.current = null
+-    setBotSettingsPlace(host, { botId: bot.id, page: next })
++    setBotSettingsPlace(host, { botId: bot.id, page: next, section })
++  }
++  const changeSection = (next: BotSettingsSection): void => {
++    rootScrollTop.current = null
++    cameFrom.current = null
++    setBotSettingsPlace(host, { botId: bot.id, page: null, section: next })
+   }
+   const go = useCallback(
+     async (to: CrumbTarget): Promise<void> => {
+@@ -178,9 +186,9 @@ export function BotSettingsView({
+         return
+       }
+       cameFrom.current = page
+-      setBotSettingsPlace(host, { botId: bot.id, page: null })
++      setBotSettingsPlace(host, { botId: bot.id, page: null, section })
+     },
+-    [bot.id, guards, host, onExit, page]
++    [bot.id, guards, host, onExit, page, section]
+   )
+   const back = useCallback(() => go(page ? 'root' : 'exit'), [go, page])
+ 
+@@ -299,6 +307,8 @@ export function BotSettingsView({
+                   home={home}
+                   update={update}
+                   open={open}
++                  section={section}
++                  onSectionChange={changeSection}
+                   onDeleted={onDeleted}
+                 />
+               </div>
+diff --git a/src/renderer/src/components/bots/settings-view/BotWorkHoursRow.tsx b/src/renderer/src/components/bots/settings-view/BotWorkHoursRow.tsx
+index c751657..77d43b5 100644
+--- a/src/renderer/src/components/bots/settings-view/BotWorkHoursRow.tsx
++++ b/src/renderer/src/components/bots/settings-view/BotWorkHoursRow.tsx
+@@ -1,5 +1,6 @@
+ import { useContext, useRef, useState } from 'react'
+-import { Clock } from 'lucide-react'
++import { CalendarClock, Clock } from 'lucide-react'
++import { Button } from '@/components/ui/button'
+ import { useTranslate } from '@/i18n/use-translate'
+ import type { Bot } from '../../../../../shared/bot-types'
+ import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
+@@ -8,10 +9,12 @@ import { BotWorkHoursDialog } from './BotWorkHoursDialog'
+ 
+ export function BotWorkHoursRow({
+   bot,
+-  update
++  update,
++  button = false
+ }: {
+   bot: Bot
+   update: (updates: BotUpdateParams['updates']) => Promise<Bot | null>
++  button?: boolean
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const disabled = useContext(SettingsControlsOffContext)
+@@ -21,19 +24,27 @@ export function BotWorkHoursRow({
+   return (
+     <>
+       <div ref={trigger}>
+-        <SettingsInsetRow
+-          icon={<Clock />}
+-          title={t('bots.workHours.title', 'Working hours')}
+-          value={
+-            count
+-              ? t('bots.workHours.summary', '{{count}} periods · {{zone}}', {
+-                  count,
+-                  zone: bot.workHours?.timeZone ?? t('bots.workHours.hostTimeZone', 'Computer time')
+-                })
+-              : t('bots.workHours.always', 'Available all day')
+-          }
+-          onOpen={() => setOpen(true)}
+-        />
++        {button ? (
++          <Button variant="outline" size="sm" disabled={disabled} onClick={() => setOpen(true)}>
++            <CalendarClock />
++            {t('bots.employeeSettings.setHours', 'Set working hours')}
++          </Button>
++        ) : (
++          <SettingsInsetRow
++            icon={<Clock />}
++            title={t('bots.workHours.title', 'Working hours')}
++            value={
++              count
++                ? t('bots.workHours.summary', '{{count}} periods · {{zone}}', {
++                    count,
++                    zone:
++                      bot.workHours?.timeZone ?? t('bots.workHours.hostTimeZone', 'Computer time')
++                  })
++                : t('bots.workHours.always', 'Available all day')
++            }
++            onOpen={() => setOpen(true)}
++          />
++        )}
+       </div>
+       {open ? (
+         <BotWorkHoursDialog
+diff --git a/src/renderer/src/components/bots/settings-view/BotWorkStatus.tsx b/src/renderer/src/components/bots/settings-view/BotWorkStatus.tsx
+new file mode 100644
+index 0000000..8e85f91
+--- /dev/null
++++ b/src/renderer/src/components/bots/settings-view/BotWorkStatus.tsx
+@@ -0,0 +1,160 @@
++import { useContext, useEffect, useState } from 'react'
++import { Clock, Eye, Pause, Play } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import { useTranslate } from '@/i18n/use-translate'
++import { useNow } from '@/lib/window-activity/use-now'
++import type { Bot } from '../../../../../shared/bot-types'
++import { BOT_WORK_KINDS } from '../../../../../shared/bots/bot-change-scope'
++import { botNeedsConfiguration } from '../../../../../shared/bots/bot-configuration'
++import { botLookAround, lookAroundSupported } from '../../../../../shared/bots/bot-look-around'
++import type { BotUpdateParams } from '../../../../../shared/rpc-contract/bots-params'
++import type { BotWorkStatus as WorkStatus } from '../../../../../shared/rpc-contract/bots-work-params'
++import { lookNow } from '../bot-up-next-actions'
++import { createBotHostRead, useBotHostRead } from '../use-bot-host-read'
++import { useBotHostReadState } from '../use-bot-host-read-state'
++import { useBotNow } from '../use-bot-now'
++import { useBotActivityRead } from '../use-bot-activity'
++import type { BotSettingsPage } from './bot-settings-place'
++import { SettingsControlsOffContext, SettingsInsetGroup } from './BotSettingsRows'
++import { BotWorkHoursRow } from './BotWorkHoursRow'
++
++const WORK_STATUS_CLOCK_MS = 60_000
++const workStatusRead = createBotHostRead<WorkStatus>(
++  'bots.work.status',
++  (result: WorkStatus) => result,
++  'Failed to read bot work status:',
++  BOT_WORK_KINDS
++)
++
++export function BotWorkStatus({
++  bot,
++  update,
++  open
++}: {
++  bot: Bot
++  update: (updates: BotUpdateParams['updates']) => Promise<Bot | null>
++  open: (page: BotSettingsPage) => void
++}): React.JSX.Element {
++  const t = useTranslate()
++  const offline = useContext(SettingsControlsOffContext)
++  const [saving, setSaving] = useState(false)
++  const [starting, setStarting] = useState(false)
++  const clock = useNow(WORK_STATUS_CLOCK_MS)
++  const work = useBotHostRead(workStatusRead, bot)
++  const read = useBotHostReadState(workStatusRead, bot)
++  const activity = useBotActivityRead(bot)
++  const now = useBotNow(bot)
++  const invalid = botNeedsConfiguration(bot) || work?.configurationBlocked === true
++  const periods = bot.workHours?.windows.length ?? 0
++  const failed = read.state === 'failed' || read.refreshFailed
++  const outsideHours = work?.workingHours.available === false && !invalid
++  const supported = lookAroundSupported(bot.agent)
++  const looking = activity?.upNext?.state.running === true
++  const { id, hostId } = bot
++  useEffect(() => {
++    if (!offline) {
++      workStatusRead.request({ id, hostId })
++    }
++  }, [clock, id, hostId, offline])
++
++  const status = offline
++    ? t('bots.employeeSettings.offline', 'Computer offline')
++    : invalid
++      ? t('bots.employeeSettings.invalid', 'Configuration needs attention')
++      : failed
++        ? t('bots.employeeSettings.readFailed', 'Could not read work status')
++        : bot.paused
++          ? t('bots.employeeSettings.paused', 'Paused')
++          : !work
++            ? t('bots.employeeSettings.loading', 'Reading work status…')
++            : now.working > 0 || looking
++              ? t('bots.employeeSettings.working', 'Working')
++              : now.needsYou > 0
++                ? t('bots.employeeSettings.waiting', 'Waiting for you')
++                : outsideHours
++                  ? t('bots.employeeSettings.resting', 'Outside working hours')
++                  : t('bots.employeeSettings.available', 'Available for work')
++  return (
++    <SettingsInsetGroup>
++      <div className="space-y-3 p-3" data-bot-work-status>
++        <div className="flex items-start gap-2.5">
++          <Clock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
++          <div className="min-w-0 flex-1">
++            <p className="text-sm font-medium" role="status">
++              {t('bots.employeeSettings.status', 'Work status · {{status}}', { status })}
++            </p>
++            <p className="mt-1 text-xs text-muted-foreground">
++              {periods
++                ? t('bots.workHours.summary', '{{count}} periods · {{zone}}', {
++                    count: periods,
++                    zone:
++                      work?.workingHours.timeZone ??
++                      bot.workHours?.timeZone ??
++                      t('bots.workHours.hostTimeZone', 'Computer time')
++                  })
++                : t('bots.workHours.always', 'Available all day')}
++            </p>
++          </div>
++        </div>
++        {failed && !offline ? (
++          <Button variant="outline" size="sm" onClick={read.retry}>
++            {t('bots.employeeSettings.retry', 'Retry status')}
++          </Button>
++        ) : null}
++        <div className="flex flex-wrap gap-2">
++          {supported ? (
++            <Button
++              variant="outline"
++              size="sm"
++              disabled={
++                offline || starting || looking || bot.paused || invalid || !botLookAround(bot).on
++              }
++              onClick={() => {
++                setStarting(true)
++                void lookNow(bot).finally(() => setStarting(false))
++              }}
++            >
++              <Eye />
++              {starting || looking
++                ? t('settings.bots.lookAround.looking', 'Looking…')
++                : t('bots.employeeSettings.lookNow', 'Look around now')}
++            </Button>
++          ) : null}
++          <Button
++            variant="outline"
++            size="sm"
++            disabled={offline || saving || (bot.paused && invalid)}
++            onClick={() => {
++              setSaving(true)
++              void update({ paused: !bot.paused }).finally(() => setSaving(false))
++            }}
++          >
++            {bot.paused ? <Play /> : <Pause />}
++            {bot.paused
++              ? t('bots.employeeSettings.resume', 'Resume work')
++              : t('bots.employeeSettings.pause', 'Pause work')}
++          </Button>
++          {supported ? (
++            <Button
++              variant="outline"
++              size="sm"
++              data-settings-page="duty"
++              onClick={() => open('duty')}
++            >
++              {t('bots.employeeSettings.duty', 'Duty and initiatives')}
++            </Button>
++          ) : null}
++          <BotWorkHoursRow bot={bot} update={update} button />
++        </div>
++        {outsideHours && !bot.paused ? (
++          <p className="text-xs text-muted-foreground">
++            {t(
++              'bots.employeeSettings.restingHint',
++              'Background work waits for working hours. Work already running can finish.'
++            )}
++          </p>
++        ) : null}
++      </div>
++    </SettingsInsetGroup>
++  )
++}
+diff --git a/src/renderer/src/components/bots/settings-view/bot-settings-place.ts b/src/renderer/src/components/bots/settings-view/bot-settings-place.ts
+index 8c152ba..0e1d4b2 100644
+--- a/src/renderer/src/components/bots/settings-view/bot-settings-place.ts
++++ b/src/renderer/src/components/bots/settings-view/bot-settings-place.ts
+@@ -8,6 +8,7 @@ export type BotSettingsPage =
+   | 'permissions'
+   | 'computer'
+   | 'look-around'
++  | 'duty'
+   | 'tidy-up'
+   | 'soul'
+   | 'memory'
+@@ -18,11 +19,13 @@ export type BotSettingsPage =
+   | 'sharing'
+ 
+ export type BotSettingsHost = 'panel' | 'page'
++export type BotSettingsSection = 'details' | 'library' | 'computer'
+ 
+ /** The bot the host shows; `page` null is the root. `memoryTab` opens Memory on its History. */
+ export type BotSettingsPlace = {
+   botId: string
+   page: BotSettingsPage | null
++  section?: BotSettingsSection
+   memoryTab?: 'history'
+ }
+ 
+@@ -60,6 +63,8 @@ export function botSettingsPageTitle(page: BotSettingsPage): string {
+       return translate('bots.settingsView.computer', 'Computer')
+     case 'look-around':
+       return translate('settings.bots.lookAround.title', 'Look around')
++    case 'duty':
++      return translate('bots.employeeSettings.duty', 'Duty and initiatives')
+     case 'tidy-up':
+       return translate('settings.bots.tidyUp.title', 'Memory upkeep')
+     case 'soul':
+@@ -78,3 +83,19 @@ export function botSettingsPageTitle(page: BotSettingsPage): string {
+       return translate('bots.settingsView.sharing', 'Sharing')
+   }
+ }
++
++export function botSettingsPageSection(page: BotSettingsPage | null): BotSettingsSection {
++  switch (page) {
++    case 'soul':
++    case 'memory':
++    case 'connectors':
++    case 'who-can-ask':
++    case 'tools':
++    case 'skills':
++      return 'library'
++    case 'computer':
++      return 'computer'
++    default:
++      return 'details'
++  }
++}
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+index 0d3650f..3553095 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+@@ -117,7 +117,7 @@ export function NativeChatModelCombobox({
+         // Keep focus in search; model changes can remove or disable the clicked option.
+         onMouseDown={(event) => {
+           event.preventDefault()
+-          search.current?.focus()
++          search.current?.focus({ preventScroll: true })
+         }}
+       >
+         <CommandEmpty>
+diff --git a/src/renderer/src/i18n/locales/en.json b/src/renderer/src/i18n/locales/en.json
+index 33efa0a..80ba05e 100644
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -1866,7 +1866,6 @@
+       "agentModelDescription": "Used for bot conversations and automations. A new model applies to new conversations; the Home Chat keeps its current one.",
+       "permissions": "Permissions",
+       "permissionsDescription": "The starting permission for new sessions. Anything beyond it asks in the session.",
+-      "active": "Active",
+       "memoryFact": "Memory",
+       "cancel": "Cancel",
+       "save": "Save",
+@@ -27956,6 +27955,30 @@
+       "missing": "This API provider is unavailable. Choose a provider before starting a new conversation.",
+       "saveFailed": "Could not save the bot’s model selection."
+     },
++    "employeeSettings": {
++      "sections": "Bot settings sections",
++      "details": "Details",
++      "library": "Library",
++      "libraryDescription": "Files, memory and skills in this bot’s workspace.",
++      "files": "Open bot files",
++      "status": "Work status · {{status}}",
++      "offline": "Computer offline",
++      "invalid": "Configuration needs attention",
++      "readFailed": "Could not read work status",
++      "retry": "Retry status",
++      "paused": "Paused",
++      "loading": "Reading work status…",
++      "working": "Working",
++      "waiting": "Waiting for you",
++      "resting": "Outside working hours",
++      "available": "Available for work",
++      "lookNow": "Look around now",
++      "resume": "Resume work",
++      "pause": "Pause work",
++      "duty": "Duty and initiatives",
++      "setHours": "Set working hours",
++      "restingHint": "Background work waits for working hours. Work already running can finish."
++    },
+     "workHours": {
+       "title": "Working hours",
+       "description": "Background tasks wait outside these hours. Manual messages and Run now remain available. Work already running can finish.",
+diff --git a/src/renderer/src/i18n/locales/tr.json b/src/renderer/src/i18n/locales/tr.json
+index 3245359..411f294 100644
+--- a/src/renderer/src/i18n/locales/tr.json
++++ b/src/renderer/src/i18n/locales/tr.json
+@@ -1780,7 +1780,6 @@
+       "agentModelDescription": "Bot konuşmaları ve otomasyonlar için kullanılır. Yeni bir model yeni konuşmalara uygulanır; Ana sohbet mevcut modelini korur.",
+       "permissions": "İzinler",
+       "permissionsDescription": "Yeni oturumların başlangıç izni. Bunun ötesindeki her şey oturumda sorulur.",
+-      "active": "Etkin",
+       "memoryFact": "Hafıza",
+       "cancel": "İptal",
+       "save": "Kaydet",
+diff --git a/src/renderer/src/i18n/locales/zh.json b/src/renderer/src/i18n/locales/zh.json
+index 7fb3e35..a0f4541 100644
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -1379,7 +1379,6 @@
+       "agentModelDescription": "用于 bot 的对话和自动化。新模型适用于新对话；主聊天会保留当前使用的模型",
+       "permissions": "权限",
+       "permissionsDescription": "新会话的初始权限。超出此权限的操作会在会话中请求批准",
+-      "active": "已启用",
+       "memoryFact": "记忆",
+       "cancel": "取消",
+       "save": "保存",
+@@ -27588,6 +27587,30 @@
+       "missing": "此 API 提供商当前不可用，请在新建会话前重新选择。",
+       "saveFailed": "无法保存 Bot 的模型选择。"
+     },
++    "employeeSettings": {
++      "sections": "Bot 设置分类",
++      "details": "详情",
++      "library": "资料库",
++      "libraryDescription": "查看这个 Bot 工作区中的文件、记忆和技能。",
++      "files": "打开 Bot 文件",
++      "status": "工作状态 · {{status}}",
++      "offline": "电脑离线",
++      "invalid": "配置需要修复",
++      "readFailed": "无法读取工作状态",
++      "retry": "重试读取状态",
++      "paused": "已暂停",
++      "loading": "正在读取工作状态…",
++      "working": "工作中",
++      "waiting": "等待你处理",
++      "resting": "非工作时间",
++      "available": "可以工作",
++      "lookNow": "立即巡查",
++      "resume": "恢复工作",
++      "pause": "暂停工作",
++      "duty": "值班与倡议",
++      "setHours": "设置时间",
++      "restingHint": "后台工作会等到工作时段开始；已经运行的任务可以继续完成。"
++    },
+     "workHours": {
+       "title": "工作时间",
+       "description": "后台任务在工作时间外等待。手动消息和立即运行仍可执行，已开始的工作可以继续完成。",
+diff --git a/src/shared/rpc-contract/bots-work-params.ts b/src/shared/rpc-contract/bots-work-params.ts
+index c914861..cf484a5 100644
+--- a/src/shared/rpc-contract/bots-work-params.ts
++++ b/src/shared/rpc-contract/bots-work-params.ts
+@@ -18,3 +18,14 @@ export const BotWorkForget = lazyZodSchema(() =>
+ )
+ 
+ export type BotWorkListParams = z.infer<typeof BotWorkList>
++
++export const BotWorkStatusQuery = lazyZodSchema(() =>
++  z.object({ botId: requiredString('Name the bot whose work status to read.') })
++)
++
++export type BotWorkStatus = {
++  botId: string
++  paused: boolean
++  configurationBlocked: boolean
++  workingHours: { available: boolean; timeZone: string }
++}
+diff --git a/src/shared/rpc-contract/rpc-params-catalog.generated.ts b/src/shared/rpc-contract/rpc-params-catalog.generated.ts
+index e0b8027..256b92d 100644
+--- a/src/shared/rpc-contract/rpc-params-catalog.generated.ts
++++ b/src/shared/rpc-contract/rpc-params-catalog.generated.ts
+@@ -256,7 +256,7 @@ import {
+   BotToolsList,
+   BotToolsSetHostMcpServers
+ } from './bots-tools-params'
+-import { BotWorkForget, BotWorkList } from './bots-work-params'
++import { BotWorkForget, BotWorkList, BotWorkStatusQuery } from './bots-work-params'
+ import {
+   AudioMuted,
+   CertificateProceed,
+@@ -1420,6 +1420,7 @@ export const RPC_PARAMS_BY_METHOD = {
+   'bots.update': BotUpdate,
+   'bots.work.forget': BotWorkForget,
+   'bots.work.list': BotWorkList,
++  'bots.work.status': BotWorkStatusQuery,
+   'browser.addWordToDictionary': PageMenuWord,
+   'browser.back': ExpectUrlBrowserTarget,
+   'browser.capture.start': BrowserTarget,

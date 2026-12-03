@@ -1,0 +1,265 @@
+--- a/apps/desktop-client/host/workspace-memory.ts
++++ b/apps/desktop-client/host/workspace-memory.ts
+@@ -8,7 +8,7 @@
+ import { WorkspaceDesktopData } from "./workspace-data";
+ import { privateConversation } from "./workspace-conversations";
+ import { WorkspaceKnowledge, redactKnowledge } from "./workspace-knowledge";
+-import { capturePersonalMemory, personalMemoryCards, personalMemoryContext } from "./workspace-memory-personal";
++import { capturePersonalMemory, personalMemoryCards, personalMemoryContext, personalMemoryRevision } from "./workspace-memory-personal";
+ import { canonicalMemoryPath, employeeMemorySource, memorySourceTitles, nativeMemoryContext, nativeMemorySource, NATIVE_MEMORY_BYTES,
+   readNativeMemory, type NativeMemoryReader, type NativeMemorySource } from "./workspace-memory-native";
+ import { memoryGuideRules, memoryGuides, memoryHits, memoryParagraphs, memoryProposal, memorySection, memoryTerms, memoryText,
+@@ -17,6 +17,10 @@
+ const identity = z.string().min(1).max(512);
+ const policy = z.enum(["none", "employee", "channel"]);
+ const date = z.union([z.string().datetime({ offset: true }), z.number().finite()]);
++const digest = z.string().regex(/^[a-f0-9]{64}$/);
++const sessionContinuation = z.object({ revision: digest, sessionRevision: digest,
++  assignmentID: identity, attemptID: identity }).strict();
++const SESSION_CONTINUATION = "memory:session-continuation";
+ const memoryNote = z.object({ id: identity, text: z.string(), scope: z.string(), source: z.string(), createdAt: date,
+   enabled: z.boolean().default(true), key: z.string().optional(), evidence: z.string().optional(), revision: z.number().int().positive().optional(),
+   projectPath: z.string().optional(), nativeSource: nativeMemorySource.optional(), nativePath: z.string().optional(), nativeFingerprint: z.string().optional() }).passthrough();
+@@ -94,8 +98,20 @@
+         settings: this.data.object("assistant-settings", "personal"), settingsRevision: this.objectRevision("assistant-settings", "personal"),
+         sources: this.agentMemorySources(), sourcesRevision: this.objectRevision("assistant-settings", "agent-memory"),
+         // Learning may save ordinary knowledge earlier in this same turn. Only private memory can revoke this context.
+-        cards: this.knowledge.revision("memory"),
++        cards: personalMemoryRevision(this.knowledge, this.data.database),
+       } : {}) }));
++  }
++  private sessionKey(employeeID: string, channelID: string, projectPath: string): string {
++    return JSON.stringify([employeeID, channelID, canonicalMemoryPath(projectPath)]);
++  }
++  /** Session identity only: a successful own-turn write may preserve it; authorization must still use revision(). */
++  sessionRevision(employeeID: string, channelID: string, projectPath: string): string {
++    const revision = this.revision(employeeID, channelID, projectPath);
++    const stored = this.data.database.record(SESSION_CONTINUATION, this.sessionKey(employeeID, channelID, projectPath));
++    if (!stored) return revision;
++    const continuation = sessionContinuation.parse(stored.value);
++    // Any external change breaks this exact transition. No channel or project can inherit another's continuation.
++    return continuation.revision === revision ? continuation.sessionRevision : revision;
+   }
+   context(input: MemoryContextInput): string {
+     const role = this.role(input.employeeID), audience = this.audience(role.id, input.channelID);
+@@ -335,9 +351,19 @@
+         const safe = (turn.mode === "personal" ? personalProposal : memoryProposal).parse({ ...proposal, ...fields });
+         const receipt = this.data.database.atomic(() => {
+           this.assertTurn(turn);
++          const { employeeID, channelID, projectPath } = state.input;
++          const sessionRevision = this.sessionRevision(employeeID, channelID, projectPath);
+           const origin = state.input.channelID + "/" + source.id;
+-          return turn.mode === "personal" ? capturePersonalMemory(this.knowledge, personalProposal.parse(safe), origin)
++          const receipt = turn.mode === "personal" ? capturePersonalMemory(this.knowledge, personalProposal.parse(safe), origin)
+             : this.captureEmployee(state, safe, origin);
++          if (receipt.status === "saved") {
++            // Commit the continuation with the memory write; failures must not leave an authorized-looking alias.
++            this.data.database.put(SESSION_CONTINUATION, this.sessionKey(employeeID, channelID, projectPath), {
++              revision: this.revision(employeeID, channelID, projectPath), sessionRevision,
++              assignmentID: turn.assignmentID, attemptID: turn.attemptID,
++            });
++          }
++          return receipt;
+         });
+         receipts.push(receipt);
+         state.revision = this.revision(state.input.employeeID, state.input.channelID, state.input.projectPath);
+--- a/apps/desktop-client/host/workspace-memory-personal.ts
++++ b/apps/desktop-client/host/workspace-memory-personal.ts
+@@ -1,10 +1,17 @@
+ import { randomUUID } from "node:crypto";
+-import { KnowledgeCard, contentSHA256 } from "@dravion/workspace-core";
++import { KnowledgeCard, contentSHA256, type WorkspaceDatabase } from "@dravion/workspace-core";
+ import { HostError } from "./runtime";
+ import { WorkspaceKnowledge } from "./workspace-knowledge";
++import { knowledgeRevisions } from "./workspace-knowledge-history";
+ import { memoryHits, memorySection, memoryTerms, personalMetadata, type MemoryReceipt, type PersonalProposal } from "./workspace-memory-protocol";
+ 
+ const labels = { fact: "事实", preference: "偏好", goal: "目标", decision: "决定", rule: "我的规则" };
++export function personalMemoryRevision(knowledge: WorkspaceKnowledge, database: WorkspaceDatabase): string {
++  // Deleting the last card must not revive the pre-memory grant or a session that has since seen private data.
++  const changes = knowledgeRevisions(database).filter(row => row.before?.type === "memory" || row.after?.type === "memory")
++    .map(row => [row.id, row.action, row.beforeRevision, row.afterRevision, row.undoneAt ?? null]).sort();
++  return contentSHA256(JSON.stringify({ cards: knowledge.revision("memory"), changes }));
++}
+ export function personalMemoryCards(knowledge: WorkspaceKnowledge): KnowledgeCard[] {
+   return knowledge.memoryCards().map(card => ({ ...card, personalMemory: personalMetadata.parse(card.personalMemory) }));
+ }
+--- /dev/null
++++ b/apps/desktop-client/test/workspace-memory-session.test.ts
+@@ -0,0 +1,176 @@
++import { mkdir, writeFile } from "node:fs/promises";
++import { join } from "node:path";
++import { afterEach, expect, it, vi } from "vitest";
++import type { WorkspaceWork } from "@dravion/workspace-core";
++import { memoryFixture, proposal, reply } from "./workspace-memory-fixture";
++
++const cleanup: (() => Promise<void>)[] = [];
++afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
++async function fixture(...args: Parameters<typeof memoryFixture>) { const f = await memoryFixture(...args); cleanup.push(f.close); return f; }
++type Fixture = Awaited<ReturnType<typeof fixture>>;
++const family = "memory:session-continuation";
++const audience = (personal: boolean) => ({ employeeID: personal ? "bot" : "worker", channelID: personal ? "assistant:personal" : "dm:worker" });
++const value = (personal: boolean, patch: Record<string, unknown> = {}) => proposal("我喜欢学习 Swift", { ...(personal ? { kind: "preference" } : {}), ...patch });
++async function capture(f: Fixture, personal: boolean, patch: Record<string, unknown> = {}, work: Partial<WorkspaceWork> = {}) {
++  const input = value(personal, patch), ownerEmployeeId = audience(personal).employeeID;
++  return f.memory.ingest(f.memory.beginTurn(f.work(input.evidence, { ownerEmployeeId, ...work })), reply(input, personal));
++}
++function versions(f: Fixture, personal: boolean, channelID = audience(personal).channelID) {
++  const { employeeID } = audience(personal);
++  return { strict: f.memory.revision(employeeID, channelID, f.root), session: f.memory.sessionRevision(employeeID, channelID, f.root) };
++}
++
++it.each([false, true])("preserves only own-turn session identity across save, update and restart (personal=%s)", async personal => {
++  const f = await fixture(), before = versions(f, personal), { employeeID, channelID } = audience(personal);
++  const queued = f.work("下一轮", { ownerEmployeeId: employeeID });
++  queued.binding.details = { memoryRevision: before.strict };
++  f.database.atomic(() => f.database.put("work:assignment", queued.assignmentID, queued));
++  const oldTurn = f.memory.beginTurn(queued);
++  const first = await capture(f, personal);
++  expect(first.receipts[0]?.status).toBe("saved");
++  expect(versions(f, personal).strict).not.toBe(before.strict);
++  expect(versions(f, personal).session).toBe(before.session);
++  // A stable session key is never permission to start or write with an older frozen context.
++  expect(() => f.memory.beginTurn(queued)).toThrow("冻结");
++  expect((await f.memory.ingest(oldTurn, reply(value(personal), personal))).receipts[0]?.status).toBe("rejected");
++  f.reopen();
++  expect(versions(f, personal).session).toBe(before.session);
++  const update = await capture(f, personal, { text: "我现在学习 Rust", evidence: "我现在学习 Rust", replaces: first.receipts[0]!.id, revision: 1 });
++  expect(update.receipts[0]).toMatchObject({ status: "saved", revision: 2 });
++  expect(versions(f, personal).session).toBe(before.session);
++  expect(f.memory.context(f.input({ employeeID, channelID, query: "学习" }))).toContain("我现在学习 Rust");
++  expect(f.database.list(family)).toHaveLength(1);
++  expect(f.database.list("work:session")).toEqual([]);
++});
++
++it.each(["manual", "disabled-cycle", "policy-cycle"])("starts a new session epoch after employee %s and never bridges it on a later own write", async action => {
++  const f = await fixture(); await capture(f, false);
++  const before = versions(f, false), note = f.profile().notes[0]!;
++  if (action === "manual") await f.memory.request("role.memory.add", { id: "worker", text: "用户修改" });
++  else if (action === "disabled-cycle") {
++    await f.memory.request("role.memory.enabled", { id: "worker", noteID: note.id, enabled: false });
++    await f.memory.request("role.memory.enabled", { id: "worker", noteID: note.id, enabled: true });
++  } else {
++    await f.memory.request("role.memory.policy", { id: "worker", policy: "none" });
++    await f.memory.request("role.memory.policy", { id: "worker", policy: "employee" });
++  }
++  const changed = versions(f, false);
++  expect(changed.session).toBe(changed.strict); expect(changed.session).not.toBe(before.session);
++  expect((await capture(f, false, { key: "另一主题" })).receipts[0]?.status).toBe("saved");
++  expect(versions(f, false).session).toBe(changed.session);
++  f.reopen(); expect(versions(f, false).session).toBe(changed.session);
++});
++
++it.each(["delete", "disabled-cycle", "source-cycle"])("keeps personal %s revocation across later own writes", async action => {
++  const f = await fixture(); await capture(f, true);
++  const before = versions(f, true), card = f.knowledge.memoryCards()[0]!;
++  if (action === "delete") await f.memory.request("assistant.memory.delete", { id: card.id, expectedRevision: card.revision });
++  else if (action === "disabled-cycle") {
++    await f.memory.request("assistant.memory.enabled", { id: card.id, expectedRevision: card.revision, enabled: false });
++    await f.memory.request("assistant.memory.enabled", { id: card.id, expectedRevision: card.revision + 1, enabled: true });
++  } else {
++    await f.memory.request("assistant.memory.source", { source: "codex", allowed: true });
++    await f.memory.request("assistant.memory.source", { source: "codex", allowed: false });
++  }
++  const changed = versions(f, true);
++  expect(changed.session).toBe(changed.strict); expect(changed.session).not.toBe(before.session);
++  expect((await capture(f, true, { key: "另一主题", text: "我喜欢先运行测试", evidence: "我喜欢先运行测试" })).receipts[0]?.status).toBe("saved");
++  expect(versions(f, true).session).toBe(changed.session);
++});
++
++it("never restores an empty-library grant after the last personal memory is deleted outside the module", async () => {
++  const f = await fixture(), before = versions(f, true), queued = f.work("原空库请求", { ownerEmployeeId: "bot" });
++  queued.binding.details = { memoryRevision: before.strict };
++  f.database.atomic(() => f.database.put("work:assignment", queued.assignmentID, queued));
++  await capture(f, true); const card = f.knowledge.memoryCards()[0]!;
++  f.knowledge.deleteMemory(card.id, card.revision);
++  expect(f.knowledge.memoryCards()).toEqual([]);
++  expect(versions(f, true).strict).not.toBe(before.strict);
++  expect(versions(f, true).session).not.toBe(before.session);
++  expect(() => f.memory.beginTurn(queued)).toThrow("冻结");
++  f.reopen(); expect(versions(f, true).strict).not.toBe(before.strict);
++});
++
++it("carries multiple own proposals atomically per write without including ordinary knowledge in memory identity", async () => {
++  const f = await fixture(), before = versions(f, true);
++  const turn = f.memory.beginTurn(f.work("我喜欢学习 Swift", { ownerEmployeeId: "bot" }));
++  f.knowledge.captureEmployee({ title: "普通学习", body: "本轮资料中的事实" }, "bot", "fixture:learning");
++  expect(versions(f, true)).toEqual(before);
++  const response = reply(value(true), true);
++  response.text += "\n" + reply(value(true, { key: "另一主题" }), true).text;
++  const out = await f.memory.ingest(turn, response);
++  expect(out.receipts.map(receipt => receipt.status)).toEqual(["saved", "saved"]);
++  expect(versions(f, true).session).toBe(before.session);
++  expect(await f.memory.ingest(turn, response)).toEqual(out);
++  expect(f.database.list(family)).toHaveLength(1);
++});
++
++it("preserves a no-change native import but resets the session after imported content changes", async () => {
++  let root = "", text = "我喜欢学习 Swift";
++  const f = await fixture({ native: { snapshots: async () => ({ root, files: [{ source: "codex", path: join(root, "memories/MEMORY.md"), text }] }) } });
++  root = join(f.root, "native"); await mkdir(join(root, "memories"), { recursive: true });
++  await writeFile(join(root, "memories/MEMORY.md"), text);
++  await f.memory.importEmployee("worker"); await capture(f, false);
++  const before = versions(f, false);
++  expect(await f.memory.importEmployee("worker")).toMatchObject({ changed: 0 });
++  expect(versions(f, false)).toEqual(before);
++  text = "我现在学习 Rust"; await writeFile(join(root, "memories/MEMORY.md"), text);
++  expect(await f.memory.importEmployee("worker")).toMatchObject({ changed: 1 });
++  expect(versions(f, false).session).not.toBe(before.session);
++  expect(versions(f, false).session).toBe(versions(f, false).strict);
++});
++
++it.each([false, true])("does not carry own writes into a different conversation's session (personal=%s)", async personal => {
++  const f = await fixture(), other = personal ? "bot-thread" : "private-thread";
++  const otherBefore = versions(f, personal, other);
++  await capture(f, personal);
++  const original = versions(f, personal), changed = versions(f, personal, other);
++  expect(changed.session).not.toBe(otherBefore.session); expect(changed.session).toBe(changed.strict);
++  await capture(f, personal, { key: "旁聊主题" }, { channelID: other });
++  expect(versions(f, personal, other).session).toBe(changed.session);
++  expect(versions(f, personal).session).not.toBe(original.session);
++  expect(versions(f, personal).session).toBe(versions(f, personal).strict);
++});
++
++it.each(["model", "permissions", "credential", "owner", "members", "project"])("keeps %s changes in session identity after an own write", async action => {
++  const f = await fixture(); await capture(f, false, {}, { channelID: "group" });
++  const before = versions(f, false, "group");
++  f.database.atomic(() => {
++    if (action === "model" || action === "permissions") f.data.updateState(state => ({ ...state, roles: state.roles.map(role => role.id === "worker"
++      ? { ...role, ...(action === "model" ? { model: "changed" } : { toolAllowlist: ["read"] }) } : role) }));
++    else if (action === "credential") f.database.put("work:credential-version", "codex", { version: 1 });
++    else f.data.putObject("channel", "group", { ...f.data.object("channel", "group") as object,
++      ...(action === "owner" ? { conversationOwnerID: "worker", memberIDs: ["worker"] } : action === "members" ? { memberIDs: ["worker"] } : { projectID: "different" }) });
++  });
++  const changed = versions(f, false, "group");
++  expect(changed.session).not.toBe(before.session); expect(changed.session).toBe(changed.strict);
++});
++
++it.each([false, true])("rolls back memory when its continuation cannot be persisted (personal=%s)", async personal => {
++  const f = await fixture(), before = versions(f, personal), put = f.database.put.bind(f.database);
++  const failure = vi.spyOn(f.database, "put").mockImplementation((name, ...args) => {
++    if (name === family) throw Error("fixture continuation write failed");
++    return put(name, ...args);
++  });
++  try {
++    const result = await capture(f, personal);
++    expect(result.receipts).toMatchObject([{ status: "rejected" }]);
++    expect(result.result.text).toContain("fixture continuation write failed");
++    expect(f.profile().notes).toEqual([]); expect(f.knowledge.memoryCards()).toEqual([]);
++    expect(f.database.list(family)).toEqual([]); expect(versions(f, personal)).toEqual(before);
++  } finally { failure.mockRestore(); }
++  f.reopen(); expect(versions(f, personal)).toEqual(before);
++});
++
++it("does not create a continuation for rejected or duplicate proposals and rejects corrupt continuation records", async () => {
++  const f = await fixture(), invalid = reply(proposal("不存在的用户原话"));
++  expect((await f.memory.ingest(f.memory.beginTurn(f.work("真实原话")), invalid)).receipts[0]?.status).toBe("rejected");
++  expect(f.database.list(family)).toEqual([]);
++  await capture(f, false); const stored = f.database.list(family);
++  expect((await capture(f, false)).receipts[0]?.status).toBe("existing");
++  expect(f.database.list(family)).toEqual(stored);
++  f.database.atomic(() => f.database.put(family, stored[0]!.id, { sessionRevision: "corrupt" }));
++  expect(() => versions(f, false)).toThrow();
++  expect((await capture(f, false, { key: "另一主题" })).receipts[0]?.status).toBe("rejected");
++  expect(f.profile().notes).toHaveLength(1);
++});

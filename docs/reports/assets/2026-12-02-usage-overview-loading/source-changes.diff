@@ -1,0 +1,305 @@
+--- a/src/renderer/src/components/stats/UsageOverviewPane.tsx
++++ b/src/renderer/src/components/stats/UsageOverviewPane.tsx
+@@ -5,6 +5,7 @@
+ import { openT3UsageModal } from './t3-code/T3UsageModal'
+ import { UsageOverviewFilters } from './UsageOverviewFilters'
+ import { UsageOverviewProviders } from './UsageOverviewProviders'
++import { UsageOverviewFeedback } from './UsageOverviewFeedback'
+ import { useUsageOverviewData } from './use-usage-overview-data'
+ import type { UsageDisplayMetric, UsageProviderFilter } from './usage-overview-types'
+ import { getIntlLocale, translate } from '@/i18n/i18n'
+@@ -47,19 +48,6 @@
+                   )
+                 : ''}
+             </p>
+-            {[...data.failureGroups].map(([message, names]) => (
+-              <p key={message} role="alert" className="mt-1 text-xs text-destructive">
+-                {names.join(', ')}: {message}
+-              </p>
+-            ))}
+-            {data.hasMixedFilters ? (
+-              <p role="status" className="mt-1 text-xs text-muted-foreground">
+-                {t(
+-                  'auto.components.stats.UsageOverviewPane.mixedFiltersDescription',
+-                  'Providers use different scopes or date ranges. Choose shared filters to compare them.'
+-                )}
+-              </p>
+-            ) : null}
+           </div>
+           <div className="flex flex-wrap items-center gap-2">
+             <UsageOverviewFilters
+@@ -87,6 +75,8 @@
+             </Button>
+           </div>
+         </div>
++
++        <UsageOverviewFeedback data={data} />
+ 
+         {data.allProvidersKnown && !data.selectedOverview.hasAnyEnabledProvider ? (
+           <div className="mt-4 rounded-lg border border-dashed border-border/60 bg-card/30 px-4 py-5">
+@@ -137,38 +127,24 @@
+               </div>
+             </div>
+           </div>
+-        ) : data.selectedOverview.hasAnyEnabledProvider ? (
+-          data.selectedOverview.hasAnyData && !data.hasMixedFilters ? (
+-            <UsageOverview
+-              overview={data.selectedOverview}
+-              days={data.trendDays}
+-              rangeLabel={
+-                data.selectedRange === 'all'
+-                  ? t(
+-                      'auto.components.stats.UsageOverviewPane.trendRecent90Days',
+-                      'Last 90 days shown'
+-                    )
+-                  : undefined
+-              }
+-              metric={metric}
+-              modelRows={data.modelRows}
+-              onMetricChange={setMetric}
+-            />
+-          ) : data.allProvidersKnown && !data.selectedOverview.hasAnyData ? (
+-            <div className="mt-4 rounded-lg border border-dashed border-border/60 bg-card/30 px-4 py-5 text-sm text-muted-foreground">
+-              {t(
+-                'auto.components.stats.UsageOverviewPane.noLocalUsageYet',
+-                'No local Claude, Codex, OpenCode, or Muse usage found yet. The overview will populate after the next agent session writes token logs.'
+-              )}
+-            </div>
+-          ) : data.hasMixedFilters ? (
+-            <div className="mt-4 rounded-lg border border-dashed border-border/60 bg-card/30 px-4 py-5 text-sm text-muted-foreground">
+-              {t(
+-                'auto.components.stats.UsageOverviewPane.mixedFiltersDescription',
+-                'Providers use different scopes or date ranges. Choose shared filters to compare them.'
+-              )}
+-            </div>
+-          ) : null
++        ) : data.selectedOverview.hasAnyEnabledProvider &&
++          data.selectedOverview.hasAnyData &&
++          !data.hasMixedFilters ? (
++          <UsageOverview
++            overview={data.selectedOverview}
++            days={data.trendDays}
++            rangeLabel={
++              data.selectedRange === 'all'
++                ? t(
++                    'auto.components.stats.UsageOverviewPane.trendRecent90Days',
++                    'Last 90 days shown'
++                  )
++                : undefined
++            }
++            metric={metric}
++            modelRows={data.modelRows}
++            onMetricChange={setMetric}
++          />
+         ) : null}
+       </section>
+ 
+--- a/src/renderer/src/components/stats/t3-code/T3UsageModal.tsx
++++ b/src/renderer/src/components/stats/t3-code/T3UsageModal.tsx
+@@ -16,6 +16,7 @@
+ import { useAppStore } from '@/store/index'
+ import { useOwnerUsageRateLimits } from '@/components/status-bar/usage/use-owner-usage-rate-limits'
+ import { useUsageOverviewData } from '../use-usage-overview-data'
++import { UsageOverviewFeedback } from '../UsageOverviewFeedback'
+ import type {
+   UsageDisplayMetric,
+   UsageProviderFilter,
+@@ -262,6 +263,7 @@
+       </header>
+ 
+       <div className="@container min-h-0 flex-1 overflow-y-auto px-6 py-6 scrollbar-sleek">
++        {showingLimits ? null : <UsageOverviewFeedback data={data} />}
+         {showingLimits ? (
+           <UsageLimitsPanel
+             groups={limitGroups}
+@@ -336,19 +338,7 @@
+             onMetricChange={(next) => onTabChange(next)}
+             hideMetricToggle
+           />
+-        ) : (
+-          <div className="rounded-xl border border-dashed border-border/60 bg-card/30 px-5 py-6 text-sm text-muted-foreground">
+-            {data.hasMixedFilters
+-              ? t(
+-                  'auto.components.stats.UsageOverviewPane.mixedFiltersDescription',
+-                  'Providers use different scopes or date ranges. Choose shared filters to compare them.'
+-                )
+-              : t(
+-                  'auto.components.stats.UsageOverviewPane.noLocalUsageYet',
+-                  'No local Claude, Codex, OpenCode, or Muse usage found yet. The overview will populate after the next agent session writes token logs.'
+-                )}
+-          </div>
+-        )}
++        ) : null}
+       </div>
+     </div>
+   )
+--- a/src/renderer/src/components/stats/use-usage-overview-data.ts
++++ b/src/renderer/src/components/stats/use-usage-overview-data.ts
+@@ -228,9 +228,11 @@
+   ]
+   const failureGroups = new Map<string, string[]>()
+   for (const { id, message } of failures) {
+-    if (message) {
+-      const label = overview.providers.find((provider) => provider.id === id)?.label ?? id
+-      failureGroups.set(message, [...(failureGroups.get(message) ?? []), label])
++    const provider = overview.providers.find((provider) => provider.id === id)
++    const failure = message ?? provider?.lastScanError
++    if (failure) {
++      const label = provider?.label ?? id
++      failureGroups.set(failure, [...(failureGroups.get(failure) ?? []), label])
+     }
+   }
+   const canRefresh =
+--- /dev/null
++++ b/src/renderer/src/components/stats/UsageOverviewFeedback.tsx
+@@ -0,0 +1,60 @@
++import { LoadingSpinner } from '../ui/LoadingSpinner'
++import type { useUsageOverviewData } from './use-usage-overview-data'
++import { useTranslate } from '@/i18n/use-translate'
++
++type UsageOverviewFeedbackProps = {
++  data: Pick<
++    ReturnType<typeof useUsageOverviewData>,
++    'selectedOverview' | 'failureGroups' | 'allProvidersKnown' | 'hasMixedFilters' | 'isScanning'
++  >
++}
++
++export function UsageOverviewFeedback({
++  data
++}: UsageOverviewFeedbackProps): React.JSX.Element | null {
++  const t = useTranslate()
++  if (data.failureGroups.size > 0) {
++    return (
++      <div role="alert" className="my-4 space-y-1 text-sm text-destructive">
++        {[...data.failureGroups].map(([message, names]) => (
++          <p key={message}>
++            {names.join(', ')}: {message}
++          </p>
++        ))}
++      </div>
++    )
++  }
++  const { hasAnyEnabledProvider, hasAnyData, providers } = data.selectedOverview
++  if (
++    (hasAnyEnabledProvider && hasAnyData && !data.hasMixedFilters) ||
++    (data.allProvidersKnown && !hasAnyEnabledProvider)
++  ) {
++    return null
++  }
++  const waiting =
++    !data.allProvidersKnown ||
++    data.isScanning ||
++    providers.some((provider) => provider.enabled && provider.lastScanCompletedAt === null)
++  return (
++    <div
++      role="status"
++      aria-busy={waiting}
++      className="my-4 flex items-center gap-2 rounded-lg border border-dashed border-border/60 bg-card/30 px-4 py-5 text-sm text-muted-foreground"
++    >
++      {waiting ? <LoadingSpinner className="size-4 shrink-0" /> : null}
++      {waiting
++        ? data.isScanning
++          ? t('auto.components.stats.usage.overview.sections.statusScanning', 'Scanning')
++          : t('auto.components.status.bar.UsageRosterPanel.loadingUsage', 'Loading usage…')
++        : data.hasMixedFilters
++          ? t(
++              'auto.components.stats.UsageOverviewPane.mixedFiltersDescription',
++              'Providers use different scopes or date ranges. Choose shared filters to compare them.'
++            )
++          : t(
++              'auto.components.stats.UsageOverviewPane.noLocalUsageYet',
++              'No local Claude, Codex, OpenCode, or Muse usage found yet. The overview will populate after the next agent session writes token logs.'
++            )}
++    </div>
++  )
++}
+--- /dev/null
++++ b/src/renderer/src/components/stats/UsageOverviewLoading.fixture.tsx
+@@ -0,0 +1,87 @@
++import { defineFixture } from '../../component-fixtures/component-fixture'
++import { getDefaultSettings } from '../../../../shared/tavro-profiles/constants'
++import { UsageOverviewPane } from './UsageOverviewPane'
++import { openT3UsageModal, T3UsageModalHost } from './t3-code/T3UsageModal'
++
++type Phase = 'loading' | 'scanning' | 'readFailed' | 'scanFailed' | 'empty' | 'ready'
++
++function scenario(phase: Phase, modal: boolean) {
++  const completed = phase === 'empty' || phase === 'ready'
++  const ready = phase === 'ready'
++  const disabled = {
++    enabled: false,
++    isScanning: false,
++    lastScanStartedAt: null,
++    lastScanCompletedAt: null,
++    lastScanError: null
++  }
++  const observe = () => () => {}
++  return defineFixture({
++    width: 1120,
++    render: () => (modal ? <T3UsageModalHost /> : <UsageOverviewPane />),
++    interact: () => {
++      if (modal) {
++        openT3UsageModal('tokens')
++      }
++    },
++    store: {
++      settings: { ...getDefaultSettings('/fixture'), uiLanguage: 'zh' },
++      claudeUsageScanState: { ...disabled, hasAnyClaudeData: false },
++      openCodeUsageScanState: { ...disabled, hasAnyOpenCodeData: false },
++      museUsageScanState: { ...disabled, hasAnyMuseData: false },
++      codexUsageScanState:
++        phase === 'loading' || phase === 'readFailed'
++          ? null
++          : {
++              enabled: true,
++              isScanning: phase === 'scanning',
++              lastScanStartedAt: Date.UTC(2026, 11, 2, 10),
++              lastScanCompletedAt: completed ? Date.UTC(2026, 11, 2, 10, 1) : null,
++              lastScanError: phase === 'scanFailed' ? 'Synthetic scan error' : null,
++              hasAnyCodexData: ready
++            },
++      codexUsageFailure:
++        phase === 'readFailed'
++          ? { read: true, refresh: false, setting: false, terminal: false }
++          : null,
++      codexUsageSummary: ready
++        ? {
++            scope: 'tavro',
++            range: '30d',
++            sessions: 2,
++            events: 4,
++            inputTokens: 30_000,
++            cachedInputTokens: 20_000,
++            outputTokens: 6_000,
++            reasoningOutputTokens: 1_000,
++            totalTokens: 36_000,
++            estimatedCostUsd: null,
++            hasUnpricedModels: true,
++            topModel: null,
++            topProject: null,
++            hasAnyCodexData: true
++          }
++        : null,
++      observeClaudeUsage: observe,
++      observeCodexUsage: observe,
++      observeOpenCodeUsage: observe,
++      observeMuseUsage: observe,
++      refreshClaudeUsage: async () => {},
++      refreshCodexUsage: async () => {},
++      refreshOpenCodeUsage: async () => {},
++      refreshMuseUsage: async () => {}
++    }
++  })
++}
++
++export const modalLoading = scenario('loading', true)
++export const modalScanning = scenario('scanning', true)
++export const modalReadFailed = scenario('readFailed', true)
++export const modalScanFailed = scenario('scanFailed', true)
++export const modalEmpty = scenario('empty', true)
++export const modalReady = scenario('ready', true)
++export const paneLoading = scenario('loading', false)
++export const paneScanning = scenario('scanning', false)
++export const paneReadFailed = scenario('readFailed', false)
++export const paneEmpty = scenario('empty', false)
++export const paneReady = scenario('ready', false)

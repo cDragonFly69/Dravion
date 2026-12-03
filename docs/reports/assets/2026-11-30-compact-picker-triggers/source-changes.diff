@@ -1,0 +1,218 @@
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx
+@@ -1,10 +1,8 @@
+ import { ChevronDown } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+-import { EffortMeter, type EffortMeterValue } from '@/components/ui/effort-meter'
+ import { PopoverTrigger } from '@/components/ui/popover'
+ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+ import { useTranslate, type Translate } from '@/i18n/use-translate'
+-import { cn } from '@/lib/class-names'
+ 
+ export function nativeChatPickerAccessibleName(title: string, value: string, t: Translate): string {
+   return value === title
+@@ -38,7 +36,6 @@
+   icon: React.ReactNode
+   label: string
+   presentation?: 'model'
+-  effortMeter?: EffortMeterValue
+   accessibleName: string
+   tooltipLabel: string
+   disabled: boolean
+@@ -48,7 +45,6 @@
+   onKeyDown: React.KeyboardEventHandler<HTMLButtonElement>
+ }): React.JSX.Element {
+   const t = useTranslate()
+-  const model = props.presentation === 'model'
+   return (
+     <Tooltip>
+       <TooltipTrigger asChild>
+@@ -56,11 +52,11 @@
+           <Button
+             ref={triggerRef}
+             type="button"
+-            variant={model ? 'model-picker' : 'model-source'}
+-            size={model ? 'model-picker' : 'toolbar-pill'}
++            variant="chat-tool-inset"
++            size="composer-picker"
+             aria-label={props.accessibleName}
+             aria-disabled={props.disabled || undefined}
+-            className="group/model-trigger min-w-0 max-w-64 shrink"
++            className="group/model-trigger max-w-40 shrink"
+             onClick={(event) => {
+               if (props.disabled) {
+                 event.preventDefault()
+@@ -76,24 +72,12 @@
+               props.onKeyDown(event)
+             }}
+           >
+-            <span data-composer-label className="flex min-w-0 items-center gap-2">
+-              {model ? (
+-                <span className="inline-flex size-6 shrink-0 items-center justify-center sm:size-7 [&_svg]:size-4">
+-                  {props.icon}
+-                </span>
+-              ) : (
+-                props.icon
+-              )}
+-              <span className={cn('truncate', model ? 'text-foreground' : 'text-chat-foreground')}>
+-                {props.label}
+-              </span>
+-              {props.effortMeter ? <EffortMeter {...props.effortMeter} className="mx-2" /> : null}
++            <span data-composer-label className="flex min-w-0 items-center gap-1">
++              {props.presentation !== 'model' && props.icon}
++              <span className="truncate text-chat-foreground">{props.label}</span>
+               <ChevronDown
+                 aria-hidden
+-                className={cn(
+-                  'size-3 transition-transform group-aria-expanded/model-trigger:rotate-180 motion-reduce:transition-none',
+-                  model && 'size-3.5 text-muted-foreground'
+-                )}
++                className="size-2.5 transition-transform group-aria-expanded/model-trigger:rotate-180 motion-reduce:transition-none"
+               />
+             </span>
+             <span data-composer-compact-icon className="hidden shrink-0">
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+@@ -70,7 +70,7 @@
+   const nativeValue = model.kind.type === 'select' ? model.kind.currentValue : undefined
+   const currentModel = route?.model ?? model.fallbackModel ?? nativeValue
+   const modelLabel = ccModel?.label ?? route?.model ?? nativeChatModelPillLabel(model, say)
+-  const { shownOptions, effort, speed, effortLabel, effortMeter } = nativeChatModelSettings(
++  const { shownOptions, effort, speed, effortLabel } = nativeChatModelSettings(
+     options,
+     ccSwitch.selection,
+     ccModel,
+@@ -279,7 +279,7 @@
+         onOpenChange={(next) => onOpenChange('sources', next && ccSwitch.available)}
+       >
+         <NativeChatPickerTrigger
+-          icon={<Server className="size-4" />}
++          icon={<Server aria-hidden className="size-3" />}
+           label={sourceLabel}
+           tooltipLabel={sourceName}
+           accessibleName={sourceName}
+@@ -319,7 +319,6 @@
+           icon={<NativeChatModelIcon model={currentModel} />}
+           label={modelLabel}
+           presentation="model"
+-          effortMeter={effortMeter}
+           tooltipLabel={modelName}
+           accessibleName={modelName}
+           disabled={!canOpenModel}
+--- a/src/renderer/src/components/native-chat/session/options/controls/native-chat-model-settings.ts
++++ b/src/renderer/src/components/native-chat/session/options/controls/native-chat-model-settings.ts
+@@ -1,12 +1,10 @@
+ import type { Translate } from '@/i18n/use-translate'
+-import { effortMeterValue } from '@/components/ui/effort-meter'
+ import type { CcSwitchModel } from '../../../../../../../shared/cc-switch/cc-switch-types'
+ import type { SessionOptionDescriptor } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+ import {
+   nativeChatSessionChoiceLabel,
+   selectedNativeChatChoice
+ } from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
+-import { orderEffortLevels } from '../../../../../../../shared/agent-session/options/view/effort-level-order'
+ import type { NativeChatCcSwitchControl } from './use-native-chat-cc-switch'
+ import { isNativeChatSpeedOption } from './NativeChatSessionSpeedButton'
+ import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
+@@ -51,13 +49,5 @@
+       ? t('modelRoute.defaultEffort', 'Default')
+       : nativeChatSessionChoiceLabel(effortChoice, say, 'effort')
+     : undefined
+-  const effortChoices = effort?.kind.type === 'select' ? orderEffortLevels(effort.kind.choices) : []
+-  const effortMeter = effortMeterValue(effortChoices, effortChoice?.value)
+-  return {
+-    shownOptions,
+-    effort,
+-    speed,
+-    effortLabel,
+-    effortMeter: effortChoices.length > 0 ? effortMeter : undefined
+-  }
++  return { shownOptions, effort, speed, effortLabel }
+ }
+--- a/src/renderer/src/components/ui/button.tsx
++++ b/src/renderer/src/components/ui/button.tsx
+@@ -31,10 +31,6 @@
+         destructive:
+           'bg-destructive text-white hover:bg-destructive/90 focus-visible:border-destructive focus-visible:ring-destructive/40 dark:bg-destructive/60 dark:focus-visible:ring-destructive/50',
+         outline: outlineButtonClasses,
+-        'model-picker':
+-          'rounded-full border border-border/80 bg-background tracking-tight text-foreground hover:bg-muted/70 hover:text-accent-foreground aria-expanded:bg-muted/70',
+-        'model-source':
+-          'rounded-full border border-border bg-muted/30 text-foreground hover:bg-accent hover:text-accent-foreground',
+         'model-rail':
+           'rounded-xl text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-pressed:bg-secondary aria-pressed:text-secondary-foreground',
+         'model-brand':
+@@ -122,9 +118,8 @@
+         inlineChip: 'h-6 gap-1 px-1.5',
+         sm: 'h-8 gap-1.5 rounded-md px-3 has-[>svg]:px-2.5',
+         toolbar: 'h-8 min-w-8 gap-1.5 px-2 text-xs has-[>svg]:px-2',
+-        'toolbar-pill': 'h-8 min-w-8 gap-2 rounded-full px-3 text-xs',
+-        'model-picker':
+-          'h-11 min-w-8 gap-2 rounded-full px-3 text-sm sm:px-4 group-data-[compact=true]/toolbar:h-8 group-data-[compact=true]/toolbar:px-2',
++        'composer-picker':
++          'h-6 min-w-6 gap-1 px-1.5 text-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11',
+         'model-brand':
+           'icon-control size-11 [--icon-control-target:2.75rem] [--icon-control-glyph:1rem]',
+         'responsive-sm':
+--- a/src/renderer/src/components/ui/effort-meter.tsx
++++ b/src/renderer/src/components/ui/effort-meter.tsx
+@@ -2,27 +2,23 @@
+ 
+ const BAR_HEIGHTS = ['h-1.25', 'h-2', 'h-2.5', 'h-3.25']
+ 
+-export type EffortMeterValue = { levels: number; index: number }
+-
+-export function effortMeterValue(
+-  orderedLevels: readonly { value: string }[],
++export function EffortMeter({
++  levels,
++  value
++}: {
++  levels: readonly { value: string }[]
+   value: string | undefined
+-): EffortMeterValue {
+-  const levels = orderedLevels.filter(
++}) {
++  const adjustable = levels.filter(
+     ({ value: level }) => !['default', 'none', 'off'].includes(level)
+   )
+-  return { levels: levels.length, index: levels.findIndex((level) => level.value === value) }
+-}
+-
+-export function EffortMeter({
+-  levels,
+-  index,
+-  className
+-}: EffortMeterValue & { className?: string }) {
++  const index = adjustable.findIndex((level) => level.value === value)
+   const filled =
+-    index < 0 ? 0 : 1 + Math.round((index * (BAR_HEIGHTS.length - 1)) / Math.max(1, levels - 1))
++    index === -1
++      ? 0
++      : 1 + Math.round((index * (BAR_HEIGHTS.length - 1)) / Math.max(1, adjustable.length - 1))
+   return (
+-    <span aria-hidden className={cn('inline-flex shrink-0 items-end gap-0.5', className)}>
++    <span aria-hidden className="inline-flex shrink-0 items-end gap-0.5">
+       {BAR_HEIGHTS.map((height, bar) => (
+         <span
+           key={height}
+--- a/src/renderer/src/components/ui/effort-slider.tsx
++++ b/src/renderer/src/components/ui/effort-slider.tsx
+@@ -1,7 +1,7 @@
+ import { useRef, useState } from 'react'
+ import * as SliderPrimitive from 'radix-ui/slider'
+ import { cn } from '@/lib/class-names'
+-import { EffortMeter, effortMeterValue } from './effort-meter'
++import { EffortMeter } from './effort-meter'
+ 
+ type EffortSliderLevel = { value: string; label: string; shortLabel?: string }
+ 
+@@ -55,7 +55,7 @@
+         aria-hidden
+         className="inline-flex shrink-0 items-center gap-2 font-mono text-2xs tracking-normal text-muted-foreground"
+       >
+-        <EffortMeter {...effortMeterValue(levels, current?.value)} />
++        <EffortMeter levels={levels} value={current?.value} />
+         {label}
+       </span>
+       <div className="flex min-w-0 grow basis-40 flex-col justify-center p-1 pointer-coarse:min-h-11">

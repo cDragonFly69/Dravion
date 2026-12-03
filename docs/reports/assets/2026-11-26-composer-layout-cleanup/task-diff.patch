@@ -1,0 +1,315 @@
+--- before/apps/desktop-client/renderer/claude-chat.css
++++ after/apps/desktop-client/renderer/claude-chat.css
+@@ -2,6 +2,7 @@
+ :root:not([data-chat-width]) main[data-chat-executor="claude-cli"] { --chat-column-max: 46rem; }
+ :root:not([data-font]) main[data-chat-executor="claude-cli"] { --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+ :root main[data-chat-thread][data-chat-executor="claude-cli"] {
++  --dv-composer-gutter: 16px;
+   --chat-prose-max: 100%;
+   --font-mono: "SF Mono", SFMono-Regular, ui-monospace, "Cascadia Code", Menlo, Consolas, "Liberation Mono", monospace;
+   --dv-chat-source: light-dark(#0a0a0a, #f0f0f0);
+@@ -28,7 +29,6 @@
+ 
+   [data-chat-scroller] { padding: 40px 16px 0; scrollbar-gutter: stable both-edges; }
+   .chat-column { gap: 20px; padding-inline: 5px; }
+-  .chat-column-dock { max-width: calc(var(--chat-column-max) + 32px); }
+   [data-composer-container] { padding-inline: 16px; }
+ 
+   :is(.dv-assistant-output[data-assistant-output], .dv-chat-progress, .chat-text, .chat-md) {
+@@ -109,7 +109,7 @@
+   .dv-reference-composer:focus-within { border-color: var(--dv-chat-composer-border); box-shadow: 0 1px 2px #0000000d; }
+   .dv-reference-composer [data-composer-row] { gap: 2px 8px; }
+   .dv-reference-composer .mention-editor { --color-ink: var(--dv-chat-strong); min-height: 48px; }
+-  .dv-reference-composer textarea { min-height: 48px; padding: 4px 8px; font-family: var(--font-sans); font-size: 15px; line-height: 23px; }
++  .dv-reference-composer textarea { min-height: 77px; padding: 4px 8px; font-family: var(--font-sans); font-size: 15px; line-height: 23px; }
+   .dv-reference-composer [data-composer-actions] { gap: 8px; }
+   .dv-reference-composer [data-composer-tools] .dv-composer-translation-row { margin: 0; }
+   .dv-reference-composer .dv-send-button { width: 32px; height: 32px; background: var(--dv-chat-source); color: var(--color-app); }
+--- before/apps/desktop-client/renderer/composer-model-controls.css
++++ after/apps/desktop-client/renderer/composer-model-controls.css
+@@ -1,12 +1,10 @@
+ .dv-composer-model-controls { display: flex; align-items: center; min-width: 0; max-width:100%; gap: 2px; white-space:nowrap; }
+ .dv-selected-model-identity { display: flex; align-items:center; gap:5px; min-width: 0; text-align: left; line-height: 18px; }
+-.dv-selected-model-identity[data-model-nameplate] { flex-direction:column; align-items:flex-start; gap:0; }
+ .dv-selected-model-primary { display:flex; align-items:center; gap:5px; min-width:0; max-width:100%; }
+ .dv-selected-model-primary > [data-selected-model], .dv-selected-model-provider { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+ .dv-selected-model-primary > [data-model-effort] { flex-shrink:0; color:var(--color-ink-secondary); }
+ .dv-selected-model-provider { max-width:100%; color: var(--color-ink-secondary); font-size:12px; }
+-[data-model-nameplate] .dv-selected-model-provider { max-width:calc(100% - 19px); margin-left:19px; color:var(--color-ink-tertiary); font-size:10px; line-height:13px; }
+-.dv-composer-model-controls [data-tour="model"] { max-width: min(300px, 62cqw); height:auto; min-height:36px; padding:2px 5px; border-radius:7px; flex: 0 1 auto; }
++.dv-composer-model-controls [data-tour="model"] { max-width: min(300px, 62cqw); height:28px; padding:2px 5px; border-radius:7px; flex: 0 1 auto; }
+ .dv-context-trigger { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; height: 28px; border: 0; border-radius: 7px; background: transparent; color: var(--color-ink-secondary); cursor: pointer; }
+ .dv-context-trigger { width: 24px; padding: 0; }
+ .dv-context-trigger:hover { color: var(--color-ink); background: var(--color-control); }
+--- before/apps/desktop-client/renderer/composer.css
++++ after/apps/desktop-client/renderer/composer.css
+@@ -1,3 +1,7 @@
++:root:not([data-chat-width]) main[data-chat-thread] { --dv-composer-max: 56rem; }
++main[data-chat-thread] .chat-column-dock { max-width: calc(var(--dv-composer-max, var(--chat-column-max)) + 2 * var(--dv-composer-gutter, 20px)); }
++main[data-chat-thread] [data-composer-backdrop] { inset-inline: calc(-1 * var(--dv-composer-gutter, 20px)); }
++main[data-chat-thread] [data-tour="composer"]:not(.dv-reference-composer) textarea { min-height: calc(3lh + .5rem); }
+ .dv-composer-toolbar {
+   position: relative;
+   z-index: 2;
+@@ -54,7 +58,7 @@
+   align-items: end;
+ }
+ .dv-reference-composer .mention-editor { grid-area: input; align-self: stretch; }
+-.dv-reference-composer textarea { min-height: 24px; padding: 2px 0; font-size: 14px; line-height: 22px; }
++.dv-reference-composer textarea { min-height: 70px; padding: 2px 0; font-size: 14px; line-height: 22px; }
+ .dv-reference-composer [data-composer-tools] { grid-area: tools; min-width: 0; flex-wrap: wrap; align-self: end; }
+ .dv-reference-composer [data-composer-actions] { grid-area: actions; min-width: 0; max-width:100%; gap: 8px; margin-left: 0; }
+ .dv-reference-composer .dv-send-button { width:28px; height:28px; color:#fff; }
+--- before/apps/desktop-client/renderer/conversation-welcome.css
++++ after/apps/desktop-client/renderer/conversation-welcome.css
+@@ -8,6 +8,7 @@
+   color: var(--color-ink);
+ }
+ .dv-welcome-avatar { display: inline-flex; flex: 0 0 auto; }
++.dv-welcome-avatar .dv-brand-avatar { background: transparent; }
+ .dv-conversation-welcome h1 {
+   margin: 0;
+   min-width: 0;
+@@ -54,7 +55,7 @@
+   scrollbar-gutter: auto;
+ }
+ :root main[data-chat-thread][data-chat-empty="true"] [data-chat-scroller] > .chat-column { padding: 0 !important; }
+-:root main[data-chat-thread][data-chat-empty="true"] .chat-column-dock { max-width: 780px; padding-bottom: 24px; }
++:root main[data-chat-thread][data-chat-empty="true"] .chat-column-dock { padding-bottom: 24px; }
+ @media (max-height: 600px) {
+   :root main[data-chat-thread][data-chat-empty="true"] > [data-glass-frame] > [data-chat-scroller] { margin-top: 24px; }
+   .dv-conversation-welcome { padding-bottom: 20px; }
+--- before/apps/desktop-client/renderer/model-picker-access.test.tsx
++++ after/apps/desktop-client/renderer/model-picker-access.test.tsx
+@@ -61,15 +61,16 @@
+     await draw(bot(true), true);
+     const trigger = container.querySelector<HTMLButtonElement>('[data-tour="model"]')!;
+     expect(trigger.textContent).toContain("model-a");
+-    expect(trigger.textContent).toContain("High"); expect(trigger.textContent).toContain("Fixture provider");
++    expect(trigger.textContent).toContain("High"); expect(trigger.textContent).not.toContain("Fixture provider");
++    expect(trigger.getAttribute("aria-label")).not.toContain("Fixture provider");
++    expect(trigger.title).not.toContain("Fixture provider");
+     expect(container.querySelector('button[data-selected-provider], button[data-model-effort]')).toBeNull();
+     expect(container.querySelectorAll('.dv-composer-model-controls button')).toHaveLength(2);
+     expect(container.querySelectorAll('[data-model-effort]').length).toBe(1);
+-    const provider = container.querySelector('[data-selected-provider]')!;
+-    expect(provider.getAttribute("title")).toBe("Fixture provider");
+-    expect(provider.previousElementSibling?.classList.contains("dv-selected-model-primary")).toBe(true);
+-    expect(provider.previousElementSibling?.textContent).toBe("model-aHigh");
+-    await click(trigger);
++    expect(container.querySelector('[data-selected-provider]')).toBeNull();
++    expect(container.querySelector('.dv-selected-model-primary')?.textContent).toBe("model-aHigh");
++    await click(trigger);
++    expect(document.querySelector('[data-open-providers]')?.textContent).toContain("Fixture provider");
+     expect(document.querySelector('[data-source-view="settings"]')?.textContent).toContain("从下一次调用生效");
+     const range = document.querySelector<HTMLInputElement>('[type="range"]')!;
+     expect(range.max).toBe("2");
+@@ -114,8 +115,8 @@
+     expect(fixture.refreshInstances).toHaveBeenLastCalledWith({ reportErrors: true, cached: true });
+     fetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: "无法读取所选供应商目录" }) });
+     await click(document.querySelector('[aria-label="刷新模型目录"]')!);
+-    expect(document.querySelector('.dv-source-refresh-error')?.textContent).toBe("Fixture provider：无法读取所选供应商目录");
+-    expect(fixture.refreshInstances).toHaveBeenCalledTimes(loads + 1);
++    expect(document.querySelector('.dv-source-refresh-error')?.textContent).toContain("供应商 API 目录：无法读取所选供应商目录");
++    expect(fixture.refreshInstances).toHaveBeenCalledTimes(loads + 2);
+     expect(fixture.dispatch).not.toHaveBeenCalled();
+   });
+   it.each(["codex-cli", "claude-cli"])("refreshes %s without a supplier through its own client catalog", async driverKind => {
+@@ -186,13 +187,14 @@
+   });
+   it("keeps choices usable during slow refresh and deduplicates automatic reads across reopen", async () => {
+     let resolve!: (value: unknown) => void;
+-    const fetch = vi.fn(() => new Promise(done => { resolve = done; }));
++    const fetch = vi.fn((_url, options) => JSON.parse(options.body).params.providerID
++      ? new Promise(done => { resolve = done; }) : Promise.resolve({ ok: true, json: async () => ({ ok: true }) }));
+     vi.stubGlobal("fetch", fetch);
+     fixture.instances[0]!.modelSources![0]!.catalogState = "configured";
+     await draw(bot(false), true);
+     const trigger = container.querySelector<HTMLElement>('[data-tour="model"]')!;
+     await click(trigger);
+-    expect(fetch).toHaveBeenCalledTimes(1);
++    expect(fetch).toHaveBeenCalledTimes(2);
+     await click(document.querySelector('[data-open-models]')!);
+     const choice = document.querySelector<HTMLButtonElement>('[data-source-model="model-b"]')!;
+     expect(choice.disabled).toBe(false);
+@@ -200,7 +202,7 @@
+     expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({ selection: { ...bot(false).modelSelection, model: "model-b" } }));
+     await act(async () => resolve({ ok: true, json: async () => ({ ok: true }) }));
+     await click(trigger); await click(trigger);
+-    expect(fetch).toHaveBeenCalledTimes(1);
++    expect(fetch).toHaveBeenCalledTimes(2);
+     expect(document.querySelector('[data-model-sources]')?.getAttribute('aria-busy')).toBe("false");
+   });
+   it("saves the searched model with Enter and keeps the level panel open", async () => {
+--- before/apps/desktop-client/scripts/smoke-codex-layout.mjs
++++ after/apps/desktop-client/scripts/smoke-codex-layout.mjs
+@@ -130,7 +130,8 @@
+             text: shell.querySelector('.dv-composer-model-controls').textContent,
+             model: rect(shell.querySelector('[data-selected-model]')),
+             effort: rect(shell.querySelector('[data-model-effort]')),
+-            provider: { ...rect(shell.querySelector('[data-selected-provider]')), fontSize: getComputedStyle(shell.querySelector('[data-selected-provider]')).fontSize },
++            providerCount: shell.querySelectorAll('[data-selected-provider]').length,
++            input: rect(shell.querySelector('textarea')),
+             overflow: shell.scrollWidth > shell.clientWidth,
+             voiceButtons: [...shell.querySelectorAll('button')].map(button => button.getAttribute('aria-label')).filter(label => /语音|听写|dictation|voice/i.test(label ?? "")),
+             reasoning: [...document.querySelectorAll('[data-dravion-reasoning]')].map(node => ({ text: node.textContent, style: getComputedStyle(node).fontStyle })) };
+@@ -139,9 +140,10 @@
+         const overlap = (a, b) => a.x < b.right - 1 && a.right > b.x + 1 && a.y < b.bottom - 1 && a.bottom > b.y + 1;
+         assert.ok(geometry.headerButtons.every(button => !overlap(button, geometry.toggle)), JSON.stringify(geometry));
+         assert.equal(geometry.overflow, false); assert.deepEqual(geometry.voiceButtons, []);
+-        assert.match(geometry.text, /GPT-6.1 SolMax千刀/); assert.doesNotMatch(geometry.text, /本次调用|上次调用|已报告/);
+-        assert.ok(geometry.provider.y >= Math.max(geometry.model.bottom, geometry.effort.bottom) - 1, JSON.stringify(geometry));
+-        assert.equal(geometry.provider.fontSize, '10px');
++        assert.equal(geometry.text, 'GPT-6.1 SolMax');
++        assert.equal(geometry.providerCount, 0);
++        assert.ok(Math.abs(geometry.model.y - geometry.effort.y) <= 1, JSON.stringify(geometry));
++        assert.ok(geometry.input.height >= 70, JSON.stringify(geometry));
+         assert.equal(geometry.controls.length, 3);
+         assert.equal(await composer.locator('button[data-model-effort], button[data-selected-provider]').count(), 0, "模型、等级与供应商共用一个入口");
+         assert.ok(Math.max(...geometry.controls.map(rect => rect.y + rect.height / 2)) - Math.min(...geometry.controls.map(rect => rect.y + rect.height / 2)) <= 2);
+@@ -152,6 +154,7 @@
+         if (name !== "narrow") continue;
+         await composer.locator('[data-tour="model"]').click();
+         await page.locator('[data-source-view="settings"]').waitFor();
++        assert.match(await picker.locator('[data-open-providers]').innerText(), /千刀/);
+         await picker.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+         await capture(`settings-${appearance}.png`);
+         await picker.screenshot({ path: join(output, `settings-card-${appearance}.png`), animations: "disabled" });
+@@ -197,13 +200,13 @@
+     }
+     const trace = (await readFile(native.replace(/\.py$/, ".jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+     assert.ok(trace.every(row => ["initialize", "initialized", "model/list"].includes(row.method)));
+-    assert.equal(trace.filter(row => row.method === "model/list").length, 2, "旧投影自动触发一次原生目录读取");
++    assert.equal(trace.filter(row => row.method === "model/list").length, 3, "首次供应商读取一次，旧投影分别刷新官方与供应商目录各一次；重开菜单不重复读取");
+     assert.ok(seeded.requests.length > 0 && seeded.requests.every(row => row.method === "GET" && row.authorized));
+     assert.equal(seeded.requests.length, requestsAfterUpgrade, "完整缓存重开菜单不再重复请求供应商");
+     checks.push("header and transcript occupy separate flow regions; right-panel control never overlaps conversation buttons at normal size or 125% zoom");
+-    checks.push("model and native effort share the upper line; the 10px supplier nameplate sits beneath without overlapping other composer controls");
++    checks.push("composer shows only model and native effort on one line; supplier remains in the settings card, with three input lines and no overlapping controls");
+     checks.push("260px model menu separates ten official native models from one supplier API model; keyboard tab changes neither fetch nor save, and official selection preserves provider and effort");
+-    checks.push("legacy fetched supplier projection triggers one native-catalog refresh on first open; subsequent opens reuse the completed cache");
++    checks.push("legacy fetched supplier projection refreshes official and supplier catalogs independently on first open; subsequent opens reuse the completed cache");
+     checks.push("visible native reasoning summary is separate from commentary, tools and final answer; context uses a labelled synthetic 56k/258k reading");
+     await writeFile(join(output, "codex-layout-checks.json"), JSON.stringify({ result: "passed", fixture: true, authority: "workspace", usedRealModel: false,
+       modelCatalog: { native: models, supplierAPI: ["gpt-6.1-sol"], ccsConfigured: ["gpt-6.1-sol"] }, syntheticContextAndCumulativeUsage: true,
+--- before/apps/desktop-client/scripts/smoke-conversation-welcome.mjs
++++ after/apps/desktop-client/scripts/smoke-conversation-welcome.mjs
+@@ -31,19 +31,30 @@
+     await page.keyboard.press("Escape");
+   };
+   const measure = async label => {
++    await page.mouse.move(20, 15);
+     const value = await page.evaluate(() => {
+       const main = document.querySelector("main[data-chat-empty]"), heading = main.querySelector("[data-conversation-welcome]"),
+         input = main.querySelector("[data-tour='composer']"), starters = main.querySelector(".dv-welcome-starters");
++      const textarea = input.querySelector('textarea'), textStyle = getComputedStyle(textarea), avatar = heading.querySelector('.dv-brand-avatar');
+       const rect = node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom, right: r.right }; };
+       return { pane: rect(main), heading: rect(heading), input: rect(input), starters: rect(starters),
++        textarea: rect(textarea), inputLineHeight: parseFloat(textStyle.lineHeight),
++        inputPadding: parseFloat(textStyle.paddingTop) + parseFloat(textStyle.paddingBottom),
++        avatarBackground: avatar ? getComputedStyle(avatar).backgroundColor : null,
++        providerCount: input.querySelectorAll('[data-selected-provider]').length,
+         viewport: { width: innerWidth, height: innerHeight }, overflow: document.documentElement.scrollWidth > innerWidth,
+         font: getComputedStyle(heading.querySelector("h1")).fontFamily };
+     });
+     geometry.push({ label, ...value });
++    await writeFile(join(output, "welcome-geometry.json"), JSON.stringify(geometry, null, 2) + "\n");
+     assert.equal(value.overflow, false);
+     assert.ok(value.input.y >= value.heading.bottom - 1, JSON.stringify(value));
+     assert.ok(value.input.y - value.heading.bottom <= 12, "输入框紧邻问候区");
+     assert.ok(value.input.right <= value.pane.right + 1 && value.input.x >= value.pane.x - 1);
++    assert.ok(value.textarea.height - value.inputPadding >= value.inputLineHeight * 3 - 1, "至少三行可编辑空间");
++    assert.ok(value.input.width >= Math.min(896, value.pane.width - 40) - 1, "输入区随窗口展开，默认上限 896px");
++    if (value.avatarBackground !== null) assert.equal(value.avatarBackground, 'rgba(0, 0, 0, 0)');
++    assert.equal(value.providerCount, 0);
+     assert.ok(value.starters.y >= value.input.bottom && value.starters.bottom <= value.viewport.height);
+     await page.screenshot({ path: join(output, `${label}.png`), animations: "disabled" });
+   };
+@@ -77,10 +88,14 @@
+   await welcome.waitFor();
+   await page.locator('[data-sidebar-bot-row="engineer"]').click();
+   await until(currentThread, value => value === engineerThread, "切回 Codex 子会话");
++  const widthBeforeSend = (await page.locator('[data-tour="composer"]').boundingBox()).width;
+   await composer().press("Enter");
+   await until(() => welcome.count(), count => count === 0, "发送后退出欢迎页");
+   await until(snapshot, value => value.messages[engineerThread]?.some(message => message.authorKind === "employee"), "合成执行器回复");
+   assert.equal(await page.locator("main[data-chat-empty]").count(), 0);
++  const sidePanel = page.getByRole('button', { name: '会话侧栏', exact: true });
++  if (await sidePanel.getAttribute('aria-expanded') === 'true') await sidePanel.click();
++  assert.equal((await page.locator('[data-tour="composer"]').boundingBox()).width, widthBeforeSend, "发送后输入框宽度保持一致");
+   checks.push("话题填入当前会话草稿并聚焦；切换 Bot 保留独立草稿，发送首条消息后恢复正常聊天布局");
+ 
+   await page.locator('[data-sidebar-bot-row="architect"]').click();
+@@ -91,9 +106,44 @@
+     await page.setViewportSize(size);
+     await measure(`welcome-dark-${size.width}-${size.height}`);
+   }
+-  await page.setViewportSize({ width: 1280, height: 860 });
++  await page.setViewportSize({ width: 1440, height: 960 });
+   await page.locator('[data-bot-avatar-open="assistant"]').click();
+   await newThread(); await welcome.waitFor();
++  assert.equal(await welcome.locator('.dv-brand-dravion').count(), 1);
++  await setHour(10, "周四快乐，dragonFly");
++  await measure("welcome-bot-dark");
++  await theme("浅色");
++  await measure("welcome-bot-light");
++  await composer().fill("第一行：说明任务目标\n第二行：补充背景和限制\n第三行：列出期望结果");
++  const draft = await composer().inputValue(), boundsBeforeTranslation = await page.locator('[data-tour="composer"]').boundingBox();
++  const translation = page.locator('.dv-translation-toggle');
++  for (const enabled of [true, false]) {
++    await translation.click();
++    await until(() => translation.getAttribute('aria-busy'), value => value === 'false', '翻译设置保存');
++    assert.equal(await translation.getAttribute('aria-pressed'), String(enabled));
++    assert.equal(await composer().inputValue(), draft);
++    assert.deepEqual(await page.locator('[data-tour="composer"]').boundingBox(), boundsBeforeTranslation, "翻译开关不改变输入区尺寸");
++  }
++  await measure("welcome-bot-multiline");
++  const widthPreferences = [];
++  await composer().fill("");
++  await page.setViewportSize({ width: 1920, height: 960 });
++  for (const preference of ['standard', 'wide', 'full']) {
++    await openAccountMenu(page);
++    await page.getByRole('menuitem', { name: '设置', exact: true }).click();
++    const display = page.locator('[data-settings-disclosure="general-display"] button[aria-expanded="false"]');
++    if (await display.count()) await display.click();
++    await page.getByRole('combobox', { name: '聊天宽度', exact: true }).selectOption(preference);
++    await page.keyboard.press('Escape');
++    const bounds = await page.locator('[data-tour="composer"]').boundingBox();
++    widthPreferences.push({ preference, ...bounds });
++  }
++  assert.equal(widthPreferences[0].width, 896);
++  assert.equal(widthPreferences[1].width, 1280);
++  assert.ok(widthPreferences[2].width > widthPreferences[1].width);
++  geometry.push({ label: 'width-preferences', widths: widthPreferences });
++  checks.push("标准、宽版和全宽均通过真实设置入口切换，宽度依次为 896px、1280px 和可用窗口宽度");
++  checks.push("欢迎品牌图标透明无底块，输入区默认宽 896px、至少三行；外层无供应商，发送及翻译开关不改变输入区宽度");
+   checks.push("私人 Bot、Claude 和 Codex 共用欢迎页；浅深色、窄窗、矮窗及减少动态效果无溢出");
+   await writeFile(join(output, "welcome-geometry.json"), JSON.stringify(geometry, null, 2) + "\n");
+   await cdp.detach();
+--- before/third_party/openmausbot-ui/src/components/ModelPicker.tsx
++++ after/third_party/openmausbot-ui/src/components/ModelPicker.tsx
+@@ -643,8 +643,9 @@
+     "aria-expanded": open && !locked,
+     "aria-haspopup": "dialog" as const,
+     "aria-controls": open ? menuId : undefined,
+-    "aria-label": quickEffort ? `模型设置：${selectedModelLabel}，${composerEffortLabel(active?.driverKind, selection.effort)}，${sourceName}` : undefined,
+-    title: `${summary}${source.group ? `\n${source.group.label}` : ""}${followLine}${attentionLine}${busyLine}${call ? `\n\n${composerCallTitle(call)}` : ""}`,
++    "aria-label": quickEffort ? `模型设置：${selectedModelLabel}，${composerEffortLabel(active?.driverKind, selection.effort)}` : undefined,
++    title: quickEffort ? `${selectedModelLabel} · ${composerEffortLabel(active?.driverKind, selection.effort)}${busyLine}`
++      : `${summary}${source.group ? `\n${source.group.label}` : ""}${followLine}${attentionLine}${busyLine}${call ? `\n\n${composerCallTitle(call)}` : ""}`,
+   };
+ 
+   const trigger = advanced && !sourceView ? (
+@@ -709,10 +710,10 @@
+           : <span className="size-3.5 rounded-full bg-ink/[0.08]" aria-hidden="true" />}
+         {attention && <span data-model-attention className="absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full bg-warning ring-[1.5px] ring-app" />}
+       </span>}
+-      {sourceView ? <span className="dv-selected-model-identity" data-model-nameplate={quickEffort || undefined}>
++      {sourceView ? <span className="dv-selected-model-identity">
+         <span className="dv-selected-model-primary"><ModelBrandIcon model={selection.model} size={14} /><span data-selected-model={selection.model}>{selectedModelLabel}</span>
+           {quickEffort && <span data-model-effort={selection.effort ?? "default"}>{composerEffortLabel(active?.driverKind, selection.effort)}</span>}</span>
+-        <span data-selected-provider={selection.providerId ?? ""} className="dv-selected-model-provider" title={sourceName}>{sourceName}</span>
++        {!quickEffort && <span data-selected-provider={selection.providerId ?? ""} className="dv-selected-model-provider" title={sourceName}>{sourceName}</span>}
+       </span> : <span className={cn("min-w-0 truncate", !contained && "max-w-[160px]")}>{source.model?.label ?? modelName(active, selection.model)}</span>}
+       {showEffort && !quickEffort && (
+         <span data-model-effort className="ml-1 shrink-0 text-ink-tertiary">

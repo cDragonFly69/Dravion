@@ -1,0 +1,61 @@
+{
+  "date": "2026-11-12",
+  "scope": "apps/desktop-client 工作流页 → 自动化页",
+  "request": "把工作流在内部卡片删掉，只保留账号的内置的那个自动化即可；保留模块，然后可以新建",
+  "removed": [
+    "工作流视图（WorkflowCenterPage 的三张 tab 卡片：工作流 / 自动化 / 待处理）",
+    "WorkflowsPage 与 WorkflowEditor（工作流名称、步骤、连接、保存、运行记录）",
+    "InboxPage（工作流审批 / 工作回执 / 员工交接 / 主动提案）",
+    "shared/dravion-workspace.ts 的 WORKFLOW_VIEW_IDS 与 WorkflowViewID",
+    "renderer/styles.css 里 .dv-workflow-tabs / -toolbar / -intro / -section 十一条规则"
+  ],
+  "kept": [
+    "8 个内置自动化模块目录（安装 / 运行一次 / 停用 / 卸载）",
+    "最近运行列表",
+    "自定义模块（按 auto- 前缀识别，额外提供“删除这个自动化”）"
+  ],
+  "added": {
+    "host_commands": ["automation.save", "automation.remove"],
+    "host_site": "native/Sources/DravionDesktopHost/Commands.swift",
+    "host_backend": "RelayAutomationScripts.save / .remove + RelayAutomationHost.reloadScripts()",
+    "renderer": "AutomationPage + NewAutomationForm（名称、运行位置、说明、步骤标题与命令、需要项目开关）",
+    "shared": "shared/automation-draft.ts（id 生成与模块载荷，字段与宿主解码器一一对应）"
+  },
+  "navigation": {
+    "sidebar": "工作流 → 自动化（图标 Workflow → Zap）",
+    "page_id": "workflows → automations",
+    "old_links": "workflow / inbox 链接都落到自动化页；projects / new-task 仍回助手并给出说明"
+  },
+  "host_build": {
+    "note": "npm run build:native 在 WorkBuddy 沙箱里会因 SwiftPM 的 sandbox-exec 失败，必须 --disable-sandbox 且关闭工具沙箱后构建",
+    "command": "swift build --package-path native --scratch-path platforms/desktop/.build --disable-automatic-resolution --disable-sandbox -c release --product DravionDesktopHost"
+  },
+  "tests": {
+    "desktop": { "files": 25, "tests": 339, "result": "passed", "note": "test/server.test.ts 之后仍有一次预存的未处理 EPIPE，与本改动无关" },
+    "new": ["test/automation-draft.test.ts (4)", "test/dravion-workspace.test.ts (改写 3 项)"],
+    "typecheck": "tsc --noEmit 通过"
+  },
+  "e2e": {
+    "flow": "安装版里新建「预览探针」→ 出现在目录且显示已安装 → 模块设置里删除",
+    "result": "创建后 catalog 里出现 2 个探针（含上一轮遗留），删除后 0 个",
+    "data_dir_after": "~/Library/Application Support/RelayNative/automations/scripts 为空，installed.json 仍是原来的 7 条",
+    "skins": "daylight 与 midnight 都截过图，截完已切回 daylight"
+  },
+  "package": {
+    "build": "20261112220217",
+    "previous": "20261112213542",
+    "previous_backup": "apps/desktop-client/release/previous/Dravion-20261112213542-20261112220217.app",
+    "installed": "/Applications/Dravion.app",
+    "signature": "codesign --verify --deep --strict 通过",
+    "app_asar_sha256": "f447df9854e4ace98069bafa1127caca6188b92b492f2a03a49d9b8ecfb840ec",
+    "native_host": "DravionDesktopHost 74807040 bytes, 2026-11-12 22:02"
+  },
+  "evidence": [
+    "before-after.png",
+    "before-workflow-tabs.png",
+    "after-automation-list.png",
+    "after-new-form.png",
+    "after-created.png",
+    "after-automation-dark.png"
+  ]
+}

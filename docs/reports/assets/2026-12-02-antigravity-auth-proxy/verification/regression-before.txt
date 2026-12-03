@@ -1,0 +1,74 @@
+
+ RUN  v5.1.0 /Users/dragonfly/codeproject/Dravion
+
+ ❯ |bun-shared| src/main/network/macos-system-proxy-environment.test.ts (4 tests | 1 failed) 9ms
+   ❯ macOS CLI proxy policy (4)
+     × inherits fixed proxy URLs without replacing explicit bypass-only variables 3ms
+ ❯ |bun-shared| src/main/antigravity/antigravity-chat-sign-in.test.ts (9 tests | 1 failed) 241ms
+   × reports authorization-code exchange deadlines as network failures without saving an account 29ms
+
+ Test Files  2 failed (2)
+      Tests  2 failed | 11 passed (13)
+   Start at  15:36:02
+   Duration  414ms (tests 56%, transform 25%, import 9%, setup 6%, worker 4%)
+
+$ node config/scripts/workspace-package-build/build-workspace-packages.mjs && node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=node && node config/scripts/test-runtime/execution-policy/run-vitest.mjs run --config config/vitest.config.ts src/main/network/macos-system-proxy-environment.test.ts src/main/antigravity/antigravity-chat-sign-in.test.ts --maxWorkers=2
+(node:55569) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///Users/dragonfly/codeproject/Dravion/src/shared/remote-runtime/tavrod-distribution/tavrod-artifacts.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /Users/dragonfly/codeproject/Dravion/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  |bun-shared| src/main/network/macos-system-proxy-environment.test.ts > macOS CLI proxy policy > inherits fixed proxy URLs without replacing explicit bypass-only variables
+AssertionError: expected { PATH: '/bin', …(1) } to deeply equal { PATH: '/bin', …(5) }
+
+- Expected
++ Received
+
+  {
+-   "HTTPS_PROXY": "http://127.0.0.1:8123",
+-   "HTTP_PROXY": "http://127.0.0.1:8123",
+    "NO_PROXY": "corp.internal",
+    "PATH": "/bin",
+-   "http_proxy": "http://127.0.0.1:8123",
+-   "https_proxy": "http://127.0.0.1:8123",
+  }
+
+ ❯ src/main/network/macos-system-proxy-environment.test.ts:128:7
+    126|         read
+    127|       })
+    128|     ).toEqual({
+       |       ^
+    129|       PATH: '/bin',
+    130|       HTTP_PROXY: 'http://127.0.0.1:8123',
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  |bun-shared| src/main/antigravity/antigravity-chat-sign-in.test.ts > reports authorization-code exchange deadlines as network failures without saving an account
+AssertionError: expected { revision: 38, auth: 'unknown', …(1) } to match object { auth: 'unknown', flow: { …(2) } }
+(3 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  {
+    "auth": "unknown",
+    "flow": {
+-     "error": "Could not connect to Google. Check your network connection or proxy, then try signing in again.",
++     "error": "Google sign-in for Antigravity failed. Start sign-in again.",
+      "phase": "failed",
+    },
+  }
+
+ ❯ src/main/antigravity/antigravity-chat-sign-in.test.ts:197:19
+    195|   )
+    196|   await phase('failed')
+    197|   expect(state()).toMatchObject({
+       |                   ^
+    198|     auth: 'unknown',
+    199|     flow: {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+[ELIFECYCLE] Test failed. See above for more details.

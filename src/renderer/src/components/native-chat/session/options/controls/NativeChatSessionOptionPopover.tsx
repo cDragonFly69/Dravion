@@ -1,0 +1,395 @@
+import { useEffect, useState } from 'react'
+import { Popover, PopoverContent } from '@/components/ui/popover'
+import { useTranslate } from '@/i18n/use-translate'
+import { cn } from '@/lib/class-names'
+import { useNativeChatModelBrowser } from './use-native-chat-model-browser'
+import { useNativeChatModelSourceControls } from './use-native-chat-model-source-controls'
+import type {
+  CcSwitchApp,
+  CcSwitchProvider
+} from '../../../../../../../shared/cc-switch/cc-switch-types'
+import {
+  sessionOptionDispatchUnconfirmed,
+  type SessionOptionDescriptor,
+  type SessionOptionValue
+} from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+import {
+  nativeChatSessionOptionActionLabel,
+  nativeChatSessionOptionDisabledReason
+} from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
+import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
+import type { NativeChatOptionPickerRequest } from './native-chat-option-picker-request'
+import { NativeChatModelRoutePicker } from './NativeChatModelRoutePicker'
+import { NativeChatModelIcon } from './NativeChatModelIcon'
+import { agentModelBrand } from './native-chat-model-brand'
+import { NativeChatReasoningCard } from './NativeChatReasoningCard'
+import { NativeChatOptionProviderControl } from './NativeChatProviderField'
+import type { NativeChatSessionOptionPopoverProps } from './native-chat-session-option-popover-props'
+import { useNativeChatPickerFocusReturn } from '../../../composer/focus/native-chat-picker-focus-return'
+import { NativeChatSessionOptionActionContent } from './NativeChatSessionOptionActionContent'
+import {
+  NativeChatPickerTrigger,
+  focusNativeChatPicker,
+  nativeChatPickerAccessibleName,
+  preventModelSearchEscape
+} from './NativeChatPickerTrigger'
+import { NativeChatSessionSpeedButton } from './NativeChatSessionSpeedButton'
+import { nativeChatModelRoute } from './native-chat-route-model-choices'
+import {
+  selectNativeChatModelOption,
+  setNativeChatSessionOption
+} from './native-chat-session-option-set'
+import { useNativeChatModelEffort } from './use-native-chat-model-effort'
+
+export function NativeChatSessionOptionPopover(
+  props: NativeChatSessionOptionPopoverProps
+): React.JSX.Element {
+  const t = useTranslate()
+  const { model, options, pendingIds, ccSwitch } = props
+  const [view, setView] = useState<'models' | null>(null)
+  const [sourcesOpen, setSourcesOpen] = useState(false)
+  const route = ccSwitch.selection?.route
+  const nativeValue = model.kind.type === 'select' ? model.kind.currentValue : undefined
+  const currentModel = route?.model ?? model.fallbackModel ?? nativeValue
+  const browser = useNativeChatModelBrowser(ccSwitch, view !== null, currentModel)
+  const {
+    browse: sourceBrowse,
+    setBrowse: setSourceBrowse,
+    selectedClient,
+    browsingCurrent
+  } = browser
+  const { alternateCatalog, antigravityCatalog, catalog } = browser
+  const currentClientApp = ccSwitch.currentClientApp ?? ccSwitch.app
+  const canBrowseSources = ccSwitch.available || currentClientApp === 'antigravity'
+  const editingCurrentSource =
+    browsingCurrent && (!sourceBrowse || sourceBrowse.providerId === route?.providerId)
+  const provider = ccSwitch.providers.find((entry) => entry.id === route?.providerId)
+  const antigravityAccountLabel =
+    currentClientApp === 'antigravity'
+      ? (antigravityCatalog.providers.find((e) => e.current) ?? antigravityCatalog.providers[0])
+          ?.name
+      : undefined
+  const apiProviderRoute = Boolean(route && provider?.authentication === 'api')
+  const modelEffort = useNativeChatModelEffort({
+    app: ccSwitch.available ? ccSwitch.app : undefined,
+    agent: props.agent ?? currentClientApp,
+    antigravityAccountLabel,
+    providerId: apiProviderRoute ? provider?.id : undefined,
+    route,
+    provider,
+    model,
+    options,
+    selection: ccSwitch.selection,
+    currentModel,
+    apiProviderRoute,
+    editingCurrentSource,
+    t
+  })
+  const { shownOptions, effort, speed, label: modelLabel, trigger } = modelEffort
+  const effortCatalog = modelEffort.catalog
+  const canOpenModel =
+    Boolean(route || ccSwitch.selection?.canChange || shownOptions.length || canBrowseSources) ||
+    (model.settable &&
+      !pendingIds.has(model.id) &&
+      (!props.isWorking || model.transport === 'agent-session'))
+  const close = () => {
+    setSourcesOpen(false)
+    setView(null)
+  }
+  const sourceControls = useNativeChatModelSourceControls(ccSwitch, selectedClient, (open) => {
+    if (!open) {
+      close()
+    }
+  })
+  const { refresh } = ccSwitch
+  useEffect(() => {
+    if (view !== null) {
+      refresh()
+    }
+  }, [view, props.isWorking, refresh])
+  const [seenRequest, setSeenRequest] = useState<NativeChatOptionPickerRequest | null>(null)
+  const [requestedOptionId, setRequestedOptionId] = useState<string | null>(null)
+  if (props.request !== seenRequest) {
+    setSeenRequest(props.request)
+    if (props.request && canOpenModel) {
+      setSourceBrowse(null)
+      setView('models')
+      setRequestedOptionId(props.request.id === model.id ? null : props.request.id)
+    }
+  }
+  const modelFocus = useNativeChatPickerFocusReturn(props.focusComposer)
+  const browsedProvider = sourceBrowse
+    ? browser.providers.find((entry) => entry.id === sourceBrowse.providerId)
+    : currentClientApp === 'antigravity'
+      ? antigravityCatalog.providers.find((entry) => entry.current)
+      : provider
+  const sourceLabel = browsedProvider?.name ?? t('modelRoute.nativeSource', 'Client configuration')
+  const sourceName = nativeChatPickerAccessibleName(
+    t('modelRoute.sources', 'API providers and subscriptions'),
+    sourceLabel,
+    t
+  )
+  const modelName = nativeChatPickerAccessibleName(
+    t('components.native-chat.composer.model', 'Model'),
+    modelEffort.summary,
+    t
+  )
+  const modelReason = nativeChatSessionOptionDisabledReason(model.disabledReason, say)
+  const optionsReason =
+    shownOptions.length > 0 && shownOptions.every((option) => !option.settable)
+      ? nativeChatSessionOptionDisabledReason(shownOptions[0]?.disabledReason, say)
+      : null
+  const set = (descriptor: SessionOptionDescriptor, value: SessionOptionValue): void =>
+    setNativeChatSessionOption({
+      descriptor,
+      value,
+      pendingIds,
+      modelFocus,
+      route,
+      select: ccSwitch.select,
+      onSet: props.onSet
+    })
+  const act = (descriptor: SessionOptionDescriptor): void => {
+    if (pendingIds.has(descriptor.id)) {
+      return
+    }
+    if (descriptor.action?.type !== 'agent-picker') {
+      modelFocus.notePick()
+    }
+    close()
+    props.onAction(descriptor)
+  }
+  const routeFor = (value: string, supplier: CcSwitchProvider, app: CcSwitchApp) =>
+    nativeChatModelRoute(
+      value,
+      supplier,
+      app,
+      model,
+      options,
+      browsingCurrent && value === currentModel && effort?.valueSource === 'applied'
+        ? effort.kind.currentValue
+        : undefined,
+      supplier.authentication === 'official'
+        ? catalog.models.find((entry) => entry.id === value)
+        : undefined
+    )
+  const onOpenChange = (next: boolean): void => {
+    if (next) {
+      setSourceBrowse(null)
+      if (!ccSwitch.available || currentClientApp === 'antigravity') {
+        props.onDemandModels?.(false)
+      }
+    }
+    setSourcesOpen(false)
+    setView(next ? 'models' : null)
+  }
+  const refreshSources = () => {
+    ccSwitch.refresh()
+    alternateCatalog.refresh()
+    antigravityCatalog.refresh()
+    if (currentClientApp === 'antigravity') {
+      props.onDemandModels?.(true)
+    }
+  }
+  const modelList = model.kind.type === 'select' && !model.action
+  const canChangeCurrentOptions = Boolean(
+    route && (ccSwitch.selection?.canChange || ccSwitch.selection?.canChangeOptions)
+  )
+  const footerReadOnlyReason = editingCurrentSource
+    ? (provider?.unavailableReason ??
+      (route ? (canChangeCurrentOptions ? null : sourceControls.routeReason) : modelReason))
+    : t('modelRoute.pickModelToAdjustEffort', 'Select a model to adjust its thinking level.')
+  const providerField =
+    canBrowseSources && currentClientApp ? (
+      <NativeChatOptionProviderControl
+        control={ccSwitch}
+        alternate={alternateCatalog}
+        antigravity={antigravityCatalog}
+        currentApp={currentClientApp}
+        selectedClient={selectedClient}
+        currentModel={currentModel}
+        modelLabel={modelLabel}
+        sourceLabel={sourceLabel}
+        accessibleName={sourceName}
+        sourceBrowse={sourceBrowse}
+        reason={sourceControls.routeReason}
+        open={sourcesOpen}
+        onOpenChange={setSourcesOpen}
+        onBrowse={async (target) => {
+          await browser.selectSource(target, routeFor)
+          if (target.app === 'antigravity' && currentClientApp === 'antigravity') {
+            props.onDemandModels?.(true)
+          }
+          setRequestedOptionId(null)
+          setSourcesOpen(false)
+        }}
+        onRefresh={refreshSources}
+        onManageAccount={sourceControls.manageAccount}
+      />
+    ) : undefined
+  const speedToggle =
+    editingCurrentSource && speed ? (
+      <div data-option-id={speed.id}>
+        <NativeChatSessionSpeedButton
+          descriptor={speed}
+          presentation="footer"
+          disabled={ccSwitch.busy || pendingIds.has(model.id) || pendingIds.has(speed.id)}
+          onSet={(value) => set(speed, value)}
+          onAction={speed.action ? () => act(speed) : undefined}
+        />
+      </div>
+    ) : undefined
+  const reasoningCard = (
+    <NativeChatReasoningCard
+      leading={providerField}
+      trailing={speedToggle}
+      effort={editingCurrentSource ? effort : undefined}
+      compact={modelList}
+      options={
+        editingCurrentSource
+          ? shownOptions.filter((option) => option !== effort && (!modelList || option !== speed))
+          : []
+      }
+      pendingIds={pendingIds}
+      disabled={ccSwitch.busy || pendingIds.has(model.id) || Boolean(provider?.unavailableReason)}
+      disabledReason={footerReadOnlyReason}
+      error={editingCurrentSource ? (ccSwitch.error ?? optionsReason) : null}
+      availabilityMessage={modelEffort.message}
+      onRefreshCatalog={
+        effortCatalog.error && modelEffort.message ? effortCatalog.refresh : undefined
+      }
+      onSet={set}
+      onAction={act}
+    />
+  )
+  const handleStartChat =
+    canBrowseSources && selectedClient
+      ? async (value: string, supplier?: CcSwitchProvider) => {
+          await browser.startSelectedChat(value, supplier, routeFor)
+          close()
+        }
+      : undefined
+  const handleSelectModel = (value: string, supplier?: CcSwitchProvider, sourceOnly?: boolean) =>
+    selectNativeChatModelOption({
+      value,
+      supplier,
+      sourceOnly,
+      currentModel,
+      picked: trigger.picked,
+      route,
+      model,
+      ccSwitch,
+      routeFor,
+      onPickModel: props.onPickModel,
+      notePick: modelFocus.notePick
+    })
+  const selectedSource = selectedClient === 'antigravity' ? antigravityCatalog : alternateCatalog
+  const modelPicker = (
+    <NativeChatModelRoutePicker
+      key={`${selectedClient}:${sourceBrowse?.providerId ?? route?.providerId ?? 'native'}:${sourceBrowse?.brand ?? ''}`}
+      surface="models"
+      catalog={ccSwitch.available && selectedClient !== 'antigravity' ? catalog : undefined}
+      antigravityModels={antigravityCatalog.modelCatalog}
+      browse={sourceBrowse}
+      availableBrands={canBrowseSources ? browser.availableBrands : undefined}
+      onBrowseBrand={canBrowseSources ? browser.browseBrand : undefined}
+      onManageAccount={
+        selectedClient && sourceControls.manageAccount
+          ? () => sourceControls.manageAccount?.(selectedClient)
+          : undefined
+      }
+      onBrowseSources={canBrowseSources && selectedClient ? () => setSourcesOpen(true) : undefined}
+      client={
+        canBrowseSources && currentClientApp && selectedClient
+          ? { current: currentClientApp, value: selectedClient }
+          : undefined
+      }
+      choices={browsingCurrent && model.kind.type === 'select' ? model.kind.choices : []}
+      currentValue={browsingCurrent ? currentModel : undefined}
+      currentProvider={browsingCurrent ? route?.providerId : undefined}
+      providers={browser.providers}
+      canUseNative={route ? ccSwitch.selection?.canChange === true : model.settable}
+      canChangeRoute={ccSwitch.selection?.canChange === true}
+      canChangeCurrentRouteOptions={canChangeCurrentOptions}
+      nativeReadOnlyReason={modelReason}
+      readOnlyReason={ccSwitch.available ? sourceControls.routeReason : modelReason}
+      sourceError={browsingCurrent ? ccSwitch.error : selectedSource.error}
+      onRefresh={canBrowseSources ? refreshSources : () => props.onDemandModels?.(true)}
+      busy={
+        pendingIds.has(model.id) || ccSwitch.busy || (!browsingCurrent && selectedSource.loading)
+      }
+      onStartChat={handleStartChat}
+      onSelect={handleSelectModel}
+      cliUpdate={props.cliUpdate}
+      footer={reasoningCard}
+      footerReadOnlyReason={footerReadOnlyReason}
+    />
+  )
+  return (
+    <Popover open={view === 'models'} onOpenChange={(next) => onOpenChange(next && canOpenModel)}>
+      <NativeChatPickerTrigger
+        icon={
+          <NativeChatModelIcon
+            model={currentModel}
+            label={modelLabel}
+            fallbackBrand={agentModelBrand(props.agent ?? currentClientApp)}
+            size={16}
+          />
+        }
+        label={modelLabel}
+        model={trigger}
+        tooltipLabel={modelName}
+        accessibleName={modelName}
+        disabled={!canOpenModel}
+        disabledReason={modelReason}
+        dispatched={
+          sessionOptionDispatchUnconfirmed(model) ||
+          shownOptions.some(sessionOptionDispatchUnconfirmed)
+        }
+        triggerRef={modelFocus.triggerRef}
+        onOpen={() => onOpenChange(true)}
+      />
+      <PopoverContent
+        tone="model-picker"
+        align="center"
+        side="bottom"
+        sideOffset={10}
+        collisionPadding={8}
+        className={cn(
+          'flex max-h-(--radix-popover-content-available-height) w-[min(34rem,calc(100vw-1.5rem))] max-w-(--radix-popover-content-available-width) flex-col',
+          modelList && 'h-104'
+        )}
+        onEscapeKeyDown={preventModelSearchEscape}
+        onOpenAutoFocus={(event) => {
+          focusNativeChatPicker(event, requestedOptionId)
+          setRequestedOptionId(null)
+        }}
+        onInteractOutside={(event) => {
+          if (
+            sourcesOpen ||
+            (event.target instanceof Element && event.target.closest('[data-source-picker]'))
+          ) {
+            event.preventDefault()
+            return
+          }
+          modelFocus.onInteractOutside(event)
+        }}
+        onCloseAutoFocus={modelFocus.onCloseAutoFocus}
+      >
+        {modelList ? (
+          modelPicker
+        ) : (
+          <NativeChatSessionOptionActionContent
+            model={model}
+            modelReason={modelReason}
+            busy={pendingIds.has(model.id)}
+            actionLabel={nativeChatSessionOptionActionLabel(model, say)}
+            onAction={() => act(model)}
+          >
+            {reasoningCard}
+          </NativeChatSessionOptionActionContent>
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+}

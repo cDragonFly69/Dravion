@@ -1,0 +1,1843 @@
+diff --git a/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-handler.ts b/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-handler.ts
+index 336eaff..b95928e 100644
+--- a/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-handler.ts
++++ b/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-handler.ts
+@@ -91,6 +91,11 @@ async function resolveAndCommitStructuredAgentSessionCreate(
+   // Before attach, return refusals instead of throwing so clients can distinguish no effects from unknown outcomes.
+   const prepared = await resolveUncommittedStructuredCreate(async () => {
+     if ('worktree' in params) {
++      if (params.ccSwitchRoute && ctx.caller?.kind !== 'desktop') {
++        throw agentSessionRefusalError('agent_session_operation_invalid', {
++          reason: 'requestMalformed'
++        })
++      }
+       const conflict = agentSessionFingerprintConflict(
+         params.envelope,
+         structuredAgentSessionCreateIntentFingerprint(params)
+@@ -114,9 +119,11 @@ async function resolveAndCommitStructuredAgentSessionCreate(
+         ...(params.tabId ? { tabId: params.tabId } : {}),
+         ...(params.optionsMode ? { optionsMode: params.optionsMode } : {}),
+         ...(params.options ? { options: params.options } : {}),
++        ...(params.ccSwitchRoute ? { ccSwitchRoute: params.ccSwitchRoute } : {}),
+         ...(params.firstMessage ? { firstMessage: params.firstMessage } : {}),
+         atRest: Boolean(
+           params.forkFrom ||
++          params.ccSwitchRoute ||
+           params.firstMessage ||
+           ctx.clientCapabilities?.includes(AGENT_SESSION_CREATE_MESSAGE_RUNTIME_CAPABILITY)
+         )
+diff --git a/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-intent.ts b/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-intent.ts
+index beb097e..3ddbde6 100644
+--- a/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-intent.ts
++++ b/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-intent.ts
+@@ -1,6 +1,9 @@
+ import { computeAgentSessionPayloadFingerprint } from '../../../../../../shared/agent-session/lifecycle/operations/agent-session-mutation-envelope'
+ import type { AgentSessionMutationEnvelope } from '../../../../../../shared/agent-session/agent-session-wire'
+-import type { CcSwitchRouteBinding } from '../../../../../../shared/cc-switch/cc-switch-types'
++import type {
++  CcSwitchRoute,
++  CcSwitchRouteBinding
++} from '../../../../../../shared/cc-switch/cc-switch-types'
+ import type {
+   StructuredAgentSessionResumeSource,
+   StructuredAgentSessionFirstMessage
+@@ -18,6 +21,7 @@ export function structuredAgentSessionCreateIntentFingerprint(params: {
+   optionsMode?: 'replace-model-selection'
+   options?: Readonly<Record<string, string>>
+   ccSwitch?: CcSwitchRouteBinding
++  ccSwitchRoute?: CcSwitchRoute
+ }): string {
+   return computeAgentSessionPayloadFingerprint({
+     method: 'agentSession.create',
+@@ -31,6 +35,7 @@ export function structuredAgentSessionCreateIntentFingerprint(params: {
+       firstMessage: params.firstMessage,
+       optionsMode: params.optionsMode,
+       options: params.options,
++      ccSwitchRoute: params.ccSwitchRoute,
+       ...(params.ccSwitch ? { ccSwitch: params.ccSwitch } : {})
+     }
+   })
+diff --git a/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-route.test.ts b/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-route.test.ts
+new file mode 100644
+index 0000000..9202a2a
+--- /dev/null
++++ b/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-route.test.ts
+@@ -0,0 +1,119 @@
++import { expect, it } from 'vitest'
++import { structuredAgentSessionCreateParams } from '../../../../../../shared/agent-session/lifecycle/operations/structured-agent-session-create'
++import { structuredAgentSessionPayloadFingerprint } from '../../../../../../shared/agent-session/lifecycle/operations/structured-agent-session-mutation'
++import { CreateIntentParams } from '../../../../../../shared/rpc-contract/structured-agent-session/structured-agent-session-params'
++import { structuredAgentSessionCreateIntentFingerprint } from './structured-agent-session-create-intent'
++import { resolveStructuredAgentSessionCreateRoute } from './structured-agent-session-create-route'
++
++const route = {
++  app: 'codex' as const,
++  providerId: `ccs-${'a'.repeat(64)}`,
++  model: 'custom-model',
++  effort: 'high'
++}
++
++function create(ccSwitchRoute?: typeof route) {
++  return structuredAgentSessionCreateParams({
++    sessionId: 'model-route-chat',
++    worktree: 'id:workspace',
++    agent: 'codex',
++    optionsMode: 'replace-model-selection',
++    options: { model: 'custom-model', effort: 'high' },
++    ...(ccSwitchRoute ? { ccSwitchRoute } : {}),
++    randomUuid: () => '00000000-0000-0000-0000-000000000001',
++    now: 1800000000000
++  })
++}
++
++it('fingerprints the credential-free create route and rejects route or source substitution', () => {
++  const params = create(route)
++  expect(CreateIntentParams.parse(params).ccSwitchRoute).toEqual(route)
++  expect(structuredAgentSessionCreateIntentFingerprint(params)).toBe(
++    params.envelope.payloadFingerprint
++  )
++  for (const changed of [
++    { ...route, providerId: `ccs-${'b'.repeat(64)}` },
++    { ...route, model: 'another-model' },
++    { ...route, effort: 'low' }
++  ]) {
++    expect(create(changed).envelope.payloadFingerprint).not.toBe(params.envelope.payloadFingerprint)
++  }
++  for (const patch of [
++    { ccSwitchRoute: { ...route, apiKey: 'untrusted-secret' } },
++    { ccSwitchRoute: { ...route, endpointIdentity: 'b'.repeat(64) } },
++    { ccSwitchRoute: { ...route, model: 'https://untrusted.invalid/model' } },
++    { agent: 'claude' },
++    { resumeFrom: { providerSessionId: 'saved-thread' } },
++    { forkFrom: { sessionId: 'source', throughItemId: 'turn' } }
++  ]) {
++    expect(CreateIntentParams.safeParse({ ...params, ...patch }).success).toBe(false)
++  }
++  expect(params.firstMessage).toBeUndefined()
++  const native = create()
++  expect(native.envelope.payloadFingerprint).not.toBe(params.envelope.payloadFingerprint)
++  expect(native.envelope.payloadFingerprint).toBe(
++    structuredAgentSessionPayloadFingerprint({
++      method: 'agentSession.create',
++      sessionId: 'model-route-chat',
++      fields: {
++        worktree: 'id:workspace',
++        agent: 'codex',
++        optionsMode: 'replace-model-selection',
++        options: { model: 'custom-model', effort: 'high' }
++      }
++    })
++  )
++})
++
++it('binds only fresh local creates and lets the durable ledger replay without reopening the provider', async () => {
++  const params = { ...create(route), atRest: true }
++  const resolved = {
++    agent: 'codex',
++    location: {
++      executionHostId: 'local' as const,
++      wslDistro: null,
++      workspaceId: 'workspace',
++      workspaceKind: 'folder' as const
++    }
++  }
++  const unavailable = async (): Promise<never> => {
++    throw new Error('provider-unavailable')
++  }
++  const binding = { route, endpointIdentity: 'b'.repeat(64) }
++  await expect(
++    resolveStructuredAgentSessionCreateRoute(
++      params,
++      resolved,
++      params.options,
++      false,
++      async () => binding
++    )
++  ).resolves.toEqual(binding)
++  for (const target of [
++    { ...resolved, agent: 'claude' },
++    { ...resolved, location: { ...resolved.location, executionHostId: 'runtime:paired' as const } },
++    { ...resolved, location: { ...resolved.location, wslDistro: 'Ubuntu' } }
++  ]) {
++    await expect(
++      resolveStructuredAgentSessionCreateRoute(params, target, params.options, false, unavailable)
++    ).rejects.toMatchObject({ refusal: { code: 'agent_session_operation_invalid' } })
++  }
++  await expect(
++    resolveStructuredAgentSessionCreateRoute(
++      params,
++      resolved,
++      { model: 'wrong-model' },
++      false,
++      unavailable
++    )
++  ).rejects.toMatchObject({ refusal: { code: 'agent_session_operation_invalid' } })
++  await expect(
++    resolveStructuredAgentSessionCreateRoute(params, resolved, params.options, false, unavailable)
++  ).rejects.toMatchObject({
++    refusal: { code: 'structured_agent_session_unsupported' },
++    cause: new Error('provider-unavailable')
++  })
++  await expect(
++    resolveStructuredAgentSessionCreateRoute(params, resolved, params.options, true, unavailable)
++  ).resolves.toBeUndefined()
++})
+diff --git a/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-route.ts b/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-route.ts
+new file mode 100644
+index 0000000..e99cf26
+--- /dev/null
++++ b/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create-route.ts
+@@ -0,0 +1,74 @@
++import type { AgentSessionExecutionLocation } from '../../../../../../shared/agent-session/lifecycle/agent-session-record'
++import {
++  isStructuredAgentSessionCreateRouteValid,
++  type StructuredAgentSessionCreateParams
++} from '../../../../../../shared/agent-session/lifecycle/operations/structured-agent-session-create'
++import {
++  AgentSessionRefusalError,
++  agentSessionRefusalError,
++  refuse
++} from '../../../../../../shared/agent-session/failures/agent-session-wire-refusals'
++import type { CcSwitchRouteBinding } from '../../../../../../shared/cc-switch/cc-switch-types'
++import { isNativeLocalLocation } from '../../../../../../shared/execution-host/execution-host'
++import { bindCcSwitchCliRouteOffMain } from '../../../../../cc-switch/cc-switch-route-worker-client'
++
++export type StructuredAgentSessionCreateRouting = Pick<
++  StructuredAgentSessionCreateParams,
++  'agent' | 'ccSwitchRoute' | 'resumeFrom' | 'forkFrom' | 'optionsMode'
++> & { ccSwitch?: CcSwitchRouteBinding; atRest?: boolean }
++
++export function assertStructuredAgentSessionCreateRoute(
++  params: StructuredAgentSessionCreateRouting
++): void {
++  if (
++    !isStructuredAgentSessionCreateRouteValid(params) ||
++    (params.ccSwitchRoute &&
++      (params.ccSwitch ||
++        params.atRest !== true ||
++        params.optionsMode !== 'replace-model-selection'))
++  ) {
++    throw agentSessionRefusalError('agent_session_operation_invalid', {
++      reason: 'requestMalformed'
++    })
++  }
++}
++
++export async function resolveStructuredAgentSessionCreateRoute(
++  params: StructuredAgentSessionCreateRouting,
++  resolved: { agent: string; location: AgentSessionExecutionLocation },
++  options: Readonly<Record<string, string>> | undefined,
++  recorded: boolean,
++  bind = bindCcSwitchCliRouteOffMain
++): Promise<CcSwitchRouteBinding | undefined> {
++  const route = params.ccSwitchRoute
++  if (!route) {
++    return params.ccSwitch
++  }
++  assertStructuredAgentSessionCreateRoute(params)
++  if (
++    !isNativeLocalLocation(resolved.location) ||
++    route.app !== resolved.agent ||
++    route.model !== options?.model ||
++    route.effort !== options?.effort
++  ) {
++    throw agentSessionRefusalError('agent_session_operation_invalid', {
++      reason: 'requestMalformed'
++    })
++  }
++  // The ledger replays the durable binding even if its provider was removed afterward.
++  if (recorded) {
++    return undefined
++  }
++  try {
++    return await bind(route)
++  } catch (error) {
++    throw new AgentSessionRefusalError(
++      refuse(
++        'structured_agent_session_unsupported',
++        { reason: 'hostUnsupported' },
++        'The selected model route could not be resolved.'
++      ),
++      { cause: error }
++    )
++  }
++}
+diff --git a/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create.ts b/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create.ts
+index 44677f4..588f604 100644
+--- a/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create.ts
++++ b/src/main/runtime/rpc/methods/structured-sessions/creation/structured-agent-session-create.ts
+@@ -2,7 +2,6 @@ import { computeAgentSessionPayloadFingerprint } from '../../../../../../shared/
+ import type { StructuredSessionSurface } from '../../../../agent-session/lifecycle/structured-agent-session-close'
+ import { structuredAgentSessionTabId } from '../../../../../../shared/agent-session/view/structured-agent-session-projection'
+ import { seededPermissionMode } from '../../../../../../shared/native-chat/input/session-options/native-chat-session-option-defaults'
+-// Resolve the host launch identity, then commit an at-rest create or the compatible acquired path.
+ 
+ import { assertAgentPromptRequestActive } from '../../../../terminal/input/agent-prompt-signals'
+ import { AGENT_CHAT_PERMISSION_MODE_OPTION_ID } from '../../../../../../shared/agent-launch/permissions/agent-chat-permission-mode-option-id'
+@@ -13,7 +12,6 @@ import {
+ } from '../../../../../../shared/agent-session/failures/agent-session-wire-refusals'
+ import type {
+   AgentSessionAttachResult,
+-  AgentSessionMutationEnvelope,
+   AgentSessionMutationResult
+ } from '../../../../../../shared/agent-session/agent-session-wire'
+ import {
+@@ -22,10 +20,7 @@ import {
+ } from '../../../../../native-chat/agent-session-wire/acquisition/structured-agent-session-attach'
+ import type { StructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-host'
+ import type { StructuredAgentSessionCaller } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-host-types'
+-import type {
+-  StructuredAgentSessionResumeSource,
+-  StructuredAgentSessionFirstMessage
+-} from '../../../../../../shared/agent-session/lifecycle/operations/structured-agent-session-create'
++import type { StructuredAgentSessionFirstMessage } from '../../../../../../shared/agent-session/lifecycle/operations/structured-agent-session-create'
+ import '../../../../../native-chat/agent-session-wire/options/structured-agent-session-options-read'
+ import { structuredAgentSessionOptionOverridesRefusal } from '../../../../../native-chat/agent-session-wire/options/structured-agent-session-option-intent'
+ import type { StructuredAgentSessionCreateOptions } from '../../../../../native-chat/agent-session-wire/acquisition/structured-agent-session-create'
+@@ -39,7 +34,11 @@ import { resolveUncommittedStructuredCreate } from './structured-agent-session-p
+ import { ORCA_LAYOUT_OWNER_IS_MAIN } from '../../../../../../shared/workspace-layout/layout-owner-switch'
+ import { structuredAgentSessionClosedBeforeCreate } from './structured-agent-session-close-before-create'
+ import type { ChatTabPlacement } from '../../../../session-tabs/chat/agent-session-tab-layout'
+-import type { CcSwitchRouteBinding } from '../../../../../../shared/cc-switch/cc-switch-types'
++import {
++  assertStructuredAgentSessionCreateRoute,
++  resolveStructuredAgentSessionCreateRoute,
++  type StructuredAgentSessionCreateRouting
++} from './structured-agent-session-create-route'
+ 
+ export type PreparedStructuredAgentSessionCreate = {
+   host: StructuredAgentSessionHost
+@@ -56,29 +55,25 @@ export { structuredAgentSessionCreateIntentFingerprint } from './structured-agen
+ import { structuredAgentSessionCreateIntentFingerprint } from './structured-agent-session-create-intent'
+ 
+ /** Run throwing pre-commit work inside resolveUncommittedStructuredCreate so clients receive a no-effects refusal. */
+-export async function prepareStructuredAgentSessionCreateForWorktree(args: {
+-  runtime: OrcaRuntimeService
+-  /** Installs the host lazily; called at the same point the RPC handler always installed it. */
+-  ensureHost: () => Promise<StructuredAgentSessionHost>
+-  envelope: AgentSessionMutationEnvelope
+-  worktree: string
+-  agent: StructuredAgentId
+-  caller: StructuredAgentSessionCaller
+-  forkFrom?: { sessionId: string; throughItemId: string }
+-  resumeFrom?: StructuredAgentSessionResumeSource
+-  structuredAgentCliSourceEvidence?: StructuredAgentCliSourceEvidence
+-  /** Explicit picks override seed keys at rest; acquired in-process launches replace the seed. */
+-  optionsMode?: 'replace-model-selection'
+-  options?: Readonly<Record<string, string>>
+-  ccSwitch?: CcSwitchRouteBinding
+-  /** Use the caller-reserved tab id at publication; absent, derive the legacy id. Keep it outside launch fingerprints. */
+-  tabId?: string
+-  firstMessage?: StructuredAgentSessionFirstMessage
+-  atRest?: boolean
+-  beforeFirstMessage?: () => void | Promise<void>
+-  beforeDelivery?: () => boolean
+-}): Promise<PreparedStructuredAgentSessionCreate> {
++export async function prepareStructuredAgentSessionCreateForWorktree(
++  args: StructuredAgentSessionCreateRouting & {
++    runtime: OrcaRuntimeService
++    /** Installs the host lazily; called at the same point the RPC handler always installed it. */
++    ensureHost: () => Promise<StructuredAgentSessionHost>
++    envelope: AgentSessionAttachParams['envelope']
++    worktree: string
++    caller: StructuredAgentSessionCaller
++    structuredAgentCliSourceEvidence?: StructuredAgentCliSourceEvidence
++    options?: Readonly<Record<string, string>>
++    /** Use the caller-reserved tab id at publication; absent, derive the legacy id. Keep it outside launch fingerprints. */
++    tabId?: string
++    firstMessage?: StructuredAgentSessionFirstMessage
++    beforeFirstMessage?: () => void | Promise<void>
++    beforeDelivery?: () => boolean
++  }
++): Promise<PreparedStructuredAgentSessionCreate> {
+   const fork = args.forkFrom
++  assertStructuredAgentSessionCreateRoute(args)
+   if (
+     (args.ccSwitch && (args.atRest !== true || args.resumeFrom || fork)) ||
+     (fork && (args.resumeFrom || args.options || args.optionsMode || args.atRest !== true))
+@@ -119,6 +114,7 @@ export async function prepareStructuredAgentSessionCreateForWorktree(args: {
+       : host.deps.store.getOperationRow(args.caller.callerKey, args.envelope.clientOperationId)
+   // A capability update cannot change the contract of an already-recorded create.
+   const legacyReplay =
++    args.ccSwitchRoute === undefined &&
+     args.firstMessage === undefined &&
+     args.options === undefined &&
+     priorOperation?.fingerprint === attachFingerprint
+@@ -147,13 +143,20 @@ export async function prepareStructuredAgentSessionCreateForWorktree(args: {
+       ? { ...resolved.options, ...args.options }
+       : { ...seededPermissionMode(resolved.options), ...args.options }
+     : resolved.options
++  const ccSwitch = await resolveStructuredAgentSessionCreateRoute(
++    args,
++    resolved,
++    picked,
++    priorOperation?.fingerprint === args.envelope.payloadFingerprint &&
++      host.deps.store.getRecord(args.envelope.sessionId) !== null
++  )
+   return {
+     host,
+     ...(hostLaunchDirectory ? { hostLaunchDirectory } : {}),
+     attachParams: {
+       ...resolvedAttach,
+       ...(picked ? { options: picked } : {}),
+-      ...(args.ccSwitch ? { ccSwitch: args.ccSwitch } : {}),
++      ...(ccSwitch ? { ccSwitch } : {}),
+       ...(args.tabId ? { surfaceTabId: args.tabId } : {}),
+       provider: resolved.provider,
+       agent: resolved.agent,
+@@ -279,13 +282,13 @@ export async function createStructuredAgentSessionForWorktree(args: {
+   runtime: OrcaRuntimeService
+   ensureHost: () => Promise<StructuredAgentSessionHost>
+   caller: StructuredAgentSessionCaller
+-  envelope: AgentSessionMutationEnvelope
++  envelope: AgentSessionAttachParams['envelope']
+   worktree: string
+   agent: StructuredAgentId
+   activate: boolean
+   optionsMode?: 'replace-model-selection'
+   options?: Readonly<Record<string, string>>
+-  ccSwitch?: CcSwitchRouteBinding
++  ccSwitch?: StructuredAgentSessionCreateRouting['ccSwitch']
+   tabId?: string
+   /** Create without starting the agent; its first message starts it. */
+   atRest?: true
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelPickerNavigation.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelPickerNavigation.tsx
+new file mode 100644
+index 0000000..9f6eafa
+--- /dev/null
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelPickerNavigation.tsx
+@@ -0,0 +1,29 @@
++import { Button } from '@/components/ui/button'
++import { useTranslate } from '@/i18n/use-translate'
++
++export function NativeChatModelPickerNavigation(props: {
++  view: 'models' | 'reasoning'
++  onChange: (view: 'models' | 'reasoning') => void
++}): React.JSX.Element {
++  const t = useTranslate()
++  return (
++    <div className="flex shrink-0 gap-1 border-b border-border p-1">
++      <Button
++        variant={props.view === 'models' ? 'secondary' : 'ghost'}
++        size="sm"
++        aria-pressed={props.view === 'models'}
++        onClick={() => props.onChange('models')}
++      >
++        {t('components.native-chat.composer.model', 'Model')}
++      </Button>
++      <Button
++        variant={props.view === 'reasoning' ? 'secondary' : 'ghost'}
++        size="sm"
++        aria-pressed={props.view === 'reasoning'}
++        onClick={() => props.onChange('reasoning')}
++      >
++        {t('modelRoute.reasoning', 'Reasoning level')}
++      </Button>
++    </div>
++  )
++}
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
+index dae5709..6d3f1d8 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
+@@ -29,6 +29,26 @@ const providers = ['开发 API', '备用 API', '不兼容 API'].map((name, index
+     ? { cliUnavailableReason: '该 API 仅支持 Chat Completions，Codex 需要 Responses API。' }
+     : {})
+ }))
++const claudeProviders = ['Claude 官方', 'Claude 开发 API', 'Claude 备用 API'].map(
++  (name, index) => ({
++    id: `claude-fixture-${index}`,
++    name,
++    current: index === 0,
++    models: [
++      {
++        id: 'claude-sonnet-4-6',
++        label: 'Claude Sonnet 4.6',
++        reasoningLevels: ['low', 'medium', 'high']
++      }
++    ]
++  })
++)
++
++function installCatalog() {
++  Reflect.set(window.api, 'ccSwitch', {
++    list: async (app: string) => (app === 'claude' ? claudeProviders : providers)
++  })
++}
+ 
+ function Picker({
+   locked = false,
+@@ -46,6 +66,7 @@ function Picker({
+   )
+   const [value, setValue] = useState('gpt-5.6-sol')
+   const [effort, setEffort] = useState('high')
++  const [created, setCreated] = useState('')
+   const model: SessionOptionDescriptor = {
+     id: 'model',
+     label: 'Model',
+@@ -72,6 +93,7 @@ function Picker({
+   ]
+   return (
+     <div className="flex min-h-[420px] items-end justify-end bg-background p-4">
++      <output data-created-chat={created}>{created}</output>
+       <NativeChatSessionOptionPopover
+         model={model}
+         options={options}
+@@ -94,6 +116,12 @@ function Picker({
+           error: null,
+           busy: false,
+           refresh: () => {},
++          startChat: async (app, next, nativeModel) => {
++            if (fail) {
++              throw new Error('新会话无法创建。')
++            }
++            setCreated(JSON.stringify({ app, route: next, model: nativeModel }))
++          },
+           select: async (next, nativeModel) => {
+             if (fail) {
+               throw new Error('API 供应商配置已更改，请重新选择。')
+@@ -114,22 +142,45 @@ async function open(frame: HTMLElement) {
+   await new Promise((resolve) => requestAnimationFrame(resolve))
+ }
+ 
+-export const catalog = defineFixture({ width: 600, render: () => <Picker />, interact: open })
+-export const narrow = defineFixture({ width: 360, render: () => <Picker />, interact: open })
+-export const locked = defineFixture({ width: 600, render: () => <Picker locked />, interact: open })
+-export const failed = defineFixture({ width: 600, render: () => <Picker fail />, interact: open })
++export const catalog = defineFixture({
++  width: 600,
++  setup: installCatalog,
++  render: () => <Picker />,
++  interact: open
++})
++export const narrow = defineFixture({
++  width: 360,
++  setup: installCatalog,
++  render: () => <Picker />,
++  interact: open
++})
++export const locked = defineFixture({
++  width: 600,
++  setup: installCatalog,
++  render: () => <Picker locked />,
++  interact: open
++})
++export const failed = defineFixture({
++  width: 600,
++  setup: installCatalog,
++  render: () => <Picker fail />,
++  interact: open
++})
+ export const savedNative = defineFixture({
+   width: 600,
++  setup: installCatalog,
+   render: () => <Picker sourceRestriction="native" />,
+   interact: open
+ })
+ export const savedCcSwitch = defineFixture({
+   width: 600,
++  setup: installCatalog,
+   render: () => <Picker sourceRestriction="cc-switch" />,
+   interact: open
+ })
+ export const reasoning = defineFixture({
+   width: 600,
++  setup: installCatalog,
+   render: () => <Picker />,
+   interact: async (frame) => {
+     await open(frame)
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+index 7ee1ab1..b18b890 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+@@ -9,6 +9,7 @@ import type {
+   SessionOptionsCliUpdate
+ } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+ import type {
++  CcSwitchApp,
+   CcSwitchProvider,
+   CcSwitchSelection
+ } from '../../../../../../../shared/cc-switch/cc-switch-types'
+@@ -21,6 +22,11 @@ export function NativeChatModelRoutePicker(props: {
+   choices: readonly SessionOptionSelectChoice[]
+   currentValue: string | undefined
+   currentProvider?: string
++  client?: {
++    value: CcSwitchApp
++    current: CcSwitchApp
++    onChange: (app: CcSwitchApp) => void
++  }
+   providers: readonly CcSwitchProvider[]
+   canUseNative: boolean
+   canChangeRoute: boolean
+@@ -32,8 +38,13 @@ export function NativeChatModelRoutePicker(props: {
+   busy: boolean
+   cliUpdate?: SessionOptionsCliUpdate
+   onSelect: (model: string, provider?: CcSwitchProvider) => Promise<void>
++  onStartChat?: (model: string, provider?: CcSwitchProvider) => Promise<void>
+ }): React.JSX.Element {
+   const t = useTranslate()
++  const clientLabels = {
++    claude: t('modelRoute.claudeClient', 'Claude Code'),
++    codex: t('modelRoute.codexClient', 'Codex')
++  }
+   const brands: { id: Brand; label: string }[] = [
+     { id: 'all', label: t('modelRoute.allBrands', 'All AI providers') },
+     { id: 'openai', label: t('modelRoute.openai', 'OpenAI') },
+@@ -44,6 +55,8 @@ export function NativeChatModelRoutePicker(props: {
+   const [providerId, setProviderId] = useState<string | null | undefined>(props.currentProvider)
+   const [error, setError] = useState<string | null>(null)
+   const [saving, setSaving] = useState(false)
++  const [pendingModel, setPendingModel] = useState<string | null>(null)
++  const currentClient = !props.client || props.client.value === props.client.current
+   const choices = new Map(props.choices.map((choice) => [choice.value, choice]))
+   for (const provider of props.providers) {
+     for (const entry of provider.models) {
+@@ -53,9 +66,10 @@ export function NativeChatModelRoutePicker(props: {
+     }
+   }
+   const matchesBrand = (model: string, selected = brand): boolean =>
+-    selected === 'all' || nativeChatModelBrand(model) === selected
++    Boolean(props.client) || selected === 'all' || nativeChatModelBrand(model) === selected
+   const suppliers = props.providers.filter(
+-    (provider) => brand === 'all' || provider.models.some((entry) => matchesBrand(entry.id))
++    (provider) =>
++      props.client || brand === 'all' || provider.models.some((entry) => matchesBrand(entry.id))
+   )
+   const nativeChoices = props.choices.filter((choice) => matchesBrand(choice.value))
+   const provider = props.providers.find((entry) => entry.id === providerId)
+@@ -69,81 +83,122 @@ export function NativeChatModelRoutePicker(props: {
+   const source =
+     provider?.authentication === 'official' ? 'official' : provider ? 'cc-switch' : 'native'
+   const sourceRestricted = props.sourceRestriction && props.sourceRestriction !== source
++  const requiresNewChat = !currentClient || Boolean(sourceRestricted)
+   const unavailableReason =
+     provider?.unavailableReason ??
+     provider?.cliUnavailableReason ??
+-    (sourceRestricted
++    (requiresNewChat && !props.onStartChat
+       ? t(
+           'modelRoute.codexSavedSource',
+           'Start a new Codex chat to switch between client configuration, official login and a CC Switch API. This chat keeps its history and can use another model or provider within its current source.'
+         )
+       : undefined)
+-  const canSelect = provider ? props.canChangeRoute : props.canUseNative
++  const canSelect = requiresNewChat
++    ? Boolean(props.onStartChat)
++    : provider
++      ? props.canChangeRoute
++      : props.canUseNative
+   const busy = saving || props.busy
+-  const choose = (model: string): void => {
+-    const current = providerId === props.currentProvider && model === props.currentValue
+-    if (!selected || busy || (!current && (!canSelect || unavailableReason))) {
+-      return
+-    }
++  const save = (model: string, startChat: boolean): void => {
+     setSaving(true)
+     setError(null)
+     void Promise.resolve()
+-      .then(() => props.onSelect(model, provider))
++      .then(() =>
++        startChat ? props.onStartChat!(model, provider) : props.onSelect(model, provider)
++      )
+       .catch((cause: unknown) => {
+         setError(cause instanceof Error ? cause.message : String(cause))
+       })
+       .finally(() => setSaving(false))
+   }
++  const choose = (model: string): void => {
++    const current =
++      currentClient && providerId === props.currentProvider && model === props.currentValue
++    if (!selected || busy || (!current && (!canSelect || unavailableReason))) {
++      return
++    }
++    setError(null)
++    if (requiresNewChat) {
++      setPendingModel(model)
++      return
++    }
++    save(model, false)
++  }
+ 
+   return (
+-    <div>
++    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+       <div
+-        className="flex min-h-64 max-h-[60vh] divide-x divide-border"
++        className="flex min-h-0 max-h-[60vh] flex-1 divide-x divide-border overflow-hidden"
+         aria-label={t('modelRoute.catalogLabel', 'Models and API providers')}
+       >
+         <div
+           className="flex w-11 shrink-0 flex-col gap-1 bg-muted/30 p-1"
+           role="toolbar"
+-          aria-label={t('modelRoute.brands', 'AI providers')}
++          aria-label={
++            props.client
++              ? t('modelRoute.clients', 'AI clients')
++              : t('modelRoute.brands', 'AI providers')
++          }
+           aria-orientation="vertical"
+         >
+-          {brands
+-            .filter(
+-              (entry) =>
+-                entry.id === 'all' ||
+-                [...choices.keys()].some((id) => nativeChatModelBrand(id) === entry.id)
+-            )
+-            .map((entry) => (
+-              <Tooltip key={entry.id}>
+-                <TooltipTrigger asChild>
+-                  <Button
+-                    size="icon-sm"
+-                    variant={brand === entry.id ? 'secondary' : 'ghost'}
+-                    aria-label={entry.label}
+-                    aria-pressed={brand === entry.id}
+-                    data-current={brand === entry.id || undefined}
+-                    onClick={() => {
+-                      setBrand(entry.id)
+-                      setError(null)
+-                      if (!providerChoices.some((choice) => matchesBrand(choice.value, entry.id))) {
+-                        setProviderId(null)
+-                      }
+-                    }}
+-                  >
+-                    {entry.id === 'openai' ? (
+-                      <OpenAIIcon size={18} />
+-                    ) : entry.id === 'anthropic' ? (
+-                      <ClaudeIcon size={18} />
+-                    ) : entry.id === 'all' ? (
+-                      <Layers className="size-4" />
+-                    ) : (
+-                      <Sparkles className="size-4" />
+-                    )}
+-                  </Button>
+-                </TooltipTrigger>
+-                <TooltipContent side="top">{entry.label}</TooltipContent>
+-              </Tooltip>
+-            ))}
++          {props.client
++            ? (['codex', 'claude'] as const).map((app) => (
++                <Tooltip key={app}>
++                  <TooltipTrigger asChild>
++                    <Button
++                      size="icon-sm"
++                      variant={props.client?.value === app ? 'secondary' : 'ghost'}
++                      aria-label={clientLabels[app]}
++                      aria-pressed={props.client?.value === app}
++                      disabled={busy}
++                      onClick={() => props.client?.onChange(app)}
++                    >
++                      {app === 'claude' ? <ClaudeIcon size={18} /> : <OpenAIIcon size={18} />}
++                    </Button>
++                  </TooltipTrigger>
++                  <TooltipContent side="top">{clientLabels[app]}</TooltipContent>
++                </Tooltip>
++              ))
++            : brands
++                .filter(
++                  (entry) =>
++                    entry.id === 'all' ||
++                    [...choices.keys()].some((id) => nativeChatModelBrand(id) === entry.id)
++                )
++                .map((entry) => (
++                  <Tooltip key={entry.id}>
++                    <TooltipTrigger asChild>
++                      <Button
++                        size="icon-sm"
++                        variant={brand === entry.id ? 'secondary' : 'ghost'}
++                        aria-label={entry.label}
++                        aria-pressed={brand === entry.id}
++                        data-current={brand === entry.id || undefined}
++                        onClick={() => {
++                          setBrand(entry.id)
++                          setError(null)
++                          setPendingModel(null)
++                          if (
++                            !providerChoices.some((choice) => matchesBrand(choice.value, entry.id))
++                          ) {
++                            setProviderId(null)
++                          }
++                        }}
++                      >
++                        {entry.id === 'openai' ? (
++                          <OpenAIIcon size={18} />
++                        ) : entry.id === 'anthropic' ? (
++                          <ClaudeIcon size={18} />
++                        ) : entry.id === 'all' ? (
++                          <Layers className="size-4" />
++                        ) : (
++                          <Sparkles className="size-4" />
++                        )}
++                      </Button>
++                    </TooltipTrigger>
++                    <TooltipContent side="top">{entry.label}</TooltipContent>
++                  </Tooltip>
++                ))}
+         </div>
+         <div
+           className="w-1/3 min-w-28 max-w-44 shrink-0 overflow-y-auto p-2 scrollbar-sleek"
+@@ -163,10 +218,13 @@ export function NativeChatModelRoutePicker(props: {
+               onClick={() => {
+                 setProviderId(undefined)
+                 setError(null)
++                setPendingModel(null)
+               }}
+             >
+               <span className="flex-1">{t('modelRoute.nativeSource', 'Client configuration')}</span>
+-              {!props.currentProvider ? <Check className="size-3.5 shrink-0" /> : null}
++              {currentClient && !props.currentProvider ? (
++                <Check className="size-3.5 shrink-0" />
++              ) : null}
+             </Button>
+           ) : null}
+           {suppliers.map((provider) => (
+@@ -180,10 +238,11 @@ export function NativeChatModelRoutePicker(props: {
+                 onClick={() => {
+                   setProviderId(provider.id)
+                   setError(null)
++                  setPendingModel(null)
+                 }}
+               >
+                 <span className="min-w-0 flex-1">{provider.name}</span>
+-                {props.currentProvider === provider.id ? (
++                {currentClient && props.currentProvider === provider.id ? (
+                   <Check className="size-3.5 shrink-0" />
+                 ) : null}
+               </Button>
+@@ -195,12 +254,25 @@ export function NativeChatModelRoutePicker(props: {
+             </p>
+           ) : null}
+         </div>
+-        <div className="min-w-0 flex-1">
++        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
++          {requiresNewChat && props.onStartChat ? (
++            <p className="shrink-0 px-3 py-2 text-xs text-muted-foreground">
++              {t(
++                'modelRoute.newChatNotice',
++                'This selection opens a new chat in this project. The current chat and draft are kept.'
++              )}
++            </p>
++          ) : null}
+           {selected ? (
+             <NativeChatModelCombobox
+               key={providerId ?? 'native'}
+               choices={listed}
+-              currentValue={providerId === props.currentProvider ? props.currentValue : undefined}
++              currentValue={
++                pendingModel ??
++                (currentClient && providerId === props.currentProvider
++                  ? props.currentValue
++                  : undefined)
++              }
+               readOnly={busy || !canSelect || Boolean(unavailableReason)}
+               readOnlyReason={unavailableReason ?? (!canSelect ? props.readOnlyReason : null)}
+               busy={busy}
+@@ -214,8 +286,19 @@ export function NativeChatModelRoutePicker(props: {
+           )}
+         </div>
+       </div>
++      {requiresNewChat && props.onStartChat && pendingModel ? (
++        <div className="shrink-0 border-t border-border p-2">
++          <Button
++            className="w-full"
++            disabled={busy || Boolean(unavailableReason)}
++            onClick={() => save(pendingModel, true)}
++          >
++            {t('modelRoute.useInNewChat', 'Use {{model}} in a new chat', { model: pendingModel })}
++          </Button>
++        </div>
++      ) : null}
+       {props.catalogFallback || props.onRefresh ? (
+-        <div className="flex items-center justify-between gap-3 border-t border-border px-3 py-1 text-xs text-muted-foreground">
++        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-3 py-1 text-xs text-muted-foreground">
+           <span>
+             {providerId === undefined && props.catalogFallback
+               ? t('modelRoute.builtinCatalog', 'Built-in client models')
+@@ -234,7 +317,7 @@ export function NativeChatModelRoutePicker(props: {
+         </div>
+       ) : null}
+       {props.readOnlyReason || props.sourceError || error ? (
+-        <div className="space-y-1 border-t border-border px-3 py-2 text-xs text-muted-foreground">
++        <div className="max-h-32 shrink-0 space-y-1 overflow-y-auto border-t border-border px-3 py-2 text-xs text-muted-foreground scrollbar-sleek">
+           {props.readOnlyReason ? <p>{props.readOnlyReason}</p> : null}
+           {props.sourceError ? (
+             <p>
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx
+index d56b73f..614316d 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx
+@@ -17,6 +17,7 @@ export function NativeChatReasoningCard(props: {
+   providerLabel?: string
+   options: readonly SessionOptionDescriptor[]
+   pendingIds: ReadonlySet<string>
++  error?: string | null
+   onModels: () => void
+   onSet: (descriptor: SessionOptionDescriptor, value: SessionOptionValue) => void
+   onAction: (descriptor: SessionOptionDescriptor) => void
+@@ -25,7 +26,13 @@ export function NativeChatReasoningCard(props: {
+   const effort = props.options.find(
+     (option) => option.id === 'effort' && option.kind.type === 'select'
+   )
+-  const choices = effort?.kind.type === 'select' ? orderEffortLevels(effort.kind.choices) : []
++  const choices =
++    effort?.kind.type === 'select'
++      ? [
++          ...effort.kind.choices.filter((choice) => choice.value === 'default'),
++          ...orderEffortLevels(effort.kind.choices.filter((choice) => choice.value !== 'default'))
++        ]
++      : []
+   const current = effort?.kind.currentValue
+   const [preview, setPreview] = useState<string | null>(null)
+   const index = choices.findIndex((choice) => choice.value === (preview ?? current))
+@@ -82,6 +89,11 @@ export function NativeChatReasoningCard(props: {
+             {t('modelRoute.noEffort', 'This provider has no adjustable reasoning level')}
+           </p>
+         )}
++        {props.error ? (
++          <p role="alert" className="text-xs text-destructive">
++            {props.error}
++          </p>
++        ) : null}
+       </div>
+       <NativeChatSessionOptionRows
+         options={props.options.filter((option) => option.id !== 'effort')}
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+index 42760be..9dddb32 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+@@ -3,6 +3,11 @@ import { Button } from '@/components/ui/button'
+ import { Popover, PopoverContent } from '@/components/ui/popover'
+ import { translate } from '@/i18n/i18n'
+ import { useTranslate, type Translate } from '@/i18n/use-translate'
++import { useCcSwitchProviders } from '@/hooks/use-cc-switch-providers'
++import type {
++  CcSwitchApp,
++  CcSwitchProvider
++} from '../../../../../../../shared/cc-switch/cc-switch-types'
+ import {
+   sessionOptionDispatchUnconfirmed,
+   type SessionOptionDescriptor,
+@@ -22,6 +27,7 @@ import { sayNativeChatSessionOptionTranslated as say } from './native-chat-sessi
+ import type { NativeChatOptionPickerRequest } from './native-chat-option-picker-request'
+ import { runSessionOptionSurfaceCall } from './native-chat-session-option-surface-call'
+ import { NativeChatModelRoutePicker } from './NativeChatModelRoutePicker'
++import { NativeChatModelPickerNavigation } from './NativeChatModelPickerNavigation'
+ import { NativeChatReasoningCard } from './NativeChatReasoningCard'
+ import type { NativeChatCcSwitchControl } from './use-native-chat-cc-switch'
+ import { useNativeChatPickerFocusReturn } from '../../../composer/focus/native-chat-picker-focus-return'
+@@ -56,9 +62,16 @@ export function NativeChatSessionOptionPopover(props: {
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const { model, options, pendingIds, ccSwitch } = props
++  const [browsingClient, setBrowsingClient] = useState<CcSwitchApp | undefined>(ccSwitch.app)
++  const selectedClient = browsingClient ?? ccSwitch.app
++  const alternateCatalog = useCcSwitchProviders(
++    selectedClient !== ccSwitch.app ? selectedClient : undefined
++  )
++  const browsingCurrent = selectedClient === ccSwitch.app
++  const browsingProviders = browsingCurrent ? ccSwitch.providers : alternateCatalog.providers
+   const route = ccSwitch.selection?.route
+-  const localModels = ccSwitch.app
+-    ? (getAgentSessionOptionLaunchCatalog(ccSwitch.app)?.models.map(({ id, label }) => ({
++  const localModels = selectedClient
++    ? (getAgentSessionOptionLaunchCatalog(selectedClient)?.models.map(({ id, label }) => ({
+         value: id,
+         label
+       })) ?? [])
+@@ -108,8 +121,13 @@ export function NativeChatSessionOptionPopover(props: {
+           settable: ccSwitch.selection?.canChange === true,
+           kind: {
+             type: 'select',
+-            currentValue: route.effort,
+-            choices: (ccModel?.reasoningLevels ?? []).map((value) => ({ value, label: value }))
++            currentValue: route.effort ?? 'default',
++            choices: ccModel?.reasoningLevels.length
++              ? [
++                  { value: 'default', label: t('modelRoute.defaultEffort', 'Default') },
++                  ...ccModel.reasoningLevels.map((value) => ({ value, label: value }))
++                ]
++              : []
+           }
+         }
+       ]
+@@ -145,7 +163,10 @@ export function NativeChatSessionOptionPopover(props: {
+       runSessionOptionSurfaceCall(
+         null,
+         () => {},
+-        () => ccSwitch.select({ ...route, effort: value })
++        () => {
++          const { effort: _previousEffort, ...next } = route
++          return ccSwitch.select(value === 'default' ? next : { ...next, effort: value })
++        }
+       )
+       return
+     }
+@@ -169,6 +190,20 @@ export function NativeChatSessionOptionPopover(props: {
+     setOpen(false)
+     props.onAction(descriptor)
+   }
++  const routeFor = (value: string, supplier: CcSwitchProvider, app: CcSwitchApp) => {
++    const nextModel = supplier.models.find((entry) => entry.id === value)
++    const currentEffort = effort?.kind.currentValue
++    return {
++      app,
++      providerId: supplier.id,
++      model: value,
++      ...(browsingCurrent &&
++      typeof currentEffort === 'string' &&
++      nextModel?.reasoningLevels.includes(currentEffort)
++        ? { effort: currentEffort }
++        : {})
++    }
++  }
+ 
+   return (
+     <Popover
+@@ -176,6 +211,7 @@ export function NativeChatSessionOptionPopover(props: {
+       onOpenChange={(next) => {
+         if (next) {
+           setView('models')
++          setBrowsingClient(ccSwitch.app)
+         }
+         setOpen(next && canOpen)
+       }}
+@@ -216,8 +252,8 @@ export function NativeChatSessionOptionPopover(props: {
+         collisionPadding={8}
+         className={
+           view === 'models'
+-            ? 'flex w-[34rem] max-w-(--radix-popover-content-available-width) flex-col'
+-            : 'flex w-64 max-w-(--radix-popover-content-available-width) flex-col'
++            ? 'flex max-h-(--radix-popover-content-available-height) w-[34rem] max-w-(--radix-popover-content-available-width) flex-col'
++            : 'flex max-h-(--radix-popover-content-available-height) w-64 max-w-(--radix-popover-content-available-width) flex-col overflow-hidden'
+         }
+         onOpenAutoFocus={(event) => {
+           const content = event.currentTarget
+@@ -250,33 +286,77 @@ export function NativeChatSessionOptionPopover(props: {
+           }
+         }}
+       >
++        {model.kind.type === 'select' && !model.action ? (
++          <NativeChatModelPickerNavigation view={view} onChange={setView} />
++        ) : null}
+         {view === 'reasoning' && model.kind.type === 'select' && !model.action ? (
+-          <NativeChatReasoningCard
+-            modelLabel={modelLabel}
+-            providerLabel={provider?.name}
+-            options={shownOptions}
+-            pendingIds={ccSwitch.busy ? new Set([...pendingIds, 'effort']) : pendingIds}
+-            onModels={() => setView('models')}
+-            onSet={set}
+-            onAction={act}
+-          />
++          <div className="min-h-0 overflow-y-auto scrollbar-sleek">
++            <NativeChatReasoningCard
++              modelLabel={modelLabel}
++              providerLabel={provider?.name}
++              options={shownOptions}
++              pendingIds={ccSwitch.busy ? new Set([...pendingIds, 'effort']) : pendingIds}
++              error={ccSwitch.error}
++              onModels={() => setView('models')}
++              onSet={set}
++              onAction={act}
++            />
++          </div>
+         ) : model.kind.type === 'select' && !model.action ? (
+           <NativeChatModelRoutePicker
+-            key={route?.providerId ?? 'native'}
+-            choices={model.kind.choices.length > 0 ? model.kind.choices : localModels}
+-            currentValue={route?.model ?? model.fallbackModel ?? model.kind.currentValue}
+-            currentProvider={route?.providerId}
+-            providers={ccSwitch.providers}
++            key={`${selectedClient}:${route?.providerId ?? 'native'}`}
++            client={
++              ccSwitch.available && ccSwitch.app && selectedClient
++                ? {
++                    current: ccSwitch.app,
++                    value: selectedClient,
++                    onChange: setBrowsingClient
++                  }
++                : undefined
++            }
++            choices={
++              browsingCurrent && model.kind.choices.length > 0 ? model.kind.choices : localModels
++            }
++            currentValue={
++              browsingCurrent
++                ? (route?.model ?? model.fallbackModel ?? model.kind.currentValue)
++                : undefined
++            }
++            currentProvider={browsingCurrent ? route?.providerId : undefined}
++            providers={browsingProviders}
+             canUseNative={
+               ccSwitch.available ? ccSwitch.selection?.canChange === true : model.settable
+             }
+             canChangeRoute={ccSwitch.selection?.canChange === true}
+             sourceRestriction={ccSwitch.selection?.sourceRestriction}
+             readOnlyReason={ccSwitch.available ? (ccSwitch.selection?.reason ?? null) : modelReason}
+-            sourceError={ccSwitch.error}
++            sourceError={browsingCurrent ? ccSwitch.error : alternateCatalog.error}
+             catalogFallback={model.kind.choices.length === 0 && localModels.length > 0}
+-            onRefresh={ccSwitch.available ? ccSwitch.refresh : undefined}
+-            busy={pendingIds.has(model.id) || ccSwitch.busy}
++            onRefresh={
++              ccSwitch.available
++                ? () => {
++                    ccSwitch.refresh()
++                    alternateCatalog.refresh()
++                  }
++                : undefined
++            }
++            busy={
++              pendingIds.has(model.id) ||
++              ccSwitch.busy ||
++              (!browsingCurrent && alternateCatalog.loading)
++            }
++            onStartChat={
++              ccSwitch.available && selectedClient
++                ? async (value, supplier) => {
++                    await ccSwitch.startChat(
++                      selectedClient,
++                      supplier ? routeFor(value, supplier, selectedClient) : null,
++                      value
++                    )
++                    setOpen(false)
++                  }
++                : undefined
++            }
+             onSelect={async (value, supplier) => {
+               const currentValue = route?.model ?? model.fallbackModel ?? model.kind.currentValue
+               if (
+@@ -288,17 +368,7 @@ export function NativeChatSessionOptionPopover(props: {
+                 return
+               }
+               if (supplier && ccSwitch.app) {
+-                const nextModel = supplier.models.find((entry) => entry.id === value)
+-                const currentEffort = effort?.kind.currentValue
+-                await ccSwitch.select({
+-                  app: ccSwitch.app,
+-                  providerId: supplier.id,
+-                  model: value,
+-                  ...(typeof currentEffort === 'string' &&
+-                  nextModel?.reasoningLevels.includes(currentEffort)
+-                    ? { effort: currentEffort }
+-                    : {})
+-                })
++                await ccSwitch.select(routeFor(value, supplier, ccSwitch.app))
+               } else {
+                 await (ccSwitch.available ? ccSwitch.select(null, value) : props.onPickModel(value))
+               }
+diff --git a/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts b/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts
+index 3d20a5a..9f445b8 100644
+--- a/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts
++++ b/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts
+@@ -1,7 +1,9 @@
+ import { useCallback, useEffect, useRef, useState } from 'react'
+ import { useCcSwitchProviders } from '@/hooks/use-cc-switch-providers'
++import { openModelRouteChat } from '@/lib/agent-session/launch/open-model-route-chat'
+ import {
+   isCcSwitchApp,
++  type CcSwitchApp,
+   type CcSwitchRoute,
+   type CcSwitchSelection
+ } from '../../../../../../../shared/cc-switch/cc-switch-types'
+@@ -97,7 +99,17 @@ export function useNativeChatCcSwitch(sessionId: string | undefined, agent: stri
+     error: selectionError ?? catalog.error,
+     busy,
+     refresh,
+-    select
++    select,
++    startChat: async (
++      client: CcSwitchApp,
++      route: CcSwitchRoute | null,
++      model: string
++    ): Promise<void> => {
++      if (!api || !sessionId || current.current !== sessionId) {
++        throw new Error('当前会话暂时不能创建新的模型会话。')
++      }
++      await openModelRouteChat(sessionId, client, route, model)
++    }
+   }
+ }
+ 
+diff --git a/src/renderer/src/i18n/locales/en.json b/src/renderer/src/i18n/locales/en.json
+index c8584f8..0af5c58 100644
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -112,6 +112,11 @@
+     }
+   },
+   "modelRoute": {
++    "claudeClient": "Claude Code",
++    "codexClient": "Codex",
++    "clients": "AI clients",
++    "newChatNotice": "This selection opens a new chat in this project. The current chat and draft are kept.",
++    "useInNewChat": "Use {{model}} in a new chat",
+     "openai": "OpenAI",
+     "anthropic": "Anthropic",
+     "allBrands": "All AI providers",
+diff --git a/src/renderer/src/i18n/locales/zh.json b/src/renderer/src/i18n/locales/zh.json
+index a81c59d..b3b76e3 100644
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -112,6 +112,11 @@
+     }
+   },
+   "modelRoute": {
++    "claudeClient": "Claude Code",
++    "codexClient": "Codex",
++    "clients": "AI 客户端",
++    "newChatNotice": "此选择将在当前项目中新建会话，原会话和草稿会保留。",
++    "useInNewChat": "在新会话中使用 {{model}}",
+     "openai": "OpenAI",
+     "anthropic": "Anthropic",
+     "allBrands": "全部 AI 提供商",
+@@ -128,7 +133,7 @@
+     "sourceError": "CC Switch：{{error}}",
+     "defaultEffort": "默认",
+     "modelSettings": "模型设置",
+-    "reasoning": "推理等级",
++    "reasoning": "思考等级",
+     "noEffort": "此来源未提供可调的推理等级"
+   },
+   "ccSwitchAccounts": {
+diff --git a/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab-args.ts b/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab-args.ts
+index 6e04599..4c29a26 100644
+--- a/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab-args.ts
++++ b/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab-args.ts
+@@ -5,6 +5,7 @@ import type { ExecutionHostId } from '../../../../../../shared/execution-host/ex
+ import type { StructuredLaunchTerminal } from '@/lib/agent-session/launch/structured-agent-session-launch-admission'
+ import type { LaunchAgentInNewTabRequest } from '@/lib/agent-session/launch/new-tab/launch-agent-in-new-tab-host-agents'
+ import type { NativeChatComposerFocusIntent } from '@/components/native-chat/composer/focus/native-chat-composer-focus-intent'
++import type { CcSwitchRoute } from '../../../../../../shared/cc-switch/cc-switch-types'
+ 
+ export type LaunchAgentInNewTabArgs = LaunchAgentInNewTabRequest & {
+   requestedSurface?: AgentSessionLaunchRequest['requestedSurface']
+@@ -29,6 +30,7 @@ export type LaunchAgentInNewTabArgs = LaunchAgentInNewTabRequest & {
+   /** The launch's saved choice; a chat seeds it and a terminal applies it as flags. */
+   sessionOptions?: Readonly<Record<string, string>>
+   chatSessionOptions?: Readonly<Record<string, string>>
++  ccSwitchRoute?: CcSwitchRoute
+   /** On terminals, a flag `agentArgs` sets itself wins over the inherited saved choice. */
+   sessionOptionsYieldToAgentArgs?: true
+   initialCwd?: string | null
+@@ -60,6 +62,8 @@ export type LaunchAgentInNewTabArgs = LaunchAgentInNewTabRequest & {
+   beforeSurfaceOpen?: (
+     surface: { kind: 'local-terminal' } | { kind: 'host-published' }
+   ) => boolean | void
++  /** Recheck a source-bound action after host admission, before sending create. */
++  beforeCreate?: () => boolean
+   /** Opens instead of this agent's terminal when the host declines its structured chat. */
+   onStructuredHostDeclined?: () => StructuredLaunchTerminal
+ }
+@@ -67,6 +71,7 @@ export type LaunchAgentInNewTabArgs = LaunchAgentInNewTabRequest & {
+ export function snapshotAgentTabLaunchArgs(args: LaunchAgentInNewTabArgs): LaunchAgentInNewTabArgs {
+   return {
+     ...args,
++    ...(args.ccSwitchRoute ? { ccSwitchRoute: { ...args.ccSwitchRoute } } : {}),
+     ...(args.sessionOptions !== undefined ? { sessionOptions: { ...args.sessionOptions } } : {}),
+     ...(args.chatSessionOptions !== undefined
+       ? { chatSessionOptions: { ...args.chatSessionOptions } }
+diff --git a/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab.ts b/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab.ts
+index ad76cb6..8f7d3ed 100644
+--- a/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab.ts
++++ b/src/renderer/src/lib/agent-session/launch/new-tab/launch-agent-in-new-tab.ts
+@@ -99,6 +99,8 @@ function openAgentInNewTab(
+     promptDelivery: routePromptDelivery,
+     tuiCustomization: { cwd: initialCwd },
+     ...(sessionOptions ? { launchOptions: sessionOptions } : {}),
++    ...(args.ccSwitchRoute ? { ccSwitchRoute: args.ccSwitchRoute } : {}),
++    ...(args.beforeCreate ? { beforeCreate: args.beforeCreate } : {}),
+     ...(args.chatSessionOptions !== undefined
+       ? { chatLaunchOptions: args.chatSessionOptions }
+       : {}),
+diff --git a/src/renderer/src/lib/agent-session/launch/open-model-route-chat.ts b/src/renderer/src/lib/agent-session/launch/open-model-route-chat.ts
+new file mode 100644
+index 0000000..5120816
+--- /dev/null
++++ b/src/renderer/src/lib/agent-session/launch/open-model-route-chat.ts
+@@ -0,0 +1,92 @@
++import {
++  isCcSwitchApp,
++  isCcSwitchModelId,
++  isCcSwitchRoute,
++  type CcSwitchApp,
++  type CcSwitchRoute
++} from '../../../../../shared/cc-switch/cc-switch-types'
++import { LOCAL_EXECUTION_HOST_ID } from '../../../../../shared/execution-host/execution-host'
++import { createNonSecureContextUuid } from '../../../../../shared/identifiers/non-secure-context-uuid'
++import { useAppStore } from '@/store/index'
++import { legacyStructuredChatRenameOwner } from '@/runtime/native-chat/session-ownership/structured-agent-session-owner'
++import {
++  structuredChatTabBySessionId,
++  structuredChatWorkspacesBySessionId,
++  workspaceTabs
++} from '../tab-identity/structured-chat-tab-index'
++import { launchAgentInNewTabWithOutcome } from './new-tab/launch-agent-in-new-tab'
++import { settleAgentTabLaunch } from './new-tab/launch-agent-in-new-tab-host-agents'
++
++function modelRouteChatSource(sourceSessionId: string) {
++  const state = useAppStore.getState()
++  const workspaces = structuredChatWorkspacesBySessionId(
++    state.unifiedTabsByWorktree,
++    sourceSessionId
++  )
++  const workspaceId = workspaces.length === 1 ? workspaces[0] : undefined
++  const tab =
++    workspaceId &&
++    structuredChatTabBySessionId(state.unifiedTabsByWorktree, workspaceId, sourceSessionId)
++  if (
++    !tab ||
++    tab.worktreeId !== workspaceId ||
++    workspaceTabs(state.unifiedTabsByWorktree, workspaceId)?.filter(
++      (candidate) =>
++        candidate.contentType === 'agent-session' && candidate.entityId === sourceSessionId
++    ).length !== 1 ||
++    legacyStructuredChatRenameOwner(state, tab) !== LOCAL_EXECUTION_HOST_ID
++  ) {
++    return null
++  }
++  return { worktreeId: tab.worktreeId, groupId: tab.groupId, tabId: tab.id }
++}
++
++/** A separate empty conversation owns the chosen route; the source keeps its history and draft. */
++export async function openModelRouteChat(
++  sourceSessionId: string,
++  app: CcSwitchApp,
++  route: CcSwitchRoute | null,
++  model: string
++): Promise<void> {
++  if (
++    !isCcSwitchApp(app) ||
++    !isCcSwitchModelId(model) ||
++    (route !== null && (!isCcSwitchRoute(route) || route.app !== app || route.model !== model))
++  ) {
++    throw new Error('The selected model route does not match the new chat.')
++  }
++  const source = modelRouteChatSource(sourceSessionId)
++  if (!source) {
++    throw new Error('The source chat must belong to one workspace on this computer.')
++  }
++  const sourceUnchanged = (): boolean => {
++    const current = modelRouteChatSource(sourceSessionId)
++    return (
++      current !== null &&
++      current.tabId === source.tabId &&
++      current.worktreeId === source.worktreeId &&
++      current.groupId === source.groupId
++    )
++  }
++  const result = launchAgentInNewTabWithOutcome({
++    requestId: createNonSecureContextUuid(),
++    requestedSurface: 'chat',
++    selectedExecutionHostId: LOCAL_EXECUTION_HOST_ID,
++    workspaceExecutionHostId: LOCAL_EXECUTION_HOST_ID,
++    worktreeId: source.worktreeId,
++    groupId: source.groupId,
++    agent: app,
++    sessionOptions: { model, ...(route?.effort ? { effort: route.effort } : {}) },
++    ...(route ? { ccSwitchRoute: { ...route } } : {}),
++    beforeSurfaceOpen: sourceUnchanged,
++    beforeCreate: sourceUnchanged,
++    onStructuredHostDeclined: () => ({ opened: false })
++  })
++  const settlement = await settleAgentTabLaunch(result)
++  if (settlement.kind !== 'structured') {
++    if (settlement.kind === 'failed' && settlement.error instanceof Error) {
++      throw settlement.error
++    }
++    throw new Error('The new model chat could not be confirmed. Check its tab before trying again.')
++  }
++}
+diff --git a/src/renderer/src/lib/agent-session/launch/routing/agent-session-launch-plan.ts b/src/renderer/src/lib/agent-session/launch/routing/agent-session-launch-plan.ts
+index b3fa0df..213710c 100644
+--- a/src/renderer/src/lib/agent-session/launch/routing/agent-session-launch-plan.ts
++++ b/src/renderer/src/lib/agent-session/launch/routing/agent-session-launch-plan.ts
+@@ -38,6 +38,7 @@ import type {
+ import type { TuiAgent } from '../../../../../../shared/agent-launch/catalog/tui-agent'
+ import type { NativeChatLaunchPromptDelivery } from '../prompt/native-chat-launch-prompt-delivery'
+ import type { StructuredAgentLaunchOptions } from '../structured-agent-session-launch-callers'
++import type { CcSwitchRoute } from '../../../../../../shared/cc-switch/cc-switch-types'
+ 
+ export type AgentLaunchSurface = 'chat' | 'terminal'
+ 
+@@ -47,6 +48,8 @@ export type AgentSessionLaunchRequest = AgentLaunchRouteArgs & {
+   selectedExecutionHostId?: ExecutionHostId
+   resumeFrom?: StructuredAgentSessionResumeSource
+   forkFrom?: StructuredAgentSessionForkSource
++  ccSwitchRoute?: CcSwitchRoute
++  beforeCreate?: () => boolean
+   onPromptDelivered?: () => void
+   /** The caller keeps the prompt's text if it does not go out (notes), so no composer gets it. */
+   promptKeptByCaller?: true
+@@ -70,6 +73,8 @@ export type AgentSessionLaunchVerdict = Pick<
+   promptDelivery?: NativeChatLaunchPromptDelivery
+   resumeFrom?: StructuredAgentSessionResumeSource
+   forkFrom?: StructuredAgentSessionForkSource
++  ccSwitchRoute?: CcSwitchRoute
++  beforeCreate?: () => boolean
+   onPromptDelivered?: () => void
+   promptKeptByCaller?: true
+   draftFromScope?: string
+@@ -113,6 +118,8 @@ function structuredLaunchOptions(verdict: AgentSessionLaunchVerdict): Structured
+     ...(verdict.promptDelivery ? { promptDelivery: verdict.promptDelivery } : {}),
+     ...(verdict.resumeFrom ? { resumeFrom: verdict.resumeFrom } : {}),
+     ...(verdict.forkFrom ? { forkFrom: verdict.forkFrom } : {}),
++    ...(verdict.ccSwitchRoute ? { ccSwitchRoute: verdict.ccSwitchRoute } : {}),
++    ...(verdict.beforeCreate ? { beforeCreate: verdict.beforeCreate } : {}),
+     ...(verdict.onPromptDelivered ? { onPromptDelivered: verdict.onPromptDelivered } : {}),
+     ...(verdict.promptKeptByCaller ? { promptKeptByCaller: true as const } : {}),
+     ...(verdict.draftFromScope ? { draftFromScope: verdict.draftFromScope } : {}),
+@@ -163,6 +170,7 @@ export function adoptAgentSessionLaunchVerdict(
+ ): AgentSessionLaunchPlan {
+   verdict = {
+     ...verdict,
++    ...(verdict.ccSwitchRoute ? { ccSwitchRoute: { ...verdict.ccSwitchRoute } } : {}),
+     ...(verdict.launchOptions !== undefined ? { launchOptions: { ...verdict.launchOptions } } : {}),
+     ...(verdict.chatLaunchOptions !== undefined
+       ? { chatLaunchOptions: { ...verdict.chatLaunchOptions } }
+@@ -308,6 +316,8 @@ export function planAgentSessionLaunch(
+     ...(request.promptDelivery ? { promptDelivery: request.promptDelivery } : {}),
+     ...(request.resumeFrom ? { resumeFrom: request.resumeFrom } : {}),
+     ...(request.forkFrom ? { forkFrom: request.forkFrom } : {}),
++    ...(request.ccSwitchRoute ? { ccSwitchRoute: request.ccSwitchRoute } : {}),
++    ...(request.beforeCreate ? { beforeCreate: request.beforeCreate } : {}),
+     ...(request.onPromptDelivered ? { onPromptDelivered: request.onPromptDelivered } : {}),
+     ...(request.promptKeptByCaller ? { promptKeptByCaller: true as const } : {}),
+     ...(request.launchOptions ? { launchOptions: request.launchOptions } : {}),
+diff --git a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-callers.ts b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-callers.ts
+index f0ce366..109dfb6 100644
+--- a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-callers.ts
++++ b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-callers.ts
+@@ -14,6 +14,7 @@ import type { ExecutionHostId } from '../../../../../shared/execution-host/execu
+ import type { StructuredLaunchAttempt } from './structured-agent-session-launch-request'
+ 
+ import type { StructuredAgentSessionCreateGate } from './structured-agent-session-launch-errors'
++import type { CcSwitchRoute } from '../../../../../shared/cc-switch/cc-switch-types'
+ 
+ export type StructuredAgentLaunchOptions = StructuredLaunchPromptOptions & {
+   /** The user action this start serves; only a re-delivery of it joins its chat. */
+@@ -27,6 +28,7 @@ export type StructuredAgentLaunchOptions = StructuredLaunchPromptOptions & {
+   // Conversation adoption is launch identity, not a preference; see launchIdentity.
+   resumeFrom?: StructuredAgentSessionResumeSource
+   forkFrom?: StructuredAgentSessionForkSource
++  ccSwitchRoute?: CcSwitchRoute
+   /** Client-only admission requirement; reacquired from the child after reload. */
+   forkRequiresInheritedOriginal?: boolean
+   /** The host the route decided on; read only by the caller that starts the launch. */
+diff --git a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-create-call.ts b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-create-call.ts
+index dd5f09e..e8152ff 100644
+--- a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-create-call.ts
++++ b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-create-call.ts
+@@ -132,6 +132,12 @@ export async function launchStructuredAgentSession(
+   /** A chat closed while its host was being asked issues no create. */
+   isCancelled: () => boolean = () => false
+ ): Promise<StructuredAgentLaunchReceipt> {
++  if (intent.params.ccSwitchRoute && intent.target.kind !== 'local') {
++    throw new StructuredAgentSessionCreateRefusalError(
++      'Model routes can only create chats on this computer.',
++      'structured_agent_session_unsupported'
++    )
++  }
+   // Gates only the intent it was set on, once; a user Retry builds a new intent without it.
+   if (intent.createAfter) {
+     const go = await intent.createAfter
+@@ -178,6 +184,12 @@ export async function launchStructuredAgentSession(
+     } catch {
+       // Unknown capability stays on the compatible create path.
+     }
++    if (intent.params.ccSwitchRoute && (!supported || !takesExplicitOptions)) {
++      throw new StructuredAgentSessionCreateRefusalError(
++        'The host cannot create a chat with the selected model route.',
++        'structured_agent_session_unsupported'
++      )
++    }
+     if (!intent.createPrepared) {
+       intent.createMessageSupport = supported
+       intent.prepareCreate?.(takesExplicitOptions)
+diff --git a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-intent.ts b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-intent.ts
+index 8d374a1..3ad48ac 100644
+--- a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-intent.ts
++++ b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-intent.ts
+@@ -28,6 +28,7 @@ import type { StructuredLaunchSurfaceAddress } from './structured-agent-session-
+ import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
+ import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
+ import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
++import type { CcSwitchRoute } from '../../../../../shared/cc-switch/cc-switch-types'
+ 
+ export type StructuredAgentSessionLaunchIntent = {
+   sessionId: string
+@@ -93,7 +94,8 @@ export function createStructuredAgentSessionLaunchIntent(
+   resumeFrom?: StructuredAgentSessionResumeSource,
+   hostSeedOptions?: LaunchSeed,
+   activate = true,
+-  forkFrom?: StructuredAgentSessionForkSource
++  forkFrom?: StructuredAgentSessionForkSource,
++  ccSwitchRoute?: CcSwitchRoute
+ ): StructuredAgentSessionLaunchIntent {
+   const owner = structuredAgentSessionOwnerTarget(
+     worktreeId,
+@@ -118,7 +120,8 @@ export function createStructuredAgentSessionLaunchIntent(
+     hostSeedOptions,
+     forkFrom,
+     // New chats keep the legacy id until pane keys address the tab by its own id.
+-    undefined
++    undefined,
++    ccSwitchRoute
+   )
+ }
+ 
+@@ -130,7 +133,8 @@ function buildStructuredAgentSessionLaunchIntent(
+   resumeFrom: StructuredAgentSessionResumeSource | undefined,
+   hostSeedOptions: LaunchSeed,
+   forkFrom: StructuredAgentSessionForkSource | undefined,
+-  tabId: string | undefined
++  tabId: string | undefined,
++  ccSwitchRoute: CcSwitchRoute | undefined
+ ): StructuredAgentSessionLaunchIntent {
+   const state = useAppStore.getState()
+   return {
+@@ -145,6 +149,7 @@ function buildStructuredAgentSessionLaunchIntent(
+       agent,
+       ...(resumeFrom ? { resumeFrom } : {}),
+       ...(forkFrom ? { forkFrom } : {}),
++      ...(ccSwitchRoute ? { ccSwitchRoute } : {}),
+       ...(tabId ? { tabId } : {}),
+       randomUuid: createNonSecureContextUuid
+     }),
+@@ -181,7 +186,8 @@ export function retryStructuredAgentSessionLaunchIntent(
+       fresh ? undefined : intent.params.resumeFrom,
+       intent.seedOptions,
+       intent.params.forkFrom,
+-      intent.params.tabId
++      intent.params.tabId,
++      intent.params.ccSwitchRoute
+     ),
+     forkRequiresInheritedOriginal: intent.forkRequiresInheritedOriginal,
+     explicitLaunchOptions: intent.explicitLaunchOptions
+@@ -198,6 +204,7 @@ export function restoreStructuredAgentSessionLaunchIntent(args: {
+   expectedRuntimeFence: number | null
+   resumeFrom?: StructuredAgentSessionResumeSource
+   forkFrom?: StructuredAgentSessionForkSource
++  ccSwitchRoute?: CcSwitchRoute
+   /** The chat tab's id the recorded create carries, when it names one. */
+   tabId?: string
+   /** A paired server's seed, kept with the launch so a reload shows what create runs. */
+@@ -228,6 +235,7 @@ export function restoreStructuredAgentSessionLaunchIntent(args: {
+       agent: args.agent,
+       ...(args.resumeFrom ? { resumeFrom: args.resumeFrom } : {}),
+       ...(args.forkFrom ? { forkFrom: args.forkFrom } : {}),
++      ...(args.ccSwitchRoute ? { ccSwitchRoute: { ...args.ccSwitchRoute } } : {}),
+       ...(args.tabId ? { tabId: args.tabId } : {}),
+       ...(args.firstMessage ? { firstMessage: args.firstMessage } : {}),
+       ...(args.optionsMode ? { optionsMode: args.optionsMode } : {}),
+diff --git a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-record.ts b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-record.ts
+index 1e665e2..6b4de44 100644
+--- a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-record.ts
++++ b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-record.ts
+@@ -1,7 +1,10 @@
+ import { isTuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent-config'
+ import { isAgentSessionOptions } from '../../../../../shared/agent-session/lifecycle/agent-session-record'
+ import { SendBodyStructure } from '../../../../../shared/rpc-contract/structured-agent-session/structured-agent-session-message-params'
+-import { parseExecutionHostId } from '../../../../../shared/execution-host/execution-host'
++import {
++  LOCAL_EXECUTION_HOST_ID,
++  parseExecutionHostId
++} from '../../../../../shared/execution-host/execution-host'
+ import { isAgentSessionSurfaceTabId } from '../../../../../shared/agent-session/view/agent-session-surface-tab-id'
+ import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
+ import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
+@@ -11,6 +14,8 @@ import type {
+   StructuredAgentSessionResumeSource
+ } from '../../../../../shared/agent-session/lifecycle/operations/structured-agent-session-create'
+ import type { StructuredAgentSessionLaunchIntent } from './structured-agent-session-launch-intent'
++import type { CcSwitchRoute } from '../../../../../shared/cc-switch/cc-switch-types'
++import { isStructuredAgentSessionCreateRouteValid } from '../../../../../shared/agent-session/lifecycle/operations/structured-agent-session-create'
+ 
+ export type StructuredAgentLaunchPersistedLifecycle = 'pending' | 'visibility-unknown' | 'failed'
+ 
+@@ -57,6 +62,7 @@ export type StructuredAgentLaunchPersistedRecord = {
+   expectedRuntimeFence: number | null
+   resumeFrom?: StructuredAgentSessionResumeSource
+   forkFrom?: StructuredAgentSessionForkSource
++  ccSwitchRoute?: CcSwitchRoute
+   /** The chat tab's id the create carries; absent, the tab keeps the legacy id. */
+   tabId?: string
+   firstMessage?: StructuredAgentSessionFirstMessage
+@@ -74,8 +80,16 @@ export function structuredAgentLaunchRecordFor(
+   intent: StructuredAgentSessionLaunchIntent,
+   lifecycle: StructuredAgentLaunchPersistedLifecycle
+ ): StructuredAgentLaunchPersistedRecord {
+-  const { envelope, resumeFrom, forkFrom, tabId, firstMessage, optionsMode, options } =
+-    intent.params
++  const {
++    envelope,
++    resumeFrom,
++    forkFrom,
++    ccSwitchRoute,
++    tabId,
++    firstMessage,
++    optionsMode,
++    options
++  } = intent.params
+   // A local launch re-reads this machine's settings on reload; only a paired server's seed is kept.
+   const pairedSeed = intent.target.kind === 'local' ? undefined : intent.seedOptions
+   return {
+@@ -89,6 +103,7 @@ export function structuredAgentLaunchRecordFor(
+     expectedRuntimeFence: envelope.expectedRuntimeFence,
+     ...(resumeFrom ? { resumeFrom } : {}),
+     ...(forkFrom ? { forkFrom } : {}),
++    ...(ccSwitchRoute ? { ccSwitchRoute: { ...ccSwitchRoute } } : {}),
+     ...(tabId ? { tabId } : {}),
+     ...(firstMessage ? { firstMessage } : {}),
+     ...(optionsMode ? { optionsMode } : {}),
+@@ -132,6 +147,7 @@ export function validRecord(value: unknown): value is Omit<
+   } = value
+   const resumeFrom = 'resumeFrom' in value ? value.resumeFrom : undefined
+   const forkFrom = 'forkFrom' in value ? value.forkFrom : undefined
++  const ccSwitchRoute = 'ccSwitchRoute' in value ? value.ccSwitchRoute : undefined
+   const executionHostId = 'executionHostId' in value ? value.executionHostId : undefined
+   const failedAt = 'failedAt' in value ? value.failedAt : undefined
+   const tabId = 'tabId' in value ? value.tabId : undefined
+@@ -146,6 +162,8 @@ export function validRecord(value: unknown): value is Omit<
+     typeof sessionId === 'string' &&
+     sessionId.length > 0 &&
+     isTuiAgent(agent) &&
++    isStructuredAgentSessionCreateRouteValid({ agent, ccSwitchRoute, resumeFrom, forkFrom }) &&
++    (ccSwitchRoute === undefined || executionHostId === LOCAL_EXECUTION_HOST_ID) &&
+     (lifecycle === 'pending' || lifecycle === 'visibility-unknown' || lifecycle === 'failed') &&
+     typeof clientOperationId === 'string' &&
+     typeof payloadFingerprint === 'string' &&
+diff --git a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-reload.ts b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-reload.ts
+index c288f88..52f6a04 100644
+--- a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-reload.ts
++++ b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-reload.ts
+@@ -43,6 +43,7 @@ export function restorePersistedStructuredLaunchState(
+       expectedRuntimeFence: record.expectedRuntimeFence,
+       ...(record.resumeFrom ? { resumeFrom: record.resumeFrom } : {}),
+       ...(record.forkFrom ? { forkFrom: record.forkFrom } : {}),
++      ...(record.ccSwitchRoute ? { ccSwitchRoute: record.ccSwitchRoute } : {}),
+       ...(record.tabId ? { tabId: record.tabId } : {}),
+       ...(record.seedOptions ? { seedOptions: record.seedOptions } : {}),
+       ...(record.firstMessage ? { firstMessage: record.firstMessage } : {}),
+diff --git a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-route-record.test.ts b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-route-record.test.ts
+new file mode 100644
+index 0000000..4a0768d
+--- /dev/null
++++ b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-route-record.test.ts
+@@ -0,0 +1,51 @@
++import { expect, it } from 'vitest'
++import { structuredAgentSessionCreateParams } from '../../../../../shared/agent-session/lifecycle/operations/structured-agent-session-create'
++import {
++  structuredAgentLaunchRecordFor,
++  validRecord
++} from './structured-agent-session-launch-record'
++import type { StructuredAgentSessionLaunchIntent } from './structured-agent-session-launch-intent'
++
++it('persists an empty routed create and rejects restored routes for another agent, source, or host', () => {
++  const route = {
++    app: 'claude' as const,
++    providerId: `ccs-${'a'.repeat(64)}`,
++    model: 'custom-model',
++    effort: 'high'
++  }
++  const intent: StructuredAgentSessionLaunchIntent = {
++    worktreeId: 'source-workspace',
++    sessionId: 'new-model-chat',
++    executionHostId: 'local',
++    target: { kind: 'local' },
++    agent: 'claude',
++    explicitLaunchOptions: { model: 'custom-model', effort: 'high' },
++    params: structuredAgentSessionCreateParams({
++      sessionId: 'new-model-chat',
++      worktree: 'id:source-workspace',
++      agent: 'claude',
++      ccSwitchRoute: route,
++      optionsMode: 'replace-model-selection',
++      options: { model: 'custom-model', effort: 'high' },
++      randomUuid: () => '00000000-0000-0000-0000-000000000001',
++      now: 1800000000000
++    })
++  }
++  const persisted = JSON.parse(JSON.stringify(structuredAgentLaunchRecordFor(intent, 'pending')))
++  expect(validRecord(persisted)).toBe(true)
++  expect(persisted.ccSwitchRoute).toEqual(route)
++  expect(persisted.options).toEqual({ model: 'custom-model', effort: 'high' })
++  expect(persisted.explicitLaunchOptions).toEqual({ model: 'custom-model', effort: 'high' })
++  expect(persisted.payloadFingerprint).toBe(intent.params.envelope.payloadFingerprint)
++  expect(persisted.firstMessage).toBeUndefined()
++  for (const patch of [
++    { agent: 'codex' },
++    { executionHostId: 'runtime:paired' },
++    { executionHostId: undefined },
++    { resumeFrom: { providerSessionId: 'saved-chat' } },
++    { forkFrom: { sessionId: 'source', throughItemId: 'turn' } },
++    { ccSwitchRoute: { ...route, apiKey: 'untrusted-secret' } }
++  ]) {
++    expect(validRecord({ ...persisted, ...patch })).toBe(false)
++  }
++})
+diff --git a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch.ts b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch.ts
+index f7413d8..ad7630a 100644
+--- a/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch.ts
++++ b/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch.ts
+@@ -188,7 +188,8 @@ function structuredAgentLaunchState(
+     options.resumeFrom,
+     options.hostSeedOptions,
+     options.activate,
+-    options.forkFrom
++    options.forkFrom,
++    options.ccSwitchRoute
+   )
+   // A fork inherits its source's options.
+   intent.explicitLaunchOptions =
+diff --git a/src/shared/agent-session/lifecycle/operations/structured-agent-session-create.ts b/src/shared/agent-session/lifecycle/operations/structured-agent-session-create.ts
+index c70a22a..227c590 100644
+--- a/src/shared/agent-session/lifecycle/operations/structured-agent-session-create.ts
++++ b/src/shared/agent-session/lifecycle/operations/structured-agent-session-create.ts
+@@ -3,6 +3,7 @@ import type { AgentJournalMessageItem } from '../../journal/agent-session-journa
+ import type { AgentSessionMutationEnvelope } from '../../agent-session-wire'
+ import type { z } from 'zod'
+ import type { SendBody } from '../../../rpc-contract/structured-agent-session/structured-agent-session-message-params'
++import { isCcSwitchRoute, type CcSwitchRoute } from '../../../cc-switch/cc-switch-types'
+ import {
+   createStructuredAgentSessionOperationId,
+   structuredAgentSessionCreateFingerprint
+@@ -31,6 +32,8 @@ export type StructuredAgentSessionCreateParams = {
+   firstMessage?: StructuredAgentSessionFirstMessage
+   optionsMode?: 'replace-model-selection'
+   options?: Readonly<Record<string, string>>
++  /** Local desktop creates bind this credential-free route on the executing host. */
++  ccSwitchRoute?: CcSwitchRoute
+   /** Sent only to a host advertising `AGENT_SESSION_CREATE_TAB_PLACEMENT_RUNTIME_CAPABILITY`. */
+   tabPlacement?: { groupId?: string; afterTabId?: string }
+ }
+@@ -43,6 +46,21 @@ export type StructuredAgentSessionFirstMessage = {
+   selection?: Readonly<Record<string, string>>
+ }
+ 
++export function isStructuredAgentSessionCreateRouteValid(params: {
++  agent: string
++  ccSwitchRoute?: unknown
++  resumeFrom?: unknown
++  forkFrom?: unknown
++}): boolean {
++  return (
++    params.ccSwitchRoute === undefined ||
++    (isCcSwitchRoute(params.ccSwitchRoute) &&
++      params.ccSwitchRoute.app === params.agent &&
++      params.resumeFrom === undefined &&
++      params.forkFrom === undefined)
++  )
++}
++
+ /** Share create fingerprints across clients and host recomputation; ambiguous transport failures replay this durable envelope. */
+ export function structuredAgentSessionCreateParams(args: {
+   sessionId: string
+@@ -54,11 +72,15 @@ export function structuredAgentSessionCreateParams(args: {
+   firstMessage?: StructuredAgentSessionFirstMessage
+   optionsMode?: 'replace-model-selection'
+   options?: Readonly<Record<string, string>>
++  ccSwitchRoute?: CcSwitchRoute
+   /** A display hint, outside the fingerprint: a retry may name a place that moved. */
+   tabPlacement?: StructuredAgentSessionCreateParams['tabPlacement']
+   randomUuid: () => string
+   now?: number
+ }): StructuredAgentSessionCreateParams {
++  if (!isStructuredAgentSessionCreateRouteValid(args)) {
++    throw new Error('A model route must match the agent of a new conversation.')
++  }
+   if (args.forkFrom && (args.resumeFrom || args.options || args.optionsMode)) {
+     throw new Error('A fork inherits its source options and cannot also resume a conversation.')
+   }
+@@ -70,7 +92,8 @@ export function structuredAgentSessionCreateParams(args: {
+     ...(args.tabId ? { tabId: args.tabId } : {}),
+     ...(args.firstMessage ? { firstMessage: args.firstMessage } : {}),
+     ...(args.optionsMode ? { optionsMode: args.optionsMode } : {}),
+-    ...(args.options ? { options: args.options } : {})
++    ...(args.options ? { options: args.options } : {}),
++    ...(args.ccSwitchRoute ? { ccSwitchRoute: { ...args.ccSwitchRoute } } : {})
+   }
+   return {
+     envelope: {
+diff --git a/src/shared/agent-session/lifecycle/operations/structured-agent-session-mutation.ts b/src/shared/agent-session/lifecycle/operations/structured-agent-session-mutation.ts
+index 462c59c..909ef71 100644
+--- a/src/shared/agent-session/lifecycle/operations/structured-agent-session-mutation.ts
++++ b/src/shared/agent-session/lifecycle/operations/structured-agent-session-mutation.ts
+@@ -5,6 +5,7 @@ import type {
+   StructuredAgentSessionResumeSource
+ } from './structured-agent-session-create'
+ import type { StructuredAgentId } from '../provider-handles/agent-session-provider-handle'
++import type { CcSwitchRoute } from '../../../cc-switch/cc-switch-types'
+ 
+ function canonicalize(value: unknown): string {
+   if (value === null || typeof value !== 'object') {
+@@ -54,6 +55,7 @@ export function structuredAgentSessionCreateFingerprint(input: {
+   firstMessage?: StructuredAgentSessionFirstMessage
+   optionsMode?: 'replace-model-selection'
+   options?: Readonly<Record<string, string>>
++  ccSwitchRoute?: CcSwitchRoute
+ }): string {
+   return structuredAgentSessionPayloadFingerprint({
+     method: 'agentSession.create',
+@@ -68,7 +70,8 @@ export function structuredAgentSessionCreateFingerprint(input: {
+       tabId: input.tabId,
+       firstMessage: input.firstMessage,
+       optionsMode: input.optionsMode,
+-      options: input.options
++      options: input.options,
++      ccSwitchRoute: input.ccSwitchRoute
+     }
+   })
+ }
+diff --git a/src/shared/rpc-contract/structured-agent-session/structured-agent-session-params.ts b/src/shared/rpc-contract/structured-agent-session/structured-agent-session-params.ts
+index f3d8b43..a3f187d 100644
+--- a/src/shared/rpc-contract/structured-agent-session/structured-agent-session-params.ts
++++ b/src/shared/rpc-contract/structured-agent-session/structured-agent-session-params.ts
+@@ -22,6 +22,8 @@ import { AGENT_SESSION_RESPONSE_OPTION_ID_MAX_LENGTH as MAX_RESPONSE_OPTION_ID_L
+ import { AGENT_SESSION_THREAD_GOAL_OBJECTIVE_MAX_LENGTH } from '../../agent-session/thread-goals/agent-session-thread-goal-wire'
+ import { MutationEnvelope } from './structured-agent-session-mutation-envelope'
+ import { SOURCE_FIELDS, ResumeWriterAdmission } from './structured-agent-session-resume-params'
++import { isCcSwitchRoute, type CcSwitchRoute } from '../../cc-switch/cc-switch-types'
++import { isStructuredAgentSessionCreateRouteValid } from '../../agent-session/lifecycle/operations/structured-agent-session-create'
+ 
+ /** Matches the journal's bounds on one grouped prompt. */
+ 
+@@ -107,7 +109,7 @@ export const SendParams = z
+     'Choose options or selection'
+   )
+ 
+-export const CreateIntentParams = z
++const CreateIntentFields = z
+   .object({
+     envelope: MutationEnvelope,
+     worktree: Identifier('Invalid worktree selector'),
+@@ -124,10 +126,16 @@ export const CreateIntentParams = z
+       .strict()
+       .optional(),
+     options: AgentSessionOptions.optional(),
+-    optionsMode: z.literal('replace-model-selection').optional()
++    optionsMode: z.literal('replace-model-selection').optional(),
++    ccSwitchRoute: z.custom<CcSwitchRoute>(isCcSwitchRoute, 'Invalid model route').optional()
+   })
+   .strict()
+ 
++export const CreateIntentParams = CreateIntentFields.refine(
++  isStructuredAgentSessionCreateRouteValid,
++  'Invalid new-conversation model route'
++)
++
+ export const CreateParams = z.union([AttachParams, CreateIntentParams])
+ 
+ export const CancelParams = z
+@@ -205,7 +213,9 @@ export const SwitchToChatParams = OptionsParams.extend({
+         })
+         .strict()
+         .optional(),
+-      create: CreateIntentParams.omit({ firstMessage: true }).optional(),
++      create: CreateIntentFields.omit({ firstMessage: true })
++        .refine(isStructuredAgentSessionCreateRouteValid, 'Invalid new-conversation model route')
++        .optional(),
+       source: TerminalClose.required().optional()
+     })
+     .strict()

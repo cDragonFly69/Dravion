@@ -1,0 +1,426 @@
+{
+  "date": "2026-11-28",
+  "scope": "只读审计 unit-1、unit-2、unit-3、unit-7 的既有失败证据；没有重跑测试、启动进程或修改产品与测试代码。",
+  "summary": "26 项已报告失败中，19 项明确为 socket listen EPERM，4 项在 Bun 回环监听启动时报错，另 3 项 Code 进程测试在 readiness/cleanup 阶段失败且缺少子进程原始 stderr。unit-2 是 60 秒进程硬超时，不是已报告断言失败。未发现可确认的本轮 Bot 回归，也不据此宣称本次验证通过。",
+  "classificationCounts": {
+    "confirmedEnvironmentFailures": 19,
+    "probableLoopbackEnvironmentFailures": 4,
+    "probableProcessEnvironmentFailuresWithIncompleteDiagnostics": 3,
+    "batchTimeouts": 1,
+    "confirmedCurrentBotRegressions": 0,
+    "preexistingSecondaryTeardownErrors": 3
+  },
+  "groups": [
+    {
+      "name": "unit-1",
+      "exitCode": 1,
+      "timedOut": false,
+      "elapsedMs": 12833,
+      "fileCount": 20,
+      "failedFileCount": 6,
+      "passedTests": 77,
+      "failedTests": 15,
+      "failures": [
+        {
+          "file": "src/main/agent-hooks/server/testing/presence/server-marked-exit-overlap.test.ts",
+          "tests": [
+            {
+              "test": "overlapping command marks in a local agent's pane asks again for a mark that lands while the last one is still probing",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 689
+            }
+          ]
+        },
+        {
+          "file": "src/main/agent-hooks/server/testing/persistence/server-last-status-migration.test.ts",
+          "tests": [
+            {
+              "test": "saved agent status from an older build moves the old file into the saved rows once and keeps restoring from them",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 690
+            },
+            {
+              "test": "saved agent status from an older build never reports disabled writes saved and resumes from authoritative rows with the next writer",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 691
+            },
+            {
+              "test": "saved agent status from an older build keeps the saved rows when an old file is rejected",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 692
+            },
+            {
+              "test": "saved agent status from an older build prefers a file an older build wrote after the rows were saved",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 693
+            }
+          ]
+        },
+        {
+          "file": "src/main/agent-hooks/server/testing/persistence/server-turn-edge-persistence.test.ts",
+          "tests": [
+            {
+              "test": "saved agent status between batched saves saves a turn edge within a second, writing only that pane",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 694
+            },
+            {
+              "test": "saved agent status between batched saves still runs the batched save while turn edges keep arriving",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 695
+            },
+            {
+              "test": "saved agent status between batched saves retries a failed batched save as a batch",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 696
+            }
+          ]
+        },
+        {
+          "file": "src/main/agent-hooks/server/testing/providers/claude/server-claude-stop-reply-model.test.ts",
+          "tests": [
+            {
+              "test": "takes a /model switch from the Stop reply when no statusline post arrives",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 697
+            },
+            {
+              "test": "keeps the model a statusline reports while the Stop reply is read",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 698
+            },
+            {
+              "test": "keeps the 1M window the session started with, which replies do not name",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 699
+            }
+          ]
+        },
+        {
+          "file": "src/main/agent-hooks/server/testing/providers/claude/server-claude-opencode-replay.test.ts",
+          "tests": [
+            {
+              "test": "does not mark an OpenCode session as Claude when OpenCode replays Claude hooks",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1"
+              ],
+              "logLine": 700
+            }
+          ]
+        },
+        {
+          "file": "src/main/agent-hooks/server/testing/providers/codex/server-async-question-awake-lease.test.ts",
+          "tests": [
+            {
+              "test": "keeps the awake lease while Codex works behind a question for over two hours",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1",
+                "TypeError: unbind is not a function"
+              ],
+              "logLine": 701
+            },
+            {
+              "test": "releases the lease while Codex reports itself blocked behind a question",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1",
+                "TypeError: unbind is not a function"
+              ],
+              "logLine": 702
+            },
+            {
+              "test": "keeps a wait over a question fresh while other calls repeat its row",
+              "errors": [
+                "Error: listen EPERM: operation not permitted 127.0.0.1",
+                "TypeError: unbind is not a function"
+              ],
+              "logLine": 703
+            }
+          ]
+        }
+      ],
+      "evidence": [
+        "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-1.json",
+        "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-1.txt"
+      ],
+      "classification": "confirmed_environment",
+      "analysis": "6 文件的全部 15 项失败均为 AgentHookServer 启动时 listen EPERM: operation not permitted 127.0.0.1；测试主体未获得可用监听器。awake-lease 的 3 项额外出现 unbind is not a function，是 beforeEach 第 38 行 await server.start 失败导致第 39 行未赋值，而 afterEach 第 52 行仍调用 unbind。相同二次错误已存在于本日早先 Code 工作台 migration-unit-1.txt，不是本轮新增 Bot 回归。",
+      "assertionAssessment": "没有实际值/期望值差异；fixture/server 启动错误使业务断言无法完成。"
+    },
+    {
+      "name": "unit-3",
+      "exitCode": 1,
+      "timedOut": false,
+      "elapsedMs": 8898,
+      "fileCount": 20,
+      "failedFileCount": 3,
+      "passedTests": 126,
+      "failedTests": 7,
+      "failures": [
+        {
+          "file": "src/main/code-workbench/code-server-auth.test.ts",
+          "tests": [
+            {
+              "test": "Code server authentication authenticates by POST without credentials in the URL or following redirects",
+              "errors": [
+                "Error: Failed to start server. Is port 0 in use?"
+              ],
+              "logLine": 631
+            }
+          ]
+        },
+        {
+          "file": "src/main/code-workbench/code-server-extension-bridge.test.ts",
+          "tests": [
+            {
+              "test": "Code extension bridge accepts the extension, sends real commands, and fails closed on root change and disconnect",
+              "errors": [
+                "Error: Failed to start server. Is port 0 in use?"
+              ],
+              "logLine": 643
+            },
+            {
+              "test": "Code extension bridge forwards folder requests only from a ready authenticated extension with a valid root and path",
+              "errors": [
+                "Error: Failed to start server. Is port 0 in use?"
+              ],
+              "logLine": 657
+            },
+            {
+              "test": "Code extension bridge denies a browser websocket even with the correct capability URL",
+              "errors": [
+                "Error: Failed to start server. Is port 0 in use?"
+              ],
+              "logLine": 671
+            }
+          ]
+        },
+        {
+          "file": "src/main/code-workbench/code-server-process.test.ts",
+          "tests": [
+            {
+              "test": "Code server process retirement retires its real supervisor, server and separately grouped child",
+              "errors": [
+                "Error: Could not verify that every Code server process exited."
+              ],
+              "logLine": 685
+            },
+            {
+              "test": "Code server process retirement owner-pipe EOF cleans detached descendants without Electron quit hooks",
+              "errors": [
+                "Error: Controlled Code process exited before readiness"
+              ],
+              "logLine": 697
+            },
+            {
+              "test": "Code server process retirement server crash retires independently grouped descendants from their observed identities",
+              "errors": [
+                "Error: Controlled Code process exited before readiness"
+              ],
+              "logLine": 698
+            }
+          ]
+        }
+      ],
+      "evidence": [
+        "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-3.json",
+        "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-3.txt"
+      ],
+      "classification": "mixed_probable_environment_unconfirmed_process_diagnostics",
+      "analysis": "auth 1 项和 extension-bridge 3 项都在 server.listen(0, 127.0.0.1) 报 Failed to start server. Is port 0 in use?；端口 0 为系统分配，不足以据此判为端口冲突。结合相邻 Node EPERM 和同样源码此前通过，判断为高可信回环监听限制。process 的 3 项分别报清理不可验证及 readiness 前退出；fixture 要先 listen 成功才产生 ready 输出，supervisor 还依赖 ps 观察所有权。日志内 ps EPERM 出自已通过的 shared-server-pool 测试，只能证明该批环境受限，不能直接充当这 3 项子进程根因。它们未保存原始子进程 stderr，保留环境归因不确定性。",
+      "assertionAssessment": "没有实际值/期望值差异。4 项未到网络行为断言；2 项 readiness 先拒绝，退出断言未执行。首项 finally 的 await running.stop 可能覆盖 ready 的原始失败，报告只保留 cleanup 错误。"
+    },
+    {
+      "name": "unit-7",
+      "exitCode": 1,
+      "timedOut": false,
+      "elapsedMs": 24990,
+      "fileCount": 20,
+      "failedFileCount": 1,
+      "passedTests": 97,
+      "failedTests": 4,
+      "failures": [
+        {
+          "file": "src/main/runtime/rpc/methods/orchestration/federation/peer-mail.test.ts",
+          "tests": [
+            {
+              "test": "agent mail between paired Orca servers carries a terminal agent mail to the paired server and its flagless reply back",
+              "errors": [
+                "Error: listen EPERM: operation not permitted /private/tmp/ov98c/orca-peer-mail-W5Nn0m/cli-a/o-13374-f241.sock"
+              ],
+              "logLine": 814
+            },
+            {
+              "test": "agent mail between paired Orca servers settles only the question a reply names when two share a thread",
+              "errors": [
+                "Error: listen EPERM: operation not permitted /private/tmp/ov98c/orca-peer-mail-mr9WRy/cli-a/o-13374-f5d9.sock"
+              ],
+              "logLine": 830
+            },
+            {
+              "test": "agent mail between paired Orca servers reports the server's delivery hold, as a local send does",
+              "errors": [
+                "Error: listen EPERM: operation not permitted /private/tmp/ov98c/orca-peer-mail-i13WHB/cli-a/o-13374-2273.sock"
+              ],
+              "logLine": 846
+            },
+            {
+              "test": "agent mail between paired Orca servers refuses new types on an old enum peer while keeping its status mail working",
+              "errors": [
+                "Error: listen EPERM: operation not permitted /private/tmp/ov98c/orca-peer-mail-Pekoyz/cli-a/o-13374-6833.sock"
+              ],
+              "logLine": 862
+            }
+          ]
+        }
+      ],
+      "evidence": [
+        "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-7.json",
+        "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-7.txt"
+      ],
+      "classification": "confirmed_environment",
+      "analysis": "peer-mail 的 4 项均在 UnixSocketTransport.start 第 59 行监听临时 Unix socket 时 EPERM；失败发生在 CLI fixture 建立阶段，邮件行为断言尚未完成。",
+      "assertionAssessment": "没有实际值/期望值差异；fixture/server 启动错误使业务断言无法完成。"
+    }
+  ],
+  "incompleteBatch": {
+    "name": "unit-2",
+    "exitCode": 143,
+    "timedOut": true,
+    "elapsedMs": 60053,
+    "jsonReportPresent": false,
+    "completedFiles": 19,
+    "observedPassedTests": 158,
+    "incompleteFiles": [
+      "src/main/browser/network/tunnels/browser-network-tunnel-destination-policy.test.ts"
+    ],
+    "completedEvidenceLines": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      31,
+      142,
+      219,
+      230
+    ],
+    "evidence": [
+      "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/result.json:393",
+      "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-2.txt:4",
+      "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-2.txt:219",
+      "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-2.txt:230"
+    ],
+    "classification": "confirmed_timeout_cause_not_proven",
+    "actualFailedAssertion": null,
+    "analysis": "result.json 记录 60,053 ms 后 exitCode 143、timedOut true；unit-2.json 未生成。20 个计划文件中 19 个有通过行，共 158 项；唯一没有完成行的是 browser-network-tunnel-destination-policy.test.ts。日志不能定位其具体卡住的测试，也不能证明该文件内部各项执行结果。",
+    "likelyTrigger": "该文件 native browser tunnel dial 两项均调用 startServer()；第 130–135 行 Promise 只在 server.listen 成功回调 resolve，没有 error reject。结合本轮其他监听 EPERM，高度怀疑监听受限导致未完成，但本文件日志没有直接 EPERM，不能升格为已确认根因。",
+    "possibleCasesFromSourceOnly": [
+      "native browser tunnel dial still reaches a dev server on host loopback by name and by address",
+      "native browser tunnel dial restores unrestricted dialing when the host opts out"
+    ],
+    "source": "src/main/browser/network/tunnels/browser-network-tunnel-destination-policy.test.ts:123",
+    "ignoredAsFailureEvidence": "cc-switch-session-change 的 10 项明确通过；后续 journal_closed stderr 不是失败断言。bot-group-rollback-fields 的 damaged post/busy/disk 日志来自通过的失败路径用例。"
+  },
+  "priorEvidence": {
+    "successfulRun": "docs/reports/assets/2026-11-28-code-workbench/verification/npm-run-verify-after-gate.result.json",
+    "selectionAndBatchResults": "docs/reports/assets/2026-11-28-code-workbench/verification/migration-after-gate-result.json",
+    "startedLocal": "2026-11-28T03:50:41+08:00",
+    "finishedLocal": "2026-11-28T03:53:08+08:00",
+    "selectedFileCount": 183,
+    "passedTestCount": 1044,
+    "scopeLimit": "该次 selectedFiles 包含全部当前失败文件和 unit-2 未完成文件，所有对应批次退出 0。它是历史对照，不是对当前全部依赖的重新验证。",
+    "preexistingTeardownFailure": "docs/reports/assets/2026-11-28-code-workbench/verification/migration-unit-1.txt:55",
+    "codeSourceHashes": [
+      {
+        "file": "src/main/code-workbench/code-server-auth.test.ts",
+        "sha256": "43b990f9bcec8a93b330ed029b74b70207ed94f7ba495c87d2a1f0bf08b45250",
+        "matchesPriorPassingRun": true
+      },
+      {
+        "file": "src/main/code-workbench/code-server-auth.ts",
+        "sha256": "fc44b51ee8cd45e4e6c1a8744c3d77551c76c470a4d9175ed603ca392dd7c9a8",
+        "matchesPriorPassingRun": true
+      },
+      {
+        "file": "src/main/code-workbench/code-server-extension-bridge.test.ts",
+        "sha256": "eb312c1895c6f6e42a35a61bdf4a16587fa50d4b515de538e3a98f09ad676206",
+        "matchesPriorPassingRun": true
+      },
+      {
+        "file": "src/main/code-workbench/code-server-extension-bridge.ts",
+        "sha256": "603a1bb072c4db8e3d01234645e30d1450709909f7a3f048cded1899a6dc8583",
+        "matchesPriorPassingRun": true
+      },
+      {
+        "file": "src/main/code-workbench/code-server-process.test.ts",
+        "sha256": "1548175eccafbec66d51683e02e517ddb7794e8d2d10488e352bd21293f96922",
+        "matchesPriorPassingRun": true
+      },
+      {
+        "file": "src/main/code-workbench/code-server-process.ts",
+        "sha256": "d4b505fce5595bd8f4902492e857eeed20c973647e96a089a6747947117e940c",
+        "matchesPriorPassingRun": true
+      },
+      {
+        "file": "src/main/code-workbench/code-server-supervisor-entry.ts",
+        "sha256": "4f38554a3fbd0d9b33f5aa2b5c3abb061f3dd74f3065cde34086cdff9d558d7a",
+        "matchesPriorPassingRun": true
+      }
+    ]
+  },
+  "suggestedDisposition": {
+    "botCodeFixRequiredByThisEvidence": false,
+    "explanation": "没有足以要求修改本轮 Bot 实现的失败断言证据；保留真实未通过状态和环境限制，不跳过测试、不放宽保护逻辑。",
+    "targetedVerificationIfAuthorizedLater": "仅针对上述失败/未完成文件，在允许本地 TCP/Unix socket 和 ps/子进程观察的环境复验；Code 进程失败若仍出现，应先保存 supervisor/server stderr 与退出码。",
+    "harnessIssuesOutsideThisReadOnlyTask": [
+      "awake-lease 测试清理应识别 setup 未完成，并保留原始 listen 错误；这是已有二次清理缺陷。",
+      "browser tunnel startServer 的 listen error 应使 setup Promise 明确拒绝；缺失错误监听可能把环境失败放大成整批硬超时。",
+      "Code 进程 fixture 的 readiness 失败应保留 stderr/退出码，避免 finally cleanup 覆盖首次启动错误。"
+    ]
+  },
+  "inputSha256": {
+    "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/result.json": "2bedeffbe0dd7fcd6ff6d66d9914b48390d4a86b6092e1c8b476c39d3b0974dc",
+    "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-1.json": "991631ed4e6b5e11cfa059dc3bf505ca556afc156e0af9d08d4a68666c35c3b0",
+    "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-1.txt": "22eb8401d9d87861c1fdb6254ad4251cba76b307f89bfed7343012bbc60f4ea6",
+    "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-2.txt": "195dc7c7c83495efde62c36e9897f93e59e6bb0f6b6f86ec301b5146670f6256",
+    "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-3.json": "b00fb0c91f2371ade3edb0afaa784f7d638a01494da3dbfd00003345a8cf50d9",
+    "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-3.txt": "45f5bf12b8ff866913c8c65de97bf73f31a1fb441419185602eb1c7c96d940c9",
+    "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-7.json": "96258a8e77239f397340fc27586d6b3ecdd6ffbee441c23a5ab5b02a487ee3c0",
+    "docs/reports/assets/2026-11-28-bots-workbuddy/verification/migration/unit-7.txt": "32234266adf6260fff0b7db88282e507d6d39bb0d44689ed3393eaf8f8e44329",
+    "docs/reports/assets/2026-11-28-code-workbench/verification/migration-unit-1.txt": "6bedf2e9c60c816e52bce1b024973b29f1a7e8e0aa9b8aa91411c1cf9318856c",
+    "docs/reports/assets/2026-11-28-code-workbench/verification/migration-after-gate-result.json": "01677db8a96b8e9393e95404bffaf1079f5c5c420b534f83a0a4ac7de791a1b1",
+    "docs/reports/assets/2026-11-28-code-workbench/verification/npm-run-verify-after-gate.result.json": "a17debf4425f8976b3ad56142f8525c2db815d5ecabd390ac10665dd1523d0e3"
+  }
+}

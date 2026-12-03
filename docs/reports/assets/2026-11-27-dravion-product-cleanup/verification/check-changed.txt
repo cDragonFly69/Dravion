@@ -1,0 +1,155 @@
+check:changed: 66 changed file(s) since HEAD (56b4cb3024); running 44 check(s).
+✓ format (0.1s)
+✓ oxlint (0.6s)
+✓ typecheck (tsconfig.node, tsconfig.tc.web, tsconfig.tc.cli, tsconfig.tc.bot-evals) (1.1s)
+✓ agent-status-map-ratchet (0.9s)
+✓ daemon-blocking-call-ratchet (1.6s)
+✓ direct-link-open-ratchet (0.6s)
+✓ changed-code quality (5.5s)
+✓ e2e-typecheck-ratchet (3.1s)
+✓ bot-card-field-reader-ratchet (6.5s)
+✓ host-list-render-ratchet (0.3s)
+✓ id-only-store-write-ratchet (0.1s)
+✓ flaky-test-pattern-ratchet (3.4s)
+✓ focus-read-ratchet (2.8s)
+✓ layout-writer-ratchets (2.5s)
+✓ legacy-relay-fence-ratchet (2.4s)
+
+✗ main-sync-fs-ratchet (9.0s)
+src/main/cc-switch/cc-switch-provider.ts: 1 sync fs call(s), baseline allows 0.
+src/main/network/managed/claude-network-environment.ts: 5 sync fs call(s), baseline allows 0.
+src/main/network/managed/network-settings-store.ts: 4 sync fs call(s), baseline allows 0.
+Sync fs blocks the thread it runs on: Electron main (every window) or the daemon/orcad loop (every terminal). move CPU or SQL work to a worker, utility process or backend; async is right only for real I/O waits (node:fs/promises for filesystem waits).
+A one-shot startup or shutdown use may raise the file's count in config/main-sync-fs-baseline.txt with reviewer sign-off.
+
+✗ main-blocking-api-ratchet (12.2s)
+main-blocking-compression ratchet OK — 8 grandfathered blocking compression use(s).
+main-blocking-crypto ratchet OK — 3 grandfathered blocking crypto use(s).
+main-blocking-atomics ratchet OK — 4 grandfathered blocking atomics use(s).
+main-blocking-ipc ratchet OK — 11 grandfathered blocking ipc use(s).
+src/main/cc-switch/cc-switch-provider.ts: 7 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/dravion-tool-db.ts: 2 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/dravion-tool-ipc.ts: 1 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/image-studio/image-studio-store.ts: 14 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/knowledge/knowledge-store.ts: 31 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/knowledge/legacy-knowledge-import.ts: 15 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/translation/translation-store.ts: 19 blocking sqlite use(s), baseline allows 0.
+Move CPU or SQL work to a worker, utility process or the backend; async is right only for real I/O waits. Use asynchronous requests and replies for IPC.
+✓ max-lines-ratchet (1.9s)
+✓ memo-translate-subscription-ratchet (0.2s)
+✓ main-sync-spawn-ratchet (3.7s)
+✓ path-literal-ratchet (0.4s)
+
+✗ recurring-timer-ratchet (1.1s)
+src/renderer/src/components/dravion-tools/ImageStudioPage.tsx: 1 setInterval call(s), baseline allows 0.
+A fixed-cadence interval keeps working when nothing changes, the window is hidden or its dependency keeps failing.
+Prefer a push signal; otherwise use installWindowVisibilityInterval (renderer) or a timer that backs off and stops when idle.
+Rewriting it as a self-rescheduling setTimeout at the same fixed cadence is the same bug; review will treat it so.
+An interval whose cadence is the feature (a clock, a heartbeat with a stop) may raise the file's count in config/recurring-timer-baseline.txt with reviewer sign-off.
+✓ render-path-translate-ratchet (1.3s)
+✓ unit tests (26.8s)
+✓ repo-host-read-ratchet (1.2s)
+✓ tab-map-seam-ratchet (0.2s)
+✓ terminal-parking-ownership-ratchet (0.3s)
+✓ runtime-electron-ratchet (1.5s)
+✓ ts-nocheck-ratchet (0.8s)
+✓ unproven-pty-retirement-ratchet (0.8s)
+✓ workspace-record-read-ratchet (0.6s)
+✓ whole-hot-map-selector-ratchet (0.8s)
+✓ worktree-id-composer-ratchet (0.8s)
+✓ zod-prefer-lazy-ratchet (1.2s)
+✓ rpc params catalog (1.1s)
+
+✗ main-blocking-helper-ratchet (22.5s)
+src/main/cc-switch/cc-switch-claude-launch.ts: 2 blocking helper reference(s), baseline allows 0. Uses: auditClaudeLaunchSettings (readdirSync in src/main/network/managed/claude-network-environment.ts), resolveBoundCcSwitchCliRoute (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/cc-switch/cc-switch-codex-launch.ts: 1 blocking helper reference(s), baseline allows 0. Uses: resolveBoundCcSwitchCliRoute (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/cc-switch/cc-switch-ipc.ts: 2 blocking helper reference(s), baseline allows 0. Uses: bindCcSwitchCliRoute (SQLite in src/main/cc-switch/cc-switch-provider.ts), listCcSwitchProviders (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/cc-switch/cc-switch-provider.ts: 2 blocking helper reference(s), baseline allows 0. Uses: readDatabase (existsSync in src/main/cc-switch/cc-switch-provider.ts).
+src/main/cc-switch/cc-switch-session-route.ts: 3 blocking helper reference(s), baseline allows 0. Uses: resolveCcSwitchCliRoute (SQLite in src/main/cc-switch/cc-switch-provider.ts), resolveCcSwitchProvider (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/claude-accounts/sign-in/claude-command-process.ts: 8 blocking helper reference(s), baseline allows 7. Uses: buildWindowsHostInteractiveLoginSpawn (readFileSync in src/main/providers/shell-launch/windows/windows-interactive-login-spawn.ts), managedClaudeEnvironment (readdirSync in src/main/network/managed/claude-network-environment.ts), resolveClaudeCommand (readFileSync in src/main/wsl/filesystem/wsl-guest-windows-drive-path.ts), resolveClaudeInvocation (existsSync in src/main/wsl/execution/wsl-executable-path.ts), resolveWslExecutablePath (existsSync in src/main/wsl/execution/wsl-executable-path.ts), withCliRuntimeOnPath (statSync in src/shared/shell/command-resolution/cli-fs-reads.ts).
+src/main/claude/child-process/claude-stream-json-launch-options.ts: 3 blocking helper reference(s), baseline allows 0. Uses: managedClaudeEnvironment (readdirSync in src/main/network/managed/claude-network-environment.ts), withCcSwitchClaudeLaunch (readdirSync in src/main/network/managed/claude-network-environment.ts), withoutRejectedClaudeApiKey (existsSync in src/main/claude/configuration/claude-global-config.ts).
+src/main/claude/claude-stream-json-connection.ts: 1 blocking helper reference(s), baseline allows 0. Uses: resolveClaudeStreamJsonLaunchOptions (readdirSync in src/main/network/managed/claude-network-environment.ts).
+src/main/dravion-tools/dravion-tool-ipc.ts: 3 blocking helper reference(s), baseline allows 0. Uses: importLegacyKnowledge (SQLite in src/main/dravion-tools/knowledge/legacy-knowledge-import.ts), openToolDatabase (SQLite in src/main/dravion-tools/dravion-tool-db.ts).
+src/main/dravion-tools/image-studio/codex-image-account.ts: 2 blocking helper reference(s), baseline allows 0. Uses: resolveCodexCommandForSpawn (readFileSync in src/main/wsl/filesystem/wsl-guest-windows-drive-path.ts), withCliRuntimeOnPath (statSync in src/shared/shell/command-resolution/cli-fs-reads.ts).
+src/main/dravion-tools/knowledge/legacy-knowledge-import.ts: 6 blocking helper reference(s), baseline allows 0. Uses: indexedCards (SQLite in src/main/dravion-tools/knowledge/legacy-knowledge-import.ts), indexedRevisions (SQLite in src/main/dravion-tools/knowledge/legacy-knowledge-import.ts), workspaceFamily (SQLite in src/main/dravion-tools/knowledge/legacy-knowledge-import.ts).
+src/main/dravion-tools/translation/translation-ipc.ts: 3 blocking helper reference(s), baseline allows 0. Uses: listCcSwitchProviders (SQLite in src/main/cc-switch/cc-switch-provider.ts), openToolDatabase (SQLite in src/main/dravion-tools/dravion-tool-db.ts), resolveCcSwitchProvider (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/ipc/pty/host-env/assembly.ts: 9 blocking helper reference(s), baseline allows 8. Uses: applyOpenCodeStatusPluginEnv (existsSync in src/main/pty/shell-startup/shell-startup-env.ts), applyPtyManagedNetworkEnv (readdirSync in src/main/network/managed/claude-network-environment.ts), ensureOpenCodeStartupPromptForLaunch (lstatSync in src/shared/agent-launch/plugins/opencode/opencode-installed-plugin.ts), getManagedWslCliDir (existsSync in src/main/cli/wsl/wsl-managed-cli.ts), prependOrcaCliDirToChildPath (existsSync in src/main/cli/launchers/linux-terminal-orca-cli-shim.ts), resolveCodexShellLaunchPreflightCommand (statSync in src/main/pty/shell-startup/codex-shell-launch-preflight.ts), resolvePiAgentSourceDir (existsSync in src/main/pty/shell-startup/shell-startup-env.ts).
+src/main/ipc/pty/host-env/managed-network.ts: 1 blocking helper reference(s), baseline allows 0. Uses: managedClaudeEnvironment (readdirSync in src/main/network/managed/claude-network-environment.ts).
+src/main/ipc/register-core-handlers/register-core-handlers.ts: 20 blocking helper reference(s), baseline allows 17. Uses: installProjectRuntimeGitRouter (statSync in src/main/workspaces/execution-host/project-runtime-git-router.ts), registerAiVaultSearchHandlers (existsSync in src/main/ai-vault/scan-service/session-scanner-service-spawn.ts), registerAppHandlers (existsSync in src/main/ipc/app.ts), registerCcSwitchHandlers (SQLite in src/main/cc-switch/cc-switch-provider.ts), registerCliHandlers (realpathSync in src/main/updater/linux-package/appimage-runtime-identity.ts), registerCodexAccountHandlers (readFileSync in src/main/codex/configuration/homes/codex-pane-account-registry.ts), registerDiagnosticsHandlers (mkdirSync in src/main/ipc/diagnostics.ts), registerDravionToolHandlers (SQLite in src/main/dravion-tools/dravion-tool-ipc.ts), registerEmulatorVideoStreamHandlers (appendFileSync in src/main/emulator/emulator-probe.ts), registerEphemeralVmHandlers (existsSync in src/shared/remote-runtime/ephemeral-vm-recipes/ephemeral-vm-recipe-doctor.ts), registerNativeChatTranslationHandlers (SQLite in src/main/dravion-tools/dravion-tool-db.ts), registerNotebookHandlers (existsSync in src/main/notebook/python-environments.ts), registerNotificationHandlers (existsSync in src/main/ipc/notifications/notification-authorization-status.ts), registerOrcaProfileHandlers (existsSync in src/main/orca-profiles/profile-index-store.ts), registerOrcaUninstallHandlers (readFileSync in src/main/updater/linux-package/linux-update-package-type.ts), registerPluginHandlers (existsSync in src/main/plugins/panels/guest-isolation/plugin-frame-guest-sessions.ts), registerSessionHandlers (appendFileSync in src/main/persistence/window-save-divergence.ts), registerShellHandlers (existsSync in src/main/external-editors/external-editor-launch.ts), registerWslMoveWiring (rmSync in src/main/persistence/moving-wsl-projects/terminal-state/wsl-move-slept-scrollback.ts), resolveDesktopAuthorizedPath (realpathSync in src/main/ipc/worktrees/floating-workspace-directory.ts).
+src/main/network/managed/claude-network-environment.ts: 8 blocking helper reference(s), baseline allows 0. Uses: assertClaudeSettingsUseProtectedProxy (readdirSync in src/main/network/managed/claude-network-environment.ts), auditClaudeLaunchSettings (readdirSync in src/main/network/managed/claude-network-environment.ts), checkSettingsArgument (openSync in src/main/network/managed/claude-network-environment.ts), managedSettingsFiles (readdirSync in src/main/network/managed/claude-network-environment.ts), readSettingsFile (openSync in src/main/network/managed/claude-network-environment.ts).
+src/main/text-generation/execution/commit-message-agent-environment.ts: 4 blocking helper reference(s), baseline allows 3. Uses: managedClaudeEnvironment (readdirSync in src/main/network/managed/claude-network-environment.ts), prepareShellConfigDirEnv (existsSync in src/main/pty/shell-startup/shell-startup-env.ts), readInheritedOrShellEnvVar (existsSync in src/main/pty/shell-startup/shell-startup-env.ts), readShellStartupEnvVar (existsSync in src/main/pty/shell-startup/shell-startup-env.ts).
+Each listed helper makes a synchronous fs, child_process or SQLite call, or calls one that does. Move CPU or SQL work to a worker, utility process or the backend; async is right only for real I/O waits. Use asynchronous requests and replies for IPC.
+If a helper itself just became blocking, fix it there: every file that calls it is charged.
+Names match file-wide: a local or parameter that reuses an imported helper's name is counted; rename it.
+A one-shot startup or shutdown call may raise the file's row in config/main-blocking-helper-baseline.txt with reviewer sign-off and a trailing "# why" note.
+
+✗ localization coverage (2.6s)
+New unlocalized UI strings were found.
+Localize them or add a reviewed exclusion to the localization allowlist.
+
+src/renderer/src/components/code-mode/CodeModeHost.tsx:24:19 user-visible-call: "Code 模式还有未保存的编辑，请先保存或撤销后再关闭 Orca。"
+src/renderer/src/components/code-mode/CodeModeHost.tsx:45:18 jsx-attribute:aria-label: "Code 模式"
+src/renderer/src/components/code-mode/CodeModeHost.tsx:54:47 jsx-text: "Code 模式"
+src/renderer/src/components/code-mode/CodeModeHost.tsx:60:72 jsx-text: "个未保存"
+src/renderer/src/components/code-mode/CodeModeHost.tsx:77:42 jsx-text: "最近变更 ·"
+src/renderer/src/components/code-mode/CodeModeHost.tsx:87:13 jsx-text: "返回工作台"
+src/renderer/src/components/code-mode/CodeModeHost.tsx:102:17 jsx-attribute:title: "Orca Code 工作台"
+src/renderer/src/components/code-mode/CodeModeHost.tsx:113:13 jsx-text: "正在打开"
+src/renderer/src/components/code-mode/code-project-session.ts:45:17 user-visible-call: "请先选择一个项目工作区。"
+src/renderer/src/components/code-mode/code-project-session.ts:70:19 user-visible-call: "Code 模式还有未保存的编辑。请先保存或撤销，再打开另一个项目。"
+src/renderer/src/components/code-mode/OpenCodeProjectButton.tsx:18:13 jsx-attribute:title: "在 Code 模式打开当前项目"
+src/renderer/src/components/code-mode/OpenCodeProjectButton.tsx:21:7 jsx-text: "打开项目"
+✓ test file runners (3.2s)
+✓ compiled :has() restyle scope (1.4s)
+✓ localization catalogs (7.9s)
+✓ dead design-system classes (1.9s)
+✓ import boundaries (6.5s)
+
+✗ react-compiler-compat-ratchet (25.0s)
+::notice::src/renderer/src/components/settings/repository/identity/RepositoryIconPicker.tsx: now 0 bailout(s), baseline 2. Record it: pnpm check:react-compiler-compat-ratchet --prune
+::notice::src/renderer/src/lib/agent-session/launch/inventory/useDetectedAgents.ts: now 0 bailout(s), baseline 2. Record it: pnpm check:react-compiler-compat-ratchet --prune
+
+2 baseline row(s) improved.
+Lock it in: pnpm check:react-compiler-compat-ratchet --prune
+then commit config/react-compiler-bailout-baseline.txt.
+::error::src/renderer/src/components/dravion-tools/ImageStudioPage.tsx: 4 bailout(s), baseline allows 0.
+  src/renderer/src/components/dravion-tools/ImageStudioPage.tsx:73 (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause
+    Fix: Move the try/finally into a module-level function the component calls.
+  src/renderer/src/components/dravion-tools/ImageStudioPage.tsx:155 (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause
+    Fix: Move the try/finally into a module-level function the component calls.
+  src/renderer/src/components/dravion-tools/ImageStudioPage.tsx:78 Existing memoization could not be preserved
+    Fix: Make the useMemo/useCallback deps list exactly what the callback reads.
+  src/renderer/src/components/dravion-tools/ImageStudioPage.tsx:98 Existing memoization could not be preserved
+    Fix: Make the useMemo/useCallback deps list exactly what the callback reads.
+::error::src/renderer/src/components/dravion-tools/KnowledgePage.tsx: 2 bailout(s), baseline allows 0.
+  src/renderer/src/components/dravion-tools/KnowledgePage.tsx:121 (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause
+    Fix: Move the try/finally into a module-level function the component calls.
+  src/renderer/src/components/dravion-tools/KnowledgePage.tsx:152 (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause
+    Fix: Move the try/finally into a module-level function the component calls.
+::error::src/renderer/src/components/dravion-tools/KnowledgeReading.tsx: 2 bailout(s), baseline allows 0.
+  src/renderer/src/components/dravion-tools/KnowledgeReading.tsx:69 (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause
+    Fix: Move the try/finally into a module-level function the component calls.
+  src/renderer/src/components/dravion-tools/KnowledgeReading.tsx:58 (BuildHIR::lowerStatement) Support ThrowStatement inside of try/catch
+    Fix: Fix or isolate the pattern so the function compiles.
+::error::src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx: 1 bailout(s), baseline allows 0.
+  src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx:76 (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause
+    Fix: Move the try/finally into a module-level function the component calls.
+::error::src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx: 1 bailout(s), baseline allows 0.
+  src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx:29 Cannot access refs during render
+    Fix: Read the ref in an effect or event handler, or keep the value in state.
+::error::src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts: 1 bailout(s), baseline allows 0.
+  src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts:83 `try`/`finally` without `catch` is not supported by React Compiler
+    Fix: Move the try/finally into a module-level function the component calls.
+::error::src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx: 1 bailout(s), baseline allows 0.
+  src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx:99 (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause
+    Fix: Move the try/finally into a module-level function the component calls.
+::error::src/renderer/src/components/settings/chat/ChatTranslationSetting.tsx: 2 bailout(s), baseline allows 0.
+  src/renderer/src/components/settings/chat/ChatTranslationSetting.tsx:160 (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause
+    Fix: Move the try/finally into a module-level function the component calls.
+  src/renderer/src/components/settings/chat/ChatTranslationSetting.tsx:177 (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause
+    Fix: Move the try/finally into a module-level function the component calls.
+
+react-compiler-compat ratchet failed (10933 files, 24.9s).
+✓ localization extraction (16.8s)
+
+✗ 6 of 44 check(s) failed in 57.4s: main-sync-fs-ratchet, main-blocking-api-ratchet, recurring-timer-ratchet, main-blocking-helper-ratchet, localization coverage, react-compiler-compat-ratchet

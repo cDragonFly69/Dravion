@@ -1,0 +1,180 @@
+---
+title: Tavro skills registry & MCP
+description: Install Tavro agent skills with npx skills add. Hybrid stubs stay thin; tavro skills get serves the version-matched guide. Tavro updates its own skills without npx.
+keywords:
+  - Tavro skills
+  - npx skills add
+  - tavro-cli skill
+  - orchestration skill
+  - Tavro Computer Use skill
+  - tavro-linear skill
+  - tavro-emulator skill
+  - tavro-emulator-android skill
+  - tavro-plugin-authoring skill
+---
+
+Tavro ships **skills** that agents install into their skill directories. Public install packages are **hybrid discovery stubs**: short `SKILL.md` files that tell the agent _when_ to engage Tavro and how to load the full guide from the running CLI. Command flags live in the binary so they cannot drift from the app version.
+
+## Installable Tavro skills
+
+Use `npx skills add` with the public Tavro repo and the skill name. Default agent setup usually installs `tavro-cli`, `tavro-computer-use`, and `orchestration`.
+
+| Skill                                               | Install                                                                                   | Use it for                                                    |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| [`tavro-cli`](#tavro-cli)                             | `npx skills add https://github.com/stablyai/orca --skill tavro-cli --global`               | Worktrees, terminals, files, automations, embedded browser.   |
+| [`orchestration`](#orchestration)                   | `npx skills add https://github.com/stablyai/orca --skill orchestration --global`          | Multi-agent Runs, tasks, supervised workers, messages, gates. |
+| [`tavro-computer-use`](#tavro-computer-use)           | `npx skills add https://github.com/stablyai/orca --skill tavro-computer-use --global`      | Desktop apps via accessibility trees and safe UI actions.     |
+| [`tavro-linear`](#tavro-linear)                       | `npx skills add https://github.com/stablyai/orca --skill tavro-linear --global`            | Linear ticket read/write through `tavro linear`.               |
+| [`tavro-emulator`](#tavro-emulator)                   | `npx skills add https://github.com/stablyai/orca --skill tavro-emulator --global`          | iOS Simulator control.                                        |
+| [`tavro-emulator-android`](#tavro-emulator-android)   | `npx skills add https://github.com/stablyai/orca --skill tavro-emulator-android --global`  | Android emulator/device via adb.                              |
+| [`tavro-per-workspace-env`](#tavro-per-workspace-env) | `npx skills add https://github.com/stablyai/orca --skill tavro-per-workspace-env --global` | Per-workspace environment recipes (`tavro.yaml`).              |
+| [`tavro-plugin-authoring`](#tavro-plugin-authoring)   | `npx skills add https://github.com/stablyai/orca --skill tavro-plugin-authoring --global`  | Build, debug and publish Tavro plugins.                        |
+
+## Hybrid stubs vs the live guide
+
+After `npx skills add`, agents see a short stub that says:
+
+1. Resolve the CLI executable for this session (`TAVRO_CLI_COMMAND`, `tavro-dev`, Linux `tavro-ide`, else `tavro`).
+2. Load the full guide: `tavro skills get <topic>` (or `--full` for the long guide).
+3. Run `skills get` without `--json` (it packs the guide into one escaped line); prefer `--json` for other commands, and do not invent flags from memory.
+
+```bash
+tavro skills list
+tavro skills get tavro-cli
+tavro skills get orchestration --references
+tavro skills get orchestration --reference recovery-and-cleanup
+tavro skills get orchestration --full
+```
+
+A guide's action gates name conditional references. `--reference <name>` prints one of them alone, so an agent pays for the kernel plus that document instead of the whole package; `--references` lists the names. The name may be bare (`recovery-and-cleanup`) or spelled as the guide writes it (`references/recovery-and-cleanup.md`). `--full` still prints the kernel plus every reference.
+
+Add `--json` when a script needs the guide as structured data; agents read the plain Markdown. `skills show` is an alias for `skills get`.
+
+## Keep skills up to date
+
+Tavro updates its own skills itself, with no `npx`, Git, Node or network. A copy counts as Tavro's untouched copy when its folder holds only `SKILL.md` and that file matches a version Tavro has shipped. Only those copies are rewritten, in place (the shared `~/.agents/skills/<name>` or a real folder in an agent's skills folder such as `~/.claude/skills/<name>`). Anything else is left alone and reported: **You've changed this copy**, or **A different skill already uses this name**. Tavro never deletes a folder it did not create.
+
+When this Tavro build ships a newer version of a skill you installed, the app:
+
+- Shows an **update available** nudge and badge. Update only touches locations that already hold the skill; it never adds the skill for another agent.
+- Opens **Update skills**, which lists every location and what Update does there: **No change**, **Will update**, **Will link**, or **Left alone** with the reason. A copy left alone has a **Replace** choice (off by default); Replace first moves that copy to `~/.agents/.tavro-skill-backups/`, then puts Tavro's copy in its place.
+- Runs exactly the plan you reviewed: if a folder changed after you opened the dialog, that skill reports **Changed since you reviewed it** and nothing is written there.
+- Shows the result per skill, for example `Updated · 1 left alone: You've changed this copy`, and a status-bar segment while it runs.
+
+This covers skills installed on this computer. The app does not check WSL projects, SSH hosts or paired Tavro servers yet; run `tavro skills update` there.
+
+On headless hosts (SSH, containers, CI, `tavro serve`) use the CLI. It runs the same planner on the machine that runs it and does **not** need a running Tavro app:
+
+```bash
+tavro skills install                                      # list installable names
+tavro skills install --skill tavro-cli --skill orchestration
+tavro skills install --skill tavro-cli --agent claude,codex
+tavro skills update --all --dry-run                       # what would change, and the plan digest
+tavro skills update --all
+tavro skills update --all --force                         # also replace copies left alone (backup kept)
+```
+
+- Default scope is **global**; pass `--local` for the current project only (Tavro links only into agent folders the project already has).
+- Targets the agents Tavro detects on the host plus the shared `.agents/skills` folder. Use `--agent <name>[,<name>…]` to choose (the skills CLI's keys such as `claude-code` still work), or `--agent universal` for the shared folder alone.
+- `update` only touches locations that already hold the skill; `install` adds it, including for newly detected agents.
+- `--dry-run` prints the plan and its digest without writing. A real run plans again and writes only while the plan still matches.
+- `--json` works for dry runs and real runs. The exit code is 1 when a location failed or changed during the run; folders left alone are warnings.
+
+## Install and delete from the Skills page
+
+When an in-app install asks for a workspace target, search the picker by workspace name or by kind (**worktree** / **folder**). The agent picker separates directories Tavro always includes from additional agent directories you can select, so you can review the exact installation targets before continuing.
+
+To remove a scanned skill, open its actions menu and choose **Delete…**. For several skills, open the page's **More actions** menu, choose **Delete skills…**, and select the eligible results. Tavro explains why a copy cannot be deleted—for example because it is bundled, plugin-managed, read-only, or outside a removable skill folder—before you confirm. This is separate from **Manage installs**, which manages copies installed from shared links.
+
+## Share private skills between hosts
+
+Open **Skills → Share skills** to publish one skill or a bundle behind one unlisted, revocable link. Publishing requires your Tavro account. Review the included files, scripts, executables, digest, and optional release notes before you publish; each published version is immutable, so later local edits do not silently change what recipients install.
+
+Anyone with an active link can inspect and install the shared skills without signing in, so treat the link like a credential. A recipient reviews the exact version, chooses all or a subset of its skills, then selects global or workspace scope on this computer, a paired Tavro runtime, WSL, or an SSH host. Existing modified skills default to **Keep local**. Use **Skills → Manage installs** to update, roll back, or remove copies Tavro installed, and **Settings → Share Skills** to copy or revoke your active links. Revoking a link blocks future access but does not remove copies already installed.
+
+Agents can publish an explicitly named set from the CLI after you enable the separate, default-off **Settings → Share Skills → Allow agents and the Tavro CLI to publish skill links** permission:
+
+```bash
+tavro skills installed --json
+tavro skills share --skill frontend --skill testing --bundle-name "Team Toolkit" --json
+```
+
+`skills installed` returns safe selectors without exposing local paths. `skills share` accepts exact discovery IDs or unambiguous names; it does not accept arbitrary paths or `--all`.
+
+## tavro-cli
+
+```bash
+npx skills add https://github.com/stablyai/orca --skill tavro-cli --global
+```
+
+After install, load the version-matched command guide with `tavro skills get tavro-cli`. See [Tavro CLI](/docs/cli/overview).
+
+## orchestration
+
+```bash
+npx skills add https://github.com/stablyai/orca --skill orchestration --global
+```
+
+Use this when an agent should coordinate other agents through Runs, tasks, supervised workers, and decision gates. See [Orchestration](/docs/cli/orchestration). Always load `tavro skills get orchestration --full` before mutating orchestration state — the legacy `orchestration run` command is retired.
+
+<span id="computer-use" />
+
+## tavro-computer-use
+
+```bash
+npx skills add https://github.com/stablyai/orca --skill tavro-computer-use --global
+```
+
+Use this when an agent needs to inspect and operate local desktop app windows. See [Computer use](/docs/cli/computer-use).
+
+## tavro-linear
+
+```bash
+npx skills add https://github.com/stablyai/orca --skill tavro-linear --global
+```
+
+Agents should load `tavro skills get tavro-linear` before mutating tickets. Covers `issue --full`, `save-issue`, `list-issues`, relations, completion attach+comment flow, and untrusted-ticket rules. Existing `linear-tickets` installs still resolve. See [CLI reference → Linear](/docs/cli/reference#linear).
+
+## tavro-emulator
+
+```bash
+npx skills add https://github.com/stablyai/orca --skill tavro-emulator --global
+```
+
+Use this when an agent should control an iOS Simulator from inside Tavro through `tavro emulator` commands.
+
+## tavro-emulator-android
+
+```bash
+npx skills add https://github.com/stablyai/orca --skill tavro-emulator-android --global
+```
+
+Use for adb-connected Android AVDs/devices: list/boot, tap/swipe/type, hardware buttons, install/launch, permissions, accessibility tree, logcat. Load details with `tavro skills get tavro-emulator-android`.
+
+## tavro-per-workspace-env
+
+```bash
+npx skills add https://github.com/stablyai/orca --skill tavro-per-workspace-env --global
+```
+
+Use when setting up or debugging per-workspace environment recipes in `tavro.yaml`. See [Ways to run Tavro](/docs/ways-to-run#4-cloud-vms-per-workspace-environments).
+
+## tavro-plugin-authoring
+
+```bash
+npx skills add https://github.com/stablyai/orca --skill tavro-plugin-authoring --global
+```
+
+Use when an agent should make, debug, test or publish an Tavro plugin: themes, syntaxes, custom editors, TSX components panels and worker commands. Load it with `tavro skills get tavro-plugin-authoring`; its references (components, host API, events, manifest fields, CLI) are generated from the running Tavro.
+
+## Discovery sources
+
+Tavro's skill UI scans installed skill homes for Claude, Codex, Agent Skills, and **OMP** (`~/.omp/agent/skills`), so skills placed there show up without a manual symlink.
+
+## Add your own skills
+
+Any repo with a `skills/<name>/SKILL.md` file can be installed via `npx skills add`. Point your agent at internal repos to give it company-specific powers.
+
+## MCP servers
+
+Model Context Protocol (MCP) servers expose external tools to compatible agents. Each agent reads its own MCP settings, and a repo's `.mcp.json` (or `.cursor/mcp.json`) adds servers for agents working in it. **Settings → Repository → MCP configs** shows the ones a repo defines.

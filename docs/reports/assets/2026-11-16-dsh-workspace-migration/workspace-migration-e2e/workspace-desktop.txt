@@ -1,0 +1,59 @@
+
+ RUN  v5.0.5 /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+
+ ❯ test/workspace-runtime.test.ts (12 tests | 1 failed) 464ms
+   × freezes specifications, exposes metadata only, and requires matching attempt evidence for review 37ms
+ ❯ test/workspace-system.integration.test.ts (3 tests | 1 failed) 8710ms
+   ❯ workspace macOS system process (3)
+     × migrates a real legacy Swift fixture and preserves its send receipt, knowledge and native session 3676ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/workspace-runtime.test.ts > freezes specifications, exposes metadata only, and requires matching attempt evidence for review
+ZodError: [
+  {
+    "code": "unrecognized_keys",
+    "keys": [
+      "channelID",
+      "revision",
+      "index"
+    ],
+    "path": [],
+    "message": "Unrecognized keys: \"channelID\", \"revision\", \"index\""
+  }
+]
+ ❯ WorkspaceEvidence.request host/workspace-evidence.ts:144:87
+    142|       const package_ = this.package(input.packageID, scopeID, input.at…
+    143|       if (package_.specificationRevision !== input.revision) throw new…
+    144|       const file = this.file(package_, input.index), review = requirem…
+       |                                                                                       ^
+    145|         specificationSHA256: spec.sha256, itemIndex: input.index, evid…
+    146|       this.data.database.atomic(() => this.data.putObject("requirement…
+ ❯ WorkspaceRuntime.command host/workspace-runtime.ts:196:35
+ ❯ WorkspaceRuntime.request host/workspace-runtime.ts:186:25
+ ❯ test/workspace-runtime.test.ts:200:19
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  test/workspace-system.integration.test.ts > workspace macOS system process > migrates a real legacy Swift fixture and preserves its send receipt, knowledge and native session
+AssertionError: expected 'failed' to be 'succeeded' // Object.is equality
+
+Expected: "succeeded"
+Received: "failed"
+
+ ❯ test/workspace-system.integration.test.ts:88:33
+     86|     await expect.poll(() => runtime.host.engine.works()[0]?.state, { t…
+     87|     const work = runtime.host.engine.works()[0]!;
+     88|     expect(work.result.outcome).toBe("succeeded");
+       |                                 ^
+     89|     expect(runtime.host.engine.database.record<{ nativeSessionID: stri…
+     90|     expect((await runtime.request<{ capabilities: { dictation: boolean…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  2 failed | 2 passed (4)
+      Tests  2 failed | 29 passed (31)
+   Start at  01:03:17
+   Duration  8.93s (tests 96%, import 3%, transform 1%)
+

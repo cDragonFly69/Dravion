@@ -1,0 +1,237 @@
+--- before/src/renderer/src/components/native-chat/session/terminal/send/native-chat-runtime-send.ts
++++ src/renderer/src/components/native-chat/session/terminal/send/native-chat-runtime-send.ts
+@@ -15,10 +15,7 @@
+   clearUnsubmittedAgentInput,
+   type NativeChatSendOptions
+ } from './native-chat-input-clear'
+-import {
+-  NATIVE_CHAT_QUESTION_STEP_MS,
+-  NATIVE_CHAT_SUBMIT_DELAY_MS
+-} from '../../../../../../../shared/native-chat/input/questions/native-chat-answer-stepping'
++import { NATIVE_CHAT_SUBMIT_DELAY_MS } from '../../../../../../../shared/native-chat/input/questions/native-chat-answer-stepping'
+ import {
+   buildNativeChatPasteBytes,
+   NATIVE_CHAT_SUBMIT
+@@ -27,6 +24,9 @@
+   AGENT_TUI_COMMAND_KEY_INTERVAL_MS,
+   typeAgentTuiCommand
+ } from '../../../../../../../shared/agent-launch/startup/agent-tui-command-typing'
++
++// Keep selector keys separate while allowing its next render; pasted text still uses the paste guard.
++const QUESTION_CONTROL_DELAY_MS = 50
+ // Runtime send for native chat: clear any unsubmitted TUI line, write the framed
+ // body, then Enter as a SEPARATE delayed pty write. Kept apart from the pure
+ // byte builders in native-chat-send.ts so those stay IO-free and unit-testable.
+@@ -34,7 +34,7 @@
+ /** Cancellation suppresses remaining scheduled writes and is safe after completion. */
+ export type NativeChatSendHandle = {
+   cancel: (keepInput?: boolean) => void
+-  /** Time after which every scheduled write has fired and the handle can drop. */
++  /** Schedule estimate only; acknowledgment and cancellation settle through `settled`. */
+   settleAfterMs: number
+   /** Actual completion, which can outlive the nominal schedule if the renderer stalls. */
+   settled?: Promise<void>
+@@ -187,12 +187,16 @@
+     ptyId,
+     groups.map((group, index) => ({
+       data: 'raw' in group ? group.raw : buildNativeChatPasteBytes(group.text),
+-      delayBeforeMs: index === 0 ? 0 : NATIVE_CHAT_QUESTION_STEP_MS
++      delayBeforeMs:
++        index === 0
++          ? 0
++          : 'text' in groups[index - 1]!
++            ? NATIVE_CHAT_SUBMIT_DELAY_MS
++            : QUESTION_CONTROL_DELAY_MS
+     })),
+     {
+       clearInput: '',
+       stopOnUnconfirmed: !!onSettled,
+-      settleDelayMs: NATIVE_CHAT_SUBMIT_DELAY_MS,
+       onDeliverySettled: onSettled
+     }
+   )
+--- before/src/renderer/src/components/native-chat/session/terminal/send/native-chat-observed-send.ts
++++ src/renderer/src/components/native-chat/session/terminal/send/native-chat-observed-send.ts
+@@ -18,7 +18,7 @@
+ export function sendNativeChatObservedWrites(
+   ptyId: string,
+   writes: readonly NativeChatObservedWrite[],
+-  options: NativeChatSendOptions & { stopOnUnconfirmed?: boolean; settleDelayMs?: number }
++  options: NativeChatSendOptions & { stopOnUnconfirmed?: boolean }
+ ) {
+   // Dismiss answer cards only after provider acknowledgment.
+   const writeOptions = options.onDeliverySettled
+@@ -27,8 +27,7 @@
+   return enqueueNativeChatPtySend(
+     ptyId,
+     writes.reduce((total, write) => total + write.delayBeforeMs, 0) +
+-      clearConfirmDurationMs(options) +
+-      (options.settleDelayMs ?? 0),
++      clearConfirmDurationMs(options),
+     ({ isCancelled, delay, markSubmitted, markWriteStarted }) => {
+       let reportedUnconfirmed = false
+       let acknowledged = true
+@@ -49,15 +48,8 @@
+         }
+         const write = writes[index]
+         if (!write) {
+-          const finish = (): void => {
+-            options.onDeliverySettled?.(acknowledged)
+-            markSubmitted(acknowledged ? 'submitted' : 'uncertain')
+-          }
+-          if (options.settleDelayMs) {
+-            delay(options.settleDelayMs, finish)
+-          } else {
+-            finish()
+-          }
++          options.onDeliverySettled?.(acknowledged)
++          markSubmitted(acknowledged ? 'submitted' : 'uncertain')
+           return
+         }
+         const send = (): void => {
+--- before/src/renderer/src/components/native-chat/session/terminal/send/native-chat-pty-send-queue.ts
++++ src/renderer/src/components/native-chat/session/terminal/send/native-chat-pty-send-queue.ts
+@@ -10,6 +10,7 @@
+ export type NativeChatPtySendQueueHandle = {
+   /** `keepInput` skips the unsubmitted-input clear, e.g. while a dialog owns the agent's input. */
+   cancel: (keepInput?: boolean) => void
++  /** Schedule estimate only; `settled` tracks actual completion. */
+   settleAfterMs: number
+   settled: Promise<void>
+   outcome: Promise<NativeChatPtySubmissionOutcome>
+@@ -111,6 +112,9 @@
+   }
+ 
+   const markSubmitted = (value: NativeChatPtySubmissionOutcome = 'submitted'): void => {
++    if (finished) {
++      return
++    }
+     result = value
+     submitted = true
+     finishEntry()
+@@ -134,9 +138,6 @@
+           writeStarted = true
+         }
+       })
+-      if (durationMs <= 0) {
+-        markSubmitted()
+-      }
+     })
+ 
+   const runPromise =
+--- before/src/renderer/src/components/native-chat/session/terminal/send/use-native-chat-interactive-send.ts
++++ src/renderer/src/components/native-chat/session/terminal/send/use-native-chat-interactive-send.ts
+@@ -24,6 +24,8 @@
+ } from './native-chat-runtime-send'
+ import { inferQuestionAnsweredFromCurrentStatus } from '../../../../terminal-pane/agent-status/input-inference/agent-question-answered-inference'
+ import { createAgentInterruptInference } from '../../../../terminal-pane/agent-status/input-inference/agent-interrupt-inference'
++import { sendNativeChatObservedWrites } from './native-chat-observed-send'
++import { NATIVE_CHAT_QUESTION_STEP_MS } from '../../../../../../../shared/native-chat/input/questions/native-chat-answer-stepping'
+ 
+ // Agent TUIs use Escape to cancel questions or deny approvals.
+ const ESC = '\x1b'
+@@ -34,7 +36,7 @@
+     prompt: AskPrompt,
+     selections: AskAnswerSelection[],
+     onDeliverySettled?: (delivered: boolean) => void
+-  ) => { settleAfterMs: number }
++  ) => boolean
+   /** Send a raw control string (e.g. an approval option number or ESC) as-is. */
+   sendRaw: (raw: string) => void
+   /** `sendRaw` that resolves to whether the write was acknowledged; unknown delivery is false. A startup-dialog choice names its card so the host can refuse a stale one. */
+@@ -87,14 +89,14 @@
+       prompt: AskPrompt,
+       selections: AskAnswerSelection[],
+       onDeliverySettled?: (delivered: boolean) => void
+-    ): { settleAfterMs: number } => {
++    ): boolean => {
+       if (nativeChatAskRequiresTerminal(agent)) {
+         cancelInFlight()
+         onDeliverySettled?.(false)
+-        return { settleAfterMs: 0 }
++        return false
+       }
+       if (!targetPtyId || !hasAskAnswer(prompt, selections)) {
+-        return { settleAfterMs: 0 }
++        return false
+       }
+       cancelInFlight()
+       // Selector TUIs ignore pasted labels; Codex uses a different key sequence.
+@@ -137,9 +139,7 @@
+       // These writes bypass xterm.onData; infer completion only after all paced steps so an early digit cannot dismiss the wait.
+       settledHandle = handle
+       inFlightRef.current = handle
+-      return {
+-        settleAfterMs: handle.settleAfterMs
+-      }
++      return handle.settled !== undefined
+     },
+     [paneKey, targetPtyId, agent, cancelInFlight]
+   )
+@@ -155,8 +155,15 @@
+   const cancel = useCallback(() => {
+     cancelInFlight()
+     if (nativeChatStopSendsSecondEscape(agent) && targetPtyId) {
+-      // Pace the second Escape like an answer step so the TUI renders its confirm first.
+-      inFlightRef.current = sendNativeChatAskAnswer(targetPtyId, [{ raw: ESC }, { raw: ESC }])
++      // Stop's confirmation dialog keeps its own pacing, independent of answer controls.
++      inFlightRef.current = sendNativeChatObservedWrites(
++        targetPtyId,
++        [
++          { data: ESC, delayBeforeMs: 0 },
++          { data: ESC, delayBeforeMs: NATIVE_CHAT_QUESTION_STEP_MS }
++        ],
++        { clearInput: '' }
++      )
+       return
+     }
+     // Why: this Escape bypasses xterm.onData; infer like an acknowledged typed Escape, from the status before it.
+--- before/src/renderer/src/components/native-chat/prompts/NativeChatInteractiveCard.tsx
++++ src/renderer/src/components/native-chat/prompts/NativeChatInteractiveCard.tsx
+@@ -94,7 +94,8 @@
+           }
+           submittingRef.current = true
+           const attempt = ++attemptRef.current
+-          const result = sendAnswer(card.prompt, selections, (delivered) => {
++          setSubmitting(true)
++          const started = sendAnswer(card.prompt, selections, (delivered) => {
+             if (!activeRef.current || attempt !== attemptRef.current) {
+               return
+             }
+@@ -103,12 +104,10 @@
+               onDismiss()
+             }
+           })
+-          if (result.settleAfterMs <= 0) {
++          if (!started) {
+             // Keep the card retryable if its PTY disappeared before submission.
+             settle()
+-            return
+           }
+-          setSubmitting(true)
+         }}
+         onCollapse={onCollapse}
+         shouldFocus={shouldFocus}
+--- before/src/renderer/src/components/native-chat/prompts/NativeChatQuestionText.tsx
++++ src/renderer/src/components/native-chat/prompts/NativeChatQuestionText.tsx
+@@ -1,10 +1,12 @@
+-import type { ComponentProps } from 'react'
++import { memo, type ComponentProps } from 'react'
+ import { NativeChatCodeBlock } from '../markdown/code/NativeChatCodeBlock'
+ import { NativeChatMarkdown } from '../markdown/NativeChatMarkdown'
+ 
+ type QuestionTextProps = Pick<ComponentProps<typeof NativeChatMarkdown>, 'content' | 'className'>
+ 
+-export function NativeChatQuestionText({ ...props }: QuestionTextProps): React.JSX.Element {
++export const NativeChatQuestionText = memo(function NativeChatQuestionText({
++  ...props
++}: QuestionTextProps): React.JSX.Element {
+   return (
+     <NativeChatMarkdown
+       {...props}
+@@ -13,4 +15,4 @@
+       linkifyFilePaths
+     />
+   )
+-}
++})

@@ -1,0 +1,2566 @@
+--- a/src/main/cc-switch/cc-switch-official-public-catalog.ts
++++ b/src/main/cc-switch/cc-switch-official-public-catalog.ts
+@@ -1,9 +1,6 @@
+-import type {
+-  CcSwitchModel,
+-  CcSwitchOfficialModelCatalogRequest
+-} from '../../shared/cc-switch/cc-switch-types'
++import type { CcSwitchModel, CcSwitchCatalogError } from '../../shared/cc-switch/cc-switch-types'
+ import { readFetchResponseTextWithinLimit } from '../../shared/network/fetch-response-body'
+-import { getMainHttpClient, type MainHttpClient } from '../network/http-client'
++import type { MainHttpClient } from '../network/http-client'
+ import { parseCcSwitchCodexModels } from './cc-switch-codex-models'
+ import { officialBrandCatalogSource } from './cc-switch-brand-catalogs'
+ 
+@@ -15,7 +12,28 @@
+   'https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/internal/data/deprecated-models.ts'
+ const MAX_CATALOG_BYTES = 2 * 1024 * 1024
+ const REQUEST_TIMEOUT_MS = 15_000
+-const CACHE_DURATION_MS = 5 * 60_000
++
++export type OfficialCatalogDocument = {
++  url: string
++  body: string
++  etag?: string
++  lastModified?: string
++}
++
++export type OfficialCatalogRevision = {
++  models: CcSwitchModel[]
++  documents: OfficialCatalogDocument[]
++}
++
++export class OfficialCatalogError extends Error {
++  constructor(
++    readonly code: CcSwitchCatalogError,
++    message: string,
++    options?: ErrorOptions
++  ) {
++    super(message, options)
++  }
++}
+ 
+ type PublicCatalogSource = {
+   url: string
+@@ -68,7 +86,7 @@
+     .map((id) => ({ id, label: id, reasoningLevels: [] }))
+ }
+ 
+-function publicCatalogSource(brand: string): PublicCatalogSource | undefined {
++export function publicCatalogSource(brand: string): PublicCatalogSource | undefined {
+   if (brand === 'openai') {
+     return {
+       url: CODEX_CATALOG_URL,
+@@ -88,8 +106,9 @@
+ async function readPublicCatalogBody(
+   url: string,
+   send: MainHttpClient['fetch'],
+-  signal: AbortSignal
+-): Promise<string> {
++  signal: AbortSignal,
++  previous?: OfficialCatalogDocument
++): Promise<OfficialCatalogDocument> {
+   let response: Response
+   try {
+     response = await send(url, {
+@@ -98,74 +117,116 @@
+           new URL(url).hostname === 'api.github.com'
+             ? 'application/vnd.github.raw+json'
+             : 'text/markdown, text/plain, application/json, text/html',
+-        'Cache-Control': 'no-cache'
++        ...(previous?.etag
++          ? { 'If-None-Match': previous.etag }
++          : previous?.lastModified
++            ? { 'If-Modified-Since': previous.lastModified }
++            : {})
+       },
+       signal,
+       redirect: 'error',
+       credentials: 'omit',
+       cache: 'no-store'
+     })
+-  } catch {
+-    throw new Error(
+-      'Could not reach the official public model catalog. Check the connection and retry.'
+-    )
++  } catch (cause) {
++    throw new OfficialCatalogError(
++      'network',
++      'Could not reach the official public model catalog. Check the connection and retry.',
++      { cause }
++    )
++  }
++  if (response.status === 304 && previous) {
++    await response.body?.cancel()
++    return previous
+   }
+   if (!response.ok) {
+     await response.body?.cancel()
+-    throw new Error(`The official public model catalog returned HTTP ${response.status}.`)
+-  }
+-  return readFetchResponseTextWithinLimit(response, MAX_CATALOG_BYTES)
++    throw new OfficialCatalogError(
++      'network',
++      `The official public model catalog returned HTTP ${response.status}.`
++    )
++  }
++  return {
++    url,
++    body: await readFetchResponseTextWithinLimit(response, MAX_CATALOG_BYTES),
++    ...(response.headers.get('etag') ? { etag: response.headers.get('etag')! } : {}),
++    ...(response.headers.get('last-modified')
++      ? { lastModified: response.headers.get('last-modified')! }
++      : {})
++  }
+ }
+ 
+ export async function fetchOfficialPublicModelCatalog(
+   brand: string,
+   send: MainHttpClient['fetch']
+ ): Promise<CcSwitchModel[]> {
++  return (await fetchOfficialCatalogRevision(brand, send)).models
++}
++
++export async function fetchOfficialCatalogRevision(
++  brand: string,
++  send: MainHttpClient['fetch'],
++  previous?: OfficialCatalogRevision,
++  now = Date.now()
++): Promise<OfficialCatalogRevision> {
+   const source = publicCatalogSource(brand)
+   if (!source) {
+-    throw new Error('An official public model catalog is not available for this brand.')
++    throw new OfficialCatalogError(
++      'unavailable',
++      'An official public model catalog is not available for this brand.'
++    )
+   }
+   const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+-  const bodies = await Promise.all(
++  const documents = await Promise.all(
+     [source.url, ...(source.additionalUrls ?? [])].map((url) =>
+-      readPublicCatalogBody(url, send, signal)
++      readPublicCatalogBody(
++        url,
++        send,
++        signal,
++        previous?.documents.find((item) => item.url === url)
++      )
+     )
+   )
++  if (
++    previous?.models.length &&
++    documents.every(
++      (document, index) =>
++        document.url === previous.documents[index]?.url &&
++        document.body === previous.documents[index]?.body
++    ) &&
++    documents.length === previous.documents.length
++  ) {
++    return { models: previous.models, documents }
++  }
+   let models: CcSwitchModel[]
+   try {
+-    models = source.parse(bodies[0]!, bodies.slice(1))
++    models = source.parse(
++      documents[0]!.body,
++      documents.slice(1).map((document) => document.body)
++    )
+   } catch {
+-    throw new Error(
++    throw new OfficialCatalogError(
++      'invalid',
+       'The official public model catalog format could not be read. Retry after it is updated.'
+     )
+   }
+   if (models.length === 0 || models.length > 2048) {
+-    throw new Error('The official public model catalog did not contain a valid model list.')
++    throw new OfficialCatalogError(
++      'invalid',
++      'The official public model catalog did not contain a valid model list.'
++    )
+   }
+   const catalogSource = {
+     kind: 'official-public' as const,
+     url: source.url,
+-    fetchedAt: Date.now()
+-  }
+-  return models.map((model) => ({ ...model, catalogSource }))
+-}
+-
+-export function createCcSwitchOfficialPublicCatalog(http = getMainHttpClient) {
+-  const cache = new Map<string, { expiresAt: number; result: Promise<CcSwitchModel[]> }>()
+-  return (input: CcSwitchOfficialModelCatalogRequest): Promise<CcSwitchModel[]> => {
+-    const brand = input.brand ?? (input.app === 'codex' ? 'openai' : 'anthropic')
+-    const cached = cache.get(brand)
+-    if (cached && !input.refresh && cached.expiresAt > Date.now()) {
+-      return cached.result
+-    }
+-    const client = http()
+-    const result = fetchOfficialPublicModelCatalog(brand, client.fetch).catch((error: unknown) => {
+-      if (cache.get(brand)?.result === result) {
+-        cache.delete(brand)
+-      }
+-      throw error
+-    })
+-    cache.set(brand, { expiresAt: Date.now() + CACHE_DURATION_MS, result })
+-    return result
+-  }
+-}
++    fetchedAt: now
++  }
++  const unchanged =
++    previous &&
++    JSON.stringify(models) ===
++      JSON.stringify(previous.models.map(({ catalogSource: _source, ...model }) => model))
++  return {
++    models: unchanged ? previous.models : models.map((model) => ({ ...model, catalogSource })),
++    documents
++  }
++}
+--- a/src/main/cc-switch/cc-switch-brand-catalogs.ts
++++ b/src/main/cc-switch/cc-switch-brand-catalogs.ts
+@@ -132,7 +132,32 @@
+   return catalog([...section.matchAll(/<code>(qwen[a-z0-9.-]+)<\/code>/g)].map((match) => match[1]))
+ }
+ 
++function xaiModels(body: string): CcSwitchModel[] {
++  const declaration = /export\s+type\s+KnownModelId\s*=([\s\S]*?);/.exec(body)?.[1]
++  if (!declaration) {
++    throw new Error('The xAI language model declaration could not be read.')
++  }
++  const members = declaration.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\r\n]*/g, '')
++  return catalog(
++    members
++      .split('|')
++      .map((member) => member.trim())
++      .filter(Boolean)
++      .map((member) => {
++        const id = /^['"](grok-[a-z0-9.-]+)['"]$/.exec(member)?.[1]
++        if (!id) {
++          throw new Error('The xAI language model declaration has an unsupported format.')
++        }
++        return id
++      })
++  )
++}
++
+ const sources: Readonly<Record<string, OfficialBrandCatalogSource>> = {
++  xai: {
++    url: 'https://api.github.com/repos/xai-org/xai-sdk-ts/contents/src/models.ts',
++    parse: xaiModels
++  },
+   google: {
+     url: 'https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts',
+     parse: googleModels
+--- a/src/main/cc-switch/cc-switch-brand-catalogs.test.ts
++++ b/src/main/cc-switch/cc-switch-brand-catalogs.test.ts
+@@ -7,6 +7,21 @@
+     .map((model) => model.id)
+ 
+ describe('official brand catalog parsers', () => {
++  it('reads only the generated xAI language union without executing source or including media models', () => {
++    const source = [
++      'export type KnownModelId = | "grok-next" | "grok-next-fast";',
++      'export type ModelId = KnownModelId | (string & {});',
++      'export type KnownImageModelId = "grok-image";',
++      'export type KnownVideoModelId = "grok-video";',
++      'throw new Error("remote source must never execute")'
++    ].join('\n')
++    expect(ids('xai', source)).toEqual(['grok-next', 'grok-next-fast'])
++    expect(() => ids('xai', source.replace('"grok-next"', 'runRemoteCode()'))).toThrow(
++      'unsupported'
++    )
++    expect(() => ids('xai', 'export type KnownImageModelId = "grok-image";')).toThrow('declaration')
++  })
++
+   it('resolves only Google valid-model declarations without evaluating remote code', () => {
+     const source = [
+       "export const LATEST = 'gemini-next-pro';",
+--- a/src/main/cc-switch/cc-switch-ipc.ts
++++ b/src/main/cc-switch/cc-switch-ipc.ts
+@@ -1,6 +1,8 @@
+-import { ipcMain, type IpcMainInvokeEvent } from 'electron'
++import { app, ipcMain, type IpcMainInvokeEvent } from 'electron'
++import { join } from 'node:path'
+ import type { ClaudeRateLimitAccountsState } from '../../shared/agent-accounts/managed-account-types'
+ import { subscriptionProviders } from '../../shared/cc-switch/cc-switch-subscriptions'
++import { bundledOfficialModelCatalogs } from '../../shared/cc-switch/cc-switch-official-catalog-snapshot'
+ import { isAgentSessionId } from '../../shared/agent-session/lifecycle/agent-session-record'
+ import {
+   isCcSwitchApp,
+@@ -17,7 +19,8 @@
+ import { agentSessionAccountHomePath } from '../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+ import { changeCcSwitchSessionRoute } from './cc-switch-session-selection'
+ import { createCcSwitchModelCatalog } from './cc-switch-model-catalog'
+-import { createCcSwitchOfficialPublicCatalog } from './cc-switch-official-public-catalog'
++import { createCcSwitchOfficialPublicCatalog } from './cc-switch-official-catalog-cache'
++import { createOfficialCatalogFileStore } from './cc-switch-official-catalog-file'
+ 
+ function assertMainFrame(event: IpcMainInvokeEvent): void {
+   if (!isTrustedUIRenderer(event.sender) || event.senderFrame !== event.sender.mainFrame) {
+@@ -44,7 +47,12 @@
+   claudeAccounts: { listAccounts: () => ClaudeRateLimitAccountsState }
+ ): void {
+   const modelCatalog = createCcSwitchModelCatalog()
+-  const officialCatalog = createCcSwitchOfficialPublicCatalog()
++  const officialCatalog = createCcSwitchOfficialPublicCatalog({
++    initialCatalog: (brand) => bundledOfficialModelCatalogs[brand],
++    persistence: createOfficialCatalogFileStore(
++      join(app.getPath('userData'), 'official-model-catalogs')
++    )
++  })
+   const accounts: CcSwitchAccountReaders = {
+     getSettings: () => settings.getSettings(),
+     readCodexAccounts: () => accountService.listAccounts()
+@@ -97,14 +105,16 @@
+       ('brand' in input &&
+         (typeof input.brand !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(input.brand))) ||
+       ('refresh' in input && typeof input.refresh !== 'boolean') ||
+-      Object.keys(input).some((key) => !['app', 'brand', 'refresh'].includes(key))
++      ('cachedOnly' in input && typeof input.cachedOnly !== 'boolean') ||
++      Object.keys(input).some((key) => !['app', 'brand', 'refresh', 'cachedOnly'].includes(key))
+     ) {
+       throw new Error('Invalid official model catalog request.')
+     }
+     return officialCatalog({
+       app: input.app,
+       ...('brand' in input && typeof input.brand === 'string' ? { brand: input.brand } : {}),
+-      refresh: 'refresh' in input && input.refresh === true
++      refresh: 'refresh' in input && input.refresh === true,
++      cachedOnly: 'cachedOnly' in input && input.cachedOnly === true
+     })
+   })
+   ipcMain.handle('ccSwitch:selection', async (event, sessionId: unknown) => {
+--- a/src/shared/cc-switch/cc-switch-types.ts
++++ b/src/shared/cc-switch/cc-switch-types.ts
+@@ -60,7 +60,7 @@
+ export type CcSwitchApi = {
+   list(app: CcSwitchApp): Promise<CcSwitchProvider[]>
+   models(input: CcSwitchModelCatalogRequest): Promise<CcSwitchModel[]>
+-  officialModels(input: CcSwitchOfficialModelCatalogRequest): Promise<CcSwitchModel[]>
++  officialModels(input: CcSwitchOfficialModelCatalogRequest): Promise<CcSwitchOfficialCatalog>
+   accounts(app: CcSwitchApp): Promise<CcSwitchProvider[]>
+   selection(sessionId: string): Promise<CcSwitchSelection>
+   select(input: {
+@@ -80,6 +80,15 @@
+   app: CcSwitchApp
+   brand?: string
+   refresh?: boolean
++  cachedOnly?: boolean
++}
++
++export type CcSwitchCatalogError = 'unavailable' | 'network' | 'invalid' | 'storage'
++
++export type CcSwitchOfficialCatalog = {
++  models: CcSwitchModel[]
++  error: CcSwitchCatalogError | null
++  nextCheckAt: number
+ }
+ 
+ export function isCcSwitchApp(value: unknown): value is CcSwitchApp {
+--- a/src/renderer/src/hooks/use-cc-switch-model-catalog.ts
++++ b/src/renderer/src/hooks/use-cc-switch-model-catalog.ts
+@@ -1,5 +1,9 @@
+-import { useCallback, useEffect, useRef, useState } from 'react'
++import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+ import type { CcSwitchApp, CcSwitchModel } from '../../../shared/cc-switch/cc-switch-types'
++import {
++  emptyOfficialModelCatalog,
++  officialModelCatalogStore
++} from './official-model-catalog-store'
+ 
+ export function useCcSwitchModelCatalog(
+   app: CcSwitchApp | undefined,
+@@ -9,15 +13,34 @@
+ }
+ 
+ export function useOfficialModelCatalog(app: CcSwitchApp | undefined, brand?: string) {
+-  return useModelCatalog(app, undefined, brand ?? (app === 'claude' ? 'anthropic' : 'openai'))
++  const api = window.api?.ccSwitch
++  const store = app && api ? officialModelCatalogStore(api) : null
++  const selectedBrand = brand ?? (app === 'claude' ? 'anthropic' : 'openai')
++  const snapshot = useCallback(
++    () => store?.snapshot(selectedBrand) ?? emptyOfficialModelCatalog,
++    [store, selectedBrand]
++  )
++  const subscribe = useCallback(
++    (listener: () => void) => store?.subscribe(selectedBrand, listener) ?? (() => {}),
++    [store, selectedBrand]
++  )
++  const state = useSyncExternalStore(subscribe, snapshot, snapshot)
++  const reload = useCallback(() => {
++    if (app) {
++      void store?.ensure(app, selectedBrand)
++    }
++  }, [store, app, selectedBrand])
++  const refresh = useCallback(() => {
++    if (app) {
++      void store?.ensure(app, selectedBrand, true)
++    }
++  }, [store, app, selectedBrand])
++  useEffect(reload, [reload])
++  return { ...state, reload, refresh }
+ }
+ 
+-function useModelCatalog(
+-  app: CcSwitchApp | undefined,
+-  providerId?: string,
+-  officialBrand?: string
+-) {
+-  const key = `${app}:${officialBrand ? `official:${officialBrand}` : providerId}`
++function useModelCatalog(app: CcSwitchApp | undefined, providerId?: string) {
++  const key = `${app}:${providerId}`
+   const [revision, setRevision] = useState(0)
+   const forceRefreshKey = useRef<string | null>(null)
+   const [state, setState] = useState<{
+@@ -35,16 +58,14 @@
+   }, [])
+   useEffect(() => {
+     const api = window.api?.ccSwitch
+-    if (!app || !api || (!officialBrand && !providerId)) {
++    if (!app || !api || !providerId) {
+       return
+     }
+     let disposed = false
+     setState({ key, models: [], error: null, loading: true })
+     const refresh = forceRefreshKey.current === key
+     forceRefreshKey.current = null
+-    const request = officialBrand
+-      ? api.officialModels({ app, brand: officialBrand, refresh })
+-      : api.models({ app, providerId: providerId!, refresh })
++    const request = api.models({ app, providerId, refresh })
+     void request.then(
+       (models) => {
+         if (!disposed) {
+@@ -68,19 +89,14 @@
+     return () => {
+       disposed = true
+     }
+-  }, [app, providerId, officialBrand, key, revision])
++  }, [app, providerId, key, revision])
+   return {
+     ...(state?.key === key
+       ? state
+       : {
+           models: [],
+           error: null,
+-          loading: Boolean(
+-            app &&
+-            (officialBrand
+-              ? window.api?.ccSwitch?.officialModels
+-              : window.api?.ccSwitch?.models && providerId)
+-          )
++          loading: Boolean(app && window.api?.ccSwitch?.models && providerId)
+         }),
+     refresh,
+     reload
+--- a/src/renderer/src/components/ui/model-picker.tsx
++++ b/src/renderer/src/components/ui/model-picker.tsx
+@@ -52,7 +52,7 @@
+       }}
+       className={cn(
+         'group/model-picker flex min-h-0 min-w-0 flex-auto overflow-hidden',
+-        rail ? 'min-h-52 bg-muted' : 'bg-muted/30'
++        rail ? 'h-98 max-h-full bg-muted' : 'bg-muted/30'
+       )}
+     >
+       {rail}
+@@ -103,7 +103,7 @@
+             animateHeight={!rail && !fillHeight}
+             className={cn(
+               rail
+-                ? 'max-h-[min(19rem,48dvh)] min-h-0 flex-1 overscroll-contain'
++                ? 'min-h-0 max-h-none flex-1 overscroll-contain'
+                 : fillHeight
+                   ? 'min-h-0 max-h-none flex-1 overflow-hidden [&_[cmdk-list-sizer]]:h-full'
+                   : 'max-h-[min(16rem,42dvh)]'
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCatalogState.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCatalogState.tsx
+@@ -1,12 +1,24 @@
+ import { Button } from '@/components/ui/button'
+ import { useTranslate } from '@/i18n/use-translate'
++import type { CcSwitchCatalogError } from '../../../../../../../shared/cc-switch/cc-switch-types'
+ 
+ export function NativeChatModelCatalogState(props: {
+   loading: boolean
+-  error: string | null
++  error: CcSwitchCatalogError | null
+   onRetry: () => void
++  cached?: boolean
+ }) {
+   const t = useTranslate()
++  if (props.cached) {
++    return (
++      <p role="status">
++        {t(
++          'modelRoute.cachedCatalogNotice',
++          'Showing the saved model catalog. The update check failed.'
++        )}
++      </p>
++    )
++  }
+   if (props.loading) {
+     return (
+       <span role="status">
+@@ -14,23 +26,47 @@
+       </span>
+     )
+   }
++  const message =
++    props.error === 'unavailable'
++      ? t(
++          'modelRoute.catalogNotPublished',
++          'This brand’s public model catalog is not connected yet.'
++        )
++      : props.error === 'invalid'
++        ? t(
++            'modelRoute.catalogFormatChanged',
++            'The official model catalog format has changed. Enter a model ID to continue.'
++          )
++        : props.error === 'storage'
++          ? t(
++              'modelRoute.catalogStorageFailed',
++              'The local model catalog could not be read or saved. Retry to load it from the official source.'
++            )
++          : props.error
++            ? t(
++                'modelRoute.catalogNetworkFailed',
++                'The official model catalog could not be reached. Check your connection or enter a model ID.'
++              )
++            : t(
++                'modelRoute.emptyOfficialCatalog',
++                'No models were returned by the official catalog.'
++              )
+   return (
+     <div className="space-y-2 text-xs text-muted-foreground">
+-      <p role={props.error ? 'alert' : 'status'}>
+-        {props.error ??
+-          t('modelRoute.emptyOfficialCatalog', 'No models were returned by the official catalog.')}
+-      </p>
++      <p role={props.error ? 'alert' : 'status'}>{message}</p>
+       <p>
+         {t(
+           'modelRoute.customWhileOffline',
+           'You can still enter a model ID in search and use your selected API provider.'
+         )}
+       </p>
+-      <div className="flex flex-wrap justify-center gap-1">
+-        <Button size="sm" variant="ghost" onClick={props.onRetry}>
+-          {t('modelRoute.retryProviderModels', 'Retry model catalog')}
+-        </Button>
+-      </div>
++      {props.error !== 'unavailable' && (
++        <div className="flex flex-wrap justify-center gap-1">
++          <Button size="sm" variant="ghost" onClick={props.onRetry}>
++            {t('modelRoute.retryProviderModels', 'Retry model catalog')}
++          </Button>
++        </div>
++      )}
+     </div>
+   )
+ }
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+@@ -54,6 +54,7 @@
+   onBrowseBrand?: (brand: NativeChatModelBrand) => void
+   availableBrands?: ReadonlySet<NativeChatModelBrand>
+   footer?: ReactNode
++  footerReadOnlyReason?: string | null
+   railFooter?: ReactNode
+ }): React.JSX.Element {
+   const t = useTranslate()
+@@ -92,6 +93,7 @@
+         loading={remoteCatalog.loading}
+         error={remoteCatalog.error}
+         onRetry={remoteCatalog.refresh}
++        cached={choices.length > 0}
+       />
+     ) : null
+   const selected = providerId === undefined || provider !== undefined
+@@ -111,6 +113,7 @@
+       : (props.nativeReadOnlyReason ??
+         props.readOnlyReason ??
+         t('modelRoute.modelUnavailable', 'Models cannot be changed in this chat.'))
++  const readOnlyReason = unavailableReason ?? (!canSelect ? reason : null)
+   const save = (model: string, startChat: boolean): void => {
+     setSaving(true)
+     setError(null)
+@@ -287,7 +290,7 @@
+                   : undefined)
+               }
+               readOnly={busy || !canSelect || Boolean(unavailableReason)}
+-              readOnlyReason={unavailableReason ?? (!canSelect ? reason : null)}
++              readOnlyReason={readOnlyReason === props.footerReadOnlyReason ? null : readOnlyReason}
+               busy={busy}
+               onSelect={(model) => void choose(model)}
+               cliUpdate={usesNativeCatalog && !provider ? props.cliUpdate : undefined}
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+@@ -2,6 +2,7 @@
+ import { Server } from 'lucide-react'
+ import { Popover, PopoverContent } from '@/components/ui/popover'
+ import { useTranslate } from '@/i18n/use-translate'
++import { cn } from '@/lib/class-names'
+ import { useNativeChatModelBrowser } from './use-native-chat-model-browser'
+ import { useNativeChatModelSourceControls } from './use-native-chat-model-source-controls'
+ import type {
+@@ -181,6 +182,9 @@
+     alternateCatalog.refresh()
+   }
+   const modelList = model.kind.type === 'select' && !model.action
++  const footerReadOnlyReason = editingCurrentSource
++    ? (provider?.unavailableReason ?? (route ? sourceControls.routeReason : modelReason))
++    : t('modelRoute.pickModelToAdjustEffort', 'Select a model to adjust its thinking level.')
+   const reasoningCard = (
+     <NativeChatReasoningCard
+       effort={editingCurrentSource ? effort : undefined}
+@@ -192,11 +196,7 @@
+       }
+       pendingIds={pendingIds}
+       disabled={ccSwitch.busy || pendingIds.has(model.id)}
+-      disabledReason={
+-        editingCurrentSource
+-          ? (provider?.unavailableReason ?? (route ? sourceControls.routeReason : modelReason))
+-          : t('modelRoute.pickModelToAdjustEffort', 'Select a model to adjust its thinking level.')
+-      }
++      disabledReason={footerReadOnlyReason}
+       error={editingCurrentSource ? (ccSwitch.error ?? optionsReason) : null}
+       onSet={set}
+       onAction={act}
+@@ -215,13 +215,7 @@
+           ? () => sourceControls.manageAccount?.(selectedClient)
+           : undefined
+       }
+-      onBrowseSources={
+-        ccSwitch.available && selectedClient
+-          ? () => {
+-              setView('sources')
+-            }
+-          : undefined
+-      }
++      onBrowseSources={ccSwitch.available && selectedClient ? () => setView('sources') : undefined}
+       client={
+         ccSwitch.available && ccSwitch.app && selectedClient
+           ? { current: ccSwitch.app, value: selectedClient }
+@@ -281,6 +275,7 @@
+         ) : undefined
+       }
+       footer={reasoningCard}
++      footerReadOnlyReason={footerReadOnlyReason}
+     />
+   )
+   return (
+@@ -358,7 +353,10 @@
+           side="bottom"
+           sideOffset={10}
+           collisionPadding={8}
+-          className="flex max-h-(--radix-popover-content-available-height) w-[min(26rem,calc(100vw-1.5rem))] max-w-(--radix-popover-content-available-width) flex-col"
++          className={cn(
++            'flex max-h-(--radix-popover-content-available-height) w-[min(26rem,calc(100vw-1.5rem))] max-w-(--radix-popover-content-available-width) flex-col',
++            modelList && 'h-98'
++          )}
+           onEscapeKeyDown={(event) => {
+             // Radix handles Escape before the input can clear its search.
+             if (
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -265,6 +265,11 @@
+     "modelUnavailable": "Models cannot be changed in this chat.",
+     "emptyOfficialCatalog": "No models were returned by the official catalog.",
+     "loadingOfficialModels": "Loading official model catalog…",
++    "cachedCatalogNotice": "Showing the saved model catalog. The update check failed.",
++    "catalogNotPublished": "This brand’s public model catalog is not connected yet.",
++    "catalogFormatChanged": "The official model catalog format has changed. Enter a model ID to continue.",
++    "catalogStorageFailed": "The local model catalog could not be read or saved. Retry to load it from the official source.",
++    "catalogNetworkFailed": "The official model catalog could not be reached. Check your connection or enter a model ID.",
+     "officialCatalog": "Official model catalog",
+     "callsVia": "Calls via {{provider}}",
+     "customWhileOffline": "You can still enter a model ID in search and use your selected API provider.",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -265,6 +265,11 @@
+     "modelUnavailable": "当前会话无法更换型号。",
+     "emptyOfficialCatalog": "官方目录未返回模型。",
+     "loadingOfficialModels": "正在加载官方型号目录…",
++    "cachedCatalogNotice": "更新检查未完成，仍可使用已保存的型号。",
++    "catalogNotPublished": "该品牌暂未接入可读取的官方型号目录。",
++    "catalogFormatChanged": "官方目录格式已变更，暂时可输入型号 ID 继续使用。",
++    "catalogStorageFailed": "本地型号目录读写失败，可重试从官方加载。",
++    "catalogNetworkFailed": "暂时无法连接官方型号目录，请检查网络或直接输入型号 ID。",
+     "officialCatalog": "官方型号目录",
+     "callsVia": "通过 {{provider}} 调用",
+     "customWhileOffline": "仍可在搜索框输入型号 ID，通过已选供应商调用。",
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -61,6 +61,12 @@
+ ### 2026-12-01 标明当前项目文件夹
+ 
+ 用户指出输入框下方和左侧项目列表都缺少能提醒当前项目的清晰标识，并要求名称保持简洁，只显示文件夹名。底栏用文件夹图标加当前会话工作目录名；侧栏活动卡片和项目分组标题都直接显示文件夹名，不再带“当前项目”或“项目文件夹”前缀；非活动卡片不显示活动目录标记。悬浮可查看完整路径，点击底栏可复制路径；路径解析兼容 Windows 分隔符、浅深色及窄窗口。[实现与截图](reports/2026-12-01-current-project-folder.md)
++
++<a id="r97-nested-folder-repository-clarity-20261201"></a>
++
++### 2026-12-01 区分文件夹项目组和其中的 Git 仓库
++
++用户指出侧栏把 `pipinew1` 文件夹项目组及其内部的 `pipinew` Git 仓库展示得像重复项目，容易误导。文件夹项目组需要明确标注“文件夹”；只有当仓库与项目组属于同一主机，且仓库路径确实位于组路径内时，仓库行才说明它位于哪个文件夹。现有名称、折叠和项目操作保持可用。[实现与截图](reports/2026-12-01-nested-folder-repository-clarity.md)
+ 
+ <a id="r97-tavro-internal-identity-20261130"></a>
+ 
+@@ -1969,6 +1975,14 @@
+ 
+ 交付及可复核证据见 [官方型号目录修复报告](reports/2026-12-01-subscription-model-catalog.md)。
+ 
++### 2026-12-01 型号菜单固定尺寸与目录缓存
++
++用户要求型号菜单保持 GPT 页的尺寸，不因型号数量、搜索、加载或错误收缩。桌面菜单固定为 416 × 392 CSS 像素，空间不足时按视口限制，长列表在内部滚动。品牌目录保存到本地，重开菜单、切换品牌、切换聊天或 Code 复用已加载结果。
++
++每个品牌最多每 24 小时在使用时后台检查更新；支持 HTTP 条件请求的官方来源返回 304 时保持现有列表，正文变化但型号未变也不替换列表。失败保留旧型号并退避 1 小时，只有用户主动刷新才立即重试。xAI 接入官方 SDK 的语言型号目录；未接入可读取目录的品牌显示本地化说明与手工输入入口，不提供无效重试。见[固定尺寸与缓存报告](reports/2026-12-01-model-catalog-stability.md)。
++
++重启应用也必须先恢复已保存目录，再显示界面，不先展示网络加载页。首次安装、升级后的空缓存和损坏缓存使用随包附带、带官方来源与抓取时间的初始目录，并立即落盘；已有有效目录优先，后台检查失败不能清空。初始目录只由同一套生产解析器读取官方公开数据生成，不从执行供应商获取，也不手工臆造型号。
++
+ ## 27. 2026-11-26 桌面工具菜单、设置与运行中会话
+ 
+ 用户要求缩小右上角工具选择区。首次点击显示锚定于按钮的单列搜索菜单，可搜索工具、当前会话文件或输入 URL。选择内容后再展开侧栏。侧栏加号复用该菜单，保持当前页、终端会话与浏览器标签。此修订取代此前的四卡片选择页。
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -103,6 +103,14 @@
+ 对应 [R97 当前项目文件夹要求](../requirements.md#r97-current-project-folder-20261201)。按用户指定简化名称：输入框底栏和侧栏活动卡片只显示文件夹名；项目分组标题取当前单主机项目路径的末级文件夹名，不把自定义仓库别名（如 `~`）当作项目名。跨主机聚合标题仍显示项目自身名称，因为它没有唯一工作目录。完整路径可悬浮查看，底栏点击可复制；两种路径均通过共享的 `basename` 解析。
+ 
+ 无头组件夹具覆盖新旧侧栏卡片、活动与非活动工作区、底栏普通和长目录、真实侧栏项目标识的 POSIX 与 Windows 路径，以及浅深主题。10 张最终截图和路径断言全部通过，耗时 1.932 秒且无页面错误；标题显示 `Dravion` 与 `new-api`，并保留完整路径供悬浮查看。目标文件 lint、格式检查和 `pnpm tc:web` 通过。完整 `check:changed` 仍有 10/31 项失败，涉及主进程更新器类型、迁移和主进程 ratchet、本地化目录、React compiler ratchet，以及临时索引上的 CSS 扫描；没有失败指向本轮 UI 文件。临时索引执行后，真实索引 SHA-256 仍为 `a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`。[截图和验证命令](../reports/2026-12-01-current-project-folder.md) · [原始截图和隔离门禁结果](../reports/assets/2026-12-01-current-project-folder/)
++
++<a id="nested-folder-repository-clarity-20261201"></a>
++
++## 2026-12-01 区分侧栏中的文件夹项目组与内层 Git 仓库
++
++对应 [R97 文件夹与仓库层级可辨要求](../requirements.md#r97-nested-folder-repository-clarity-20261201)。此前侧栏只显示 `pipinew1` 与 `pipinew` 的末级名称，没有指出一个是普通文件夹项目组、另一个是其中的 Git 仓库，因而容易被误认为重复登记。
++
++文件夹来源的项目组现在带“文件夹”标记；内层仓库标题下方显示“`pipinew1` 中的 Git 存储库”，并沿用项目树缩进。提示要求项目组与仓库属于同一执行主机、且仓库路径严格位于文件夹路径内；同路径、跨主机和无匹配信息时不显示层级文案。两个条目仍可独立展开、收起和打开。[设计截图与验证](../reports/2026-12-01-nested-folder-repository-clarity.md)。
+ 
+ <a id="background-update-waits-for-work-20261130"></a>
+ 
+@@ -1142,6 +1150,20 @@
+ 
+ 最终增量门禁运行 42 项，25 项通过、17 项失败。失败涉及已有更新器三处类型错误、Orca/Tavro 迁移 ratchet、其他工具页本地化与 React Compiler、RPC 生成目录和测试 runner 登记等；本次格式、lint、定向单测和导入边界通过。真实 Git 索引未改变，未将门禁结果标为通过。[门禁回执](../reports/assets/2026-12-01-subscription-model-catalog/scoped-gate-result.json) · [完整输出](../reports/assets/2026-12-01-subscription-model-catalog/scoped-gate-output.txt) · [交付报告](../reports/2026-12-01-subscription-model-catalog.md)
+ 
++## 2026-12-01 型号菜单固定尺寸与目录缓存
++
++对应 R97 的型号目录补充要求。聊天和 Code 菜单沿用 GPT 页的 416 × 392 CSS 像素尺寸，列表内部滚动；搜索、少量型号和目录错误不改变外框。运行中不能换来源的说明只显示一次。xAI 从官方 SDK 的 `KnownModelId` 声明读取语言型号，排除图片、视频和运行远端源码。
++
++主进程通过既有 `AtomicSnapshotWriter` 保存目录正文、型号及 HTTP 校验标识；渲染进程按品牌共享状态。重开、切换及新订阅者复用结果，24 小时后在使用时检查变化，失败保留旧列表并退避 1 小时。保存状态独立于供应商与账号，未接入目录的品牌显示明确说明，不无限重试。
++
++定向验证 4 个文件共 9 项测试通过，覆盖磁盘恢复、并发去重、304、不变目录身份、变化型号、失败保留、路径越界和损坏缓存。隐藏浏览器实测长列表、单型号、搜索、失败及后台更新均为 416 × 392，重复开关与切换品牌无新增请求，320 像素视口适配通过，浏览器已清理。[单测](../reports/assets/2026-12-01-model-catalog-stability/verification/catalog-cache-tests.result.json) · [交互与几何](../reports/assets/2026-12-01-model-catalog-stability/ui-verification.json) · [报告](../reports/2026-12-01-model-catalog-stability.md)
++
++同日安装反馈暴露首次缓存缺口：实际安装配置里的 OpenAI 缓存为 0 个型号并保存 `network` 错误，原加载页一直等待首次联网成功。修复为在根界面显示前通过只读缓存 IPC 恢复九个品牌；没有有效列表时保存同日官方快照，有效本机目录始终优先。后台检查不参与启动恢复，错误仍被保留和展示。[实际缓存安全摘要](../reports/assets/2026-12-01-model-catalog-stability/installed-cache-before.json) · [官方数据来源](../reports/assets/2026-12-01-model-catalog-stability/bundled-official-sources.json)
++
++增量定向验证 4 个文件共 11 项通过，增加空失败缓存迁移、无网络首次持久化、重启恢复、本机修订优先及启动 hydration 并发去重。最终门禁 42 项中 25 项通过，17 项是当前仓库已有的更新器类型错误、迁移 ratchet、本地化、RPC 生成目录及 runner 登记等；本次格式、lint、changed-code quality 和测试检查通过，真实 Git 索引未改变。[单测回执](../reports/assets/2026-12-01-model-catalog-stability/verification/catalog-persistence-tests.result.json) · [门禁回执](../reports/assets/2026-12-01-model-catalog-stability/scoped-gate-result.json)
++
++最终代码的桌面、Web、移动端构建通过，耗时 48.121 秒，冻结 2220 个构建文件及 23 个产品源码文件。签名打包的自动审批两次超时；沙箱内尝试因无法读取已有签名身份失败，最新修复尚未安装，两个旧包也尚未清理。完整应用的断网两次重启脚本已准备，语法检查通过，等待签名包后执行；此前包内 UI 证据仅对应第一次缓存修复，不冒充此次冷启动修复验收。[构建](../reports/assets/2026-12-01-model-catalog-stability/verification/persistence-release-build.result.json) · [签名失败](../reports/assets/2026-12-01-model-catalog-stability/verification/persistence-sandbox-package.result.json)
++
+ ## 当日早期研究记录
+ 
+ 下列记录属于范围收敛前的研究，保留原证据与时间，不再构成当前 OT 的实施任务。旧界面截图和独立预览不能代替当前 Orca 原生窗口验收。
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1811,3 +1811,13 @@
+ OpenAI 从官方 `openai/codex` 的 `codex-rs/models-manager/models.json` 读取；Claude 从 `anthropics/anthropic-sdk-typescript` 的 `Model` 类型和 `DEPRECATED_MODELS` 读取；Gemini 从 `google-gemini/gemini-cli` 的 `VALID_GEMINI_MODELS` 读取。三者使用 GitHub Contents API 的公开响应，按当前官方声明解析，不复制官方客户端实现。
+ 
+ DeepSeek、智谱、Kimi、MiniMax、Qwen 使用各自官方机器可读文档中的型号表、Chat API schema 或推荐型号段。完整 URL、读取日期、响应摘要和抽取结果见 [真实来源回执](reports/assets/2026-12-01-subscription-model-catalog/live-brand-catalogs.json)；文档正文不随产品分发。默认目录不等同于任何账号或网关授权列表，边界见 [交付报告](reports/2026-12-01-subscription-model-catalog.md)。
++
++### 2026-12-01 目录缓存与 xAI
++
++本轮先复用仓内 `AtomicSnapshotWriter`、主进程 HTTP 客户端与 React 外部状态订阅，未引入新的文件写入器、调度引擎或依赖。HTTP 校验使用来源返回的 ETag／Last-Modified；不支持校验标识的文档按内容比较，已有型号保持可用。
++
++xAI 来源为官方 `xai-org/xai-sdk-ts` 的 `src/models.ts`，经 GitHub Contents API 读取。生成脚本说明它来自 `docs.x.ai/developers/models.md`，本次快照标注 2026-11-24，读取时有 9 个语言型号。只解析 `KnownModelId` 字符串声明，不执行或分发远端实现；图片与视频类型不进入聊天目录。[来源、生成脚本摘要和读取证据](reports/assets/2026-12-01-model-catalog-stability/official-source-discovery.json)
++
++Mistral 的官方 API／Vibe 目录未核实存在完整无凭据来源，SDK 示例要求认证。Vibe 的两个默认型号只是客户端子集，未冒充完整目录加入菜单；保持明确的未接入说明和手工输入。该边界及实际构建验证见[本轮报告](reports/2026-12-01-model-catalog-stability.md)。
++
++同日针对重启仍显示加载页的反馈，复用上述生产解析器生成 9 个品牌共 84 个型号的初始数据，附带官方 URL、抓取时间及原始响应 SHA-256。数据快照位于 `src/shared/cc-switch/cc-switch-official-catalog-snapshot.generated.json`，刷新入口为 `config/scripts/cc-switch/refresh-official-catalog-snapshot.mjs`；仅包含型号事实及能力元数据，不分发文档正文或官方 SDK 实现。初始快照只补充空目录，现有有效本机目录优先。[生成回执](reports/assets/2026-12-01-model-catalog-stability/bundled-official-sources.json)
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatOfficialModelCatalog.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatOfficialModelCatalog.fixture.tsx
+@@ -2,6 +2,8 @@
+ import { defineFixture } from '@/component-fixtures/component-fixture'
+ import type {
+   CcSwitchApp,
++  CcSwitchOfficialCatalog,
++  CcSwitchOfficialModelCatalogRequest,
+   CcSwitchProvider,
+   CcSwitchRoute
+ } from '../../../../../../../shared/cc-switch/cc-switch-types'
+@@ -64,7 +66,7 @@
+             providers,
+             busy: false,
+             error: null,
+-            selection: { route, canChange: !locked },
++            selection: { route, canChange: !locked, reasonCode: locked ? 'busy' : undefined },
+             refresh: () => {},
+             select: async (next, nextNative) => {
+               setRoute(next)
+@@ -93,7 +95,7 @@
+   )
+ }
+ 
+-function setup({ fail = false, slow = false } = {}) {
++function setup({ fail = false, slow = false, saved = false, pending = false, long = false } = {}) {
+   const requests: unknown[] = []
+   const supplierRequests: unknown[] = []
+   Reflect.set(window, '__officialRequests', requests)
+@@ -105,21 +107,55 @@
+       supplierRequests.push(request)
+       throw new Error('Supplier /models is unavailable (HTTP 404).')
+     },
+-    officialModels: async (request: { brand: string; refresh: boolean }) => {
++    officialModels: async (
++      request: CcSwitchOfficialModelCatalogRequest
++    ): Promise<CcSwitchOfficialCatalog> => {
+       requests.push(request)
++      const ids =
++        request.brand === 'anthropic'
++          ? ['claude-official-only']
++          : request.brand === 'openai'
++            ? [
++                'gpt-6-astra',
++                'gpt-official-only',
++                ...(long
++                  ? Array.from({ length: 20 }, (_, index) => `gpt-fixture-${index + 1}`)
++                  : [])
++              ]
++            : request.brand === 'xai'
++              ? ['grok-official-only']
++              : ['gemini-official-only']
++      const models = ids.map((id) => ({ id, label: id, reasoningLevels: levels }))
++      const nextCheckAt = Date.now() + 24 * 60 * 60_000
++      if (request.cachedOnly) {
++        return {
++          models: saved ? models : [],
++          error: null,
++          nextCheckAt: saved && !pending ? nextCheckAt : 0
++        }
++      }
++      if (pending && request.brand === 'openai') {
++        const failed = await new Promise<boolean>((resolve) => {
++          Reflect.set(window, '__finishCatalogCheck', resolve)
++        })
++        return {
++          models: failed
++            ? models
++            : [...models, { id: 'gpt-updated', label: 'gpt-updated', reasoningLevels: levels }],
++          error: failed ? 'network' : null,
++          nextCheckAt
++        }
++      }
+       if (slow && request.brand === 'anthropic') {
+         await new Promise((resolve) => setTimeout(resolve, 1000))
+       }
+       if (fail && !request.refresh) {
+-        throw new Error('Official catalog temporarily unavailable (fixture).')
++        return { models: [], error: 'network', nextCheckAt }
+       }
+-      const ids =
+-        request.brand === 'anthropic'
+-          ? ['claude-official-only']
+-          : request.brand === 'openai'
+-            ? ['gpt-6-astra', 'gpt-official-only']
+-            : ['gemini-official-only']
+-      return ids.map((id) => ({ id, label: id, reasoningLevels: levels }))
++      if (request.brand === 'mistral') {
++        return { models: [], error: 'unavailable', nextCheckAt: Number.MAX_SAFE_INTEGER }
++      }
++      return { models, error: null, nextCheckAt }
+     }
+   })
+ }
+@@ -134,3 +170,9 @@
+ export const slow = defineFixture({ ...ready, setup: () => setup({ slow: true }) })
+ export const claude = defineFixture({ ...ready, render: () => <CatalogFixture app="claude" /> })
+ export const locked = defineFixture({ ...ready, render: () => <CatalogFixture locked /> })
++export const many = defineFixture({ ...ready, setup: () => setup({ long: true }) })
++export const cached = defineFixture({ ...ready, setup: () => setup({ saved: true }) })
++export const background = defineFixture({
++  ...ready,
++  setup: () => setup({ saved: true, pending: true })
++})
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
+@@ -40,12 +40,15 @@
+   width: 680,
+   setup: () =>
+     Reflect.set(window.api, 'ccSwitch', {
+-      officialModels: async () =>
+-        ['gemini-4-neon', 'gemini-2.5-pro', 'gemini-4-carbon'].map((id) => ({
++      officialModels: async () => ({
++        models: ['gemini-4-neon', 'gemini-2.5-pro', 'gemini-4-carbon'].map((id) => ({
+           id,
+           label: id,
+           reasoningLevels: []
+-        }))
++        })),
++        error: null,
++        nextCheckAt: Date.now() + 24 * 60 * 60_000
++      })
+     }),
+   render: () => <GeminiModelFixture />
+ })
+@@ -136,7 +139,7 @@
+   Reflect.set(window.api, 'ccSwitch', {
+     officialModels: async (request: unknown) => {
+       requests.push(request)
+-      return recordedModels
++      return { models: recordedModels, error: null, nextCheckAt: Date.now() + 24 * 60 * 60_000 }
+     }
+   })
+ }
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPickers.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPickers.fixture.tsx
+@@ -220,7 +220,11 @@
+   width: 620,
+   setup: () =>
+     Reflect.set(window.api, 'ccSwitch', {
+-      officialModels: async () => provider.models,
++      officialModels: async () => ({
++        models: provider.models,
++        error: null,
++        nextCheckAt: Date.now() + 24 * 60 * 60_000
++      }),
+       accounts: async () => [],
+       list: async () => []
+     }),
+--- /dev/null
++++ b/src/main/cc-switch/cc-switch-official-catalog-cache.ts
+@@ -0,0 +1,108 @@
++import type {
++  CcSwitchOfficialCatalog,
++  CcSwitchOfficialModelCatalogRequest
++} from '../../shared/cc-switch/cc-switch-types'
++import { getMainHttpClient, type MainHttpClient } from '../network/http-client'
++import {
++  fetchOfficialCatalogRevision,
++  OfficialCatalogError,
++  publicCatalogSource,
++  type OfficialCatalogRevision
++} from './cc-switch-official-public-catalog'
++
++const UPDATE_INTERVAL_MS = 24 * 60 * 60_000
++const FAILURE_RETRY_INTERVAL_MS = 60 * 60_000
++
++export type PersistedOfficialCatalog = OfficialCatalogRevision & {
++  nextCheckAt: number
++  error: CcSwitchOfficialCatalog['error']
++}
++
++export type OfficialCatalogPersistence = {
++  read: (brand: string) => Promise<PersistedOfficialCatalog | null>
++  write: (brand: string, catalog: PersistedOfficialCatalog) => Promise<void>
++}
++
++export function createCcSwitchOfficialPublicCatalog(deps: {
++  persistence: OfficialCatalogPersistence
++  http?: () => MainHttpClient
++  now?: () => number
++  reportError?: (error: unknown) => void
++  initialCatalog?: (brand: string) => CcSwitchOfficialCatalog | undefined
++}) {
++  const now = deps.now ?? Date.now
++  const reportError =
++    deps.reportError ?? ((error) => console.warn('[official-model-catalog]', error))
++  const entries = new Map<string, Promise<PersistedOfficialCatalog>>()
++  const requests = new Map<string, Promise<CcSwitchOfficialCatalog>>()
++  const read = (brand: string) => {
++    let entry = entries.get(brand)
++    if (!entry) {
++      entry = deps.persistence
++        .read(brand)
++        .catch((error: unknown): PersistedOfficialCatalog => {
++          reportError(error)
++          return { models: [], documents: [], error: 'storage', nextCheckAt: 0 }
++        })
++        .then(async (saved): Promise<PersistedOfficialCatalog> => {
++          const initial = deps.initialCatalog?.(brand)
++          if (saved?.models.length || !initial?.models.length) {
++            return saved ?? { models: [], documents: [], error: null, nextCheckAt: 0 }
++          }
++          const seeded = { ...initial, documents: [], error: saved?.error ?? null }
++          try {
++            await deps.persistence.write(brand, seeded)
++            return seeded
++          } catch (error) {
++            reportError(error)
++            return { ...seeded, error: 'storage' }
++          }
++        })
++      entries.set(brand, entry)
++    }
++    return entry
++  }
++  const update = async (brand: string, previous: PersistedOfficialCatalog) => {
++    let next: PersistedOfficialCatalog
++    try {
++      const revision = await fetchOfficialCatalogRevision(
++        brand,
++        (deps.http ?? getMainHttpClient)().fetch,
++        previous,
++        now()
++      )
++      next = { ...revision, error: null, nextCheckAt: now() + UPDATE_INTERVAL_MS }
++    } catch (error) {
++      reportError(error)
++      next = {
++        ...previous,
++        error: error instanceof OfficialCatalogError ? error.code : 'network',
++        nextCheckAt: now() + FAILURE_RETRY_INTERVAL_MS
++      }
++    }
++    try {
++      await deps.persistence.write(brand, next)
++    } catch (error) {
++      reportError(error)
++      next = { ...next, error: 'storage' }
++    }
++    entries.set(brand, Promise.resolve(next))
++    return { models: next.models, error: next.error, nextCheckAt: next.nextCheckAt }
++  }
++  return async (input: CcSwitchOfficialModelCatalogRequest): Promise<CcSwitchOfficialCatalog> => {
++    const brand = input.brand ?? (input.app === 'codex' ? 'openai' : 'anthropic')
++    if (!publicCatalogSource(brand)) {
++      return { models: [], error: 'unavailable', nextCheckAt: Number.MAX_SAFE_INTEGER }
++    }
++    const previous = await read(brand)
++    if (input.cachedOnly || (!input.refresh && previous.nextCheckAt > now())) {
++      return { models: previous.models, error: previous.error, nextCheckAt: previous.nextCheckAt }
++    }
++    let request = requests.get(brand)
++    if (!request) {
++      request = update(brand, previous).finally(() => requests.delete(brand))
++      requests.set(brand, request)
++    }
++    return request
++  }
++}
+--- /dev/null
++++ b/src/main/cc-switch/cc-switch-official-catalog-cache.test.ts
+@@ -0,0 +1,174 @@
++import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { expect, test } from 'vitest'
++import { createCcSwitchOfficialPublicCatalog } from './cc-switch-official-catalog-cache'
++import { createOfficialCatalogFileStore } from './cc-switch-official-catalog-file'
++import { bundledOfficialModelCatalogs } from '../../shared/cc-switch/cc-switch-official-catalog-snapshot'
++
++test('official catalogs survive restart, deduplicate loads and preserve saved models through conditional checks and outages', async () => {
++  const directory = await mkdtemp(join(tmpdir(), 'official-catalog-'))
++  const day = 24 * 60 * 60_000
++  let now = 1000
++  let requests = 0
++  let status = 200
++  let body = JSON.stringify({
++    models: [{ slug: 'gpt-current', display_name: 'Current', visibility: 'list' }]
++  })
++  const headers: Headers[] = []
++  const errors: unknown[] = []
++  const factory = () =>
++    createCcSwitchOfficialPublicCatalog({
++      persistence: createOfficialCatalogFileStore(directory),
++      now: () => now,
++      reportError: (error) => errors.push(error),
++      http: () => ({
++        proxySession: () => null,
++        fetch: async (_url, init) => {
++          requests += 1
++          headers.push(new Headers(init?.headers))
++          return new Response(status === 304 ? null : body, {
++            status,
++            headers: { etag: '"revision"' }
++          })
++        }
++      })
++    })
++  try {
++    const load = factory()
++    const request = { app: 'codex' as const, brand: 'openai' }
++    expect(await load({ ...request, cachedOnly: true })).toEqual({
++      models: [],
++      error: null,
++      nextCheckAt: 0
++    })
++    expect(requests).toBe(0)
++    const [first, concurrent] = await Promise.all([
++      load(request),
++      load({ ...request, refresh: true })
++    ])
++    expect(concurrent.models).toBe(first.models)
++    expect(requests).toBe(1)
++    expect(first.models.map((model) => model.id)).toEqual(['gpt-current'])
++    expect((await load({ ...request, app: 'claude' })).models).toBe(first.models)
++    const restarted = factory()
++    expect(await restarted(request)).toEqual(first)
++    expect(requests).toBe(1)
++
++    now += day
++    status = 304
++    const unchanged = await load(request)
++    expect(unchanged.models).toBe(first.models)
++    expect(unchanged.nextCheckAt).toBe(now + day)
++    expect(headers[1]!.get('if-none-match')).toBe('"revision"')
++    status = 200
++    body += '\n'
++    expect((await load({ ...request, refresh: true })).models).toBe(first.models)
++
++    status = 503
++    const failed = await load({ ...request, refresh: true })
++    expect(failed.error).toBe('network')
++    expect(failed.models).toBe(first.models)
++    expect(failed.nextCheckAt).toBe(now + 60 * 60_000)
++    expect(await factory()(request)).toEqual(failed)
++    expect(requests).toBe(4)
++    expect(errors).toHaveLength(1)
++    status = 200
++    body = body.replaceAll('gpt-current', 'gpt-new')
++    now += 60 * 60_000
++    const updated = await load(request)
++    expect(updated.models.map((model) => model.id)).toEqual(['gpt-new'])
++    expect(updated.error).toBeNull()
++    expect(updated.models[0]!.catalogSource!.fetchedAt).toBe(now)
++    expect((await load({ ...request, brand: 'unsupported', refresh: true })).error).toBe(
++      'unavailable'
++    )
++    expect(requests).toBe(5)
++  } finally {
++    await rm(directory, { recursive: true, force: true })
++  }
++})
++
++test('cache files reject traversal, damaged data and injected HTTP validators; recovery reports storage errors', async () => {
++  const directory = await mkdtemp(join(tmpdir(), 'official-catalog-'))
++  const storage = createOfficialCatalogFileStore(directory)
++  const errors: unknown[] = []
++  try {
++    await expect(storage.read('../outside')).rejects.toThrow('cache key')
++    await writeFile(join(directory, 'openai.json'), '{broken')
++    const load = createCcSwitchOfficialPublicCatalog({
++      persistence: storage,
++      reportError: (error) => errors.push(error),
++      http: () => ({
++        proxySession: () => null,
++        fetch: async () =>
++          new Response(
++            '{"models":[{"slug":"gpt-current","display_name":"Current","visibility":"list"}]}',
++            {
++              headers: { etag: '"valid"' }
++            }
++          )
++      })
++    })
++    expect((await load({ app: 'codex', cachedOnly: true })).error).toBe('storage')
++    const recovered = await load({ app: 'codex' })
++    expect(recovered.error).toBeNull()
++    expect(recovered.models.map((model) => model.id)).toEqual(['gpt-current'])
++    expect(errors).toHaveLength(1)
++    const document = JSON.parse(await readFile(join(directory, 'openai.json'), 'utf8'))
++    document.documents[0].etag = 'valid\r\nAuthorization: injected'
++    await writeFile(join(directory, 'openai.json'), JSON.stringify(document))
++    await expect(storage.read('openai')).rejects.toThrow()
++  } finally {
++    await rm(directory, { recursive: true, force: true })
++  }
++})
++
++test('an empty failed cache is seeded offline, persists before first display, and never replaces a saved revision', async () => {
++  const directory = await mkdtemp(join(tmpdir(), 'official-catalog-'))
++  const storage = createOfficialCatalogFileStore(directory)
++  const seed = bundledOfficialModelCatalogs.openai!
++  let requests = 0
++  const factory = () =>
++    createCcSwitchOfficialPublicCatalog({
++      persistence: createOfficialCatalogFileStore(directory),
++      initialCatalog: (brand) => bundledOfficialModelCatalogs[brand],
++      now: () => seed.nextCheckAt - 1,
++      reportError: () => {},
++      http: () => ({
++        proxySession: () => null,
++        fetch: async () => {
++          requests += 1
++          throw new Error('Offline')
++        }
++      })
++    })
++  try {
++    await storage.write('openai', { models: [], documents: [], error: 'network', nextCheckAt: 0 })
++    const load = factory()
++    const first = await load({ app: 'codex', cachedOnly: true })
++    expect(first.models.length).toBeGreaterThan(0)
++    expect(first.models).toEqual(seed.models)
++    expect(first.error).toBe('network')
++    expect((await storage.read('openai'))!.models).toEqual(first.models)
++    expect(requests).toBe(0)
++    expect(await factory()({ app: 'codex' })).toEqual(first)
++    expect(requests).toBe(0)
++
++    const failed = await load({ app: 'codex', refresh: true })
++    expect(failed.models).toEqual(seed.models)
++    expect(failed.error).toBe('network')
++    expect(await factory()({ app: 'codex' })).toEqual(failed)
++    expect(requests).toBe(1)
++
++    const saved = { ...seed.models[0]!, label: 'Previously saved official revision' }
++    await storage.write('openai', { ...failed, models: [saved], documents: [] })
++    expect((await factory()({ app: 'codex', cachedOnly: true })).models).toEqual([saved])
++    const fresh = await factory()({ app: 'claude', cachedOnly: true })
++    expect(fresh.models).toEqual(bundledOfficialModelCatalogs.anthropic!.models)
++    expect((await storage.read('anthropic'))!.models).toEqual(fresh.models)
++    expect(requests).toBe(1)
++  } finally {
++    await rm(directory, { recursive: true, force: true })
++  }
++})
+--- /dev/null
++++ b/src/main/cc-switch/cc-switch-official-catalog-file.ts
+@@ -0,0 +1,89 @@
++import { readFile, stat } from 'node:fs/promises'
++import { join } from 'node:path'
++import { z } from 'zod'
++import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
++import { isCcSwitchModelId } from '../../shared/cc-switch/cc-switch-types'
++import { AtomicSnapshotWriter } from '../persistence/atomic-snapshot-writer'
++import type { OfficialCatalogPersistence } from './cc-switch-official-catalog-cache'
++
++const MAX_FILE_BYTES = 16 * 1024 * 1024
++const schema = lazyZodSchema(() =>
++  z.object({
++    version: z.literal(1),
++    nextCheckAt: z.number().finite().nonnegative(),
++    error: z.enum(['unavailable', 'network', 'invalid', 'storage']).nullable(),
++    models: z
++      .array(
++        z.object({
++          id: z.string().refine(isCcSwitchModelId),
++          label: z
++            .string()
++            .max(512)
++            .refine((label) => !/\p{Cc}/u.test(label)),
++          reasoningLevels: z.array(z.string().regex(/^[a-z0-9_-]{1,32}$/i)).max(16),
++          reasoningUnavailable: z.literal(true).optional(),
++          catalogSource: z.object({
++            kind: z.literal('official-public'),
++            url: z.string().url().max(2048),
++            fetchedAt: z.number().finite().nonnegative()
++          })
++        })
++      )
++      .max(2048),
++    documents: z
++      .array(
++        z.object({
++          url: z.string().url().max(2048),
++          body: z.string().max(2 * 1024 * 1024),
++          etag: z
++            .string()
++            .regex(/^[\x20-\x7e]{1,1024}$/)
++            .optional(),
++          lastModified: z
++            .string()
++            .regex(/^[\x20-\x7e]{1,128}$/)
++            .optional()
++        })
++      )
++      .max(4)
++  })
++)
++
++export function createOfficialCatalogFileStore(directory: string): OfficialCatalogPersistence {
++  const writers = new Map<string, AtomicSnapshotWriter>()
++  const filename = (brand: string) => {
++    if (!/^[a-z][a-z0-9-]{0,31}$/.test(brand)) {
++      throw new Error('Invalid official catalog cache key.')
++    }
++    return join(directory, `${brand}.json`)
++  }
++  return {
++    async read(brand) {
++      const file = filename(brand)
++      try {
++        if ((await stat(file)).size > MAX_FILE_BYTES) {
++          throw new Error('The official catalog cache exceeds its size limit.')
++        }
++        return schema.parse(JSON.parse(await readFile(file, 'utf8')))
++      } catch (error) {
++        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
++          return null
++        }
++        throw error
++      }
++    },
++    async write(brand, catalog) {
++      const file = filename(brand)
++      let writer = writers.get(brand)
++      if (!writer) {
++        writer = new AtomicSnapshotWriter(() => file, {
++          fileMode: 0o600,
++          directoryMode: 0o700,
++          skipUnchanged: true
++        })
++        writers.set(brand, writer)
++      }
++      await writer.write(() => JSON.stringify({ version: 1, ...catalog }))
++    }
++  }
++}
+--- /dev/null
++++ b/src/renderer/src/hooks/official-model-catalog-store.ts
+@@ -0,0 +1,127 @@
++import type {
++  CcSwitchApi,
++  CcSwitchApp,
++  CcSwitchOfficialCatalog
++} from '../../../shared/cc-switch/cc-switch-types'
++
++export type OfficialModelCatalogState = CcSwitchOfficialCatalog & { loading: boolean }
++const EMPTY: OfficialModelCatalogState = { models: [], error: null, nextCheckAt: 0, loading: false }
++const FAILURE_RETRY_MS = 60 * 60_000
++const NETWORK_FAILURE: CcSwitchOfficialCatalog['error'] = 'network'
++type Entry = {
++  state: OfficialModelCatalogState
++  hydrated: boolean
++  hydration: Promise<void> | null
++  request: Promise<void> | null
++  listeners: Set<() => void>
++}
++
++export function createOfficialModelCatalogStore(api: Pick<CcSwitchApi, 'officialModels'>) {
++  const entries = new Map<string, Entry>()
++  const entryFor = (brand: string) => {
++    let entry = entries.get(brand)
++    if (!entry) {
++      entry = {
++        state: { ...EMPTY, loading: true },
++        hydrated: false,
++        hydration: null,
++        request: null,
++        listeners: new Set()
++      }
++      entries.set(brand, entry)
++    }
++    return entry
++  }
++  const publish = (entry: Entry, next: OfficialModelCatalogState) => {
++    const models =
++      JSON.stringify(entry.state.models) === JSON.stringify(next.models)
++        ? entry.state.models
++        : next.models
++    entry.state = { ...next, models }
++    for (const listener of entry.listeners) {
++      listener()
++    }
++  }
++  const hydrate = (app: CcSwitchApp, brand: string): Promise<void> => {
++    const entry = entryFor(brand)
++    if (entry.hydrated) {
++      return Promise.resolve()
++    }
++    if (!entry.hydration) {
++      entry.hydration = (async () => {
++        try {
++          const cached = await api.officialModels({ app, brand, cachedOnly: true })
++          publish(entry, { ...cached, loading: false })
++        } catch (error) {
++          console.warn('[official-model-catalog]', error)
++          publish(entry, {
++            ...entry.state,
++            error: NETWORK_FAILURE,
++            loading: false,
++            nextCheckAt: Date.now() + FAILURE_RETRY_MS
++          })
++        } finally {
++          entry.hydrated = true
++          entry.hydration = null
++        }
++      })()
++    }
++    return entry.hydration
++  }
++  const load = async (entry: Entry, app: CcSwitchApp, brand: string, refresh: boolean) => {
++    try {
++      await hydrate(app, brand)
++      if (!refresh && entry.state.nextCheckAt > Date.now()) {
++        return
++      }
++      publish(entry, { ...entry.state, loading: entry.state.models.length === 0 })
++      const result = await api.officialModels({ app, brand, refresh })
++      publish(entry, { ...result, loading: false })
++    } catch (error) {
++      console.warn('[official-model-catalog]', error)
++      entry.hydrated = true
++      publish(entry, {
++        ...entry.state,
++        error: NETWORK_FAILURE,
++        loading: false,
++        nextCheckAt: Date.now() + FAILURE_RETRY_MS
++      })
++    }
++  }
++  return {
++    hydrate,
++    snapshot: (brand: string) => entryFor(brand).state,
++    subscribe(brand: string, listener: () => void) {
++      const entry = entryFor(brand)
++      entry.listeners.add(listener)
++      return () => {
++        entry.listeners.delete(listener)
++      }
++    },
++    ensure(app: CcSwitchApp, brand: string, refresh = false): Promise<void> {
++      const entry = entryFor(brand)
++      if (entry.request) {
++        return entry.request
++      }
++      if (entry.hydrated && !refresh && entry.state.nextCheckAt > Date.now()) {
++        return Promise.resolve()
++      }
++      entry.request = load(entry, app, brand, refresh).finally(() => {
++        entry.request = null
++      })
++      return entry.request
++    }
++  }
++}
++
++const stores = new WeakMap<CcSwitchApi, ReturnType<typeof createOfficialModelCatalogStore>>()
++export function officialModelCatalogStore(api: CcSwitchApi) {
++  let store = stores.get(api)
++  if (!store) {
++    store = createOfficialModelCatalogStore(api)
++    stores.set(api, store)
++  }
++  return store
++}
++
++export const emptyOfficialModelCatalog = EMPTY
+--- /dev/null
++++ b/src/renderer/src/hooks/official-model-catalog-store.test.ts
+@@ -0,0 +1,65 @@
++import { afterEach, expect, test, vi } from 'vitest'
++import type { CcSwitchOfficialCatalog } from '../../../shared/cc-switch/cc-switch-types'
++import { createOfficialModelCatalogStore } from './official-model-catalog-store'
++
++afterEach(() => vi.useRealTimers())
++
++test('subscribers retain saved models while one shared check runs, and reopening never restarts a fresh catalog', async () => {
++  vi.useFakeTimers()
++  vi.setSystemTime(1000)
++  const saved: CcSwitchOfficialCatalog = {
++    models: [{ id: 'gpt-saved', label: 'Saved', reasoningLevels: [] }],
++    error: null,
++    nextCheckAt: 0
++  }
++  let finish!: (value: CcSwitchOfficialCatalog) => void
++  const update = new Promise<CcSwitchOfficialCatalog>((resolve) => {
++    finish = resolve
++  })
++  const requests: unknown[] = []
++  const store = createOfficialModelCatalogStore({
++    officialModels: async (request) => {
++      requests.push(request)
++      return request.cachedOnly ? saved : update
++    }
++  })
++  const snapshots: ReturnType<typeof store.snapshot>[] = []
++  const unsubscribe = store.subscribe('openai', () => snapshots.push(store.snapshot('openai')))
++  const loading = store.ensure('codex', 'openai')
++  expect(store.ensure('claude', 'openai', true)).toBe(loading)
++  await Promise.resolve()
++  await Promise.resolve()
++  expect(store.snapshot('openai').models).toBe(saved.models)
++  expect(store.snapshot('openai').loading).toBe(false)
++  finish({ ...saved, error: 'network', nextCheckAt: 61_000 })
++  await loading
++  expect(store.snapshot('openai').models).toBe(saved.models)
++  expect(store.snapshot('openai').error).toBe('network')
++  await store.ensure('codex', 'openai')
++  unsubscribe()
++  await store.ensure('claude', 'openai')
++  expect(requests).toEqual([
++    { app: 'codex', brand: 'openai', cachedOnly: true },
++    { app: 'codex', brand: 'openai', refresh: false }
++  ])
++  expect(snapshots.every((state) => state.models.length > 0 && !state.loading)).toBe(true)
++})
++
++test('startup hydration restores the disk revision before subscription without starting a remote update', async () => {
++  const saved: CcSwitchOfficialCatalog = {
++    models: [{ id: 'gpt-saved', label: 'Saved revision', reasoningLevels: [] }],
++    error: null,
++    nextCheckAt: Number.MAX_SAFE_INTEGER
++  }
++  const calls: unknown[] = []
++  const store = createOfficialModelCatalogStore({
++    officialModels: async (input) => {
++      calls.push(input)
++      return saved
++    }
++  })
++  await Promise.all([store.hydrate('codex', 'openai'), store.hydrate('claude', 'openai')])
++  expect(store.snapshot('openai')).toEqual({ ...saved, loading: false })
++  await store.ensure('codex', 'openai')
++  expect(calls).toEqual([{ app: 'codex', brand: 'openai', cachedOnly: true }])
++})
+--- a/src/renderer/src/main.tsx
++++ b/src/renderer/src/main.tsx
+@@ -4,6 +4,8 @@
+ import './assets/main.css'
+ 
+ import { StrictMode } from 'react'
++import { bundledOfficialModelCatalogs } from '../../shared/cc-switch/cc-switch-official-catalog-snapshot'
++import { officialModelCatalogStore } from './hooks/official-model-catalog-store'
+ import { useTranslation } from 'react-i18next'
+ import App from './App'
+ import { RecoverableRenderErrorBoundary } from './components/error-boundaries/RecoverableRenderErrorBoundary'
+@@ -96,14 +98,26 @@
+   )
+ }
+ 
+-getOrCreateRendererRoot(rootElement, import.meta.hot?.data).render(
+-  <StrictMode>
+-    <I18nProvider>
+-      <RendererRoot />
+-    </I18nProvider>
+-  </StrictMode>
+-)
+-recordRendererCrashBreadcrumb('renderer_bootstrap_rendered')
++function renderApp() {
++  getOrCreateRendererRoot(rootElement!, import.meta.hot?.data).render(
++    <StrictMode>
++      <I18nProvider>
++        <RendererRoot />
++      </I18nProvider>
++    </StrictMode>
++  )
++  recordRendererCrashBreadcrumb('renderer_bootstrap_rendered')
++}
++
++const catalogApi = window.api?.ccSwitch
++if (catalogApi) {
++  const catalogs = officialModelCatalogStore(catalogApi)
++  void Promise.all(
++    Object.keys(bundledOfficialModelCatalogs).map((brand) => catalogs.hydrate('codex', brand))
++  ).then(renderApp)
++} else {
++  renderApp()
++}
+ 
+ // Defer the 243KB WebGL addon until first render; panes need it only much later, keeping it off boot’s import graph.
+ void primeTerminalWebglAddon()
+--- /dev/null
++++ b/src/shared/cc-switch/cc-switch-official-catalog-snapshot.ts
+@@ -0,0 +1,29 @@
++import snapshot from './cc-switch-official-catalog-snapshot.generated.json'
++import type { CcSwitchOfficialCatalog } from './cc-switch-types'
++
++type SnapshotCatalog = {
++  nextCheckAt: number
++  models: {
++    id: string
++    label: string
++    reasoningLevels: string[]
++    reasoningUnavailable?: boolean
++    catalogSource: { url: string; fetchedAt: number }
++  }[]
++}
++
++export const bundledOfficialModelCatalogs: Readonly<Record<string, CcSwitchOfficialCatalog>> =
++  Object.fromEntries(
++    Object.entries<SnapshotCatalog>(snapshot).map(([brand, catalog]) => [
++      brand,
++      {
++        error: null,
++        nextCheckAt: catalog.nextCheckAt,
++        models: catalog.models.map(({ reasoningUnavailable, catalogSource, ...model }) => ({
++          ...model,
++          ...(reasoningUnavailable ? { reasoningUnavailable: true as const } : {}),
++          catalogSource: { ...catalogSource, kind: 'official-public' as const }
++        }))
++      }
++    ])
++  )
+--- /dev/null
++++ b/config/scripts/cc-switch/refresh-official-catalog-snapshot.mjs
+@@ -0,0 +1,82 @@
++import assert from 'node:assert/strict'
++import { createHash } from 'node:crypto'
++import { execFile } from 'node:child_process'
++import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import path from 'node:path'
++import { pathToFileURL } from 'node:url'
++import { promisify } from 'node:util'
++import { build } from 'esbuild'
++
++const run = promisify(execFile)
++const directory = await mkdtemp(path.join(tmpdir(), 'tavro-official-snapshot-'))
++const brands = [
++  'openai',
++  'anthropic',
++  'xai',
++  'google',
++  'deepseek',
++  'zhipu',
++  'kimi',
++  'minimax',
++  'qwen'
++]
++const day = 24 * 60 * 60_000
++try {
++  const bundle = path.join(directory, 'catalog.cjs')
++  await build({
++    entryPoints: ['src/main/cc-switch/cc-switch-official-public-catalog.ts'],
++    outfile: bundle,
++    bundle: true,
++    platform: 'node',
++    format: 'cjs',
++    logLevel: 'error'
++  })
++  const { fetchOfficialCatalogRevision } = await import(pathToFileURL(bundle).href)
++  let sequence = 0
++  const send = async (url, init) => {
++    const filename = path.join(directory, `response-${sequence++}`)
++    const args = [
++      '--silent',
++      '--show-error',
++      '--max-time',
++      '15',
++      '--max-filesize',
++      '2097152',
++      '--output',
++      filename,
++      '--write-out',
++      '%{http_code}'
++    ]
++    for (const [key, value] of Object.entries(init.headers)) {
++      args.push('-H', `${key}: ${value}`)
++    }
++    const { stdout } = await run('curl', [...args, url], { timeout: 20_000 })
++    assert.equal(stdout, '200', `${url}: HTTP ${stdout}`)
++    return new Response(await readFile(filename), { status: 200 })
++  }
++  const catalogs = {}
++  const evidence = []
++  for (const brand of brands) {
++    const fetchedAt = Date.now()
++    const revision = await fetchOfficialCatalogRevision(brand, send, undefined, fetchedAt)
++    catalogs[brand] = { models: revision.models, error: null, nextCheckAt: fetchedAt + day }
++    evidence.push({
++      brand,
++      fetchedAt,
++      count: revision.models.length,
++      documents: revision.documents.map(({ url, body }) => ({
++        url,
++        sha256: createHash('sha256').update(body).digest('hex')
++      }))
++    })
++    console.log(`${brand}: ${revision.models.length}`)
++  }
++  const destination = 'src/shared/cc-switch/cc-switch-official-catalog-snapshot.generated.json'
++  await writeFile(destination, `${JSON.stringify(catalogs, null, 2)}\n`)
++  if (process.argv[2]) {
++    await writeFile(process.argv[2], `${JSON.stringify(evidence, null, 2)}\n`)
++  }
++} finally {
++  await rm(directory, { recursive: true, force: true })
++}
+--- /dev/null
++++ b/src/shared/cc-switch/cc-switch-official-catalog-snapshot.generated.json
+@@ -0,0 +1,896 @@
++{
++  "openai": {
++    "models": [
++      {
++        "id": "gpt-6.2-sol",
++        "label": "GPT-6.2-Sol",
++        "reasoningLevels": ["low", "medium", "high", "xhigh", "max", "ultra"],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/openai/codex/contents/codex-rs/models-manager/models.json",
++          "fetchedAt": 1796111445721
++        }
++      },
++      {
++        "id": "gpt-6.2-astra",
++        "label": "GPT-6.2-Astra",
++        "reasoningLevels": ["low", "medium", "high", "xhigh", "max", "ultra"],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/openai/codex/contents/codex-rs/models-manager/models.json",
++          "fetchedAt": 1796111445721
++        }
++      },
++      {
++        "id": "gpt-6.1-terra",
++        "label": "GPT-6.1 Terra",
++        "reasoningLevels": ["low", "medium", "high", "xhigh", "max", "ultra"],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/openai/codex/contents/codex-rs/models-manager/models.json",
++          "fetchedAt": 1796111445721
++        }
++      },
++      {
++        "id": "gpt-6.1-sol",
++        "label": "GPT-6.1-Sol",
++        "reasoningLevels": ["low", "medium", "high", "xhigh", "max", "ultra"],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/openai/codex/contents/codex-rs/models-manager/models.json",
++          "fetchedAt": 1796111445721
++        }
++      },
++      {
++        "id": "gpt-6-astra",
++        "label": "GPT-6-Astra",
++        "reasoningLevels": ["low", "medium", "high", "xhigh", "max", "ultra"],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/openai/codex/contents/codex-rs/models-manager/models.json",
++          "fetchedAt": 1796111445721
++        }
++      },
++      {
++        "id": "gpt-6-sol",
++        "label": "GPT-6-Sol",
++        "reasoningLevels": ["low", "medium", "high", "xhigh", "max", "ultra"],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/openai/codex/contents/codex-rs/models-manager/models.json",
++          "fetchedAt": 1796111445721
++        }
++      },
++      {
++        "id": "gpt-6-luna",
++        "label": "GPT-6-Luna",
++        "reasoningLevels": ["low", "medium", "high", "xhigh", "max"],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/openai/codex/contents/codex-rs/models-manager/models.json",
++          "fetchedAt": 1796111445721
++        }
++      },
++      {
++        "id": "gpt-5.6-sol",
++        "label": "GPT-5.6-Sol",
++        "reasoningLevels": ["low", "medium", "high", "xhigh", "max", "ultra"],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/openai/codex/contents/codex-rs/models-manager/models.json",
++          "fetchedAt": 1796111445721
++        }
++      },
++      {
++        "id": "gpt-5.6-terra",
++        "label": "GPT-5.6-Terra",
++        "reasoningLevels": ["low", "medium", "high", "xhigh", "max", "ultra"],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/openai/codex/contents/codex-rs/models-manager/models.json",
++          "fetchedAt": 1796111445721
++        }
++      },
++      {
++        "id": "gpt-5.6-luna",
++        "label": "GPT-5.6-Luna",
++        "reasoningLevels": ["low", "medium", "high", "xhigh", "max"],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/openai/codex/contents/codex-rs/models-manager/models.json",
++          "fetchedAt": 1796111445721
++        }
++      },
++      {
++        "id": "gpt-5.5",
++        "label": "GPT-5.5",
++        "reasoningLevels": ["low", "medium", "high", "xhigh"],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/openai/codex/contents/codex-rs/models-manager/models.json",
++          "fetchedAt": 1796111445721
++        }
++      }
++    ],
++    "error": null,
++    "nextCheckAt": 1796197845721
++  },
++  "anthropic": {
++    "models": [
++      {
++        "id": "claude-fable-5-2",
++        "label": "claude-fable-5-2",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-mythos-5-2",
++        "label": "claude-mythos-5-2",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-haiku-5-5",
++        "label": "claude-haiku-5-5",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-sonnet-5-5",
++        "label": "claude-sonnet-5-5",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-fable-5-1",
++        "label": "claude-fable-5-1",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-opus-5-5",
++        "label": "claude-opus-5-5",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-mythos-5-1",
++        "label": "claude-mythos-5-1",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-sonnet-5",
++        "label": "claude-sonnet-5",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-fable-5",
++        "label": "claude-fable-5",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-mythos-5",
++        "label": "claude-mythos-5",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-opus-5",
++        "label": "claude-opus-5",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-opus-4-8",
++        "label": "claude-opus-4-8",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-opus-4-7",
++        "label": "claude-opus-4-7",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-opus-4-6",
++        "label": "claude-opus-4-6",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-sonnet-4-6",
++        "label": "claude-sonnet-4-6",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-haiku-4-5",
++        "label": "claude-haiku-4-5",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      },
++      {
++        "id": "claude-haiku-4-5-20251001",
++        "label": "claude-haiku-4-5-20251001",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/anthropics/anthropic-sdk-typescript/contents/src/resources/messages/messages.ts",
++          "fetchedAt": 1796111448014
++        }
++      }
++    ],
++    "error": null,
++    "nextCheckAt": 1796197848014
++  },
++  "xai": {
++    "models": [
++      {
++        "id": "grok-4.20",
++        "label": "grok-4.20",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/xai-org/xai-sdk-ts/contents/src/models.ts",
++          "fetchedAt": 1796111448873
++        }
++      },
++      {
++        "id": "grok-4.20-0309-non-reasoning",
++        "label": "grok-4.20-0309-non-reasoning",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/xai-org/xai-sdk-ts/contents/src/models.ts",
++          "fetchedAt": 1796111448873
++        }
++      },
++      {
++        "id": "grok-4.20-0309-reasoning",
++        "label": "grok-4.20-0309-reasoning",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/xai-org/xai-sdk-ts/contents/src/models.ts",
++          "fetchedAt": 1796111448873
++        }
++      },
++      {
++        "id": "grok-4.20-multi-agent",
++        "label": "grok-4.20-multi-agent",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/xai-org/xai-sdk-ts/contents/src/models.ts",
++          "fetchedAt": 1796111448873
++        }
++      },
++      {
++        "id": "grok-4.20-multi-agent-0309",
++        "label": "grok-4.20-multi-agent-0309",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/xai-org/xai-sdk-ts/contents/src/models.ts",
++          "fetchedAt": 1796111448873
++        }
++      },
++      {
++        "id": "grok-4.3",
++        "label": "grok-4.3",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/xai-org/xai-sdk-ts/contents/src/models.ts",
++          "fetchedAt": 1796111448873
++        }
++      },
++      {
++        "id": "grok-4.5",
++        "label": "grok-4.5",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/xai-org/xai-sdk-ts/contents/src/models.ts",
++          "fetchedAt": 1796111448873
++        }
++      },
++      {
++        "id": "grok-4.6",
++        "label": "grok-4.6",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/xai-org/xai-sdk-ts/contents/src/models.ts",
++          "fetchedAt": 1796111448873
++        }
++      },
++      {
++        "id": "grok-4.7",
++        "label": "grok-4.7",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/xai-org/xai-sdk-ts/contents/src/models.ts",
++          "fetchedAt": 1796111448873
++        }
++      }
++    ],
++    "error": null,
++    "nextCheckAt": 1796197848873
++  },
++  "google": {
++    "models": [
++      {
++        "id": "gemini-3-pro-preview",
++        "label": "gemini-3-pro-preview",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      },
++      {
++        "id": "gemini-3.1-pro-preview",
++        "label": "gemini-3.1-pro-preview",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      },
++      {
++        "id": "gemini-3.1-pro-preview-customtools",
++        "label": "gemini-3.1-pro-preview-customtools",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      },
++      {
++        "id": "gemini-3-flash-preview",
++        "label": "gemini-3-flash-preview",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      },
++      {
++        "id": "gemini-2.5-pro",
++        "label": "gemini-2.5-pro",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      },
++      {
++        "id": "gemini-3.5-flash",
++        "label": "gemini-3.5-flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      },
++      {
++        "id": "gemini-3-flash",
++        "label": "gemini-3-flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      },
++      {
++        "id": "gemini-3.1-flash-lite",
++        "label": "gemini-3.1-flash-lite",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      },
++      {
++        "id": "gemini-3.8-flash",
++        "label": "gemini-3.8-flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      },
++      {
++        "id": "gemini-3.5-flash-lite",
++        "label": "gemini-3.5-flash-lite",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      },
++      {
++        "id": "gemma-4-31b-it",
++        "label": "gemma-4-31b-it",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      },
++      {
++        "id": "gemma-4-26b-a4b-it",
++        "label": "gemma-4-26b-a4b-it",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api.github.com/repos/google-gemini/gemini-cli/contents/packages/core/src/config/models.ts",
++          "fetchedAt": 1796111449495
++        }
++      }
++    ],
++    "error": null,
++    "nextCheckAt": 1796197849495
++  },
++  "deepseek": {
++    "models": [
++      {
++        "id": "deepseek-flash",
++        "label": "deepseek-flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api-docs.deepseek.com/quick_start/pricing.md",
++          "fetchedAt": 1796111450065
++        }
++      },
++      {
++        "id": "deepseek-v4-pro",
++        "label": "deepseek-v4-pro",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://api-docs.deepseek.com/quick_start/pricing.md",
++          "fetchedAt": 1796111450065
++        }
++      }
++    ],
++    "error": null,
++    "nextCheckAt": 1796197850065
++  },
++  "zhipu": {
++    "models": [
++      {
++        "id": "glm-5.3",
++        "label": "glm-5.3",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-5.2",
++        "label": "glm-5.2",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-5.1",
++        "label": "glm-5.1",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-5-turbo",
++        "label": "glm-5-turbo",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-5",
++        "label": "glm-5",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.7",
++        "label": "glm-4.7",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.7-flash",
++        "label": "glm-4.7-flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.7-flashx",
++        "label": "glm-4.7-flashx",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.6",
++        "label": "glm-4.6",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.5-air",
++        "label": "glm-4.5-air",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.5-airx",
++        "label": "glm-4.5-airx",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.5-flash",
++        "label": "glm-4.5-flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4-flash-250414",
++        "label": "glm-4-flash-250414",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4-flashx-250414",
++        "label": "glm-4-flashx-250414",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-5.3-flashx",
++        "label": "glm-5.3-flashx",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-5.3-flashx-legal",
++        "label": "glm-5.3-flashx-legal",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-5.3-flash",
++        "label": "glm-5.3-flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-5v-turbo",
++        "label": "glm-5v-turbo",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.6v",
++        "label": "glm-4.6v",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "autoglm-phone",
++        "label": "autoglm-phone",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.6v-flash",
++        "label": "glm-4.6v-flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.6v-flashx",
++        "label": "glm-4.6v-flashx",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4v-flash",
++        "label": "glm-4v-flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.1v-thinking-flashx",
++        "label": "glm-4.1v-thinking-flashx",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      },
++      {
++        "id": "glm-4.1v-thinking-flash",
++        "label": "glm-4.1v-thinking-flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://docs.bigmodel.cn/api-reference/%E6%A8%A1%E5%9E%8B-api/%E5%AF%B9%E8%AF%9D%E8%A1%A5%E5%85%A8.md",
++          "fetchedAt": 1796111450233
++        }
++      }
++    ],
++    "error": null,
++    "nextCheckAt": 1796197850233
++  },
++  "kimi": {
++    "models": [
++      {
++        "id": "kimi-k3.1-pro",
++        "label": "kimi-k3.1-pro",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://platform.kimi.com/docs/models.md",
++          "fetchedAt": 1796111450497
++        }
++      },
++      {
++        "id": "kimi-k3.1-pro-highspeed",
++        "label": "kimi-k3.1-pro-highspeed",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://platform.kimi.com/docs/models.md",
++          "fetchedAt": 1796111450497
++        }
++      },
++      {
++        "id": "kimi-k3",
++        "label": "kimi-k3",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://platform.kimi.com/docs/models.md",
++          "fetchedAt": 1796111450497
++        }
++      }
++    ],
++    "error": null,
++    "nextCheckAt": 1796197850497
++  },
++  "minimax": {
++    "models": [
++      {
++        "id": "MiniMax-M3.1-Flash",
++        "label": "MiniMax-M3.1-Flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://platform.minimax.cn/docs/faq/models.md",
++          "fetchedAt": 1796111450838
++        }
++      },
++      {
++        "id": "MiniMax-M3",
++        "label": "MiniMax-M3",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://platform.minimax.cn/docs/faq/models.md",
++          "fetchedAt": 1796111450838
++        }
++      }
++    ],
++    "error": null,
++    "nextCheckAt": 1796197850838
++  },
++  "qwen": {
++    "models": [
++      {
++        "id": "qwen4-max",
++        "label": "qwen4-max",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://help.aliyun.com/zh/model-studio/text-generation-model.md",
++          "fetchedAt": 1796111451248
++        }
++      },
++      {
++        "id": "qwen3.8-flash",
++        "label": "qwen3.8-flash",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://help.aliyun.com/zh/model-studio/text-generation-model.md",
++          "fetchedAt": 1796111451248
++        }
++      },
++      {
++        "id": "qwen3.7-plus",
++        "label": "qwen3.7-plus",
++        "reasoningLevels": [],
++        "catalogSource": {
++          "kind": "official-public",
++          "url": "https://help.aliyun.com/zh/model-studio/text-generation-model.md",
++          "fetchedAt": 1796111451248
++        }
++      }
++    ],
++    "error": null,
++    "nextCheckAt": 1796197851248
++  }
++}

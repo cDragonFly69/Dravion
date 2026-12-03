@@ -1,0 +1,97 @@
+{
+  "checkedAtUTC": "2026-11-10 10:21:21 UTC",
+  "purpose": "Read-only compatibility check for evaluation-only ephemeral Codex sessions.",
+  "scope": {
+    "modelCalls": 0,
+    "appServerThreadsStarted": 0,
+    "userConfigurationChanged": false,
+    "credentialsReadOrCopied": false,
+    "persistentSessionsReadOrCopied": false,
+    "evidenceOnlyWrite": "docs/reports/assets/2026-11-10-client-employee-routing/native-cli-compatibility.json"
+  },
+  "connections": [
+    {
+      "employeeID": "engineer",
+      "label": "Codex · 工程师",
+      "connectionID": "A1EF66F0-31D6-4E25-8F02-1CF782D727EF",
+      "transport": "cli",
+      "commandSelection": "Explicit connection binaryPath.",
+      "resolvedCommand": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+      "compatibilityCheck": "shared-native-binary"
+    },
+    {
+      "employeeID": "tester",
+      "label": "Codex · 质量检查",
+      "connectionID": "codex",
+      "transport": "codexAppServer",
+      "commandSelection": "Empty binaryPath resolves to the first executable built-in; unset transport defaults to codexAppServer.",
+      "resolvedCommand": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+      "compatibilityCheck": "shared-native-binary"
+    }
+  ],
+  "sharedNativeBinary": {
+    "id": "shared-native-binary",
+    "command": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+    "launcherKind": "Official shell launcher in the ChatGPT application bundle.",
+    "executable": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    "executableBytes": 270814880,
+    "executableSHA256": "a636331ed87605efc4cf84028ac2884a75363f9d10ead63cffb57ea0016d486e",
+    "versionStdout": "codex-cli 0.167.0-alpha.3.2",
+    "versionExitCode": 0,
+    "cliHelpExitCode": 0,
+    "ephemeralHelpExitCode": 0,
+    "helpExcerpt": "--ephemeral\n    Run without persisting session files to disk",
+    "commandsExecuted": [
+      [
+        "/usr/bin/sandbox-exec",
+        "-p",
+        "(version 1) (allow default) (deny file-write*) (deny network*)",
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+        "--version"
+      ],
+      [
+        "/usr/bin/sandbox-exec",
+        "-p",
+        "(version 1) (allow default) (deny file-write*) (deny network*)",
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+        "exec",
+        "--help"
+      ],
+      [
+        "/usr/bin/sandbox-exec",
+        "-p",
+        "(version 1) (allow default) (deny file-write*) (deny network*)",
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+        "exec",
+        "--ephemeral",
+        "--help"
+      ]
+    ],
+    "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Operation not permitted (os error 1)",
+    "stderrExplanation": "Expected because this read-only check deliberately denies all file writes; all three help/version commands exited successfully."
+  },
+  "sources": [
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Providers.swift",
+      "symbol": "RelayProviders.binary(_:)",
+      "fact": "Explicit binaryPath wins; the first Codex built-in is the ChatGPT bundle command."
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Connectors.swift",
+      "symbol": "RelayConnection.connectorTransport",
+      "fact": "An unset Codex transport resolves to codexAppServer."
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/CodexConnector.swift",
+      "symbol": "thread/start",
+      "fact": "The existing App Server adapter already sends an ephemeral Boolean for new threads."
+    }
+  ],
+  "recommendation": "For fresh evaluation CLI calls only, add --ephemeral after exec. For evaluation App Server threads, use ephemeral:true. Keep the existing outer sandbox and the sessions/memory/skills read denials. Preserve native provider configuration and authentication paths.",
+  "limits": [
+    "This proves the currently installed command parses and documents CLI --ephemeral; no model execution or protected end-to-end evaluation was performed.",
+    "The two production connections currently share one native binary. Cached executor versions 0.166.0-alpha.6 and 0.165.0-alpha.1.2 are not the current executable version.",
+    "App Server ephemeral:true schema and runtime behavior were not newly generated or executed in this read-only check; generating schemas requires an output directory.",
+    "The separate /opt/homebrew/bin/codex reports 0.167.0 and supports --ephemeral, but neither inspected production connection currently resolves to that command."
+  ]
+}

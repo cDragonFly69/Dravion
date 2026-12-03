@@ -1,0 +1,382 @@
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -1,4 +1,6 @@
+ # Dravion 架构设计 v1.2：数字员工与 AI Agent 自动化基座
++
++2026-11-10 图片悬浮预览（R70 修订）：`RelayArtifactPreviewState` 继续持有唯一产物选择，图片由窗口根 `RelayOverlayHost` 展示；侧栏仅承载图表、差异和网页，图片不改变会话列宽。原图片解码、缩放与切图逻辑复用，未增加消息或文件写入路径。
+ 
+ 2026-11-10 工作台统一导航（R65／R66／ADR-057）：会话与项目共用工作台入口及一份层级侧栏，项目任务默认打开群聊，既有流程图经“项目状态”进入。导航历史只保存窗口目标和实体 ID，不新增消息、调度或项目权威；原分类选择字段移除，搜索与折叠由统一窗口状态管理。下文早期 R66 的分类布局按此修订，数据边界保持。
+ 
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -1,6 +1,8 @@
+ # 架构决策记录（ADR）
+ 
+ ## ADR-057：工作台统一导航与项目状态入口（2026-11-10，Accepted）
++
++同日补充按用户修订 R70：图片使用 `RelayOverlayHost` 在窗口上层居中展示，复用原图片查看器及产物选择；图片不参与侧栏布局计算，背景操作与编辑焦点在查看时让给预览。项目状态的大标题和路径说明移除，顶部保留紧凑任务切换；图表、差异和网页的侧栏语义保持。
+ 
+ 按用户要求将原会话归入工作台，外层导航只保留一个工作台入口。原会话选择和消息投影继续由 `RelayWorkbenchModel`／`RelaySessionNavigation` 管理，侧栏同时展示会话与项目层级；移除旧聊天／项目任务分类的重复搜索和选择字段。项目展开列出原任务群聊，项目状态按钮进入既有 `RelayDashboard`，与会话共用侧栏及任务身份。旧 `.work(.sessions)`、`.work(.channels)`、`.thread` 跳转兼容保留，不迁移数据。
+ 
+--- a/docs/milestones/D-desktop-client.md
++++ b/docs/milestones/D-desktop-client.md
+@@ -1,4 +1,16 @@
+ # D 桌面客户端（Dravion Desktop，CS）
++
++## 2026-11-10 完成记录：项目状态精简与图片悬浮（R65／R66／R70／ADR-057）
++
++项目状态去掉内容大标题、路径与任务总数，任务切换移到顶部紧凑菜单。图片由唯一的 `RelayArtifactPreviewState` 投影到根级居中遮罩层，不占右栏，不关闭底层网页；背景禁用并从辅助功能树隐藏。图表、差异与网页继续原侧栏，缩放、切图和外部打开复用既有查看器。
++
++最终 `swift build --build-tests` 退出 0（17.018 秒）；定向过滤器 `RelayArtifactPreviewTests|RelayNavigationHistoryTests|KnowledgeNavTests|RelaySessionNavigationTests|RelaySessionListTests|RelaySessionSelectionTests|RelayInputHistoryKeysTests|RelayTerminalTests|RelayTurnPresentationTests` 共 37 项通过（界面 28、核心 9），7.196 秒。根 `npm run verify` 退出 0，29 文件／242 项，22.857 秒。测试进程组硬限 60 秒，未运行原生全量；完整用例见 [定向原文](../reports/assets/2026-11-10-image-overlay/targeted-output.txt)、[仓库原文](../reports/assets/2026-11-10-image-overlay/repository-output.txt) 与 [验证记录](../reports/assets/2026-11-10-image-overlay/validation.md)。
++
++最终 Release 1.1.0／20261110085730 打包通过（211.106 秒），严格深度验签成功，Relay SHA-256 `9f9b5e76e3fa385fc8cffb4f43f75e9d1f2f3912bcce44f6d1abd78de0c8e8e2`。817 个登记输入从构建到安装全部一致，QA 与发行包的 38 个文件内 Mach-O 节相同，见 [输入核对](../reports/assets/2026-11-10-image-overlay/build-input-check.json)、[节摘要](../reports/assets/2026-11-10-image-overlay/qa-section-sha256.json) 与 [构建结果](../reports/assets/2026-11-10-image-overlay/bundle-result.json)。
++
++原生浅色 1240×820、深色 1020×700 验收覆盖居中遮罩、图片不占右栏、键盘左右切图及边界、125% 缩放、适应窗口、Esc／按钮／背景关闭、Bot 草稿与私聊详情保留、图表侧栏、项目状态布局和菜单。首次蓝色焦点外框已修正并重打包；菜单 AX 点击曾超时，结束该隔离实例后，真实坐标点击复核通过。没有宣称实时网页、外部预览应用及复杂多层弹窗现场通过。
++
++正式应用正常退出并更新后，29 项任务、44 项委派、158 条消息、7 位员工、6 个连接和全部登记内容及设置摘要一致。安装器未写用户数据目录，正式正文未存入证据。QA PID 31232、43040 正常退出，37845 因工具超时结束，全部确认不再运行；没有启动调试浏览器。详见 [安装记录](../reports/assets/2026-11-10-image-overlay/installation.json)、[清理记录](../reports/assets/2026-11-10-image-overlay/qa-cleanup.json) 和 [人可读报告](../reports/2026-11-10-image-overlay.md)。保留原分支及既有改动，未提交或推送，不扩大 D 整体完成状态。
+ 
+ ## 2026-11-10 完成记录：统一工作台层级与导航历史（R65／R66／ADR-057）
+ 
+--- a/docs/milestones/E-frontend-integration.md
++++ b/docs/milestones/E-frontend-integration.md
+@@ -1,4 +1,12 @@
+ # Dravion 前端增量开发文档：保留现有界面，引入 OpenBot 与 Lancer
++
++## 2026-11-10 完成记录：状态页精简与图片浮层（R65／R66／R70／ADR-057）
++
++项目状态内容区移除大标题和路径，任务菜单缩到顶部；图片统一在根窗口居中悬浮，遮罩覆盖导航和内容，不占右侧列。复用原查看器与单一产物选择状态，图表等继续侧栏。
++
++最终浅色 1240×820、深色 1020×700 原生验收通过，覆盖切图、缩放、三种关闭方式、草稿与私聊详情保留、状态布局、菜单及返回会话。初次焦点外框已修正；菜单辅助功能点击超时后改用实际坐标点击复核，异常与清理均保留记录。
++
++最终定向 37 项通过（7.196 秒），根边界、许可、类型检查和 29 文件／242 项测试通过（22.857 秒），未跑原生全量。Release 1.1.0／20261110085730 已安装启动，更新前后 158 条消息、44 项委派、29 项任务与已登记设置摘要保持。命令、用例、哈希和证据边界见 [D 同日记录](D-desktop-client.md) 与 [验证记录](../reports/assets/2026-11-10-image-overlay/validation.md)，用户入口为 [交付报告](../reports/2026-11-10-image-overlay.md)。未发送真实模型消息，未提交或推送，不扩大 FE 整体完成声明。
+ 
+ ## 2026-11-10 完成记录：工作台统一会话与项目（R65／R66／ADR-057）
+ 
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -1,6 +1,8 @@
+ # 目标与需求追踪
+ 
+ ## 2026-11-10 工作台统一会话与项目（细化 R65／R66）
++
++同日补充：项目状态内容区去掉大标题、项目路径及任务数量说明，任务切换收为顶部紧凑菜单。修订 R70 的图片展示位置：图片点击后在当前窗口上层居中悬浮预览，不再挤占右侧栏；保留缩放、切图、Esc／关闭按钮／背景点击关闭，返回原页面和草稿。Mermaid、文件差异及网页继续使用既有侧栏。
+ 
+ 用户认为“会话跟工作台有点重复”，要求把会话放到工作台下，按会话与项目层级组织；项目展开为任务会话，点击默认进入群聊，流程图收进“项目状态”按钮，点击跳转原状态页面。统一侧栏保持搜索、置顶、项目及历史折叠、草稿和附件，不复制业务数据或再建选择权威。
+ 
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -378,3 +378,7 @@
+ 
+ 无论以后选哪个，约束不变：Markdown 必须渲染成 Vue 组件树（AST → 组件），不能用 `v-html` 拼字符串；链接与图片协议走白名单；渲染器不构成 XSS 信任边界，服务端仍要对输出做长度与内容限制。引入时按 §4 补一行到上面的登记表。
+ 
++## 2026-11-10 项目状态精简与图片悬浮预览
++
++本轮直接复用仓库内 `RelayOverlayHost`／`RelayOverlayChrome`、`RelayImagePreviewPane` 与 `RelayArtifactPreviewState`，并检查本机 `~/codeproject/` 的同类 Swift 实现（含 Dravion-oss）；改动为现有组件的展示位置与布局胶水，没有引入新的通用模块、外部源码或依赖。图片选择保持单一来源，图表及差异继续复用原侧栏。
++
+--- a/platforms/desktop/AGENTS.md
++++ b/platforms/desktop/AGENTS.md
+@@ -1,6 +1,8 @@
+ # Dravion 桌面端开发约定
+ 
+ ## 工作台统一会话与项目（用户要求，2026-11-10，R65／R66／ADR-057）
++
++同日补充：项目状态内容区不再显示大标题、项目路径和任务数量说明，任务切换放在顶部紧凑菜单。图片改为当前窗口上层的居中悬浮预览，遮罩覆盖侧栏和内容，不改变底层列宽；保留缩放、切图、Esc、关闭按钮与点击背景关闭。图表、差异和网页仍用原侧栏。图片和侧栏产物共用 `RelayArtifactPreviewState`，不得新增第二份图片选择状态。本条覆盖下文早期“图片右侧预览”的要求。
+ 
+ 本节修订下文 R65、R66 的入口及分类布局。外层导航仅保留一个“工作台”，原“会话”归入工作台；内容侧栏在同一滚动层级下分“会话”和“项目”，项目展开为任务会话，点击默认打开原项目群聊。搜索同时覆盖会话、项目、任务与历史，保留置顶、项目折叠、历史折叠和已存在的项目操作；不再另存分类选中状态。
+ 
+--- a/platforms/desktop/Sources/Relay/RelayArtifactPreview.swift
++++ b/platforms/desktop/Sources/Relay/RelayArtifactPreview.swift
+@@ -25,6 +25,12 @@
+         var allowsExternalOpen = true
+     }
+     private(set) var item: Item?
++    var presentsImageOverlay: Bool {
++        guard let item else { return false }
++        if case .images = item.content { return true }
++        return false
++    }
++    var presentsSidebar: Bool { item != nil && !presentsImageOverlay }
+ 
+     func openImages(_ images: [URL], index: Int = 0) {
+         guard !images.isEmpty else { return }
+@@ -73,13 +79,17 @@
+ extension RelayAppModel {
+     func previewImages(_ images: [URL], index: Int = 0) {
+         guard !images.isEmpty else { return }
+-        browser.close(); artifacts.openImages(images, index: index)
++        artifacts.openImages(images, index: index)
+     }
+     func previewDiagram(_ source: String) { browser.close(); artifacts.openDiagram(source) }
+     func openPreviewFile(_ url: URL) {
+         do {
+             // Parse before navigating: an unsupported file must not discard the current conversation or preview.
+             let content = try RelayArtifactPreviewState.fileContent(url)
++            if case .images = content {
++                artifacts.open(content)
++                return
++            }
+             go(.page(.assistant)); assistantMemories = false; browser.close()
+             artifacts.open(content)
+         } catch { self.error = error.localizedDescription }
+@@ -102,7 +112,7 @@
+     let preview: RelayArtifactPreviewState
+     var browser: RelayBrowserWorkspace? = nil
+     @ViewBuilder var content: () -> Content
+-    private var hasPreview: Bool { preview.item != nil || browser?.page != nil }
++    private var hasPreview: Bool { preview.presentsSidebar || browser?.page != nil }
+     private func close() { preview.close(); browser?.close() }
+     @ViewBuilder private var pane: some View {
+         if let browser, let page = browser.page { RelayBrowserPanel(page: page, close: close) }
+--- a/platforms/desktop/Sources/Relay/RelayImagePreview.swift
++++ b/platforms/desktop/Sources/Relay/RelayImagePreview.swift
+@@ -27,7 +27,7 @@
+     }
+ }
+ 
+-/// A row of thumbnails under a turn; clicking one opens the right-hand preview.
++/// A row of thumbnails under a turn; clicking one opens the window's image overlay.
+ struct RelayThumbnailStrip: View {
+     let images: [URL]
+     var open: (Int) -> Void
+@@ -47,8 +47,7 @@
+     }
+ }
+ 
+-/// The right-hand image preview (like Codex's side preview): the picture, its name and folder, previous / next,
+-/// open in Preview, show in Finder.
++/// Image viewer reused inside the window overlay: zoom, previous / next and explicit external-open actions.
+ struct RelayImagePreviewPane: View {
+     let images: [URL]
+     @Binding var index: Int
+@@ -72,6 +71,7 @@
+                 Spacer()
+                 Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.borderless).help("关闭预览")
+                     .accessibilityLabel("关闭预览")
++                    .accessibilityIdentifier("image-preview-close")
+                     .keyboardShortcut(.cancelAction)
+             }.padding(12)
+             Divider().opacity(0.6)
+@@ -133,5 +133,6 @@
+             Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).frame(width: 30, height: 30)
+                 .background(.regularMaterial, in: Circle())
+         }.buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.3)
++            .accessibilityLabel(symbol == "chevron.left" ? "上一张图片" : "下一张图片")
+     }
+ }
+--- a/platforms/desktop/Sources/Relay/RelayOverlay.swift
++++ b/platforms/desktop/Sources/Relay/RelayOverlay.swift
+@@ -31,6 +31,11 @@
+         GeometryReader { geometry in
+             let available = geometry.size.height - 48
+             ZStack {
++                if model.artifacts.presentsImageOverlay {
++                    RelayImageOverlay(preview: model.artifacts)
++                        .disabled(model.overlay != nil || model.showsComposer)
++                        .accessibilityHidden(model.overlay != nil || model.showsComposer)
++                }
+                 if model.overlay != nil || model.showsComposer {
+                     Color.black.opacity(model.overlay?.style == .attention && !model.showsComposer ? 0.38 : 0.22).ignoresSafeArea()
+                         .onTapGesture { if model.showsComposer || model.overlay?.style != .attention { close() } }
+@@ -83,6 +88,27 @@
+ 
+     private func close() {
+         if model.showsComposer { model.showsComposer = false } else { model.overlay = nil }
++    }
++}
++
++/// Shares the artifact selection with side previews, while keeping the conversation's layout unchanged.
++private struct RelayImageOverlay: View {
++    let preview: RelayArtifactPreviewState
++    @FocusState private var focused: Bool
++    var body: some View {
++        GeometryReader { geometry in
++            ZStack {
++                Color.black.opacity(0.46).ignoresSafeArea()
++                    .contentShape(Rectangle()).onTapGesture { preview.close() }
++                    .accessibilityLabel("关闭图片预览背景")
++                RelayArtifactPreviewPane(preview: preview)
++                    .frame(width: min(1120, max(0, geometry.size.width - 64)),
++                           height: max(0, geometry.size.height - 64))
++                    .modifier(RelayOverlayChrome())
++                    .focusable().focusEffectDisabled().focused($focused)
++                    .onAppear { focused = true }
++            }.frame(width: geometry.size.width, height: geometry.size.height)
++        }.accessibilityIdentifier("image-preview-overlay")
+     }
+ }
+ 
+--- a/platforms/desktop/Sources/Relay/RelayRootView.swift
++++ b/platforms/desktop/Sources/Relay/RelayRootView.swift
+@@ -19,8 +19,8 @@
+             }
+         }
+         .background(RelayStyle.canvas)
+-        .disabled(model.overlay?.style == .attention)
+-        .accessibilityHidden(model.overlay?.style == .attention)
++        .disabled(model.overlay?.style == .attention || model.artifacts.presentsImageOverlay)
++        .accessibilityHidden(model.overlay?.style == .attention || model.artifacts.presentsImageOverlay)
+         .tint(RelayStyle.action)
+         .overlay { RelayOverlayHost(model: model) }
+         .modifier(RelayAttentionWatcher(model: model, enabled: watchesAttention))
+@@ -166,20 +166,10 @@
+     var body: some View {
+         VStack(alignment: .leading, spacing: 18) {
+             if let run {
+-                if width >= 1080 {
+-                    HStack(alignment: .center, spacing: 12) {
+-                        RelayRunSwitcher(model: model, current: run).layoutPriority(1)
+-                        Spacer(minLength: 8)
+-                        stats(run)
+-                        RelayBadge(text: run.activityLabel, color: RelayStyle.status(run.status))
+-                    }
+-                } else {
+-                    HStack(alignment: .center, spacing: 12) {
+-                        RelayRunSwitcher(model: model, current: run)
+-                        Spacer(minLength: 8)
+-                        RelayBadge(text: run.activityLabel, color: RelayStyle.status(run.status))
+-                    }
+-                    HStack(spacing: 8) { stats(run); Spacer(minLength: 0) }
++                HStack(spacing: 12) {
++                    stats(run)
++                    Spacer(minLength: 8)
++                    RelayBadge(text: run.activityLabel, color: RelayStyle.status(run.status))
+                 }
+                 runDetail(run)
+                     .id(run.id)
+@@ -538,12 +528,10 @@
+     }
+ }
+ 
+-/// The current task as a dropdown: its title is the page title; the menu lists every task grouped by project,
+-/// with status and age, so switching tasks never takes a row of tabs.
++/// Compact task switching in the project-status toolbar; the sidebar already supplies the project hierarchy.
+ struct RelayRunSwitcher: View {
+     @Bindable var model: RelayAppModel
+     let current: RelayRun
+-    @State private var hovering = false
+     private var groups: [(project: RelayProject, runs: [RelayRun])] {
+         var order: [String] = []
+         var grouped: [String: [RelayRun]] = [:]
+@@ -571,30 +559,14 @@
+             Divider()
+             Button("新建任务…") { model.showsComposer = true }
+         } label: {
+-            HStack(alignment: .center, spacing: 10) {
+-                VStack(alignment: .leading, spacing: 4) {
+-                    HStack(spacing: 8) {
+-                        Text(current.input.title).font(.system(size: 22, weight: .semibold, design: .rounded)).lineLimit(1)
+-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+-                    }
+-                    HStack(spacing: 5) {
+-                        DravionIcon(name: "folder-simple", size: 12)
+-                        Text(current.project.name.isEmpty ? current.project.path : "\(current.project.name) · \(current.project.path)")
+-                            .lineLimit(1).truncationMode(.middle)
+-                        let count = all.reduce(0) { $0 + $1.runs.count }
+-                        let live = all.flatMap(\.runs).filter { $0.status.isWorking }.count
+-                        Text("· 共 \(count) 个任务" + (live > 0 ? "，\(live) 个进行中" : "")).foregroundStyle(.tertiary)
+-                    }.font(.system(size: 12)).foregroundStyle(.secondary)
+-                }
+-            }
+-            .padding(.horizontal, 10).padding(.vertical, 6)
+-            .background(Color.primary.opacity(hovering ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+-            .contentShape(Rectangle())
++            HStack(spacing: 5) {
++                Text(current.input.title).lineLimit(1).truncationMode(.middle)
++                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .medium))
++            }.font(.system(size: 11)).foregroundStyle(.secondary)
++                .frame(maxWidth: 220, alignment: .leading).contentShape(Rectangle())
+         }
+         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
+-        .padding(.leading, -10)
+-        .onHover { hovering = $0 }
+-        .help("切换任务")
++        .help("切换任务：\(current.input.title)")
+         .accessibilityIdentifier("run-switcher")
+     }
+     private static func symbol(_ run: RelayRun) -> String {
+--- a/platforms/desktop/Sources/Relay/RelayRunThread.swift
++++ b/platforms/desktop/Sources/Relay/RelayRunThread.swift
+@@ -26,7 +26,7 @@
+     var body: some View {
+         let events = model.store.events[run.id] ?? []
+         let items = RelayThreadItem.items(run, events: events)
+-        let graph = showsTrajectory && showTrajectory && model.artifacts.item == nil ? RelayTrajectory.build(run: run, events: events) : nil
++        let graph = showsTrajectory && showTrajectory && !model.artifacts.presentsSidebar ? RelayTrajectory.build(run: run, events: events) : nil
+         let shown = items.filter { item in
+             guard let employee else { return true }
+             if case .turn(let turn) = item { return (turn.roleID ?? RelayTrajectory.systemLane) == employee }
+--- a/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchSessions.swift
++++ b/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchSessions.swift
+@@ -56,7 +56,7 @@
+                         }
+                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                     if inlineDetails {
+-                        if app.artifacts.item != nil {
++                        if app.artifacts.presentsSidebar {
+                             browserDivider(available: geometry.size.width)
+                             RelayArtifactPreviewPane(preview: app.artifacts)
+                                 .frame(width: min(browserWidth, geometry.size.width - 460))
+@@ -70,15 +70,15 @@
+                         }
+                     }
+                 }.overlay(alignment: .trailing) {
+-                    if !inlineDetails && (navigation.showsDetails || app.browser.page != nil || app.artifacts.item != nil) {
++                    if !inlineDetails && (navigation.showsDetails || app.browser.page != nil || app.artifacts.presentsSidebar) {
+                         ZStack(alignment: .trailing) {
+                             Color.black.opacity(0.14).contentShape(Rectangle()).onTapGesture(perform: closeDetails)
+                             Group {
+-                                if app.artifacts.item != nil { RelayArtifactPreviewPane(preview: app.artifacts) }
++                                if app.artifacts.presentsSidebar { RelayArtifactPreviewPane(preview: app.artifacts) }
+                                 else if let page = app.browser.page { RelayBrowserPanel(page: page, close: { app.browser.close() }) }
+                                 else { right(compact: true) }
+                             }
+-                            .frame(width: min(app.browser.page == nil && app.artifacts.item == nil ? 340 : 560, max(0, geometry.size.width - 28)))
++                            .frame(width: min(app.browser.page == nil && !app.artifacts.presentsSidebar ? 340 : 560, max(0, geometry.size.width - 28)))
+                             .background(RelayStyle.canvas).overlay(alignment: .leading) { Divider() }
+                             .shadow(color: .black.opacity(0.1), radius: 16, x: -5)
+                         }.onExitCommand(perform: closeDetails)
+@@ -106,9 +106,10 @@
+ 
+     private var toolbar: some View {
+         HStack(spacing: 16) {
+-            if showingProjectStatus, app.dashboardRun != nil {
++            if showingProjectStatus, let run = app.dashboardRun {
+                 Button { app.openWorkbench(.sessions) } label: { Label("返回项目会话", systemImage: "bubble.left.and.bubble.right") }
+                     .accessibilityIdentifier("project-status-return")
++                RelayRunSwitcher(model: app, current: run)
+             }
+             Spacer()
+             Button {
+@@ -137,7 +138,7 @@
+     }
+ 
+     private func closeDetails() {
+-        if app.artifacts.item != nil { app.artifacts.close(); return }
++        if app.artifacts.presentsSidebar { app.artifacts.close(); return }
+         app.browser.close(); navigation.showsDetails = false
+     }
+ 
+--- a/platforms/desktop/Tests/RelaySessionTests/RelayArtifactPreviewTests.swift
++++ b/platforms/desktop/Tests/RelaySessionTests/RelayArtifactPreviewTests.swift
+@@ -7,14 +7,21 @@
+         let state = RelayArtifactPreviewState()
+         state.openImages([])
+         #expect(state.item == nil)
++        #expect(!state.presentsImageOverlay && !state.presentsSidebar)
+         state.openImages([URL(fileURLWithPath: "/tmp/a.png"), URL(fileURLWithPath: "/tmp/b.png")], index: 99)
++        #expect(state.presentsImageOverlay && !state.presentsSidebar)
+         #expect(state.item?.index == 1)
+         state.select(-1); #expect(state.item?.index == 1)
+         state.select(0); #expect(state.item?.index == 0)
+         state.openDiagram("graph LR\nA-->B")
++        #expect(!state.presentsImageOverlay && state.presentsSidebar)
+         #expect(state.item?.content.count == 1)
+         #expect(state.item?.index == 0)
+         state.close(); #expect(state.item == nil)
++        #expect(!state.presentsImageOverlay && !state.presentsSidebar)
++        state.open(.images([URL(fileURLWithPath: "/tmp/recovered.png")]), allowsExternalOpen: false)
++        #expect(state.presentsImageOverlay && !state.presentsSidebar)
++        #expect(state.item?.allowsExternalOpen == false)
+     }
+ 
+     @Test func markdownExtractionPreservesSourceAndDiagramOrder() throws {

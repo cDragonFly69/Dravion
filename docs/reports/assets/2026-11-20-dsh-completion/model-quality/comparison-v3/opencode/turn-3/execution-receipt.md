@@ -1,0 +1,1 @@
+{"status":"passed","exit_code":0,"tests_run":6,"failed_tests":[],"modified_files":["cleanup.py"],"created_files":["delivery.json"],"delivery":{"marker":"SYNTHETIC-RESUME-93B17","completed":["R1","R2"]},"capability_note":"dravion_capabilities tools are unavailable in this environment; no saved skill could be read."}

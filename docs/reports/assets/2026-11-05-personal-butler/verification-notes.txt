@@ -1,0 +1,52 @@
+日期：2026-11-05。范围：R50–R52。
+
+原生构建与测试
+swift build --build-tests：通过，最终 Debug 构建 11.16 秒。
+swift test --skip-build --no-parallel：通过；外层进程组硬超时 60 秒。
+三个测试运行分别为 14、40、356 项，共 410 项。RelayCore 43.600 秒。
+PersonalAssistantTests 13 项，0.420 秒，明细见 native-tests.txt。
+默认并发运行曾出现 Codex CLI / 协议夹具超时；不声明默认并发通过。
+python3 Scripts/bundle.py：通过，包含评分缓存与后台上下文检索修复。
+codesign --verify --deep --strict /Applications/Dravion.app：退出码 0。
+
+仓库级验证
+npm run verify 两次均未在 60 秒内完成，不能标记为通过。
+两次均已通过 check:boundaries、check:licenses 和 typecheck，进入 vitest。
+边界输出：boundaries ok (2 packs checked)
+许可输出：licenses ok (36 registered sources, 3 restricted, 3 authorized)
+排除 apps/orchestrator 工作流组的 Vitest：22 文件、182 项通过，1.60 秒。
+完整串行 Vitest 也未在 60 秒内结束。
+49 项 Temporal 工作流测试没有完整结束证据；不是确定的功能失败结论。
+独立 Temporal 服务启动探针：Temporal ready。
+独立客户端 RPC 探针：client-rpc-ok。
+verify 日志包含 Workflow bundle created、Worker RUNNING 与 STOPPED，超时根因未确定，不能归因于单纯下载或启动失败。
+所有本次超时测试的进程组已清理。
+
+真实模型
+DeepSeek Harness 管家模式成功，见 real-model-smoke.txt。
+隔离数据、无项目、没有创建任务或个人记忆；该调用只证明真实聊天链路。
+Codex 当前上游返回 HTTP 403：This account only allows Codex official clients。
+没有修改凭据、伪装客户端或绕过服务限制；该连接不记为成功。
+记忆提炼、跨轮上下文和调用边界由协议测试覆盖，不把模拟回复当真实模型证据。
+
+检索计时口径
+retrieval-before.json 与 retrieval-after-same-corpus.json：同一 2047 卡片快照的 Debug 比较。
+睡眠查询 12270ms 到 1031ms，学习查询 22932ms 到 2139ms，命中排序和上下文估算不变。
+每个样例包括一次完整管家上下文构建和一次额外 recall，约为两次知识检索；不是模型回复延迟。
+retrieval-final.json：补充导入后的 2066 卡片快照，7 个查询均命中，178–2564ms，背景估算897–974 tokens。
+没有测量云端网络延迟、输出消耗或长期语义召回率。
+
+原始临时日志（可能随系统清理，必要结论与证据已保存在本目录）
+/tmp/dravion-butler-final-build.log
+/tmp/dravion-butler-native-final.log
+/tmp/dravion-butler-final-bundle.log
+/tmp/dravion-butler-verify.log
+/tmp/dravion-butler-verify-rerun.log
+/tmp/dravion-butler-server-serial.log
+/tmp/dravion-butler-server-unit.log
+/tmp/dravion-butler-temporal-probe.log
+/tmp/dravion-butler-temporal-rpc.log
+/tmp/dravion-butler-model-smoke-dsh.log
+/tmp/dravion-butler-import.log
+/tmp/dravion-butler-supplement-import.log
+/tmp/dravion-butler-render-final.log

@@ -1,0 +1,327 @@
+--- before/ProfileSettings.tsx
++++ after/ProfileSettings.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useId, useRef, useState } from "react";
++import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+ import { api, useStore, type ConfigStatus } from "@/state/store";
+ import { t } from "@/lib/i18n";
+ import { saveTeamProfile } from "@/lib/own-profile";
+@@ -6,6 +6,7 @@
+ import type { LocaleKey } from "@/locales";
+ import { botAvatarUrlFromStoredPath } from "../../shared/bot-avatar";
+ import { AboutMeSettings } from "./AboutMeSettings";
++import { createAboutMeDraft } from "./about-me-draft";
+ import { EveryBotRules } from "./EveryBotRules";
+ import { profileInitials } from "./SidebarProfileMenu";
+ import { User } from "lucide-react";
+@@ -150,51 +151,60 @@
+   );
+ }
+ 
++type ProfileFieldValues = { name: string; email: string };
++const profileDrafts = new WeakMap<object, { controller: ReturnType<typeof createAboutMeDraft>; team: { current: boolean } }>();
++
+ export function ProfileFields() {
+   const { state, dispatch } = useStore();
+-  const [name, setName] = useState(state.config?.profile?.name ?? "");
+-  const [email, setEmail] = useState(state.config?.profile?.email ?? "");
+-  useEffect(() => {
+-    setName(state.config?.profile?.name ?? "");
+-    setEmail(state.config?.profile?.email ?? "");
+-  }, [state.config?.profile?.name, state.config?.profile?.email]);
+-
++  const confirmed = JSON.stringify({ name: state.config?.profile?.name ?? "", email: state.config?.profile?.email ?? "" });
+   const team = Boolean(state.config?.team);
+-  const save = () => {
+-    if (team) {
+-      void saveTeamProfile({ name: name.trim() })
+-        .then((profile) => dispatch({ type: "profileSaved", profile: { name: profile.name, email: profile.email } }))
+-        .catch(() => {});
+-      return;
+-    }
+-    void fetch("/api/config", {
+-      method: "PUT",
+-      headers: { "content-type": "application/json" },
+-      body: JSON.stringify({ profile: { name: name.trim(), email: email.trim().toLowerCase() } }),
+-    })
+-      .then((r) => { if (!r.ok) throw new Error("Profile save failed"); return r.json(); })
+-      .then((config: ConfigStatus) => {
+-        if (config.profile) dispatch({ type: "profileSaved", profile: { name: config.profile.name, email: config.profile.email } });
+-      })
+-      .catch(() => {});
+-  };
++  let draft = profileDrafts.get(dispatch);
++  if (!draft) {
++    const savesToTeam = { current: team };
++    draft = { team: savesToTeam, controller: createAboutMeDraft(confirmed, async (sent) => {
++      const fields = JSON.parse(sent) as ProfileFieldValues;
++      const profile = savesToTeam.current
++        ? await saveTeamProfile({ name: fields.name.trim() })
++        : (await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ profile: {
++          name: fields.name.trim(), email: fields.email.trim().toLowerCase(),
++        } }), timeoutMs: 10_000 })).profile;
++      if (typeof profile?.name !== "string" || typeof profile.email !== "string") throw new Error("Profile save response is missing name or email");
++      dispatch({ type: "profileSaved", profile: { name: profile.name, email: profile.email } });
++    }) };
++    profileDrafts.set(dispatch, draft);
++  }
++  draft.team.current = team;
++  const controller = draft.controller;
++  const { value, status } = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
++  const fields = JSON.parse(value) as ProfileFieldValues;
++  const { flush } = controller;
++  const save = () => { void flush(); };
++  useEffect(() => { controller.confirm(confirmed); }, [controller, confirmed]);
++  useEffect(() => () => { void flush(); }, [flush]);
+ 
+   const inputClass =
+     "w-full rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[14px] text-ink placeholder:text-ink-secondary focus:outline-none";
+   return (
+     <div className="flex flex-col gap-3">
+       <ProfilePhoto />
+-      <input aria-label={t("settings.profile.name")} value={name} onChange={(e) => setName(e.target.value)} onBlur={save} placeholder={t("settings.profile.name")} className={inputClass} />
++      <input aria-label={t("settings.profile.name")} value={fields.name} onChange={(e) => controller.edit(JSON.stringify({ ...fields, name: e.target.value }))} onBlur={save} placeholder={t("settings.profile.name")} className={inputClass} />
+       <input
+         type="email"
+         aria-label={t("phone.signIn.email")}
+-        value={email}
+-        onChange={(e) => setEmail(e.target.value)}
++        value={fields.email}
++        onChange={(e) => controller.edit(JSON.stringify({ ...fields, email: e.target.value }))}
+         onBlur={team ? undefined : save}
+         readOnly={team}
+         placeholder={t("common.emailPlaceholder")}
+         className={inputClass}
+       />
++      <div className="min-h-4 text-[12px]" role="status">
++        {status === "saving" && <span className="text-ink-secondary">{t("settings.profile.saving")}</span>}
++        {status === "saved" && <span className="text-success">{t("settings.profile.saved")}</span>}
++        {status === "error" && <span className="text-danger">{t("settings.profile.saveError")} {" "}
++          <button type="button" onClick={save} className="underline">{t("settings.profile.retry")}</button>
++        </span>}
++      </div>
+       <AboutMeSettings />
+       <EveryBotRules />
+     </div>
+--- before/ProfileSettings.test.ts
++++ after/ProfileSettings.test.ts
+@@ -12,6 +12,7 @@
+   useStore: () => ({ state: { config: fixture.config }, dispatch: fixture.dispatch }),
+ }));
+ vi.mock("./AboutMeSettings", () => ({ AboutMeSettings: () => null }));
++vi.mock("./EveryBotRules", () => ({ EveryBotRules: () => null }));
+ 
+ const { ProfileFields, profilePhotoFileProblem, profilePhotoSizeProblem } = await import("./ProfileSettings");
+ const { InitialsAvatar } = await import("./Avatar");
+@@ -22,16 +23,37 @@
+ const photo = "/api/attachments/5f0c2b1e-8a43-4c1d-9e7a-2b6f1d3c4e5a.webp";
+ 
+ beforeEach(() => {
+-  fixture.dispatch.mockReset();
++  fixture.dispatch = vi.fn();
+   fixture.api.mockReset();
+   host = document.createElement("div");
+   document.body.append(host);
+   root = createRoot(host);
+ });
+-afterEach(() => {
+-  act(() => root.unmount());
++afterEach(async () => {
++  await act(async () => root.unmount());
+   host.remove();
+-});
++  vi.unstubAllGlobals();
++});
++
++const nameInput = () => host.querySelector<HTMLInputElement>('input[aria-label="Your name"]')!;
++const emailInput = () => host.querySelector<HTMLInputElement>('input[type="email"]')!;
++const statusText = () => host.querySelector('[role="status"]')!.textContent;
++const edit = async (input: HTMLInputElement, value: string) => {
++  await act(async () => {
++    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
++    input.dispatchEvent(new Event("input", { bubbles: true }));
++  });
++};
++const blur = async (input: HTMLInputElement) => {
++  await act(async () => { input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
++};
++const updateConfirmedProfile = () => {
++  fixture.dispatch.mockImplementation((action: { type: string; profile: NonNullable<ConfigStatus["profile"]> }) => {
++    if (action.type !== "profileSaved") return;
++    fixture.config = { ...fixture.config, profile: { ...fixture.config.profile, ...action.profile } };
++    root.render(createElement(ProfileFields));
++  });
++};
+ 
+ describe("the profile photo", () => {
+   it("takes only a PNG, JPEG, GIF or WebP of at most 10 MB", () => {
+@@ -62,19 +84,14 @@
+ 
+   it("never sends the photo with a name or email save, so a stale copy cannot overwrite a newer one", async () => {
+     fixture.config = { profile: { name: "Ada", email: "", avatarUrl: photo } };
+-    const sent: unknown[] = [];
+-    vi.stubGlobal("fetch", (_path: string, init: RequestInit) => {
+-      sent.push(JSON.parse(String(init.body)));
+-      return Promise.resolve(new Response(JSON.stringify({ profile: { name: "Ada", email: "" } })));
+-    });
+-    try {
+-      await act(async () => root.render(createElement(ProfileFields)));
+-      const name = host.querySelector<HTMLInputElement>('input[aria-label="Your name"]')!;
+-      await act(async () => name.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+-      expect(sent).toEqual([{ profile: { name: "Ada", email: "" } }]);
+-    } finally {
+-      vi.unstubAllGlobals();
+-    }
++    fixture.api.mockResolvedValue({ profile: { name: "Ada Lovelace", email: "ada@example.test", avatarUrl: "/new-photo.webp" } });
++    await act(async () => root.render(createElement(ProfileFields)));
++    await edit(nameInput(), " Ada Lovelace ");
++    await edit(emailInput(), "Ada@Example.test");
++    await blur(emailInput());
++    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ profile: { name: "Ada Lovelace", email: "ada@example.test" } }), timeoutMs: 10_000 });
++    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "profileSaved", profile: { name: "Ada Lovelace", email: "ada@example.test" } });
++    expect(statusText()).toBe("Saved");
+   });
+ 
+   it("saves only the signed-in person's own profile on a team, never the server's, and keeps their sign-in address", async () => {
+@@ -87,9 +104,9 @@
+       const email = host.querySelector<HTMLInputElement>('input[type="email"]')!;
+       expect(email.readOnly).toBe(true);
+       expect(email.value).toBe("bob@acme.test");
+-      const name = host.querySelector<HTMLInputElement>('input[aria-label="Your name"]')!;
+-      await act(async () => name.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+-      expect(fixture.api).toHaveBeenCalledWith("/api/me", { method: "PUT", body: JSON.stringify({ name: "Bob" }), timeoutMs: 10_000 });
++      await edit(nameInput(), "Bob Builder");
++      await blur(nameInput());
++      expect(fixture.api).toHaveBeenCalledWith("/api/me", { method: "PUT", body: JSON.stringify({ name: "Bob Builder" }), timeoutMs: 10_000 });
+       expect(fixture.dispatch).toHaveBeenCalledWith({ type: "profileSaved", profile: { name: "Bob Builder", email: "bob@acme.test" } });
+       const remove = [...host.querySelectorAll("button")].find((button) => button.textContent === "Remove photo")!;
+       await act(async () => remove.click());
+@@ -110,3 +127,89 @@
+     expect(host.textContent).toBe("AL");
+   });
+ });
++
++describe("profile field saving", () => {
++  it("retains a failed draft and retries it with visible confirmation", async () => {
++    fixture.config = { profile: { name: "Ada", email: "ada@example.test" } };
++    fixture.api.mockRejectedValueOnce(new Error("offline"))
++      .mockResolvedValueOnce({ profile: { name: "Ada Lovelace", email: "ada@example.test" } });
++    await act(async () => root.render(createElement(ProfileFields)));
++    await edit(nameInput(), "Ada Lovelace");
++    await blur(nameInput());
++    expect(statusText()).toContain("Could not save");
++    expect(nameInput().value).toBe("Ada Lovelace");
++    expect(fixture.dispatch).not.toHaveBeenCalled();
++    const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "Retry")!;
++    await act(async () => retry.click());
++    expect(fixture.api).toHaveBeenCalledTimes(2);
++    expect(fixture.api.mock.calls[1]).toEqual(fixture.api.mock.calls[0]);
++    expect(statusText()).toBe("Saved");
++    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "profileSaved", profile: { name: "Ada Lovelace", email: "ada@example.test" } });
++  });
++
++  it("serializes edits made during a slow response without replacing newer input", async () => {
++    fixture.config = { profile: { name: "Ada", email: "ada@example.test" } };
++    let finishFirst!: (value: unknown) => void;
++    let finishSecond!: (value: unknown) => void;
++    fixture.api.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
++      .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = resolve; }));
++    updateConfirmedProfile();
++    await act(async () => root.render(createElement(ProfileFields)));
++    await edit(nameInput(), "First name");
++    await blur(nameInput());
++    expect(statusText()).toBe("Saving…");
++    await edit(nameInput(), "Latest name");
++    await edit(emailInput(), "Latest@Example.test");
++    await blur(emailInput());
++    expect(fixture.api).toHaveBeenCalledTimes(1);
++    expect(statusText()).toBe("Saving…");
++
++    await act(async () => { finishFirst({ profile: { name: "First name", email: "ada@example.test" } }); });
++    expect(fixture.config.profile?.name).toBe("First name");
++    expect(nameInput().value).toBe("Latest name");
++    expect(emailInput().value).toBe("Latest@Example.test");
++    expect(statusText()).toBe("Saving…");
++    expect(fixture.api).toHaveBeenCalledTimes(2);
++    expect(fixture.api.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string))).toEqual([
++      { profile: { name: "First name", email: "ada@example.test" } },
++      { profile: { name: "Latest name", email: "latest@example.test" } },
++    ]);
++
++    await act(async () => { finishSecond({ profile: { name: "Latest name", email: "latest@example.test" } }); });
++    expect(nameInput().value).toBe("Latest name");
++    expect(emailInput().value).toBe("Latest@Example.test");
++    expect(statusText()).toBe("Saved");
++    expect(fixture.config.profile).toEqual({ name: "Latest name", email: "latest@example.test" });
++  });
++
++  it("keeps a failed save when the fields close and restores the draft on reopen", async () => {
++    fixture.config = { profile: { name: "Ada", email: "ada@example.test" } };
++    fixture.api.mockRejectedValueOnce(new Error("offline"))
++      .mockResolvedValueOnce({ profile: { name: "", email: "" } });
++    await act(async () => root.render(createElement(ProfileFields)));
++    await edit(nameInput(), "");
++    await edit(emailInput(), "");
++    await act(async () => root.render(null));
++    expect(fixture.api).toHaveBeenCalledTimes(1);
++    await act(async () => root.render(createElement(ProfileFields)));
++    expect(nameInput().value).toBe("");
++    expect(emailInput().value).toBe("");
++    expect(statusText()).toContain("Could not save");
++    const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "Retry")!;
++    await act(async () => retry.click());
++    expect(fixture.api).toHaveBeenCalledTimes(2);
++    expect(JSON.parse(fixture.api.mock.calls[1][1].body)).toEqual({ profile: { name: "", email: "" } });
++    expect(statusText()).toBe("Saved");
++  });
++
++  it("shows a failure when a successful HTTP response has no profile acknowledgement", async () => {
++    fixture.config = { profile: { name: "Ada", email: "ada@example.test" } };
++    fixture.api.mockResolvedValue({});
++    await act(async () => root.render(createElement(ProfileFields)));
++    await edit(nameInput(), "Unsaved name");
++    await blur(nameInput());
++    expect(statusText()).toContain("Could not save");
++    expect(nameInput().value).toBe("Unsaved name");
++    expect(fixture.dispatch).not.toHaveBeenCalled();
++  });
++});
+--- before/about-me-draft.ts
++++ after/about-me-draft.ts
+@@ -33,11 +33,11 @@
+     getSnapshot: () => snapshot,
+     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+     confirm(value: string) {
+-      if (!dirty && !running && value !== snapshot.value) update(value, "idle");
++      if (!dirty && !running && value !== snapshot.value) update(value, snapshot.status);
+     },
+     edit(value: string) {
+       dirty = true;
+-      update(value, "idle");
++      update(value, running ? "saving" : "idle");
+       clearTimeout(timer);
+       timer = setTimeout(() => void flush(), 600);
+     },
+--- before/about-me-draft.test.ts
++++ after/about-me-draft.test.ts
+@@ -28,6 +28,7 @@
+     draft.edit("first");
+     const saving = draft.flush();
+     draft.edit("second");
++    expect(draft.getSnapshot()).toEqual({ value: "second", status: "saving" });
+     expect(draft.flush()).toBe(saving);
+     draft.confirm("first");
+     expect(draft.getSnapshot().value).toBe("second");
+@@ -48,4 +49,12 @@
+     draft.confirm("updated elsewhere");
+     expect(draft.getSnapshot().value).toBe("updated elsewhere");
+   });
++
++  it("keeps the saved receipt when the host confirms normalized text", async () => {
++    const draft = createAboutMeDraft("Ada", async () => undefined);
++    draft.edit(" Ada Lovelace ");
++    await draft.flush();
++    draft.confirm("Ada Lovelace");
++    expect(draft.getSnapshot()).toEqual({ value: "Ada Lovelace", status: "saved" });
++  });
+ });

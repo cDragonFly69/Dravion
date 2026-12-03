@@ -1,0 +1,91 @@
+--- before/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchShared.swift
++++ after/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchShared.swift
+@@ -653,8 +653,9 @@
+ 
+     func body(content: Content) -> some View {
+         if #available(macOS 15.0, *) {
+-            // Lazy rows need an initial anchor; streaming then changes existing rows' heights.
+-            content.defaultScrollAnchor(.bottom, for: .initialOffset)
++            // Lazy rows need an initial anchor. Release it while reading history: SwiftUI can
++            // reapply it during a content-size change even when the sizeChanges anchor is .top.
++            content.defaultScrollAnchor(atBottom ? .bottom : nil, for: .initialOffset)
+                 .defaultScrollAnchor(atBottom ? .bottom : .top, for: .sizeChanges)
+                 .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { previous, current in
+                     let bottom = current.contentOffset.y + current.containerSize.height >= current.contentSize.height - bottomTolerance
+--- before/platforms/desktop/Tests/RelaySessionTests/RelayFollowBottomTests.swift
++++ after/platforms/desktop/Tests/RelaySessionTests/RelayFollowBottomTests.swift
+@@ -91,7 +91,9 @@
+         defer { window.close() }
+         let scroll = try #require(await scrollView(in: view))
+         #expect(await wait(view) { isAtBottom(scroll) })
+-        try scrollWheel(scroll, by: scroll.contentView.bounds.minY - 120)
++        let bottomOffset = scroll.contentView.bounds.minY
++        scrollViewport(scroll, to: 120)
++        try #require(await wait(view) { scroll.contentView.bounds.minY < bottomOffset - 60 })
+         #expect(await wait(view) { !content.atBottom })
+         let historyOffset = scroll.contentView.bounds.minY
+         #expect(historyOffset > 0)
+@@ -102,9 +104,12 @@
+         #expect(abs(scroll.contentView.bounds.minY - historyOffset) < 2)
+         #expect(!content.atBottom)
+ 
+-        try scrollWheel(scroll, by: -#require(scroll.documentView).frame.height)
++        scrollViewport(scroll, to: try #require(scroll.documentView).frame.height)
+         #expect(await wait(view) { content.atBottom })
++        #expect(await wait(view) { isAtBottom(scroll) })
++        let resumedHeight = try #require(scroll.documentView).frame.height
+         content.text += "\n" + String(repeating: "回到底部后继续输出\n", count: 30)
++        #expect(await wait(view) { (scroll.documentView?.frame.height ?? 0) > resumedHeight })
+         #expect(await wait(view) { isAtBottom(scroll) })
+         #expect(content.atBottom)
+     }
+@@ -135,11 +140,13 @@
+         return abs(document.frame.height - scroll.contentView.bounds.maxY) < 2
+     }
+ 
+-    private func scrollWheel(_ scroll: NSScrollView, by pixels: CGFloat) throws {
+-        let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+-                                        wheel1: Int32(pixels), wheel2: 0, wheel3: 0))
+-        // Deliver only to this isolated test view, so SwiftUI observes a user scroll without posting an OS event.
+-        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
++    private func scrollViewport(_ scroll: NSScrollView, to offset: CGFloat) {
++        // Drive the real clip view; a CGEvent without an AppKit window does not scroll this test window.
++        // SwiftUI must observe the geometry change and update the binding itself.
++        var bounds = scroll.contentView.bounds
++        bounds.origin.y = offset
++        scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(bounds).origin)
++        scroll.reflectScrolledClipView(scroll.contentView)
+     }
+ 
+     private func wait(_ view: NSView, until condition: () -> Bool) async -> Bool {
+--- before/platforms/desktop/Tests/RelaySessionTests/RelayConversationSwitchTests.swift
++++ after/platforms/desktop/Tests/RelaySessionTests/RelayConversationSwitchTests.swift
+@@ -100,7 +100,9 @@
+         selection.messages[1][25].text += String(repeating: "\n\n新回复流式内容", count: 40)
+         #expect(await wait(view) { visibleText(in: scroll).contains("新回复流式内容") && isAtBottom(scroll) })
+ 
+-        try scrollWheel(scroll, by: scroll.contentView.bounds.minY)
++        let bottomOffset = scroll.contentView.bounds.minY
++        scrollViewport(scroll, to: 0)
++        try #require(await wait(view) { scroll.contentView.bounds.minY < bottomOffset - 60 })
+         #expect(await wait(view) { visibleText(in: scroll).contains("会话切换回归第 0 条") })
+         let historyOffset = scroll.contentView.bounds.minY
+         let previousHeight = try #require(scroll.documentView).frame.height
+@@ -126,11 +128,12 @@
+         return abs(document.frame.height - scroll.contentView.bounds.maxY) < 2
+     }
+ 
+-    private func scrollWheel(_ scroll: NSScrollView, by pixels: CGFloat) throws {
+-        let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+-                                        wheel1: Int32(pixels), wheel2: 0, wheel3: 0))
+-        // Exercise only this isolated test view; never post input to the desktop.
+-        scroll.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
++    private func scrollViewport(_ scroll: NSScrollView, to offset: CGFloat) {
++        // Use the real clip view without posting input to the desktop or assigning follow state.
++        var bounds = scroll.contentView.bounds
++        bounds.origin.y = offset
++        scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(bounds).origin)
++        scroll.reflectScrolledClipView(scroll.contentView)
+     }
+ 
+     private func scrollView(_ view: NSView) -> NSScrollView? {

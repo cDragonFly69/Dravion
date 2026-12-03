@@ -1,0 +1,100 @@
+--- a/src/renderer/src/app-shell/chrome/TitlebarLeftControls.tsx
++++ b/src/renderer/src/app-shell/chrome/TitlebarLeftControls.tsx
+@@ -90,10 +90,10 @@
+ /** Reuse left chrome across full-width and sidebar-width headers so controls/popovers stay consistent. */
+ export function TitlebarLeftControls({
+   layout,
+-  onToggleCodeSidebar
++  codeSidebar
+ }: {
+   layout: AppChromeLayout
+-  onToggleCodeSidebar?: () => void
++  codeSidebar?: { onToggle: () => void; disabled: boolean }
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const toggleSidebar = useAppStore((s) => s.toggleSidebar)
+@@ -135,10 +135,10 @@
+   return (
+     // Measure the controls at their usable width, including any overhang beyond the sidebar.
+     <div
+-      ref={onToggleCodeSidebar ? undefined : layout.titlebarLeftControlsRef}
++      ref={codeSidebar ? undefined : layout.titlebarLeftControlsRef}
+       data-titlebar-left-controls=""
+       className={`flex h-full min-w-max shrink-0 items-center${
+-        onToggleCodeSidebar || layout.leftTitlebarChromeLayout.isFloating ? ' w-max' : ' w-full'
++        codeSidebar || layout.leftTitlebarChromeLayout.isFloating ? ' w-max' : ' w-full'
+       }`}
+     >
+       <div className="flex h-full items-center">
+@@ -196,10 +196,11 @@
+                 type="button"
+                 variant="titlebar"
+                 size="icon-sm"
+-                ref={onToggleCodeSidebar ? undefined : sidebarToggleRef}
++                ref={codeSidebar ? undefined : sidebarToggleRef}
++                disabled={codeSidebar?.disabled}
+                 onClick={() => {
+-                  if (onToggleCodeSidebar) {
+-                    onToggleCodeSidebar()
++                  if (codeSidebar) {
++                    codeSidebar.onToggle()
+                     return
+                   }
+                   if (!showWorkspaceListThen(useAppStore)) {
+@@ -222,7 +223,7 @@
+       </div>
+       {/* Show shared workspace/page history wherever its shortcut is available. */}
+       <CodeModeToggle />
+-      {!onToggleCodeSidebar && shouldShowWorktreeHistoryControls(layout.activeView) && (
++      {!codeSidebar && shouldShowWorktreeHistoryControls(layout.activeView) && (
+         // Collapsed headers shrink-wrap, so ml-auto alone cannot leave a history-button gutter.
+         <div className="ml-auto mr-3 flex items-center gap-1 pl-2">
+           <Tooltip>
+--- a/src/renderer/src/components/code-mode/CodeModeHost.tsx
++++ b/src/renderer/src/components/code-mode/CodeModeHost.tsx
+@@ -56,6 +56,7 @@
+   const latestPath = useCodeMode((state) => state.latestPath)
+   const openingFolder = useCodeMode((state) => state.openingFolder)
+   const switchingProject = useCodeMode((state) => state.switchingProject)
++  const commandsDisabled = !ready || switchingProject
+   const phase = useCodeMode((state) => state.phase)
+   const conversationsOpen = useCodeMode((state) => state.conversationsOpen)
+   const editorRatio = useCodeMode((state) => state.editorRatio)
+@@ -78,7 +79,10 @@
+       <div className="titlebar shrink-0 gap-2 border-b border-border pr-(--window-controls-width)">
+         <TitlebarLeftControls
+           layout={layout}
+-          onToggleCodeSidebar={() => command({ kind: 'toggleSidebar' })}
++          codeSidebar={{
++            onToggle: () => command({ kind: 'toggleSidebar' }),
++            disabled: commandsDisabled
++          }}
+         />
+         <span className="h-4 w-px bg-border" />
+         <Button
+@@ -141,6 +145,7 @@
+               size="xs"
+               className="h-7 max-w-72"
+               title={latestPath}
++              disabled={commandsDisabled}
+               onClick={() => command({ kind: 'openFile', path: latestPath })}
+             >
+               <FileCode2 className="size-3.5" />
+@@ -150,7 +155,7 @@
+             </Button>
+           ) : null}
+           {session.executionHostId === 'local' ? (
+-            <CodeThemeControls ready={ready} command={command} />
++            <CodeThemeControls ready={!commandsDisabled} command={command} />
+           ) : null}
+           <Button
+             variant="ghost"
+@@ -165,7 +170,7 @@
+             variant="ghost"
+             size="xs"
+             className="mr-3 h-7"
+-            disabled={!ready}
++            disabled={commandsDisabled}
+             onClick={() => command({ kind: 'refresh' })}
+           >
+             <RefreshCw className="size-3.5" />

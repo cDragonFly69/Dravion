@@ -1,0 +1,25 @@
+Date: 2026-12-02
+Task: Show provider and concrete reasoning level on model trigger, remove synthetic default effort slot
+
+1. Format, Lint & Typecheck
+   Command: PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm exec oxfmt --write <5 modified files> && pnpm exec oxlint <5 modified files> && pnpm tc:web
+   Result: Exit 0 — 0 warnings, 0 errors across 5 files (172 rules), pnpm tc:web exit 0.
+
+2. Targeted Unit Tests
+   Command: PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm test src/shared/cc-switch/official-model-reasoning-levels.test.ts --maxWorkers=2
+   Result: Exit 0 — 1 file, 2 tests passed (94ms).
+
+3. Electron Production Build
+   Command: PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm run build:electron-vite
+   Result: Exit 0 — main (14,687 modules), preload (451 modules, sandbox preload verified), renderer (448 chunks, 11424.7 KB minified, 14.37s).
+
+4. Headless Component Fixture Verification
+   Commands:
+   - PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm fixtures:shot 'native-chat/session/options/controls/NativeChatOfficialModelCatalog:running*' --theme both --out docs/reports/assets/2026-12-02-model-trigger-provider-effort
+   - PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm fixtures:shot native-chat/session/options/controls/NativeChatSessionOptionPickers:providerBesideEffort --theme both --out docs/reports/assets/2026-12-02-model-trigger-provider-effort
+   - PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm fixtures:shot --stop
+   Result: Exit 0 — 8 shots in light & dark themes; fixture server stopped.
+   Assertions verified inside browser:
+   - Trigger subtitle shows provider name ('My subscription' / 'Fixture API') and concrete reasoning level ('Medium' / 'High' / 'Max'), never model publisher ('OpenAI') or synthetic '默认'/'Default'
+   - Effort slider contains strictly the concrete stops (e.g. ['low', 'medium', 'high', 'max']), zero [data-effort-level="default"] stop
+   - Switching model and adjusting effort while running updates trigger subtitle and effort meter immediately

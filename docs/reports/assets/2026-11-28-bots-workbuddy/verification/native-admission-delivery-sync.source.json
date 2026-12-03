@@ -1,0 +1,41 @@
+{
+  "file": "src/main/automations/bot-automation-native-admission.test.ts",
+  "sourceSha256": "29b6f117d7763b0797b51ee26edadef260a2f910cd55865f04fd280e7e83d598",
+  "beforeSynchronizationFixSha256": "7bee7ff0ad6cf25612baba8b93d7e2117e0c1928a59cb0da2071c731a0595bac",
+  "originalManifestEntry": {
+    "path": "src/main/automations/bot-automation-native-admission.test.ts",
+    "sha256": null
+  },
+  "manifestEntriesAfter": 28,
+  "originalBaselinePreserved": true,
+  "rootCauses": [
+    "send() resolves after durable command acceptance while provider startup and handover still change live authority; rig.submission() also calls history(), which can reject after three superseded frames.",
+    "The disk-restart test omitted the existing rig restartable option, so a restarted provider labeled the existing handle created; the new handover assertion exposed agent_session_provider_handle_invalid."
+  ],
+  "changes": [
+    "Use createQueuedMessageTestRig({ restartable: true }) so existing handles resume after the disk restart.",
+    "Await the existing conversationDelivery.loop.wake() completion before observing receipt replay and history; this promise resolves when startup/handover has parked.",
+    "Keep the real receipt, operation ID, draft absence and disk-restart invariants, and require persisted handedOverAt."
+  ],
+  "noRetriesOrAdditionalDelays": true,
+  "firstAttempt": {
+    "exitCode": 1,
+    "reason": "The delivery barrier removed the observation race, and the new handedOverAt assertion exposed the previously unobserved invalid handle restart.",
+    "evidence": "docs/reports/assets/2026-11-28-bots-workbuddy/verification/native-admission-delivery-sync.test.result.json"
+  },
+  "finalValidation": {
+    "exitCode": 0,
+    "files": 1,
+    "tests": 1,
+    "vitestDurationSeconds": 4.77,
+    "elapsedSeconds": 6.909,
+    "hardTimeoutSeconds": 60,
+    "evidence": "docs/reports/assets/2026-11-28-bots-workbuddy/verification/native-admission-delivery-sync-final.test.result.json",
+    "log": "docs/reports/assets/2026-11-28-bots-workbuddy/verification/native-admission-delivery-sync-final.test.txt",
+    "format": "oxfmt --check: exit 0",
+    "lint": "oxlint: exit 0",
+    "diffCheck": "git diff --check -- <test>: exit 0",
+    "sourcesUnchangedDuringRun": true
+  },
+  "diff": "docs/reports/assets/2026-11-28-bots-workbuddy/verification/native-admission-delivery-sync.patch"
+}

@@ -1,0 +1,283 @@
+--- a/platforms/desktop/Sources/RelayCore/Browser/BrowserTools.swift
++++ b/platforms/desktop/Sources/RelayCore/Browser/BrowserTools.swift
+@@ -5,7 +5,6 @@
+ /// The UI owns the page. Core only passes a revocable, per-call capability to an executor.
+ @MainActor public protocol RelayBrowserServing: AnyObject {
+     var supportsMediaPipeline: Bool { get }
+-    var lastUnavailableReason: String? { get }
+     func acquire(_ request: RelayAgentRequest) async throws -> RelayBrowserAccess?
+     func release(_ access: RelayBrowserAccess)
+     func mediaSource(_ access: RelayBrowserAccess) async throws -> RelayMediaSource
+@@ -14,7 +13,6 @@
+ 
+ extension RelayBrowserServing {
+     public var supportsMediaPipeline: Bool { false }
+-    public var lastUnavailableReason: String? { nil }
+     public func mediaSource(_ access: RelayBrowserAccess) async throws -> RelayMediaSource {
+         throw RelayError.invalid("此浏览器未提供媒体来源。")
+     }
+@@ -47,6 +45,23 @@
+     }
+     public static func supports(_ connection: RelayConnection) -> Bool {
+         RelayCapabilityProfiles.snapshot(for: connection).state(of: RelayCapabilityKey.toolMCPConfigInjection) == .verified
++    }
++    public static func unavailabilityReason(for request: RelayAgentRequest) -> String? {
++        guard request.evaluationSandbox == nil else { return "评测调用未开放会话浏览器工具。" }
++        guard supports(request.connection) else {
++            return "\(request.connection.kind.label) 当前接入方式不能读取 Dravion 浏览器中的资料。请换用支持页面读取的员工处理这条链接。"
++        }
++        guard RelayToolAllowlist.requested(request.role.toolAllowlist) == nil else {
++            return "此员工设置了工具白名单，本轮未开放页面工具。请调整员工的工具配置或选择其他员工。"
++        }
++        return nil
++    }
++    /// A required browser reports this acquisition's failure, never a shared status from another call.
++    public static func unavailable(_ reason: String, for request: RelayAgentRequest) throws -> RelayBrowserAccess? {
++        if request.sourceLearning != nil {
++            throw RelayError.invalid("资料学习尚未开始：\(reason) 未调用模型、未入库。")
++        }
++        return nil
+     }
+     /// Only generated scalar values and inline tables; never interpret a server name as a TOML path.
+     public static func toml(_ value: Any) throws -> String {
+--- a/platforms/desktop/Sources/RelayCore/Providers.swift
++++ b/platforms/desktop/Sources/RelayCore/Providers.swift
+@@ -602,13 +602,13 @@
+             if let appLease { request.prompt += "\n\n" + appLease.guide }
+             if let pluginLease { request.prompt += "\n\n" + pluginLease.guide }
+         }
+-        let browserCanRun = request.evaluationSandbox == nil && request.connection.kind != .doubaoApp
+-            && !(request.connection.kind == .workbuddy && request.connection.connectorTransport == .workbuddyApp)
++        let browserIssue = RelayBrowserAccess.unavailabilityReason(for: request)
++        if let browserIssue { _ = try RelayBrowserAccess.unavailable(browserIssue, for: request) }
+         var browserLease: RelayBrowserAccess?
+         defer { if let browserLease { browser?.release(browserLease) } }
+         var media: RelayMediaService?
+         defer { media?.stop() }
+-        if browserCanRun {
++        if browserIssue == nil {
+             browserLease = try await browser?.acquire(request)
+             request.browserAccess = browserLease
+             // Media is derived exclusively from this call's explicit user link and browser lease.
+@@ -636,7 +636,7 @@
+             }
+         }
+         if request.sourceLearning != nil, browserLease == nil {
+-            throw RelayError.invalid("资料学习尚未开始：\(browser?.lastUnavailableReason ?? "当前连接没有可用的内置浏览器工具")。未调用模型、未入库；请打开本会话浏览器并重试。")
++            _ = try RelayBrowserAccess.unavailable("当前会话的浏览器工具未连接。请打开本会话浏览器并重试。", for: request)
+         }
+         if request.connection.kind == .piAgent {
+             let resolved = try resolvePiConfiguration(role: request.role, connection: request.connection)
+--- a/platforms/desktop/Sources/Relay/Browser/RelayBrowserWorkspace.swift
++++ b/platforms/desktop/Sources/Relay/Browser/RelayBrowserWorkspace.swift
+@@ -27,14 +27,9 @@
+         page?.dispose(); page = nil; scope = nil
+     }
+     func acquire(_ request: RelayAgentRequest) async throws -> RelayBrowserAccess? {
+-        guard RelayBrowserAccess.supports(request.connection) else {
+-            page?.lastAction = "当前连接可手动预览；自动操作需 Claude Code 或 Codex CLI / App Server。"
+-            return nil
+-        }
+-        // An existing explicit allowlist must not silently acquire new tools.
+-        guard RelayToolAllowlist.requested(request.role.toolAllowlist) == nil else {
+-            page?.lastAction = "此员工设置了工具白名单，本轮未开放页面工具。"
+-            return nil
++        if let reason = RelayBrowserAccess.unavailabilityReason(for: request) {
++            page?.lastAction = reason
++            return try RelayBrowserAccess.unavailable(reason, for: request)
+         }
+         if let url = request.browserReadURLs.first, let requestScope = request.browserScope {
+             guard leases.isEmpty else { throw RelayError.invalid("浏览器正在处理另一次请求，请等当前读取结束。") }
+@@ -43,7 +38,9 @@
+             page = reader; reader.address = url.absoluteString; reader.openAddress()
+             reader.agentControl = true
+         }
+-        guard let page, request.browserScope == scope, request.browserScope != nil else { return nil }
++        guard let page, request.browserScope == scope, request.browserScope != nil else {
++            return try RelayBrowserAccess.unavailable("当前会话没有打开浏览器页面。请打开本会话浏览器并重试。", for: request)
++        }
+         let identity = page.id
+         if starting == nil {
+             starting = Task { try await self.server.start { [weak self] token, rpc in
+@@ -54,7 +51,9 @@
+         let endpoint: String
+         do { endpoint = try await starting!.value }
+         catch { page.error = "页面工具启动失败：\(error.localizedDescription)"; throw error }
+-        guard self.page?.id == identity, request.browserScope == scope else { return nil }
++        guard self.page?.id == identity, request.browserScope == scope else {
++            return try RelayBrowserAccess.unavailable("连接期间浏览器页面或会话已切换。请回到原会话重试。", for: request)
++        }
+         let token = UUID().uuidString + UUID().uuidString
+         let readOnly = request.effectiveReadOnly || page.reading
+         leases[token] = Lease(pageID: identity, readOnly: readOnly, emit: { [weak page] line in page?.lastAction = line }, mediaRevision: nil, learning: request.sourceLearning)
+--- a/apps/desktop-client/native/Sources/DravionDesktopHost/DesktopBrowser.swift
++++ b/apps/desktop-client/native/Sources/DravionDesktopHost/DesktopBrowser.swift
+@@ -18,7 +18,6 @@
+     private(set) var lastStatus = "浏览器原生桥接尚未连接。"
+     var pluginEnabled: () -> Bool = { true }
+     var connected: Bool { endpoint != nil }
+-    var lastUnavailableReason: String? { lastStatus }
+ 
+     init(transport: Transport? = nil) { self.transport = transport }
+ 
+@@ -43,14 +42,21 @@
+     }
+ 
+     func acquire(_ request: RelayAgentRequest) async throws -> RelayBrowserAccess? {
+-        guard pluginEnabled() else { lastStatus = "会话浏览器插件未安装或已停用，请从本地插件页面启用。"; return nil }
+-        guard let scope = request.browserScope else { return nil }
+-        guard connected else { lastStatus = "浏览器原生桥接尚未连接。"; return nil }
+-        guard RelayBrowserAccess.supports(request.connection) else {
+-            lastStatus = "此连接未提供页面工具；需支持 MCP 注入的 Claude Code、Codex、DeepSeek Harness 或 Pi 连接。"; return nil
+-        }
+-        guard RelayToolAllowlist.requested(request.role.toolAllowlist) == nil else {
+-            lastStatus = "此员工设置了工具白名单，本轮不新增页面工具。"; return nil
++        if let reason = RelayBrowserAccess.unavailabilityReason(for: request) {
++            lastStatus = reason
++            return try RelayBrowserAccess.unavailable(reason, for: request)
++        }
++        guard pluginEnabled() else {
++            lastStatus = "会话浏览器插件未安装或已停用，请从本地插件页面启用。"
++            return try RelayBrowserAccess.unavailable(lastStatus, for: request)
++        }
++        guard let scope = request.browserScope else {
++            lastStatus = "当前请求未关联会话浏览器。请回到原会话重试。"
++            return try RelayBrowserAccess.unavailable(lastStatus, for: request)
++        }
++        guard connected else {
++            lastStatus = "浏览器原生桥接尚未连接。请重新打开 Dravion 后重试。"
++            return try RelayBrowserAccess.unavailable(lastStatus, for: request)
+         }
+         let identity = generation
+         let permission = pluginGeneration
+@@ -67,7 +73,8 @@
+         guard let available = result["available"] as? Bool else { throw RelayError.invalid("浏览器授权响应无效。") }
+         if !available {
+             guard let reason = result["reason"] as? String, !reason.isEmpty else { throw RelayError.invalid("浏览器未提供不可用原因。") }
+-            releaseOnFailure = false; lastStatus = reason; return nil
++            releaseOnFailure = false; lastStatus = reason
++            return try RelayBrowserAccess.unavailable(reason, for: request)
+         }
+         guard result["readOnly"] as? Bool == readOnly else { throw RelayError.invalid("浏览器返回的权限与原生调用不一致。") }
+         if starting == nil {
+--- a/platforms/desktop/Tests/RelayCoreTests/SourceLearningTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/SourceLearningTests.swift
+@@ -65,6 +65,45 @@
+         }
+         #expect(!FileManager.default.fileExists(atPath: executable.path + ".started"))
+     }
++    @Test func doubaoBindingSurvivesRestartAndUnsupportedLearningDoesNotSend() async throws {
++        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dravion-doubao-learning-\(UUID())")
++        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: root) }
++        let helper = root.appendingPathComponent("doubao-bridge")
++        try Data("#!/bin/sh\nprintf started > \"$0.started\"\nexit 71\n".utf8).write(to: helper)
++        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
++        let directory = root.appendingPathComponent("data")
++        do {
++            let store = try RelayStore(directory: directory, secrets: MemorySecrets())
++            var connection = RelayConnection(id: "doubao-fixture", name: "豆包测试", kind: .doubaoApp)
++            connection.appConversationID = "123456"
++            connection.appConversationTitle = "隔离测试对话"
++            try store.saveConnection(connection)
++        }
++        let restored = try RelayStore(directory: directory, secrets: MemorySecrets())
++        let connection = try #require(restored.state.connections.first { $0.id == "doubao-fixture" })
++        #expect(connection.appConversationID == "123456")
++        #expect(connection.appConversationTitle == "隔离测试对话")
++        var role = try #require(restored.state.roles.first { $0.id == "engineer" })
++        role.connectionID = connection.id; role.model = ""; role.effort = "default"
++        var request = RelayAgentRequest(role: role, connection: connection, stage: .executor, directory: root.path,
++            artifactDirectory: root.appendingPathComponent("artifacts"), prompt: "学习这条资料", timeout: 5)
++        request.browserScope = "direct:doubao-fixture"
++        request.browserReadURLs = [url]
++        request.sourceLearning = RelaySourceLearning(urls: [url])
++        do {
++            _ = try await RelayProviders(store: restored, sidecars: root).execute(request, emit: { _, _ in }, session: { _ in })
++            Issue.record("Unsupported learning must fail before sending to Doubao")
++        } catch {
++            #expect(error.localizedDescription.contains("豆包 App"))
++            #expect(error.localizedDescription.contains("当前接入方式不能读取 Dravion 浏览器中的资料"))
++            #expect(error.localizedDescription.contains("未调用模型、未入库"))
++            #expect(!error.localizedDescription.contains("请打开本会话浏览器"))
++        }
++        #expect(!FileManager.default.fileExists(atPath: helper.path + ".started"))
++        let afterFailure = try RelayStore(directory: directory, secrets: MemorySecrets())
++        #expect(afterFailure.state.connections.first { $0.id == connection.id }?.appConversationID == "123456")
++    }
+     @Test func incompletePaginationAndImagesCannotBeReplacedByModelClaims() throws {
+         let learning = RelaySourceLearning(urls: [url])
+         try article(learning, text: "原文😀", total: 6)
+--- a/apps/desktop-client/native/Tests/DesktopHostTests/DesktopBrowserTests.swift
++++ b/apps/desktop-client/native/Tests/DesktopHostTests/DesktopBrowserTests.swift
+@@ -103,6 +103,40 @@
+         #expect(!browser.supportsMediaPipeline)
+         #expect(!browser.mediaAccessValid(.init(endpoint: "", token: "", readOnly: true)))
+     }
++    @Test func learningFailureCannotReuseAnotherCallsConnectedStatus() async throws {
++        var unavailable = false, acquisitions = 0
++        let browser = DesktopBrowser { _, _, params in
++            guard params["operation"] as? String == "acquire" else { return ["valid": true, "released": true] }
++            acquisitions += 1
++            if unavailable { return ["available": false, "reason": "当前会话页面已关闭。"] }
++            return ["available": true, "readOnly": params["readOnly"]!]
++        }
++        defer { browser.close() }; try connect(browser)
++        _ = try #require(await browser.acquire(request(stage: .planner)))
++        #expect(browser.lastStatus.contains("员工已连接"))
++        var learning = request(stage: .planner)
++        learning.sourceLearning = RelaySourceLearning(urls: [URL(string: "https://example.com/article")!])
++        var withoutScope = learning; withoutScope.browserScope = nil
++        do {
++            _ = try await browser.acquire(withoutScope)
++            Issue.record("Learning without a scope must report the current failure")
++        } catch {
++            #expect(error.localizedDescription.contains("当前请求未关联会话浏览器"))
++            #expect(!error.localizedDescription.contains("员工已连接"))
++            #expect(error.localizedDescription.contains("未调用模型、未入库"))
++        }
++        #expect(acquisitions == 1)
++        unavailable = true
++        do {
++            _ = try await browser.acquire(learning)
++            Issue.record("Unavailable learning must preserve this acquisition's reason")
++        } catch {
++            #expect(error.localizedDescription.contains("当前会话页面已关闭"))
++            #expect(error.localizedDescription.contains("资料学习尚未开始"))
++            #expect(error.localizedDescription.contains("未调用模型、未入库"))
++        }
++        #expect(acquisitions == 2)
++    }
+     @Test func revokedRemoteLeaseAndClosedHostNeverReturnTools() async throws {
+         var valid = true
+         let browser = DesktopBrowser { _, _, params in
+--- a/apps/desktop-client/scripts/test-native.mjs
++++ b/apps/desktop-client/scripts/test-native.mjs
+@@ -13,6 +13,7 @@
+ const executable = process.env.DRAVION_NATIVE_HOST ?? join(repository, "platforms/desktop/.build/out/Products/Debug/DravionDesktopHost");
+ const runtime = new NativeRuntime({ executable, root, sidecars: root, fixture: true });
+ const deadline = setTimeout(() => { console.error("原生验收超过 60 秒。"); process.exitCode = 1; void runtime.close(); }, 60_000);
++const isReply = message => message.role === "bot" && message.kind === "text" && !message.publicProgress;
+ let service;
+ let count = 0;
+ const unsubscribe = runtime.subscribe(() => count++);
+@@ -41,13 +42,17 @@
+   for (let attempt = 0; attempt < 200; attempt++) {
+     raw = parseNativeSnapshot(await runtime.request("snapshot"));
+     const bot = projectSnapshot(raw).bots[0];
+-    const reply = bot.messages.find(message => message.role === "bot" && message.kind === "text");
++    const reply = bot.messages.find(isReply);
+     if (reply && raw.running.length) streamedID = reply.id;
+     if (raw.assignments.some(assignment => assignment.state === "completed")) break;
+     await delay(50);
+   }
+   const userMessages = raw.messages["assistant:personal"].filter(message => message.authorKind === "user");
+-  const replies = projectSnapshot(raw).bots[0].messages.filter(message => message.kind === "text" && message.role === "bot");
++  const employeeMessages = raw.messages["assistant:personal"].filter(message => message.authorKind === "employee");
++  assert.equal(employeeMessages.length, 1, "实际保存的员工回复只有一条");
++  const visibleMessages = projectSnapshot(raw).bots[0].messages;
++  assert.ok(visibleMessages.some(message => message.publicProgress), "公开进度仍保留在会话中");
++  const replies = visibleMessages.filter(isReply);
+   assert.equal(userMessages.length, 1); assert.equal(replies.length, 1, JSON.stringify(replies));
+   assert.match(replies[0].text, /隔离验收执行器/);
+   assert.ok(streamedID, "曾显示流式回复");

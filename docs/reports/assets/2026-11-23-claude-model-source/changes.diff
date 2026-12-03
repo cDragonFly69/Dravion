@@ -1,0 +1,391 @@
+--- apps/desktop-client/host/projection.ts (任务修改前)
++++ apps/desktop-client/host/projection.ts
+@@ -184,14 +184,18 @@
+   return isServiceBusyNotice(text) && Boolean(progress?.steps.some(step =>
+     publicProgressParts(step)?.some(part => part.notice && isServiceBusyNotice(part.notice.detail ?? part.text))));
+ }
++function failureCause(text: string): string { return text.replace(/^这次调用失败：/, "").trim(); }
+ function progressMessages(progress: NativeProgress | undefined, attempt: string, author: string,
+-                          requestMessageID: string | undefined, raw: NativeSnapshot, active = false, finalReply?: string): ProjectedMessage[] {
++                          requestMessageID: string | undefined, raw: NativeSnapshot, active = false, finalReply?: string, finalFailed = false): ProjectedMessage[] {
+   if (!progress || progress.attemptID !== attempt) return [];
+   const answer = finalReply === undefined ? answerStep(progress) : undefined;
++  const finalText = finalReply === undefined ? undefined : finalFailed ? failureCause(finalReply) : finalReply.trim();
+   const messages = progress.steps.flatMap((step, index): ProjectedMessage[] => {
+     const body = step.detail ?? step.text;
+-    const matchesFinal = finalReply !== undefined && body.trim().length > 0 && (body.trim() === finalReply.trim()
+-      || (step.truncated === true && finalReply.trim().startsWith(body.trim())));
++    const text = finalFailed ? failureCause(body) : body.trim();
++    const matchesFinal = finalText !== undefined && text.length > 0 && (text === finalText
++      || (step.truncated === true && finalText.startsWith(text)));
++    if (matchesFinal && step.kind === "error") return [];
+     const parts = publicProgressParts(step) ?? (step.kind === "text" && (!step.phase || step.phase === "final_answer")
+       && step !== answer && !matchesFinal ? [{ text: body }] : undefined);
+     if (parts) {
+@@ -303,7 +307,7 @@
+   const system = message.authorKind === "system";
+   const taskNotice = system && message.authorID === "scheduler" && /^message:dispatch-(?:update|error):/.test(message.id);
+   const failed = system && message.usage?.status === "failed";
+-  const cause = message.text.replace(/^这次调用失败：/, "").trim() || message.text;
++  const cause = failureCause(message.text) || message.text;
+   // Text alone is not execution evidence: normal answers may quote the provider's error sentence.
+   const busy = failed && isServiceBusyNotice(message.text)
+     || message.authorKind === "employee" && serviceBusyReply(message.text, message.progress);
+@@ -339,7 +343,7 @@
+     const assignment = raw.assignments.find(candidate => candidate.attemptID === attempt
+       && candidate.ownerID === message.authorID && channelOf(candidate) === thread);
+     const tools = progressMessages(message.progress, attempt, message.authorID,
+-      assignment?.requestMessageID, raw, false, message.text);
++      assignment?.requestMessageID, raw, false, message.text, projected.turnSucceeded === false);
+     if (isServiceBusyNotice(message.text) && (projected.publicProgress?.notice
+       || message.authorKind === "system" && message.usage?.status === "failed")) {
+       const repeated = tools.filter(row => row.publicProgress?.notice && isServiceBusyNotice(row.publicProgress.notice.detail ?? row.text ?? ""));
+--- apps/desktop-client/host/workspace-claude-accounts.ts (任务修改前)
++++ apps/desktop-client/host/workspace-claude-accounts.ts
+@@ -23,6 +23,7 @@
+ type AuthOperation = { state: "running" | "unconfirmed"; action: "login" | "logout"; at: string; accountKey?: string };
+ type ActiveCheck = { controller: AbortController; done: Promise<ClaudeAccount>; accountKey: string };
+ const accountKind = "claude-account";
++const MACHINE_LOGIN_REFRESH_MS = 30_000;
+ export const claudeLeaseKey = (account: Pick<ClaudeAccountBinding, "id" | "identityKey">) => account.identityKey ?? "unverified:" + account.id;
+ 
+ /** Non-secret metadata belongs to the Workspace database. Credentials remain entirely in the official CLI. */
+@@ -39,6 +40,7 @@
+   private suggestedProxy?: string;
+   private proxyChecked = false;
+   private closing?: Promise<void>;
++  private machineSync?: Promise<void>;
+   /** Loopback hop that gives the CLI the account proxy it would otherwise ignore. */
+   private readonly relay = new AnthropicRelay();
+   /** Muyu-style local sign-in: one 0600 file per account, never a database field. */
+@@ -278,12 +280,32 @@
+     for (const account of this.list()) {
+       if (account.auth === "observed" || account.status === "archived" || this.authenticationBusy(account)) continue;
+       const last = this.adoptions.get(account.id) ?? 0;
+-      if (this.now().getTime() - last < 30_000) continue;
++      if (this.now().getTime() - last < MACHINE_LOGIN_REFRESH_MS) continue;
+       this.adoptions.set(account.id, this.now().getTime());
+       const target = await this.pointAtDefaultLogin(account).catch(() => account);
+       await this.adoptExistingLogin(target).catch(() => undefined);
+     }
+     await this.applyDefaultProxy().catch(() => undefined);
++  }
++  /** The default directory follows the official CLI's own login; polling never copies credentials or starts a turn. */
++  syncMachineLogin(): Promise<void> {
++    this.assertOpen();
++    this.machineSync ??= this.refreshMachineLogin().finally(() => { this.machineSync = undefined; });
++    return this.machineSync;
++  }
++  private async refreshMachineLogin(): Promise<void> {
++    for (const account of this.list()) {
++      if (account.status !== "enabled" || account.auth === "local" || this.signIns.read(account.id)
++        || !this.machineLogin(account) || this.busy(this.binding(account))) continue;
++      const now = this.now().getTime();
++      if (now - (this.adoptions.get(account.id) ?? 0) < MACHINE_LOGIN_REFRESH_MS) continue;
++      this.adoptions.set(account.id, now);
++      try { await this.check(account.id); }
++      catch (error) {
++        // checkStatus persists the failure for the account panel. Unexpected failures remain fatal.
++        if (!(error instanceof HostError) || this.get(account.id).auth !== "check_failed") throw error;
++      }
++    }
+   }
+   async preflight(binding: ClaudeAccountBinding, directory: string): Promise<void> {
+     const current = this.get(binding.id);
+@@ -498,7 +520,7 @@
+     this.closing ??= Promise.resolve().then(async () => {
+       const active = [...this.operations.values(), ...this.checking.values()];
+       for (const operation of active) operation.controller.abort();
+-      const outcomes = await Promise.allSettled(active.map(operation => operation.done));
++      const outcomes = await Promise.allSettled([...active.map(operation => operation.done), this.machineSync]);
+       const failures = outcomes.filter((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected")
+         .map(outcome => outcome.reason).filter(error => !(error instanceof HostError && error.code === "CLAUDE_CHECK_CANCELLED"));
+       await this.relay.close();
+--- apps/desktop-client/host/workspace-runtime.ts (任务修改前)
++++ apps/desktop-client/host/workspace-runtime.ts
+@@ -109,6 +109,7 @@
+   private readonly unsubscribe: () => void;
+   private readonly unsubscribeSystem?: () => void;
+   private desktopTick?: Promise<void>;
++  private claudeTick?: Promise<void>;
+   private readonly timer: NodeJS.Timeout;
+   private closing?: Promise<void>;
+   private tickFailure?: Error;
+@@ -173,7 +174,7 @@
+     this.evidence = new WorkspaceEvidence(this.data, this.host.engine);
+     this.claudeAccounts = new WorkspaceClaudeAccounts(this.data, () => this.host.engine.works(), { ...options.claude, now: options.now,
+       process: options.claude?.process ?? (options.fixture ? async () => { throw new HostError("隔离预览不会调用真实 Claude CLI。", 403); } : undefined),
+-      changed: () => this.emit("changed") });
++      changed: () => { this.emit("changed"); this.host.refreshAdmission(); } });
+     agents.set("claude-subscription", wrap(new WorkspaceClaudeAgent(this.claudeAccounts)));
+     this.codexAccounts = new WorkspaceCodexAccounts(this.data, () => this.host.engine.works(), { ...options.codex, now: options.now,
+       process: options.codex?.process ?? (options.fixture ? async () => { throw new HostError("隔离预览不会调用真实 Codex CLI。", 403); } : undefined),
+@@ -452,6 +453,12 @@
+       connectionID: binding.connectionID, agentKey: binding.agentKey, modelID: binding.modelID });
+     this.data.database.put("work:legacy-session-claim", previous.threadID, { sessionScope: binding.sessionScope });
+   }
++  private refreshClaudeLogin(): void {
++    if (this.closing || this.claudeTick) return;
++    this.claudeTick = this.claudeAccounts.syncMachineLogin().catch(error => {
++      this.tickFailure = error instanceof Error ? error : new Error(String(error)); this.emit("changed");
++    }).finally(() => { this.claudeTick = undefined; });
++  }
+   private tick(): void {
+     if (this.closing || this.tickFailure) return;
+     const state = this.data.state(), now = this.options.now?.() ?? new Date();
+@@ -462,6 +469,7 @@
+       }
+     }
+     const cursor = this.data.database.eventCursor();
++    this.refreshClaudeLogin();
+     this.claudeCare.tick();
+     this.imageStudio.tick();
+     if (!this.dutyTick) this.dutyTick = this.duty.tick().then(() => { this.dutyError = undefined; }).catch(error => {
+@@ -748,6 +756,7 @@
+     }
+     if (method === "snapshot") {
+       await this.readSystemCapabilities();
++      this.refreshClaudeLogin();
+       void this.claudeAccounts.detectProxy();
+       if (this.systemCapabilities.localPlugins) await this.localPlugins?.prepare();
+       if (this.systemCapabilities.automations) { await this.automations?.prepare(); await this.automationBridge?.start(); }
+@@ -773,6 +782,7 @@
+     if (method === "model.catalog") {
+       // Opening the model picker is where a missing identity would show up: read existing logins first.
+       if (this.data.state().connections.some(connection => connection.claudeAccountID)) {
++        await this.claudeAccounts.syncMachineLogin();
+         await this.claudeAccounts.adoptPending();
+         await this.bindClaudeQuota().catch(() => undefined);
+       }
+@@ -1219,7 +1229,7 @@
+       clearInterval(this.timer); this.unsubscribe(); this.unsubscribeSystem?.();
+       this.runs.prepareClose();
+       await this.translation.close();
+-      try { await this.duty.close(); await this.dutyTick; await this.codexAuth.close(); await this.codexAccounts.close(); await this.claudeAccounts.close(); await this.automationBridge?.close(); await this.automations?.close(); await this.automationTick; await this.githubRanking?.close(); await this.githubConnector?.close(); await this.desktopTick; await this.desktop?.close(); await this.tools.close(); }
++      try { await this.duty.close(); await this.dutyTick; await this.codexAuth.close(); await this.codexAccounts.close(); await this.claudeAccounts.close(); await this.claudeTick; await this.automationBridge?.close(); await this.automations?.close(); await this.automationTick; await this.githubRanking?.close(); await this.githubConnector?.close(); await this.desktopTick; await this.desktop?.close(); await this.tools.close(); }
+       finally { try { await this.host.close(); } finally { await this.options.system?.close(); this.removeAllListeners(); } }
+     });
+     return this.closing;
+--- apps/desktop-client/renderer/SourceModelMenu.tsx (任务修改前)
++++ apps/desktop-client/renderer/SourceModelMenu.tsx
+@@ -64,8 +64,9 @@
+   const expandedModels = JSON.stringify(expandedSource?.models.map(model => [model.id, model.label, model.catalogOrigin, model.unavailableReason]));
+ 
+   useEffect(() => {
+-    if (loading || !viewed || !catalogProviderID || expandedSource?.unavailableReason
+-      || !["configured", "stale"].includes(expandedSource?.catalogState ?? "")) return;
++    if (loading || !viewed || !expandedSource || expandedSource.unavailableReason) return;
++    const claudeLogin = viewed.driverKind === "claude-cli" && !catalogProviderID;
++    if (!claudeLogin && (!catalogProviderID || !["configured", "stale"].includes(expandedSource.catalogState ?? ""))) return;
+     const source = JSON.stringify([viewed.instanceId, catalogProviderID]);
+     if (requestedSources.current.has(source)) return;
+     requestedSources.current.add(source);
+--- apps/desktop-client/renderer/model-picker-access.test.tsx (任务修改前)
++++ apps/desktop-client/renderer/model-picker-access.test.tsx
+@@ -81,9 +81,10 @@
+     expect(fixture.refreshInstances).toHaveBeenCalledTimes(loads + 1);
+     expect(fixture.dispatch).not.toHaveBeenCalled();
+   });
+-  it("refreshes Codex without a supplier through its default native catalog", async () => {
++  it.each(["codex-cli", "claude-cli"])("refreshes %s without a supplier through its own client catalog", async driverKind => {
+     const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) });
+     vi.stubGlobal("fetch", fetch);
++    fixture.instances[0]!.driverKind = driverKind;
+     const value = bot(false); delete value.modelSelection.providerId;
+     fixture.instances[0]!.modelSources![0]!.providerID = undefined;
+     await draw(value, true); await click(container.querySelector('[data-tour="model"]')!);
+@@ -105,7 +106,7 @@
+     expect(fixture.refreshInstances).toHaveBeenCalledTimes(loads + 1);
+     expect(fixture.refreshInstances).toHaveBeenLastCalledWith({ reportErrors: true, cached: true });
+   });
+-  it.each(["claude-cli", "pi-agent", "deepseek-harness"])("rereads the local client directory without a selected supplier for %s", async driverKind => {
++  it.each(["pi-agent", "deepseek-harness"])("rereads the local client directory without a selected supplier for %s", async driverKind => {
+     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
+     fixture.instances[0]!.driverKind = driverKind;
+     fixture.instances[0]!.modelSources![0]!.providerID = undefined;
+--- apps/desktop-client/renderer/model-source-refresh.ts (任务修改前)
++++ apps/desktop-client/renderer/model-source-refresh.ts
+@@ -3,7 +3,7 @@
+ 
+ export async function refreshModelSourceCatalog(instance: Pick<InstanceInfo, "instanceId" | "driverKind">, providerID: string | undefined,
+   refreshInstances: (options: { reportErrors: boolean; cached: boolean }) => Promise<void>): Promise<void> {
+-  if (instance.driverKind === "codex-cli" || providerID && ["claude-cli", "pi-agent"].includes(instance.driverKind)) {
++  if (["codex-cli", "claude-cli"].includes(instance.driverKind) || providerID && instance.driverKind === "pi-agent") {
+     await command("connection.models", { id: instance.instanceId, ...(providerID ? { providerID } : {}) });
+   }
+   await refreshInstances({ reportErrors: true, cached: true });
+--- apps/desktop-client/renderer/model-sources.test.tsx (任务修改前)
++++ apps/desktop-client/renderer/model-sources.test.tsx
+@@ -2,10 +2,14 @@
+ import { createRoot, type Root } from "react-dom/client";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { SourceModelMenu, sourceSelectionIssue } from "./SourceModelMenu";
++import { refreshModelSourceCatalog } from "./model-source-refresh";
+ import type { InstanceInfo, ModelSelection } from "@/state/store";
+ import { modelEffortLevels } from "@/lib/model-choices";
+ import { sameModelSelection } from "../../../third_party/openmausbot-ui/shared/thread-model";
+ import { isEffortLevel } from "../../../third_party/openmausbot-ui/shared/wire";
++
++const api = vi.hoisted(() => ({ command: vi.fn(async () => undefined) }));
++vi.mock("./api", () => api);
+ 
+ const selection: ModelSelection = { instanceId: "codex", providerId: "first", model: "shared", effort: "high" };
+ const instance: InstanceInfo = { instanceId: "codex", driverKind: "codex-cli", displayName: "Codex",
+@@ -38,6 +42,22 @@
+ };
+ 
+ describe("source model menu", () => {
++  it("reads the actual Claude client catalog when refreshing without an API supplier", async () => {
++    const refreshInstances = vi.fn(async () => undefined);
++    await refreshModelSourceCatalog({ instanceId: "claude-official", driverKind: "claude-cli" }, undefined, refreshInstances);
++    expect(api.command).toHaveBeenLastCalledWith("connection.models", { id: "claude-official" });
++    expect(refreshInstances).toHaveBeenCalledExactlyOnceWith({ reportErrors: true, cached: true });
++  });
++  it("refreshes the displayed Claude login source once without applying an old model", async () => {
++    const claude: InstanceInfo = { ...instance, instanceId: "claude", driverKind: "claude-cli", modelSources: [
++      { id: "client", label: "客户端当前配置", note: "旧目录", models: [{ id: "old-model", label: "旧模型", levels: [] }] },
++    ] };
++    await draw([claude], { instanceId: "claude", model: "old-model" });
++    expect(refresh).toHaveBeenCalledExactlyOnceWith("claude", undefined);
++    await draw([claude], { instanceId: "claude", model: "old-model" });
++    expect(refresh).toHaveBeenCalledTimes(1);
++    expect(apply).not.toHaveBeenCalled();
++  });
+   it("groups clients in the requested order and keeps an explicit missing-connection state", async () => {
+     await draw();
+     expect([...container.querySelectorAll('[role="tab"]')].map(tab => tab.textContent)).toEqual(["Claude CLI", "Codex", "DSH", "WorkBuddy", "豆包"]);
+--- apps/desktop-client/test/claude-login-adoption.test.ts (任务修改前)
++++ apps/desktop-client/test/claude-login-adoption.test.ts
+@@ -1,6 +1,7 @@
+ import { mkdir } from "node:fs/promises";
+ import { join } from "node:path";
+-import { expect, it } from "vitest";
++import { expect, it, vi } from "vitest";
++import { ProcessError } from "../../../platforms/desktop-windows/electron/core/process";
+ import type { ClaudeAccount } from "../shared/claude-accounts";
+ import { modelCatalogSchema } from "../shared/model-sources";
+ import { claudeFixture } from "./claude-fixture";
+@@ -46,6 +47,96 @@
+   await f.send("after-login"); await f.models(1);
+   f.cli.finish(); await f.idle();
+   expect(f.runtime.claudeAccounts.get(account.id)).toMatchObject({ auth: "observed", identitySource: "cli-id" });
++});
++
++it("synchronizes an external machine login through snapshots, including logout and a later login", async () => {
++  const f = await claudeFixture(), directory = join(f.environment.HOME!, ".claude");
++  await mkdir(directory, { mode: 0o700 });
++  f.cli.identities.set(directory, { loggedIn: false });
++  const account = await f.runtime.request<ClaudeAccount>("claude.account.create", { name: "本机同步", useDefaultLogin: true });
++  await f.runtime.request("snapshot");
++  expect(f.runtime.claudeAccounts.get(account.id).auth).toBe("signed_out");
++  f.cli.identity(directory, "external-owner");
++  f.advance(31);
++  await Promise.all([f.runtime.request("snapshot"), f.runtime.request("snapshot")]);
++  const loggedIn = f.runtime.claudeAccounts.get(account.id);
++  await expect.poll(() => f.runtime.claudeAccounts.get(account.id).auth, { timeout: 2500 }).toBe("observed");
++  expect(f.runtime.claudeAccounts.get(account.id)).toMatchObject({ status: "enabled", identitySource: "cli-id" });
++  const checks = () => f.cli.calls.filter(call => call.args.join(" ") === "auth status --json").length;
++  const count = checks();
++  await f.runtime.request("snapshot");
++  expect(checks()).toBe(count);
++  f.cli.identities.set(directory, { loggedIn: false });
++  f.advance(31); await f.runtime.request("snapshot");
++  await expect.poll(() => f.runtime.claudeAccounts.get(account.id).auth, { timeout: 2500 }).toBe("reauth_required");
++  f.cli.identity(directory, "external-owner");
++  f.advance(31); await f.runtime.request("snapshot");
++  await expect.poll(() => f.runtime.claudeAccounts.get(account.id).auth, { timeout: 2500 }).toBe("observed");
++  expect(f.runtime.claudeAccounts.get(account.id).identityRevision).toBe(loggedIn.identityRevision);
++  expect(f.cli.modelCalls).toHaveLength(0);
++  expect(Object.values(f.runtime.snapshot().messages).every(messages => !messages.length)).toBe(true);
++});
++
++it("keeps manual pauses, active calls and local API sign-ins outside automatic machine checks", async () => {
++  const f = await claudeFixture(), directory = join(f.environment.HOME!, ".claude");
++  await mkdir(directory, { mode: 0o700 }); f.cli.identity(directory, "machine-owner");
++  const account = await f.runtime.request<ClaudeAccount>("claude.account.create", { name: "受控同步", useDefaultLogin: true });
++  await f.runtime.request("claude.account.status", { id: account.id, status: "paused" });
++  let count = f.cli.calls.length;
++  f.advance(31); await f.runtime.request("snapshot");
++  expect(f.cli.calls).toHaveLength(count);
++  await f.runtime.request("claude.account.status", { id: account.id, status: "enabled" });
++  await f.role(account); await f.project("employee");
++  await f.send("active-call"); await f.models(1);
++  count = f.cli.calls.length;
++  f.advance(31); await f.runtime.request("snapshot");
++  expect(f.cli.calls).toHaveLength(count);
++  f.cli.finish(); await f.idle();
++  await f.runtime.request("claude.account.localSignIn", { id: account.id, endpoint: "http://127.0.0.1:1", token: "fixture-local-token" });
++  count = f.cli.calls.length;
++  f.advance(31); await f.runtime.request("snapshot");
++  expect(f.cli.calls).toHaveLength(count);
++  expect(f.runtime.claudeAccounts.get(account.id).auth).toBe("local");
++});
++
++it("makes automatic auth-source conflicts visible and never calls a model", async () => {
++  const f = await claudeFixture(), directory = join(f.environment.HOME!, ".claude");
++  await mkdir(directory, { mode: 0o700 }); f.cli.identity(directory, "machine-owner");
++  const account = await f.runtime.request<ClaudeAccount>("claude.account.create", { name: "来源冲突", useDefaultLogin: true });
++  f.environment.ANTHROPIC_API_KEY = "synthetic-conflicting-key";
++  f.advance(31); await f.runtime.request("snapshot");
++  await expect.poll(() => f.runtime.claudeAccounts.get(account.id).auth).toBe("check_failed");
++  expect(f.runtime.claudeAccounts.get(account.id)).toMatchObject({ lastError: { kind: "configuration" } });
++  expect(f.runtime.claudeAccounts.get(account.id).lastError?.message).toContain("ANTHROPIC_API_KEY");
++  expect(JSON.stringify(f.runtime.snapshot())).not.toContain("synthetic-conflicting-key");
++  expect(f.cli.modelCalls).toHaveLength(0);
++});
++
++it("automatically observes a machine identity change while preserving its explicit pause boundary", async () => {
++  const f = await claudeFixture(), directory = join(f.environment.HOME!, ".claude");
++  await mkdir(directory, { mode: 0o700 }); f.cli.identity(directory, "before");
++  const account = await f.runtime.request<ClaudeAccount>("claude.account.create", { name: "身份边界", useDefaultLogin: true });
++  f.cli.identity(directory, "after"); f.advance(31);
++  await expect.poll(() => f.runtime.claudeAccounts.get(account.id).status, { timeout: 2500 }).toBe("paused");
++  expect(f.runtime.claudeAccounts.get(account.id)).toMatchObject({ auth: "observed", identityRevision: account.identityRevision + 1 });
++  expect(() => f.runtime.claudeAccounts.validate(f.runtime.claudeAccounts.binding(account))).toThrow("已暂停");
++  expect(f.cli.modelCalls).toHaveLength(0);
++});
++
++it("keeps snapshots responsive during a slow automatic check and cancels that check before shutdown", async () => {
++  const f = await claudeFixture(), directory = join(f.environment.HOME!, ".claude");
++  await mkdir(directory, { mode: 0o700 }); f.cli.identity(directory, "machine-owner");
++  await f.runtime.request("claude.account.create", { name: "关闭边界", useDefaultLogin: true });
++  let started = false, stopped = false;
++  vi.spyOn(f.runtime.claudeAccounts, "process").mockImplementationOnce(options => new Promise((_resolve, reject) => {
++    started = true;
++    options.signal?.addEventListener("abort", () => { stopped = true; reject(new ProcessError("confirmed fixture exit", "cancelled")); }, { once: true });
++  }));
++  f.advance(31); await f.runtime.request("snapshot");
++  expect(started).toBe(true);
++  expect(stopped).toBe(false);
++  await f.runtime.close();
++  expect(stopped).toBe(true);
+ });
+ 
+ it("falls back to a private directory when ~/.claude does not exist", async () => {
+--- apps/desktop-client/test/projection.test.ts (任务修改前)
++++ apps/desktop-client/test/projection.test.ts
+@@ -141,6 +141,24 @@
+   expect(projectMessage(second, raw).id).toBe("reply:work-1.o1.a1:engineer:native-final");
+ });
+ 
++it.each(["", "这次调用失败："])("shows a terminal model error once with wrapper %j while retaining different runtime diagnostics", wrapper => {
++  const text = "There's an issue with the selected model (claude-opus-5-5). It may not exist or you may not have access to it.";
++  const raw = settled(wrapper + text), failed = raw.messages["assistant:personal"]![1]!;
++  raw.assignments[0]!.state = "failed"; raw.assignments[0]!.result.execution = "failed";
++  failed.usage!.status = "failed";
++  failed.progress!.steps = [
++    { id: "auth", date: STARTED, kind: "status", text: "claude.ai connectors are disabled because another auth source is set" },
++    { id: "streamed", date: STARTED, kind: "text", text },
++    { id: "model", date: STARTED, kind: "error", text: text.slice(0, 80), detail: text.slice(0, 100), truncated: true },
++  ];
++  const before = structuredClone(raw);
++  const rows = projectSnapshot(parseNativeSnapshot(raw)).bots.find(bot => bot.id === "assistant")!.messages;
++  expect(rows.filter(row => row.text?.includes("There's an issue with the selected model"))).toHaveLength(1);
++  expect(rows.find(row => row.text === wrapper + text)).toMatchObject({ turnTerminal: true, turnSucceeded: false });
++  expect(rows.some(row => row.text?.includes("connectors are disabled"))).toBe(true);
++  expect(raw).toEqual(before);
++});
++
+ describe("native snapshot boundary", () => {
+   it.each(["darwin", "win32"])("parses %s snapshots without mutating input or discarding extension metadata", platform => {
+     const raw = boundarySnapshot(); raw.platform = platform; raw.assistant.settings = null;

@@ -1,0 +1,896 @@
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -1,4 +1,6 @@
+ # Dravion 架构设计 v1.2：数字员工与 AI Agent 自动化基座
++
++2026-11-10 工作台统一导航（R65／R66／ADR-057）：会话与项目共用工作台入口及一份层级侧栏，项目任务默认打开群聊，既有流程图经“项目状态”进入。导航历史只保存窗口目标和实体 ID，不新增消息、调度或项目权威；原分类选择字段移除，搜索与折叠由统一窗口状态管理。下文早期 R66 的分类布局按此修订，数据边界保持。
+ 
+ 2026-11-08 会话层级（R66／ADR-052）：统一会话入口内使用聊天与项目任务两类投影，复用原有员工、常驻群和任务的稳定 ID。最近一句从既有 SQLite 消息表按会话读取末条记录；分类、搜索、折叠和详情由窗口状态管理，置顶与已打开对象仅保存本机视图偏好。右侧详情与页面预览共享空间，窄窗口使用抽屉；消息、任务、事件、记忆与调度仍由原宿主管理。实现与证据见 [会话排版报告](reports/2026-11-08-session-layout.md)。
+ 
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -1,4 +1,12 @@
+ # 架构决策记录（ADR）
++
++## ADR-057：工作台统一导航与项目状态入口（2026-11-10，Accepted）
++
++按用户要求将原会话归入工作台，外层导航只保留一个工作台入口。原会话选择和消息投影继续由 `RelayWorkbenchModel`／`RelaySessionNavigation` 管理，侧栏同时展示会话与项目层级；移除旧聊天／项目任务分类的重复搜索和选择字段。项目展开列出原任务群聊，项目状态按钮进入既有 `RelayDashboard`，与会话共用侧栏及任务身份。旧 `.work(.sessions)`、`.work(.channels)`、`.thread` 跳转兼容保留，不迁移数据。
++
++窗口访问历史只保存导航目标和实体 ID，最多 100 条，不保存消息、模型状态或编辑内容。页面切换统一观察完成后的目标；后退／前进重放不追加同项，后退后的新访问截断前进分支。草稿、输入历史、终端、附件及搜索状态仍由原对象管理，不加入调度或创建调用。
++
++图标栏移除品牌图标，内容侧栏用品牌图标、像素 Dravion、BOT 标签组成一行。顶部后退／前进在左，侧栏开关位于其右，账户额度与终端保持右侧。导航数量由统一列表计算，后台工作、收件箱固定收纳规则不变。实施需验证浅深色、最小窗口、历史往返、搜索和草稿保留；Accepted 记录需求与方案，不代替验收结果。
+ 
+ ## ADR-056：用户操作的本机终端面板（2026-11-09，Accepted）
+ 
+--- a/docs/milestones/D-desktop-client.md
++++ b/docs/milestones/D-desktop-client.md
+@@ -1,4 +1,20 @@
+ # D 桌面客户端（Dravion Desktop，CS）
++
++## 2026-11-10 完成记录：统一工作台层级与导航历史（R65／R66／ADR-057）
++
++外层会话入口并入工作台；同一侧栏分会话与项目，项目展开任务群聊，保留统一搜索、历史、置顶、空项目和原项目操作。执行图谱与控制留在“项目状态”，与群聊共用侧栏及选择。Logo 移到 Dravion BOT 前，顶部增加后退／前进及其右侧的侧栏开关。历史记录实际目的地，容量 100，回放不新增条目，新访问截断前进分支；初次恢复会话不记录空白页面。
++
++最终 `swift build --build-tests` 通过（7.476 秒）；联合定向 `RelayNavigationHistoryTests|KnowledgeNavTests|RelaySessionNavigationTests|RelaySessionListTests|RelaySessionSelectionTests|RelayInputHistoryKeysTests|RelayTerminalTests|RelayTurnPresentationTests` 共 34 项通过（界面 25、核心 9），6.778 秒。`npm run verify` 完整通过，29 文件／242 项，23.984 秒。逐项用例和原始输出见 [定向原文](../reports/assets/2026-11-10-workspace-navigation/targeted-output.txt) 与 [仓库原文](../reports/assets/2026-11-10-workspace-navigation/repository-output.txt)；测试进程组硬限 60 秒，未重跑原生全量。
++
++首轮及启动边界修正后的重测各出现一次 `ctrlCResizeAndTabSwitchKeepTheInteractiveShell` 时序失败，中间原样复跑通过。根因是仅等待重定向文件存在，未等尺寸写入及前台进程交接；现有测试改为读取尺寸内容并检查前台进程组，Ctrl+C 后等 shell 重新拥有前台再发送命令。终端产品代码未改，最终重编译后联合测试通过。两次失败原文随报告永久保留。
++
++最终 Release 1.1.0／20261110005526 打包成功（193.578 秒），严格深度验签通过，主程序 SHA-256 `cc33163c84ddd08e3139c67952596ffe29b33f53f6c571a4942b7e13ecb5e14b`。817 个登记输入中仅终端测试在 Release 构建期间更新，其他 816 个及发行运行源码、资源未变；最终测试已重新编译。QA 改 bundle ID 后重签名，38 个文件内 Mach-O 节与发行包一致。证据见 [构建输入核对](../reports/assets/2026-11-10-workspace-navigation/build-input-check.json)、[节摘要](../reports/assets/2026-11-10-workspace-navigation/qa-section-sha256.json) 与 [候选包](../reports/assets/2026-11-10-workspace-navigation/candidate.json)。
++
++原生实点验收浅色 1240×820、深色 1020×700：群聊／状态往返、跨员工页及私聊前后导航、初始及终点禁用、分支截断、群聊／私聊草稿恢复、搜索、折叠、项目菜单及空项目通过。终端 PID 43473 在换页后不变，退出 QA 后消失；QA PID 22519／42467／45011 已结束，没有启动浏览器。截图、AX、图像清单和清理记录在 [报告证据目录](../reports/assets/2026-11-10-workspace-navigation/)。
++
++正式更新前有一条 queued／idle 委派，最初检查停止；确认无执行中或未确认调用，检查正常退出及恢复源码后允许保留持久队列更新。安装后 29 项任务、44 项委派、157 条消息、7 位员工、6 个连接全部保持，任务、消息、委派完整对象、设置与连接逐字段摘要一致。没有写用户数据目录；旧包保留，新包已启动。见 [安装记录](../reports/assets/2026-11-10-workspace-navigation/installation.json)。
++
++人可读交付见 [工作台导航报告](../reports/2026-11-10-workspace-navigation.md)。来源复用已登记，无新增依赖。保留 desktop/scheduler-visuals 与全部已有改动，未提交、推送或新建工作树，不扩大其他 D 阶段的完成声明。
+ 
+ ## 2026-11-09 完成记录：工作头像与 Codex 工具过程（R53／R71／R78）
+ 
+--- a/docs/milestones/E-frontend-integration.md
++++ b/docs/milestones/E-frontend-integration.md
+@@ -1,4 +1,14 @@
+ # Dravion 前端增量开发文档：保留现有界面，引入 OpenBot 与 Lancer
++
++## 2026-11-10 完成记录：工作台统一会话与项目（R65／R66／ADR-057）
++
++按用户修订合并工作台和会话入口，内容侧栏以“会话”“项目”分层。项目任务默认显示群聊，执行图谱收进“项目状态”入口；状态往返复用同一侧栏与选择。品牌图标移到 Dravion BOT 前，顶部后退／前进置于侧栏开关左边。删除旧双分类搜索、滚动及选中状态，统一使用现有会话选择与一个搜索字段，没有消息或任务迁移。
++
++浅深色原生窗口实际点击通过，覆盖群聊／状态、员工页、私聊、历史边界、搜索与折叠保留、草稿恢复、空项目、项目菜单及侧栏开关。终端在导航后 PID 保持，QA 退出后已关闭。导航历史排除初始化空态，不把消息刷新写入历史；源码与交互证据见 [报告](../reports/2026-11-10-workspace-navigation.md)。
++
++最终定向 34 项通过（6.778 秒），根 verify 的边界、许可、类型检查与 29 文件／242 项测试通过（23.984 秒）。终端测试两次时序失败及其同步修正均保留原文；最终重新编译通过，没有宣称原生全量通过。命令、完整用例、哈希与证据边界见 [D 同日完成记录](D-desktop-client.md)。
++
++最终 1.1.0／20261110005526 已安装并启动，严格验签通过。安装前后的 29 项任务、44 项委派（含一条未开始的队列）、157 条消息及所有已登记设置和逐字段连接摘要一致。没有改写用户数据，未提交、推送、切分支或创建工作树，不扩大 FE 整体完成声明。
+ 
+ ## 2026-11-09 完成记录：工作头像与原生工具过程（R53／R71／R78）
+ 
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -1,4 +1,10 @@
+ # 目标与需求追踪
++
++## 2026-11-10 工作台统一会话与项目（细化 R65／R66）
++
++用户认为“会话跟工作台有点重复”，要求把会话放到工作台下，按会话与项目层级组织；项目展开为任务会话，点击默认进入群聊，流程图收进“项目状态”按钮，点击跳转原状态页面。统一侧栏保持搜索、置顶、项目及历史折叠、草稿和附件，不复制业务数据或再建选择权威。
++
++用户同时要求 logo 移到 Dravion BOT 字样前，从导航图标栏移除；顶部左边增加前进和后退，侧栏开关右移。历史需覆盖页面与实际会话／任务，无可用历史时禁用，后退后新访问清除前进分支。用户本次要求授权直接实施，不再追加设计审批。实现与验收记录归 D、FE 阶段及 ADR-057。
+ 
+ ## 2026-11-09 员工工作头像反馈（R53）
+ 
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,4 +1,8 @@
+ # 源码来源登记
++
++## 2026-11-10 工作台统一层级（R65／R66）
++
++先检索本机 `~/codeproject` 的 Navigation／Sidebar／History Swift 实现和仓库既有导航，命中 api-use 设置导航及本仓会话列表、项目行、输入历史和品牌组件。GitHub 定向搜索 SwiftUI macOS back/forward sidebar 未返回可用结果；未把失败搜索当作源码依据。本轮直接复用已登记的 Relay 原生导航、群聊、Dashboard、项目操作、Phosphor 图标与品牌资产，仅增加窗口目标历史及层级编排，无新增外部依赖、下载或第三方代码许可。
+ 
+ ## 2026-11-09 员工工作头像光效（R53）
+ 
+--- a/platforms/desktop/AGENTS.md
++++ b/platforms/desktop/AGENTS.md
+@@ -1,4 +1,10 @@
+ # Dravion 桌面端开发约定
++
++## 工作台统一会话与项目（用户要求，2026-11-10，R65／R66／ADR-057）
++
++本节修订下文 R65、R66 的入口及分类布局。外层导航仅保留一个“工作台”，原“会话”归入工作台；内容侧栏在同一滚动层级下分“会话”和“项目”，项目展开为任务会话，点击默认打开原项目群聊。搜索同时覆盖会话、项目、任务与历史，保留置顶、项目折叠、历史折叠和已存在的项目操作；不再另存分类选中状态。
++
++原执行图谱与任务控制保留在“项目状态”页面，由任务群聊的同名按钮进入，可返回项目会话；状态页复用同一侧栏和实体选择，不成为第二个导航入口。品牌图标放在内容侧栏 Dravion BOT 字样前，图标导航栏移除品牌图标。顶部左侧依次为后退、前进，再向右放侧栏开关；历史按页面及实际会话／任务身份记录，回退后新访问清除前进分支，不记录实时事件刷新。快捷键为 ⌘[、⌘]，无历史时禁用。权限、调度、消息、附件及终端生命周期维持原语义。
+ 
+ 本目录是 Dravion 的 macOS 原生桌面端，由 Relay 原生版迁移而来（2026-10-29，见 `docs/milestones/D-desktop-client.md`）。修改前先读：
+ 
+--- a/platforms/desktop/Sources/Relay/RelayApp.swift
++++ b/platforms/desktop/Sources/Relay/RelayApp.swift
+@@ -36,6 +36,7 @@
+     let knowledgeNavigation = RelayKnowledgeNavigation()
+     var navigationSidebarCollapsed = false
+     var navigationSidebarWidth: CGFloat = 260
++    var navigationHistory = RelayNavigationHistory<RelayNavigationLocation>()
+     /// 自动化模块 (R41): installable, model-free jobs; employees call them from chats instead of spending turns.
+     let automations: RelayAutomationHost
+     let scheduler: RelayScheduler
+@@ -64,7 +65,11 @@
+     @ObservationIgnored private(set) lazy var workbench: RelayWorkbenchModel? = workforce.map { RelayWorkbenchModel(app: self, host: $0) }
+     /// The outer row that is current: deliveries belong to 收件箱, every settings page to the 设置 row.
+     var nav: RelayNav {
+-        if showsWorkbench { return .work(workbench?.section == .delivery ? .inbox : workbench?.section ?? .sessions) }
++        if showsWorkbench {
++            let page = workbench?.section ?? .sessions
++            if page == .sessions || page == .channels { return .page(.dashboard) }
++            return .work(page == .delivery ? .inbox : page)
++        }
+         return RelayNav.settingsPages.contains(section) ? .page(.settings) : .page(section)
+     }
+     /// The settings page last open, so the 设置 row returns to it.
+@@ -75,6 +80,7 @@
+     }
+     func go(_ nav: RelayNav) {
+         switch nav {
++        case .page(.dashboard): openWorkbench(.sessions)
+         case .page(.settings): section = lastSettingsPage
+         case .page(let page):
+             if RelayNav.settingsPages.contains(page) { lastSettingsPage = page }
+@@ -233,6 +239,9 @@
+                 showsWorkbench = true
+             }
+         }
++        if section == .dashboard, !(isUITest && ProcessInfo.processInfo.environment["RELAY_UI_SECTION"] != nil) {
++            openWorkbench(.sessions)
++        }
+     }
+ 
+     var selectedRun: RelayRun? { store.state.runs.first { $0.id == selectedRunID } }
+@@ -249,6 +258,7 @@
+         }
+     }
+     func selectRun(_ id: String) {
++        if workbench?.selectedSession != .task(runID: id) { workbench?.selectedSession = .task(runID: id) }
+         selectedRunID = id; section = .dashboard
+         perform { _ = try store.loadEvents(id, fullHistory: true) }
+     }
+@@ -404,7 +414,7 @@
+ enum RelayNav: Hashable {
+     case page(RelaySection)
+     case work(RelayWorkbenchModel.Section)
+-    static let destinations: [RelayNav] = [.page(.assistant), .page(.dashboard), .work(.sessions), .work(.people),
++    static let destinations: [RelayNav] = [.page(.assistant), .page(.dashboard), .work(.people),
+                                          .work(.background), .work(.inbox), .page(.knowledge), .page(.applications),
+                                          .page(.automation), .page(.github), .page(.business)]
+     static let overflowThreshold = 12
+--- a/platforms/desktop/Sources/Relay/RelayFixtureRenderer.swift
++++ b/platforms/desktop/Sources/Relay/RelayFixtureRenderer.swift
+@@ -1190,7 +1190,7 @@
+         HStack(spacing: 0) {
+             RelaySessionSidebarView(navigation: navigation, roles: roles, connections: connections, channels: channels,
+                                     runs: runs, selection: .task(runID: run.id), onSelect: { _ in },
+-                                    onCategory: { navigation.category = $0 }, onNewChat: {}, onNewGroup: {})
++                                    onNewChat: {}, onNewGroup: {})
+                 .frame(width: 250)
+                 .background(Color.primary.opacity(0.022))
+                 .onAppear { navigation.reveal(.task(runID: run.id), runs: runs) }
+--- a/platforms/desktop/Sources/Relay/RelayNavigation.swift
++++ b/platforms/desktop/Sources/Relay/RelayNavigation.swift
+@@ -7,7 +7,6 @@
+ 
+     var body: some View {
+         VStack(spacing: 4) {
+-            DravionMark(size: 24).padding(.top, 16).padding(.bottom, 4)
+             ScrollView(.vertical) {
+                 VStack(spacing: 6) {
+                     ForEach(RelayNav.primary, id: \.self) { item in
+@@ -29,7 +28,7 @@
+                             .accessibilityIdentifier("nav-more")
+                     }
+                 }.frame(maxWidth: .infinity)
+-            }.scrollIndicators(.never).scrollClipDisabled()
++            }.scrollIndicators(.never).scrollClipDisabled().padding(.top, 14)
+             railButton(.page(.settings), title: "设置")
+             Button { model.present("personal", width: 940) { RelayPersonalPanel(model: model) } } label: {
+                 DravionIcon(name: "desktop", size: 19).frame(width: 36, height: 36)
+@@ -138,6 +137,7 @@
+     var body: some View {
+         VStack(alignment: .leading, spacing: 0) {
+             HStack(spacing: 7) {
++                DravionMark(size: 23).accessibilityLabel("Dravion 标志")
+                 RelayPixelText(text: "Dravion", pixel: 2.3).foregroundStyle(DravionBrand.solidInk)
+                 RelayProductTag(text: "BOT")
+                 Spacer(minLength: 0)
+--- a/platforms/desktop/Sources/Relay/RelayRootView.swift
++++ b/platforms/desktop/Sources/Relay/RelayRootView.swift
+@@ -24,6 +24,9 @@
+         .tint(RelayStyle.action)
+         .overlay { RelayOverlayHost(model: model) }
+         .modifier(RelayAttentionWatcher(model: model, enabled: watchesAttention))
++        .onChange(of: model.navigationLocation, initial: true) { _, location in
++            if let location { model.navigationHistory.visit(location) }
++        }
+         .onChange(of: model.section) { _, section in
+             guard section == .thread, !model.showsWorkbench, let workbench = model.workbench else { return }
+             if let id = model.selectedRunID { workbench.selectedSession = .task(runID: id) }
+@@ -34,6 +37,17 @@
+ 
+     private var header: some View {
+         HStack(spacing: 12) {
++            HStack(spacing: 2) {
++                Button { model.navigateHistory(-1) } label: { Image(systemName: "chevron.left").frame(width: 28, height: 28) }
++                    .disabled(!model.navigationHistory.canGoBack).help("后退（⌘[）")
++                    .keyboardShortcut("[", modifiers: .command).accessibilityLabel("后退")
++                    .accessibilityIdentifier("navigation-back")
++                Button { model.navigateHistory(1) } label: { Image(systemName: "chevron.right").frame(width: 28, height: 28) }
++                    .disabled(!model.navigationHistory.canGoForward).help("前进（⌘]）")
++                    .keyboardShortcut("]", modifiers: .command).accessibilityLabel("前进")
++                    .accessibilityIdentifier("navigation-forward")
++            }
++            Spacer().frame(width: 8)
+             Button { model.navigationSidebarCollapsed.toggle() } label: {
+                 Image(systemName: "sidebar.left").frame(width: 28, height: 28)
+             }
+@@ -43,6 +57,7 @@
+             .keyboardShortcut("s", modifiers: [.command, .control])
+             Text(model.showsWorkbench ? model.nav.title
+                  : RelayNav.settingsPages.contains(model.section) ? "设置 · \(model.section.rawValue)"
++                 : model.section == .dashboard ? "工作台 · 项目状态"
+                  : model.section == .assistant ? model.assistantName : model.section.rawValue)
+                 .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+             Spacer(minLength: 8)
+@@ -86,7 +101,10 @@
+     }
+ 
+     @ViewBuilder private var page: some View {
+-        if model.showsWorkbench, let workbench = model.workbench {
++        if let workbench = model.workbench,
++           (model.showsWorkbench && [.sessions, .channels].contains(workbench.section)) || (!model.showsWorkbench && model.section == .dashboard) {
++            RelayWorkbenchSessions(model: workbench, integratedNavigation: true, showingProjectStatus: !model.showsWorkbench)
++        } else if model.showsWorkbench, let workbench = model.workbench {
+             RelayWorkbenchContent(model: workbench, integratedNavigation: true)
+         } else if model.section == .knowledge {
+             RelayKnowledgeView(model: model, integratedNavigation: true)
+@@ -972,12 +990,18 @@
+     let model: RelayAppModel
+     let project: RelayProject
+     let runs: [RelayRun]
++    var navigation: RelaySessionNavigation? = nil
++    var forceExpanded = false
+     @AppStorage("sidebar.collapsedProjects") private var collapsedRaw = ""
+     @State private var hovering = false
+     @State private var confirmingDelete = false
+-    private var collapsed: Bool { collapsedRaw.split(separator: ",").contains { $0 == project.id } }
++    private var collapsed: Bool {
++        !forceExpanded && (navigation?.collapsedProjects.contains(project.id)
++            ?? collapsedRaw.split(separator: ",").contains { $0 == project.id })
++    }
+     var body: some View {
+         HStack(spacing: 7) {
++            Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(.system(size: 9, weight: .semibold)).frame(width: 10)
+             DravionIcon(name: collapsed ? "folder-simple" : "folder-open", size: 15).foregroundStyle(Color.primary.opacity(0.7))
+             Text(project.name.isEmpty ? URL(fileURLWithPath: project.path).lastPathComponent : project.name)
+                 .font(.system(size: 12.5, weight: .medium)).lineLimit(1).foregroundStyle(Color.primary)
+@@ -997,12 +1021,21 @@
+         .background(hovering ? Color.primary.opacity(0.04) : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+         .contentShape(Rectangle())
+         .onTapGesture {
++            guard !forceExpanded else { return }
++            if let navigation {
++                if collapsed { navigation.collapsedProjects.remove(project.id) }
++                else { navigation.collapsedProjects.insert(project.id) }
++                return
++            }
+             var set = Set(collapsedRaw.split(separator: ",").map(String.init))
+             if set.contains(project.id) { set.remove(project.id) } else { set.insert(project.id) }
+             withAnimation(.easeInOut(duration: 0.2)) { collapsedRaw = set.sorted().joined(separator: ",") }
+         }
+         .onHover { hovering = $0 }
+         .help(project.path)
++        .accessibilityElement(children: .combine)
++        .accessibilityLabel("\(collapsed ? "展开" : "收起")项目 \(project.name)")
++        .accessibilityIdentifier("session-project-" + project.id)
+         .contextMenu {
+             Button("在这个项目里新建任务") { model.draftProjectID = project.id; model.showsComposer = true }
+             Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.path)]) }
+--- a/platforms/desktop/Sources/Relay/RelayRunThread.swift
++++ b/platforms/desktop/Sources/Relay/RelayRunThread.swift
+@@ -144,8 +144,8 @@
+                     .accessibilityAddTraits(showTrajectory ? .isSelected : [])
+                 }
+                 Button { model.selectRun(run.id) } label: {
+-                    Label { Text("图谱") } icon: { DravionIcon(name: "tree-structure", size: 13) }.font(.system(size: 12))
+-                }.buttonStyle(.bordered).help("在工作台查看执行图谱、任务步骤和完整记录")
++                    Label { Text("项目状态") } icon: { DravionIcon(name: "tree-structure", size: 13) }.font(.system(size: 12))
++                }.buttonStyle(.bordered).help("查看项目状态、执行图谱和完整记录")
+             }
+             if let goal = run.goal {
+                 HStack(spacing: 8) {
+--- a/platforms/desktop/Sources/Relay/RelayTeamReport.swift
++++ b/platforms/desktop/Sources/Relay/RelayTeamReport.swift
+@@ -525,7 +525,7 @@
+                     if item.offersRetry, run.status == .failed {
+                         HStack(spacing: 8) {
+                             Button("从失败处继续修复") { model.perform { try model.scheduler.continueFailed(run.id) } }.buttonStyle(.borderedProminent)
+-                            Button("在工作台查看") { model.selectRun(run.id) }.buttonStyle(.bordered)
++                            Button("项目状态") { model.selectRun(run.id) }.buttonStyle(.bordered)
+                         }.font(.system(size: 12))
+                     }
+                 }
+--- a/platforms/desktop/Sources/Relay/RelayTeamView.swift
++++ b/platforms/desktop/Sources/Relay/RelayTeamView.swift
+@@ -131,7 +131,8 @@
+                 RelayStatusPill(text: run.status.label, color: RelayStyle.status(run.status), pulsing: run.status.isWorking)
+                 Spacer()
+                 Text("\(run.roles.count) 位成员 · \(run.finishedTasks)/\(run.tasks.count) 子任务").font(.system(size: 11)).foregroundStyle(.secondary)
+-                Button("在工作台查看") { model.selectRun(run.id) }.buttonStyle(.borderless)
++                Button { model.selectRun(run.id) } label: { Label("项目状态", systemImage: "chart.xyaxis.line") }
++                    .buttonStyle(.borderless).accessibilityIdentifier("project-status-open")
+             }.padding(14)
+             Divider().opacity(0.5)
+             RelayGroupStatusBar(model: model, run: run)
+--- a/platforms/desktop/Sources/Relay/SessionMergeDesignSidebar.swift
++++ b/platforms/desktop/Sources/Relay/SessionMergeDesignSidebar.swift
+@@ -1,7 +1,7 @@
+ import SwiftUI
+ import RelayCore
+ 
+-/// A single list switches between recent conversations and project tasks; message storage stays unchanged.
++/// Workbench hierarchy: recent conversations and projects share one list and one selection authority.
+ struct RelaySessionSidebarView: View {
+     @Bindable var navigation: RelaySessionNavigation
+     let roles: [RelayRole]
+@@ -13,33 +13,25 @@
+     var groupFilter = "all"
+     var selection: RelaySessionSelection?
+     var onSelect: (RelaySessionSelection) -> Void
+-    var onCategory: (RelaySessionCategory) -> Void
+     var onNewChat: () -> Void
+     var onNewGroup: () -> Void
+-
+-    private var searching: Bool { !navigation.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
++    var app: RelayAppModel? = nil
++
++    private var searching: Bool { !navigation.workspaceQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+     private var chats: [RelaySessionChat] {
+         RelaySessionList.chats(roles: roles, channels: channels, latest: navigation.latest,
+-                              opened: navigation.opened, pinned: navigation.pinned, query: navigation.chatQuery)
++                              opened: navigation.opened, pinned: navigation.pinned, query: navigation.workspaceQuery)
+     }
+     private var projects: [RelaySessionProjectGroup] {
+-        RelaySessionList.projects(runs: runs, groups: groups, groupFilter: groupFilter, query: navigation.taskQuery)
++        RelaySessionList.projects(runs: runs, groups: groups, groupFilter: groupFilter, query: navigation.workspaceQuery,
++                                  folders: app?.store.state.projects ?? [])
+     }
+ 
+     var body: some View {
+         VStack(alignment: .leading, spacing: 0) {
+             HStack(spacing: 6) {
+-            HStack(spacing: 2) {
+-                ForEach(RelaySessionCategory.allCases, id: \.self) { category in
+-                    Button { onCategory(category) } label: {
+-                        Text(category.title).font(.system(size: 12, weight: .medium))
+-                            .frame(maxWidth: .infinity).padding(.vertical, 7)
+-                            .background(navigation.category == category ? RelayStyle.surface : .clear, in: RoundedRectangle(cornerRadius: 6))
+-                            .contentShape(Rectangle())
+-                    }.buttonStyle(.plain).accessibilityAddTraits(navigation.category == category ? .isSelected : [])
+-                        .accessibilityIdentifier("session-category-" + category.rawValue)
+-                }
+-            }.padding(3).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
++                Text("工作台").font(.system(size: 13, weight: .semibold))
++                Spacer()
+                 Menu {
+                     Button("新建聊天", action: onNewChat)
+                     Button("新建常驻群", action: onNewGroup)
+@@ -50,29 +42,42 @@
+             }.padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 12)
+             HStack(spacing: 6) {
+                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+-                TextField(navigation.category == .chats ? "搜索聊天" : "搜索任务与历史", text: $navigation.query)
++                TextField("搜索会话、项目与历史", text: $navigation.workspaceQuery)
+                     .textFieldStyle(.plain).accessibilityIdentifier("session-sidebar-search")
+-                if !navigation.query.isEmpty {
+-                    Button { navigation.query = "" } label: { Image(systemName: "xmark.circle.fill") }
++                if !navigation.workspaceQuery.isEmpty {
++                    Button { navigation.workspaceQuery = "" } label: { Image(systemName: "xmark.circle.fill") }
+                         .buttonStyle(.plain).help("清除搜索").accessibilityLabel("清除会话搜索")
+                 }
+             }.font(.system(size: 11.5)).padding(9).background(RelayStyle.surface, in: RoundedRectangle(cornerRadius: 7))
+                 .padding(.horizontal, 12).padding(.bottom, 8)
+-            if let error = navigation.messageError, navigation.category == .chats {
++            if let error = navigation.messageError {
+                 Text("最近消息读取失败：" + error).font(.system(size: 11)).foregroundStyle(.red).padding(12)
+             }
+             ScrollView {
+                 LazyVStack(alignment: .leading, spacing: 3) {
+-                    if navigation.category == .chats { chatList } else { taskList }
++                    sectionHeading("会话", icon: "chats-circle", count: chats.count, collapsed: $navigation.chatsCollapsed, id: "chats")
++                    if searching || !navigation.chatsCollapsed { chatList }
++                    sectionHeading("项目", icon: "folders", count: projects.count, collapsed: $navigation.projectsCollapsed, id: "projects")
++                        .padding(.top, 14)
++                    if searching || !navigation.projectsCollapsed { taskList }
+                 }.padding(.horizontal, 8).padding(.vertical, 8).scrollTargetLayout()
+-            }.scrollPosition(id: scrollPosition(for: navigation.category)).id(navigation.category)
++            }.scrollPosition(id: $navigation.workspacePosition)
+         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(RelayStyle.sunken)
+     }
+ 
+-    private func scrollPosition(for category: RelaySessionCategory) -> Binding<String?> {
+-        // A disappearing scroll view must write back to its own category, not whichever tab was just opened.
+-        Binding(get: { category == .chats ? navigation.chatPosition : navigation.taskPosition },
+-                set: { if category == .chats { navigation.chatPosition = $0 } else { navigation.taskPosition = $0 } })
++    private func sectionHeading(_ title: String, icon: String, count: Int, collapsed: Binding<Bool>, id: String) -> some View {
++        Button { collapsed.wrappedValue.toggle() } label: {
++            HStack(spacing: 7) {
++                Image(systemName: collapsed.wrappedValue && !searching ? "chevron.right" : "chevron.down")
++                    .font(.system(size: 9, weight: .semibold)).frame(width: 10)
++                DravionIcon(name: icon, size: 14)
++                Text(title).font(.system(size: 11.5, weight: .semibold))
++                Spacer()
++                Text("\(count)").font(.system(size: 10.5)).foregroundStyle(.tertiary)
++            }.foregroundStyle(.secondary).padding(.horizontal, 8).padding(.vertical, 8).contentShape(Rectangle())
++        }.buttonStyle(.plain).disabled(searching)
++            .accessibilityLabel("\(collapsed.wrappedValue && !searching ? "展开" : "收起")\(title)")
++            .accessibilityIdentifier("workspace-section-" + id)
+     }
+ 
+     @ViewBuilder private var chatList: some View {
+@@ -124,6 +129,11 @@
+         }
+         ForEach(projects) { project in
+             let expanded = searching || !navigation.collapsedProjects.contains(project.id)
++            if let app, let folder = app.store.state.projects.first(where: { $0.id == project.id }) ?? project.runs.first?.project {
++                RelaySidebarProjectRow(model: app, project: folder, runs: project.runs, navigation: navigation, forceExpanded: searching)
++                    .padding(.leading, 13).padding(.vertical, 3)
++                    .id("project:" + project.id)
++            } else {
+             Button {
+                 if expanded { navigation.collapsedProjects.insert(project.id) } else { navigation.collapsedProjects.remove(project.id) }
+             } label: {
+@@ -133,10 +143,15 @@
+                     Text(project.name).font(.system(size: 11.5, weight: .semibold)).lineLimit(1)
+                     Spacer(minLength: 4)
+                     Text("\(project.runs.count)").font(.system(size: 10.5)).foregroundStyle(.secondary)
+-                }.padding(.horizontal, 8).padding(.vertical, 10).contentShape(Rectangle())
++                }.padding(.leading, 21).padding(.trailing, 8).padding(.vertical, 10).contentShape(Rectangle())
+             }.buttonStyle(.plain).disabled(searching).accessibilityLabel("\(expanded ? "收起" : "展开")项目 \(project.name)")
+                 .accessibilityIdentifier("session-project-" + project.id).id("project:" + project.id)
++            }
+             if expanded {
++                if project.runs.isEmpty {
++                    Text("暂无会话").font(.system(size: 11)).foregroundStyle(.tertiary)
++                        .padding(.leading, 40).padding(.vertical, 6)
++                }
+                 ForEach(project.runs.filter { !RelaySessionList.isHistory($0) }) { taskRow($0) }
+                 let history = project.runs.filter(RelaySessionList.isHistory)
+                 if !history.isEmpty {
+@@ -171,7 +186,7 @@
+                     Spacer(minLength: 0)
+                     timestamp(RelaySessionList.activityDate(run))
+                 }
+-            }.padding(.leading, 13)
++            }.padding(.leading, 26)
+         }.id(RelaySessionSelection.task(runID: run.id).rawValue)
+     }
+ 
+--- a/platforms/desktop/Sources/Relay/WorkforceUI/SessionNavigation.swift
++++ b/platforms/desktop/Sources/Relay/WorkforceUI/SessionNavigation.swift
+@@ -5,13 +5,10 @@
+ /// Per-window navigation, separate from the scheduler and conversation drafts.
+ @MainActor @Observable
+ final class RelaySessionNavigation {
+-    var category = RelaySessionCategory.chats
+-    var chatQuery = ""
+-    var taskQuery = ""
+-    var chatPosition: String?
+-    var taskPosition: String?
+-    var chatSelection: RelaySessionSelection?
+-    var taskSelection: RelaySessionSelection?
++    var workspaceQuery = ""
++    var workspacePosition: String?
++    var chatsCollapsed = false
++    var projectsCollapsed = false
+     var collapsedProjects: Set<String> = []
+     var expandedHistories: Set<String> = []
+     var showsDetails = false
+@@ -29,34 +26,24 @@
+         opened = Set(defaults?.stringArray(forKey: "session.opened") ?? [])
+     }
+ 
+-    var query: String {
+-        get { category == .chats ? chatQuery : taskQuery }
+-        set { if category == .chats { chatQuery = newValue } else { taskQuery = newValue } }
+-    }
+-    var position: String? {
+-        get { category == .chats ? chatPosition : taskPosition }
+-        set { if category == .chats { chatPosition = newValue } else { taskPosition = newValue } }
+-    }
+-    var selection: RelaySessionSelection? { category == .chats ? chatSelection : taskSelection }
+-
+     func remember(_ selection: RelaySessionSelection) {
+-        category = selection.category
+-        if category == .chats {
+-            chatSelection = selection
++        if selection.category == .chats {
+             if opened.insert(selection.rawValue).inserted { defaults?.set(opened.sorted(), forKey: "session.opened") }
+-        } else { taskSelection = selection }
++        }
+     }
+ 
+     /// External jumps reveal the destination even if search or a collapsed history hides it.
+     func reveal(_ selection: RelaySessionSelection, runs: [RelayRun]) {
+         remember(selection)
+-        query = ""
+-        position = selection.rawValue
++        workspaceQuery = ""
++        workspacePosition = selection.rawValue
+         expand(selection, runs: runs)
+     }
+ 
+     func expand(_ selection: RelaySessionSelection, runs: [RelayRun]) {
++        if selection.category == .chats { chatsCollapsed = false }
+         if case .task(let id) = selection, let run = runs.first(where: { $0.id == id }) {
++            projectsCollapsed = false
+             let project = RelaySessionList.projectID(run)
+             collapsedProjects.remove(project)
+             if RelaySessionList.isHistory(run) { expandedHistories.insert(project) }
+--- a/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchSessions.swift
++++ b/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchSessions.swift
+@@ -23,10 +23,13 @@
+     private struct LatestRequest: Equatable { let revision: Int; let channelIDs: [String] }
+     private enum TaskMode: String, CaseIterable { case chat = "群聊", process = "过程" }
+ 
+-    init(model: RelayWorkbenchModel, integratedNavigation: Bool = false, initialProcess: Bool = false, initialDraft: String = "",
++    var showingProjectStatus: Bool
++
++    init(model: RelayWorkbenchModel, integratedNavigation: Bool = false, showingProjectStatus: Bool = false, initialProcess: Bool = false, initialDraft: String = "",
+          initialInspector: RelaySessionInspectorTab? = nil) {
+         self.model = model
+         self.integratedNavigation = integratedNavigation
++        self.showingProjectStatus = showingProjectStatus
+         self.initialDraft = initialDraft
+         self.initialDetails = initialInspector != nil
+         _taskMode = State(initialValue: initialProcess ? .process : .chat)
+@@ -46,7 +49,10 @@
+                         VStack(spacing: 0) {
+                             toolbar
+                             Divider().opacity(0.5)
+-                            middle.frame(maxWidth: .infinity, maxHeight: .infinity)
++                            Group {
++                                if showingProjectStatus { projectStatus }
++                                else { middle }
++                            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                         }
+                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                     if inlineDetails {
+@@ -100,6 +106,10 @@
+ 
+     private var toolbar: some View {
+         HStack(spacing: 16) {
++            if showingProjectStatus, app.dashboardRun != nil {
++                Button { app.openWorkbench(.sessions) } label: { Label("返回项目会话", systemImage: "bubble.left.and.bubble.right") }
++                    .accessibilityIdentifier("project-status-return")
++            }
+             Spacer()
+             Button {
+                 app.artifacts.close()
+@@ -134,32 +144,29 @@
+     private var sessionList: some View {
+         RelaySessionSidebarView(navigation: navigation, roles: state.roles, connections: state.connections, channels: channels,
+                                 runs: runs, workingEmployeeIDs: app.workingEmployeeIDs, groups: state.groupList, groupFilter: model.groupFilter,
+-                                selection: selection, onSelect: select, onCategory: selectCategory,
+-                                onNewChat: newChat, onNewGroup: newGroup)
++                                selection: selection, onSelect: select,
++                                onNewChat: newChat, onNewGroup: newGroup, app: app)
+     }
+ 
+     private func select(_ next: RelaySessionSelection) {
+         navigation.remember(next)
+-        guard next != selection else { return }
+-        model.selectSessionFromList(next)
++        if next != selection { model.selectSessionFromList(next) }
++        app.openWorkbench(.sessions)
+         taskMode = .chat
+     }
+ 
+-    private func selectCategory(_ category: RelaySessionCategory) {
+-        guard navigation.category != category else { return }
+-        navigation.category = category
+-        let last = navigation.selection
+-        let restored = RelaySessionSelection.restored(last: last, roles: state.roles, channels: channels, runs: runs)
+-        let next: RelaySessionSelection?
+-        if let last, restored == last { next = last }
+-        else if category == .chats {
+-            next = RelaySessionList.chats(roles: state.roles, channels: channels, latest: navigation.latest,
+-                                          opened: navigation.opened, pinned: navigation.pinned, query: navigation.chatQuery).first?.selection
+-        } else {
+-            next = RelaySessionList.projects(runs: runs, groups: state.groupList, query: navigation.taskQuery)
+-                .first?.runs.first.map { .task(runID: $0.id) }
+-        }
+-        if let next { navigation.expand(next, runs: runs); select(next) } else { model.selectedSession = nil }
++    private var projectStatus: some View {
++        VStack(spacing: 0) {
++            ScrollView {
++                RelayDashboard(model: app).padding(24).frame(maxWidth: 1400).frame(maxWidth: .infinity)
++            }
++            if let run = app.dashboardRun {
++                RelayInstructionBar(model: app, run: run).id(run.id)
++                    .padding(.horizontal, 24).padding(.vertical, 12)
++                    .overlay(alignment: .top) { Divider().opacity(0.6) }
++                RelayActivityBar(model: app, run: run)
++            }
++        }
+     }
+ 
+     private func restoreSelection() {
+--- a/platforms/desktop/Sources/RelayCore/RelaySessionList.swift
++++ b/platforms/desktop/Sources/RelayCore/RelaySessionList.swift
+@@ -65,7 +65,7 @@
+     }
+ 
+     public static func projects(runs: [RelayRun], groups: [RelayGroup] = [], groupFilter: String = "all",
+-                                query: String = "") -> [RelaySessionProjectGroup] {
++                                query: String = "", folders: [RelayProject] = []) -> [RelaySessionProjectGroup] {
+         let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+         let knownGroups = Set(groups.map(\.id))
+         let visible = runs.filter { run in
+@@ -85,6 +85,13 @@
+             if let index = result.firstIndex(where: { $0.id == id }) { result[index].runs.append(run) }
+             else { result.append(.init(id: id, name: run.project.name.isEmpty ? id : run.project.name, runs: [run])) }
+         }
++        if groupFilter == "all" {
++            let included = Set(result.map(\.id))
++            let withRuns = Set(runs.filter { $0.archivedAt == nil }.map(projectID))
++            result += folders.filter { !included.contains($0.id) && !withRuns.contains($0.id)
++                && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) }
++                .map { .init(id: $0.id, name: $0.name, runs: []) }
++        }
+         return result
+     }
+ 
+--- a/platforms/desktop/Tests/RelaySessionTests/KnowledgeNavTests.swift
++++ b/platforms/desktop/Tests/RelaySessionTests/KnowledgeNavTests.swift
+@@ -5,10 +5,11 @@
+ @Suite struct KnowledgeNavTests {
+     @Test func primaryEntriesFollowTheApprovedRailOrder() {
+         #expect(RelayNav.primary == [
+-            .page(.assistant), .page(.dashboard), .work(.sessions), .work(.people),
++            .page(.assistant), .page(.dashboard), .work(.people),
+             .page(.knowledge), .page(.applications), .page(.automation), .page(.github), .page(.business)
+         ])
+-        #expect(RelayNav.primary.map(\.title) == ["Bot", "工作台", "会话", "员工", "知识库", "应用", "自动化", "GitHub 榜单", "业务模块"])
++        #expect(RelayNav.primary.map(\.title) == ["Bot", "工作台", "员工", "知识库", "应用", "自动化", "GitHub 榜单", "业务模块"])
++        #expect(!RelayNav.primary.contains(.work(.sessions)))
+         #expect(RelayNav.more == [.work(.background), .work(.inbox)])
+         #expect(!RelayNav.primary.contains(.work(.channels)))
+         #expect(RelaySection.knowledge.icon == "books")
+@@ -20,16 +21,16 @@
+         #expect(small.visible == [.page(.assistant)])
+         #expect(small.overflow == [.work(.inbox), .work(.background)])
+ 
+-        let expanded = RelayNav.destinations + [.page(.settings), .page(.connectors)]
++        let expanded = RelayNav.destinations + [.page(.settings), .page(.connectors), .page(.policies)]
+         let eleven = RelayNav.partition(expanded)
+         #expect(eleven.visible.count == 11)
+         #expect(eleven.overflow == [.work(.background), .work(.inbox)])
+ 
+-        let all = expanded + [.page(.policies)]
++        let all = expanded + [.page(.usage)]
+         let twelve = RelayNav.partition(all)
+         #expect(twelve.visible == Array(RelayNav.primary.prefix(8)))
+-        #expect(twelve.overflow == [.work(.background), .work(.inbox), .page(.business),
+-                                    .page(.settings), .page(.connectors), .page(.policies)])
++        #expect(twelve.overflow == [.work(.background), .work(.inbox),
++                                    .page(.settings), .page(.connectors), .page(.policies), .page(.usage)])
+         #expect(Set(twelve.visible + twelve.overflow) == Set(all))
+         #expect(twelve.visible.count + twelve.overflow.count == all.count)
+         #expect(Set(twelve.visible).isDisjoint(with: twelve.overflow))
+@@ -46,7 +47,7 @@
+         #expect(Set(entries).count == entries.count)
+         // thread/channels are compatibility redirects; delivery is the inbox's second-level page.
+         let pages = RelaySection.allCases.filter { $0 != .thread }.map(RelayNav.page)
+-        let work = RelayWorkbenchModel.Section.allCases.filter { $0 != .channels && $0 != .delivery }.map(RelayNav.work)
++        let work = RelayWorkbenchModel.Section.allCases.filter { $0 != .channels && $0 != .delivery && $0 != .sessions }.map(RelayNav.work)
+         #expect(Set(entries) == Set(pages + work))
+     }
+ }
+--- a/platforms/desktop/Tests/RelaySessionTests/RelaySessionNavigationTests.swift
++++ b/platforms/desktop/Tests/RelaySessionTests/RelaySessionNavigationTests.swift
+@@ -4,19 +4,14 @@
+ @testable import Relay
+ 
+ @MainActor @Suite struct RelaySessionNavigationTests {
+-    @Test func categoriesKeepIndependentSearchSelectionAndScroll() {
++    @Test func selectingRowsKeepsTheSharedSearchAndScroll() {
+         let navigation = RelaySessionNavigation(defaults: nil)
+         navigation.remember(.direct(roleID: "a"))
+-        navigation.query = "工程"; navigation.position = "direct:a"
++        navigation.workspaceQuery = "工程"; navigation.workspacePosition = "direct:a"
+         navigation.remember(.task(runID: "run"))
+-        navigation.query = "桌面"; navigation.position = "task:run"
+-        navigation.category = .chats
+-        #expect(navigation.query == "工程")
+-        #expect(navigation.position == "direct:a")
+-        #expect(navigation.selection == .direct(roleID: "a"))
+-        navigation.category = .tasks
+-        #expect(navigation.query == "桌面")
+-        #expect(navigation.selection == .task(runID: "run"))
++        #expect(navigation.workspaceQuery == "工程")
++        #expect(navigation.workspacePosition == "direct:a")
++        #expect(navigation.opened == ["direct:a"])
+     }
+ 
+     @Test func externalJumpsRevealHistoryEvenWhenItWasAlreadySelected() {
+@@ -25,15 +20,12 @@
+                            project: .init(id: "p", name: "项目", path: "/tmp/fixture"), roles: [], connections: [])
+         run.id = "history"; run.status = .succeeded
+         navigation.remember(.task(runID: run.id))
+-        navigation.taskQuery = "不匹配"; navigation.collapsedProjects = ["p"]
+-        navigation.chatQuery = "保留聊天搜索"
++        navigation.workspaceQuery = "不匹配"; navigation.collapsedProjects = ["p"]
+         navigation.reveal(.task(runID: run.id), runs: [run])
+-        #expect(navigation.category == .tasks)
+-        #expect(navigation.taskQuery.isEmpty)
+-        #expect(navigation.chatQuery == "保留聊天搜索")
++        #expect(navigation.workspaceQuery.isEmpty)
+         #expect(!navigation.collapsedProjects.contains("p"))
+         #expect(navigation.expandedHistories.contains("p"))
+-        #expect(navigation.position == "task:history")
++        #expect(navigation.workspacePosition == "task:history")
+     }
+ 
+     @Test func pinsAndOpenedChatsSurviveRestartWithoutPersistingConversationData() throws {
+--- a/platforms/desktop/Tests/RelaySessionTests/RelayTerminalTests.swift
++++ b/platforms/desktop/Tests/RelaySessionTests/RelayTerminalTests.swift
+@@ -73,10 +73,18 @@
+         first.terminal.frame.size = NSSize(width: 650, height: 330)
+         first.send("stty size > size.txt; sleep 30\r")
+         let size = directory.appendingPathComponent("size.txt")
+-        #expect(await wait { FileManager.default.fileExists(atPath: size.path) })
+-        #expect(try String(contentsOf: size, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+-            == "\(first.terminal.getTerminal().rows) \(first.terminal.getTerminal().cols)")
++        let expectedSize = "\(first.terminal.getTerminal().rows) \(first.terminal.getTerminal().cols)"
++        // Redirection creates an empty file before stty writes, and before sleep owns the foreground.
++        #expect(await wait {
++            (try? String(contentsOf: size, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)) == expectedSize
++        })
++        #expect(await wait {
++            let foreground = tcgetpgrp(first.process.childfd)
++            return foreground > 1 && foreground != firstPID
++        })
+         first.send("\u{03}")
++        // Sending the next command during the interrupt flush can discard that command.
++        #expect(await wait { tcgetpgrp(first.process.childfd) == firstPID })
+         first.send("printf alive > alive.txt\r")
+         #expect(await wait { FileManager.default.fileExists(atPath: directory.appendingPathComponent("alive.txt").path) })
+         #expect(first.process.shellPid == firstPID)
+--- /dev/null
++++ b/platforms/desktop/Sources/Relay/RelayNavigationHistory.swift
+@@ -0,0 +1,77 @@
++import Foundation
++import RelayCore
++
++/// Window history stores destinations only. Message drafts, lists and execution state keep their existing owners.
++struct RelayNavigationHistory<Location: Equatable> {
++    private(set) var entries: [Location] = []
++    private(set) var index = -1
++    private let capacity = 100
++    var current: Location? { entries.indices.contains(index) ? entries[index] : nil }
++    var canGoBack: Bool { index > 0 }
++    var canGoForward: Bool { index + 1 < entries.count }
++
++    mutating func visit(_ location: Location) {
++        guard current != location else { return }
++        entries = Array(entries.prefix(index + 1))
++        entries.append(location)
++        if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
++        index = entries.count - 1
++    }
++
++    mutating func move(_ offset: Int) -> Location? {
++        guard abs(offset) == 1, entries.indices.contains(index + offset) else { return nil }
++        index += offset
++        return entries[index]
++    }
++}
++
++struct RelayNavigationLocation: Equatable {
++    var destination: RelayNav
++    var session: RelaySessionSelection? = nil
++    var itemID: String? = nil
++    var assistantMemories = false
++}
++
++extension RelayAppModel {
++    var navigationLocation: RelayNavigationLocation? {
++        if showsWorkbench, let workbench {
++            // Restoring the initial conversation is not a visit to an empty page.
++            if workbench.section == .sessions && !workbench.sessionNavigation.didRestoreSelection { return nil }
++            let item: String?
++            switch workbench.section {
++            case .people: item = workbench.employeeID
++            case .background: item = workbench.workflowID
++            case .delivery: item = workbench.receiptID
++            default: item = nil
++            }
++            return .init(destination: .work(workbench.section),
++                         session: workbench.section == .sessions ? workbench.selectedSession : nil, itemID: item)
++        }
++        return .init(destination: .page(section), itemID: section == .dashboard || section == .thread ? dashboardRun?.id : nil,
++                     assistantMemories: section == .assistant && assistantMemories)
++    }
++
++    func navigateHistory(_ offset: Int) {
++        if let location = navigationLocation { navigationHistory.visit(location) }
++        guard let target = navigationHistory.move(offset) else { return }
++        switch target.destination {
++        case .page(let page):
++            selectedRunID = target.itemID ?? selectedRunID
++            if page == .dashboard, let id = target.itemID { workbench?.selectSessionFromList(.task(runID: id)) }
++            assistantMemories = target.assistantMemories
++            section = page
++        case .work(let page):
++            guard let workbench else { error = workforceError ?? "协作数据没有打开。"; return }
++            if page == .sessions {
++                if let session = target.session {
++                    workbench.selectSessionFromList(session)
++                    workbench.sessionNavigation.expand(session, runs: store.state.runs)
++                } else { workbench.selectedSession = nil }
++            }
++            if page == .people { workbench.employeeID = target.itemID }
++            if page == .background { workbench.workflowID = target.itemID }
++            if page == .delivery { workbench.receiptID = target.itemID }
++            openWorkbench(page)
++        }
++    }
++}
+--- /dev/null
++++ b/platforms/desktop/Tests/RelaySessionTests/RelayNavigationHistoryTests.swift
+@@ -0,0 +1,53 @@
++import Testing
++import RelayCore
++@testable import Relay
++
++@Suite struct RelayNavigationHistoryTests {
++    @Test func traversesConversationAndStatusWithoutAddingReplayEntries() {
++        var history = RelayNavigationHistory<RelayNavigationLocation>()
++        let chat = RelayNavigationLocation(destination: .work(.sessions), session: .task(runID: "a"))
++        let status = RelayNavigationLocation(destination: .page(.dashboard), itemID: "a")
++        history.visit(chat); history.visit(status)
++        #expect(history.canGoBack && !history.canGoForward)
++        #expect(history.move(-1) == chat)
++        history.visit(chat)
++        #expect(history.entries.count == 2 && history.canGoForward)
++        #expect(history.move(1) == status)
++        #expect(history.move(1) == nil)
++    }
++
++    @Test func newDestinationAfterGoingBackDiscardsOnlyTheForwardBranch() {
++        var history = RelayNavigationHistory<String>()
++        history.visit("chat-a"); history.visit("status-a"); history.visit("people")
++        #expect(history.move(-1) == "status-a")
++        history.visit("chat-b")
++        #expect(history.entries == ["chat-a", "status-a", "chat-b"])
++        #expect(!history.canGoForward)
++        #expect(history.move(-1) == "status-a")
++        #expect(history.move(-1) == "chat-a")
++        #expect(history.move(-1) == nil)
++    }
++
++    @Test func historyIsBoundedAndDoesNotDuplicateCurrentLocation() {
++        var history = RelayNavigationHistory<Int>()
++        for value in 0..<125 { history.visit(value); history.visit(value) }
++        #expect(history.entries.count == 100 && history.entries.first == 25)
++        #expect(history.current == 124)
++        #expect(history.move(2) == nil)
++    }
++
++    @MainActor @Test func externalJumpRevealsHierarchyAndListSelectionPreservesSearch() {
++        let navigation = RelaySessionNavigation(defaults: nil)
++        var run = RelayRun(input: .init(title: "完成的任务", goal: "", projectID: "p"),
++                           project: .init(id: "p", name: "项目", path: "/tmp/fixture"), roles: [], connections: [])
++        run.id = "a"; run.status = .succeeded
++        navigation.workspaceQuery = "搜索词"; navigation.projectsCollapsed = true
++        navigation.collapsedProjects = ["p"]
++        navigation.remember(.task(runID: "a"))
++        #expect(navigation.workspaceQuery == "搜索词")
++        navigation.reveal(.task(runID: "a"), runs: [run])
++        #expect(navigation.workspaceQuery.isEmpty && !navigation.projectsCollapsed)
++        #expect(!navigation.collapsedProjects.contains("p") && navigation.expandedHistories.contains("p"))
++        #expect(navigation.workspacePosition == "task:a")
++    }
++}

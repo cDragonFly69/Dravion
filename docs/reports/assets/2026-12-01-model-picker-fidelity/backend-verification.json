@@ -1,0 +1,41 @@
+{
+  "timestamp": "2026-12-01T04:42:46.403217+00:00",
+  "productionFiles": [
+    "src/renderer/src/hooks/use-cc-switch-model-catalog.ts",
+    "src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx",
+    "src/renderer/src/i18n/locales/en.json",
+    "src/renderer/src/i18n/locales/zh.json"
+  ],
+  "baseline": ".dravion/model-picker-fidelity/baseline-backend",
+  "checks": [
+    {
+      "command": "TAVRO_BACKGROUND_LAUNCH=1 timeout 60 pnpm test src/main/cc-switch/cc-switch-model-catalog.test.ts --maxWorkers=2",
+      "exitCode": 0,
+      "testFilesPassed": 1,
+      "testsPassed": 1,
+      "durationMs": 148
+    },
+    {
+      "command": "pnpm exec oxlint src/renderer/src/hooks/use-cc-switch-model-catalog.ts",
+      "exitCode": 0
+    },
+    {
+      "command": "pnpm exec oxfmt --check src/renderer/src/hooks/use-cc-switch-model-catalog.ts",
+      "exitCode": 0
+    },
+    {
+      "command": "pnpm exec oxlint src/renderer/src/hooks/use-cc-switch-model-catalog.ts src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx",
+      "exitCode": 0
+    },
+    {
+      "command": "pnpm exec oxfmt --check src/renderer/src/hooks/use-cc-switch-model-catalog.ts src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx",
+      "exitCode": 0
+    }
+  ],
+  "confirmedRootCause": "The hook refused every initial load until refresh() set requestedKey. An enabled provider now loads automatically.",
+  "additionalIntegration": "With no native choices, explicit browse or session-bound provider, the picker browses the available current API source without saving a route. Selecting a returned model retains that supplier. Returning to client models is browse-only. Native choices are reused only for the same session-bound official source, never for another account or for a globally current account.",
+  "networkEvidence": "live-model-catalog.json",
+  "nativeClientEvidence": "client-model-catalog.json",
+  "renderedRoutingEvidence": "model-routing-verification.json",
+  "accountCatalogBoundary": "ccSwitch:accounts returns account metadata and empty models arrays; it does not discover official account catalogs. Other accounts therefore show an explicit missing-catalog state, while model-ID entry and account settings remain available. No catalog from a different account is borrowed."
+}

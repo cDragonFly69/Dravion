@@ -1,0 +1,230 @@
+diff --git a/src/renderer/src/components/native-chat/usage/NativeChatContextUsageRing.fixture.tsx b/src/renderer/src/components/native-chat/usage/NativeChatContextUsageRing.fixture.tsx
+index 7c49175..6949cdf 100644
+--- a/src/renderer/src/components/native-chat/usage/NativeChatContextUsageRing.fixture.tsx
++++ b/src/renderer/src/components/native-chat/usage/NativeChatContextUsageRing.fixture.tsx
+@@ -1,6 +1,63 @@
+ import { defineFixture } from '../../../component-fixtures/component-fixture'
+ import { summarizeContextUsage } from '../../../../../shared/native-chat/native-chat-context-usage-summary'
+ import { NativeChatContextUsageRing } from './NativeChatContextUsageRing'
++import { getDefaultSettings } from '../../../../../shared/orca-profiles/constants'
++import type { NativeChatContextUsageSummary } from '../../../../../shared/native-chat/native-chat-context-usage-summary'
++
++function contextReadout(
++  reading: Pick<NativeChatContextUsageSummary, 'usedTokens' | 'windowTokens' | 'percentage'>,
++  options: { language?: 'en' | 'zh' | 'zh-Hant'; width?: number; estimated?: boolean } = {}
++) {
++  return defineFixture({
++    width: options.width ?? 360,
++    store: {
++      settings: { ...getDefaultSettings('/fixture'), uiLanguage: options.language ?? 'zh' }
++    },
++    render: () => (
++      <div className="flex h-40 items-end justify-center bg-background p-4">
++        <NativeChatContextUsageRing
++          usage={{ ...reading, estimated: options.estimated ?? false, rows: [] }}
++        />
++      </div>
++    ),
++    interact: (frame) => {
++      frame.querySelector<HTMLButtonElement>('button[data-native-chat-context-usage]')?.click()
++    }
++  })
++}
++
++export const codexReference = contextReadout({
++  usedTokens: 95_000,
++  windowTokens: 258_400,
++  percentage: 37
++})
++
++export const dravionReading = contextReadout({
++  usedTokens: 105_614,
++  windowTokens: 258_400,
++  percentage: 41
++})
++
++export const narrowEnglish = contextReadout(
++  { usedTokens: 105_614, windowTokens: 258_400, percentage: 41 },
++  { language: 'en', width: 280 }
++)
++
++export const traditionalChinese = contextReadout(
++  { usedTokens: 105_614, windowTokens: 258_400, percentage: 41 },
++  { language: 'zh-Hant' }
++)
++
++export const overCapacity = contextReadout({
++  usedTokens: 205_000,
++  windowTokens: 200_000,
++  percentage: 103
++})
++
++export const estimated = contextReadout(
++  { usedTokens: 42_000, windowTokens: 200_000, percentage: 21 },
++  { estimated: true }
++)
+ 
+ const usage = summarizeContextUsage({
+   usedTokens: 607_700,
+diff --git a/src/renderer/src/components/native-chat/usage/NativeChatContextUsageRing.tsx b/src/renderer/src/components/native-chat/usage/NativeChatContextUsageRing.tsx
+index 6e56c29..201490c 100644
+--- a/src/renderer/src/components/native-chat/usage/NativeChatContextUsageRing.tsx
++++ b/src/renderer/src/components/native-chat/usage/NativeChatContextUsageRing.tsx
+@@ -1,6 +1,5 @@
+ import { useCallback, useEffect, useRef, useState } from 'react'
+ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+-import { Progress } from '@/components/ui/progress'
+ import { useTranslate } from '@/i18n/use-translate'
+ import { cn } from '@/lib/class-names'
+ import {
+@@ -100,10 +99,12 @@ export function NativeChatContextUsageRing({
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const { filled, critical, used, window } = contextUsageRingReadout(usage)
++  const remaining = String(Math.max(0, 100 - usage.percentage))
++  const percent = String(usage.percentage)
+   const label = t(
+     'components.native-chat.contextUsage.label',
+     'Context {{used}} of {{window}} tokens, {{percent}}% used',
+-    { used, window, percent: String(usage.percentage) }
++    { used, window, percent }
+   )
+   const { open, setOpen, setOpenAfterHover } = useContextCardOpen()
+   const rows = keyContextUsageRows(usage.rows)
+@@ -178,23 +179,34 @@ export function NativeChatContextUsageRing({
+         <PopoverContent
+           aria-label={label}
+           side="top"
+-          align="end"
++          align="center"
+           sideOffset={8}
+-          className="w-72"
++          tone="readout"
++          className={cn('w-max max-w-72', rows.length > 0 && 'w-72')}
+           onOpenAutoFocus={(event) => event.preventDefault()}
+           // Closing on pointer leave or Escape would otherwise focus the ring and strand typing.
+           onCloseAutoFocus={(event) => event.preventDefault()}
+         >
+-          <div className="p-4">
+-            <div className="flex items-baseline justify-between gap-3 text-sm">
+-              <span className="font-medium text-foreground">
+-                {t('components.native-chat.contextUsage.title', 'Context')}
+-              </span>
+-              <span className="tabular-nums text-muted-foreground">
+-                {used}/{window}
+-              </span>
++          <div className="px-3 py-2">
++            <div className="text-center text-xs leading-5 tabular-nums">
++              <p className="text-muted-foreground">
++                {t('components.native-chat.contextUsage.title', 'Context window:')}
++              </p>
++              <p>
++                {t(
++                  'components.native-chat.contextUsage.percentUsed',
++                  '{{percent}}% used ({{remaining}}% left)',
++                  { percent, remaining }
++                )}
++              </p>
++              <p>
++                {t(
++                  'components.native-chat.contextUsage.tokenSummary',
++                  '{{used}} tokens used, {{window}} total',
++                  { used, window }
++                )}
++              </p>
+             </div>
+-            <Progress value={filled} aria-label={label} className="mt-2 h-1.5" />
+             {counted.length > 0 ? <ContextUsageRowList rows={counted} className="mt-3" /> : null}
+             {deferred.length > 0 ? (
+               <div className="mt-3 border-t border-border pt-3">
+diff --git a/src/renderer/src/components/ui/popover.tsx b/src/renderer/src/components/ui/popover.tsx
+index 6d68eef..3c95d3d 100644
+--- a/src/renderer/src/components/ui/popover.tsx
++++ b/src/renderer/src/components/ui/popover.tsx
+@@ -15,7 +15,7 @@ import { MENU_SURFACE_CLASS } from './menu-surface'
+ // React delegates wheel passively, so native defaultPrevented may not reflect synthetic cancellation.
+ const consumerPreventedWheelEvents = new WeakSet<WheelEvent>()
+ 
+-type PopoverTone = 'default' | 'inverted' | 'menu'
++type PopoverTone = 'default' | 'inverted' | 'menu' | 'readout'
+ 
+ const popoverToneVariants = cva('', {
+   variants: {
+@@ -25,7 +25,9 @@ const popoverToneVariants = cva('', {
+       // The callout arrow sits outside the box.
+       inverted:
+         'overflow-visible rounded-lg bg-foreground p-2.5 text-xs text-background shadow-floating',
+-      menu: cn('overflow-hidden backdrop-blur-2xl', MENU_SURFACE_CLASS)
++      menu: cn('overflow-hidden backdrop-blur-2xl', MENU_SURFACE_CLASS),
++      readout:
++        'overflow-hidden rounded-xl border border-border bg-muted text-foreground shadow-floating'
+     }
+   }
+ })
+@@ -138,7 +140,7 @@ function PopoverContent({
+ }: React.ComponentProps<typeof PopoverPrimitive.Content> & {
+   portalContainer?: HTMLElement | null
+   wheelScroll?: boolean
+-  /** `inverted` styles callouts. `menu` matches dropdown menus for search pickers. */
++  /** `inverted` styles callouts, `menu` search pickers, and `readout` compact usage summaries. */
+   tone?: PopoverTone
+ }) {
+   const container = usePortalContainer(portalContainer)
+@@ -223,7 +225,11 @@ function PopoverArrow({
+     <PopoverPrimitive.Arrow
+       data-slot="popover-arrow"
+       className={cn(
+-        tone === 'inverted' ? 'fill-foreground' : 'fill-popover',
++        tone === 'inverted'
++          ? 'fill-foreground'
++          : tone === 'readout'
++            ? 'fill-muted'
++            : 'fill-popover',
+         '!visible block overflow-visible',
+         className
+       )}
+diff --git a/src/renderer/src/i18n/locales/en.json b/src/renderer/src/i18n/locales/en.json
+index 541d10a..0226f56 100644
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -22419,7 +22419,9 @@
+       },
+       "contextUsage": {
+         "label": "Context {{used}} of {{window}} tokens, {{percent}}% used",
+-        "title": "Context",
++        "title": "Context window:",
++        "percentUsed": "{{percent}}% used ({{remaining}}% left)",
++        "tokenSummary": "{{used}} tokens used, {{window}} total",
+         "estimated": "Estimated from the last response.",
+         "deferredNote": "Loaded on demand. Not counted in the used total."
+       },
+diff --git a/src/renderer/src/i18n/locales/zh-Hant.json b/src/renderer/src/i18n/locales/zh-Hant.json
+index cd72985..2781db7 100644
+--- a/src/renderer/src/i18n/locales/zh-Hant.json
++++ b/src/renderer/src/i18n/locales/zh-Hant.json
+@@ -21490,7 +21490,9 @@
+       },
+       "contextUsage": {
+         "label": "上下文 {{used}}/{{window}} token，已用 {{percent}}%",
+-        "title": "上下文",
++        "title": "背景資訊視窗：",
++        "percentUsed": "{{percent}}% 已用（剩餘 {{remaining}}%）",
++        "tokenSummary": "已用 {{used}} 標記，共 {{window}}",
+         "estimated": "根據上一次回應的估算值。",
+         "deferredNote": "按需載入，不計入已用總量。"
+       },
+diff --git a/src/renderer/src/i18n/locales/zh.json b/src/renderer/src/i18n/locales/zh.json
+index fdcdce7..57a97d4 100644
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -21277,7 +21277,9 @@
+       },
+       "contextUsage": {
+         "label": "上下文 {{used}}/{{window}} token，已用 {{percent}}%",
+-        "title": "上下文",
++        "title": "背景信息窗口：",
++        "percentUsed": "{{percent}}% 已用（剩余 {{remaining}}%）",
++        "tokenSummary": "已用 {{used}} 标记，共 {{window}}",
+         "estimated": "根据上一次响应的估算值",
+         "deferredNote": "按需加载，不计入已用总量。"
+       },

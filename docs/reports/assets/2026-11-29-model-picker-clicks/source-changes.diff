@@ -1,0 +1,65 @@
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteStatus.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteStatus.tsx
+@@ -11,13 +11,14 @@
+   const t = useTranslate()
+   return (
+     <>
+-      {props.catalogLabel ? (
++      {props.catalogLabel || props.onRefresh ? (
+         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-3 py-1 text-xs text-muted-foreground">
+-          <span>{props.catalogLabel}</span>
++          {props.catalogLabel ? <span>{props.catalogLabel}</span> : null}
+           {props.onRefresh ? (
+             <Button
+               variant="ghost"
+               size="icon-xs"
++              className="ml-auto"
+               aria-label={t('modelRoute.refreshSources', 'Refresh model sources')}
+               onClick={props.onRefresh}
+             >
+@@ -30,7 +31,7 @@
+         <div className="max-h-32 shrink-0 space-y-1 overflow-y-auto border-t border-border px-3 py-2 text-xs text-muted-foreground scrollbar-sleek">
+           {props.sourceError ? (
+             <p>
+-              {t('modelRoute.sourceError', 'CC Switch: {{error}}', { error: props.sourceError })}
++              {t('modelRoute.sourceError', 'Model source: {{error}}', { error: props.sourceError })}
+             </p>
+           ) : null}
+           {props.error ? (
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+@@ -375,10 +375,8 @@
+       ) : null}
+       <NativeChatModelRouteStatus
+         catalogLabel={
+-          props.catalogFallback || props.onRefresh
+-            ? providerId === undefined && props.catalogFallback
+-              ? t('modelRoute.builtinCatalog', 'Built-in client models')
+-              : t('ccSwitchAccounts.title', 'CC Switch')
++          providerId === undefined && props.catalogFallback
++            ? t('modelRoute.builtinCatalog', 'Built-in client models')
+             : undefined
+         }
+         onRefresh={
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -288,7 +288,7 @@
+     "chooseProvider": "Choose an API provider",
+     "protocolNotice": "Codex sends Responses requests to this source. Support is determined by the API response.",
+     "noSupplier": "No API provider is configured",
+-    "sourceError": "CC Switch: {{error}}",
++    "sourceError": "Model source: {{error}}",
+     "defaultEffort": "Default",
+     "reasoning": "Reasoning level",
+     "noEffort": "This provider has no adjustable reasoning level",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -288,7 +288,7 @@
+     "chooseProvider": "选择 API 供应商",
+     "protocolNotice": "Codex 会向此来源发送 Responses 请求，是否支持以 API 实际返回为准。",
+     "noSupplier": "没有已配置的 API 来源",
+-    "sourceError": "CC Switch：{{error}}",
++    "sourceError": "模型来源：{{error}}",
+     "defaultEffort": "默认",
+     "reasoning": "思考等级",
+     "noEffort": "此来源未提供可调的推理等级",

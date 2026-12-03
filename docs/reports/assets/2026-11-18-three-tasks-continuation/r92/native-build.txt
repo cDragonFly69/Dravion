@@ -1,0 +1,116 @@
+Building for production...
+[Pre-planning 1 / 302]
+[Planning deferred tasks]
+[8 / 26]
+[9 / 21] RelayCore
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceDatabase.swift:274:17: warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+272 |         try run("UPDATE receipt_batches SET body = ?, wake = ?, delivered_at = ? WHERE batch_id = ?",
+273 |                 String(decoding: try RelayJSON.encoder().encode(record), as: UTF8.self), wake.rawValue,
+274 |                 record.deliveredAt?.timeIntervalSince1970, id)
+    |                 |                   |- note: provide a default value to avoid this warning
+    |                 |                   |- note: force-unwrap the value to avoid this warning
+    |                 |                   `- note: explicitly cast to 'Any' with 'as Any' to silence this warning
+    |                 `- warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+275 |     }
+276 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:342:17: warning: result of 'try?' is unused [#NoUsage]
+ 340 |             let last = try? database.get(Date.self, "heartbeat", role.id)
+ 341 |             guard let previous = last else {
+ 342 |                 try? database.put("heartbeat", role.id, now)
+     |                 `- warning: result of 'try?' is unused [#NoUsage]
+ 343 |                 continue
+ 344 |             }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:349:13: warning: result of 'try?' is unused [#NoUsage]
+ 347 |             guard scheduled <= now else { continue }
+ 348 |             // Record the attempt even when skipped: the user asked for no catch-up queue.
+ 349 |             try? database.put("heartbeat", role.id, now)
+     |             `- warning: result of 'try?' is unused [#NoUsage]
+ 350 |             // QR6：周期身份由员工、日程版本与规范化后的计划时间决定，重启或重复 tick 都算同一个周期。
+ 351 |             // 先过不在岗、当日预算、模型时段这些便宜判断，再认领周期：被挡下的心跳不该白白消耗一个槽位。
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:545:9: warning: result of 'try?' is unused [#NoUsage]
+ 543 |             .flatMap { try? RelayInitiative.transition($0, to: .failed) } ?? .failed
+ 544 |         current.reason = reason; current.decidedAt = Da[10 / 22] RelayCore
+te()
+ 545 |         try? database.put("initiative", current.id, current)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+ 546 |         revision += 1
+ 547 |     }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:1989:9: warning: result of 'try?' is unused [#NoUsage]
+1987 |         if result.usageReported { budget.tokens = budget.tokens.adding(result.usage) } else { budget.usageUnreported = true }
+1988 |         budget.updatedAt = now
+1989 |         try? database.put("duty-budget", key, budget)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+1990 |     }
+1991 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[17 / 28] DravionKit
+[19 / 29] DravionKit
+[22 / 31] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/Status/ServiceStatus+IncidentIO.swift:25:35: warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 23 | 
+ 24 |         async let summary = fetch(url)
+ 25 |         async let impacts = fetch(history?.url)
+    |                                   `- warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 26 |         guard let feed = await summary.flatMap(incidentIOSummary) else { return nil }
+ 27 |         var components = feed.components.filter(rule.matches)
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:224:96: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+222 | 
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+    |                                                                                                `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+226 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:225:94: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+    |                                                                                              `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+226 | 
+227 |         let (codingResult, agentResult) = await (coding, agent)
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/Browser/RelayBrowserWorkspace.swift:46:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 44 |         let identity = page.id
+ 45 |         if starting == nil {
+ 46 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 47 |                 guard let self else { return ["unauthorized": true] }
+ 48 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler/documentation/diagnostics/implicit-strong-capture>
+[#SendableClosureCaptures]: <https://docs.swift.org/compiler/documentation/diagnostics/sendable-closure-captures>
+[24 / 32] Relay
+[28 / 33] Relay
+/Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Sources/DravionDesktopHost/DesktopBrowser.swift:93:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 91 |         guard result["readOnly"] as? Bool == readOnly else { throw RelayError.invalid("浏览器返回的权限与原生调用不一致。") }
+ 92 |         if starting == nil {
+ 93 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 94 |                 guard let self else { return ["unauthorized": true] }
+ 95 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler/documentation/diagnostics/implicit-strong-capture>
+[30 / 34] DravionDesktopHost-product
+[32 / 34] DravionDesktopHost-product
+[33 / 34] DravionDesktopHost-product
+Build complete! (224.60秒)

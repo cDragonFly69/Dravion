@@ -1,0 +1,30 @@
+Swift Fast mode verification — 2026-11-26
+
+Command (from repository root):
+python3 platforms/desktop/Scripts/test.py --locked --filter 'FastModeTests|ClaudeUsageTests|CallConfigurationTests|ReasoningEffortTests' --log /Users/dragonfly/codeproject/Dravion/docs/reports/assets/2026-11-26-claude-fast-mode/native/tests.log
+
+Result: exit 0. Swift test build completed in 37.09 seconds. 23 tests in 4 suites passed in 6.977 seconds; test process enforced the repository's 60-second hard timeout.
+FastModeTests: 8 test functions, including parameterized ordinary/resumed and isolated text-only CLI launch fixtures for both true and false.
+
+Verified:
+- Old role/call/thread/session JSON omitting fastMode decodes as false; malformed non-Boolean values fail.
+- Standard false remains omitted when encoding, preserving pre-feature configuration fingerprints.
+- Value copies and already accepted calls retain their original Fast value; the next request uses the edited value without model or effort changes.
+- Exact supported model IDs, valid dated IDs, optional [1m], minimum CLI versions, --settings presence, and Opus 4.8 removal at 2026-11-30 00:00 UTC are checked.
+- Other executors reject Fast before launch; changing a connection cannot strand Fast-enabled roles on an unsupported executor.
+- Ordinary/resumed Claude and isolated text-only Claude pass --settings with explicit true/false, preserving selected model and effort.
+- Unsupported CLI versions cannot send the request input.
+- system.notification credits/cooldown text enters original status progress; no acceptance, completion, usage or actual-speed acknowledgement is invented.
+- Child launch environment removes CLAUDE_CODE_SKIP_FAST_MODE_ORG_CHECK and CLAUDE_CODE_SKIP_FAST_MODE_NETWORK_ERRORS while retaining organization disable, proxy and gateway configuration.
+
+Boundary: all execution tests used isolated local fake CLI programs. No paid model requests, real account changes, user settings writes or user conversation mutations occurred. Provider eligibility and actual premium speed remain native runtime facts, not inferred from the requested flag.
+Git diff whitespace check passed for the changed RelayCore files and FastModeTests.swift. Existing unrelated Swift warnings remain in the full build log.
+
+Final environment consistency follow-up:
+python3 platforms/desktop/Scripts/test.py --locked --filter 'FastModeTests|ClaudeUsageTests|CallConfigurationTests|ReasoningEffortTests' --log /Users/dragonfly/codeproject/Dravion/docs/reports/assets/2026-11-26-claude-fast-mode/native/tests-environment.log
+
+Result: exit 0. After waiting for an unrelated SwiftPM build to release its lock, build completed in 20.60 seconds. 24 tests in 4 suites passed in 7.971 seconds, including 9 FastModeTests functions. No other process was interrupted and no parallel build was started.
+- Preflight and final CLI dispatch inspect the effective child environment. Explicit Fast rejects CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_FOUNDRY, CLAUDE_CODE_USE_VERTEX and CLAUDE_CODE_DISABLE_FAST_MODE when set to 1 or case-insensitive true. Standard false remains permitted.
+- Requested Fast emits a status line stating that actual speed depends on the native response; it never claims activation.
+- Both CLI fixture paths retain out-of-usage-credits and cooldown notifications through RelayWorkforceProgressLog.finishing, so notices survive completion in the original progress history.
+- Native workConfiguration permission fingerprints and live role running checks do not include Fast; changing the default does not revoke an accepted call's tools.

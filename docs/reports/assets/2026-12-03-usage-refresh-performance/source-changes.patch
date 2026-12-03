@@ -1,0 +1,637 @@
+--- before/src/main/claude-usage/scanner.ts
++++ current/src/main/claude-usage/scanner.ts
+@@ -27,9 +27,8 @@
+ 
+ import {
+   createUsageScanCheckpointClock,
+-  UsageScanReadBudget,
+   type UsageScanCheckpoint
+-} from '../usage/source-input/usage-scan-pacing'
++} from '../usage/source-input/usage-scan-checkpoint'
+ 
+ const FILE_SCAN_BATCH_SIZE = 4
+ 
+@@ -37,8 +36,6 @@
+   previous: ClaudeUsagePersistedFile | undefined
+   reusable: boolean
+   resume: ClaudeUsageParseResumeState | null
+-  /** Bytes a changed file's read covers: its unread suffix when resumed. */
+-  readBytes: number
+ }
+ 
+ async function planClaudeUsageFile(
+@@ -72,8 +69,7 @@
+   return {
+     previous,
+     reusable,
+-    resume: resumeState,
+-    readBytes: reusable ? 0 : fileInfo.size - (resumeState?.parsedBytes ?? 0)
++    resume: resumeState
+   }
+ }
+ 
+@@ -163,7 +159,6 @@
+     projections.set(path, projected)
+   }
+   const changed = files.filter((path) => !plans.get(path)?.reusable)
+-  const readBudget = new UsageScanReadBudget()
+   const checkpointDue = createUsageScanCheckpointClock()
+   for (let index = 0; index < changed.length; index += FILE_SCAN_BATCH_SIZE) {
+     const batch = changed.slice(index, index + FILE_SCAN_BATCH_SIZE)
+@@ -174,9 +169,6 @@
+       await publishRead(path, reads[offset], plans.get(path)?.previous)
+     }
+     onFilesScanned?.(batch.length)
+-    await readBudget.consume(
+-      batch.reduce((sum, path) => sum + (plans.get(path)?.readBytes ?? 0), 0)
+-    )
+     // A pending reclaim must finish first: a checkpoint would erase the lost owner that triggers it.
+     if (onCheckpoint && !lateOwnerLoss && checkpointDue()) {
+       // Unread files keep their previous record, so ownership matches a scan that stopped here.
+@@ -198,7 +190,6 @@
+       }
+       await publishRead(path, await readClaudeUsageScanFile(path), previous)
+       onFilesScanned?.(1)
+-      await readBudget.consume(previous.size)
+     }
+   }
+   const processedFiles: ClaudeUsagePersistedFile[] = []
+--- before/src/main/codex-usage/scanner.ts
++++ current/src/main/codex-usage/scanner.ts
+@@ -17,9 +17,8 @@
+ 
+ import {
+   createUsageScanCheckpointClock,
+-  UsageScanReadBudget,
+   type UsageScanCheckpoint
+-} from '../usage/source-input/usage-scan-pacing'
++} from '../usage/source-input/usage-scan-checkpoint'
+ 
+ const YIELD_EVERY_FILES = 10
+ 
+@@ -56,7 +55,6 @@
+       file.ownedEventKeys.length > 0
+   )
+ 
+-  const readBytesByPath = new Map<string, number>()
+   const reusedByPath = new Map<string, CodexUsagePersistedFile>()
+   const resumeByPath = new Map<string, CodexRolloutResumePlan>()
+   const pathsToParse: string[] = []
+@@ -100,11 +98,6 @@
+         }
+       }
+       pathsToParse.push(filePath)
+-      readBytesByPath.set(
+-        filePath,
+-        fileInfo.size -
+-          Math.max(resumeByPath.get(filePath)?.state.parsedBytes ?? 0, legacySourceSkipBytes)
+-      )
+     }
+     onFilesScanned?.(1)
+     if ((index + 1) % YIELD_EVERY_FILES === 0) {
+@@ -125,7 +118,6 @@
+   }
+ 
+   const parsedByPath = new Map<string, CodexUsagePersistedFile>()
+-  const readBudget = new UsageScanReadBudget()
+   const checkpointDue = createUsageScanCheckpointClock()
+   let lostOwnerKeys = lostOwnerPath
+   const parseAndPublish = async (
+@@ -158,7 +150,6 @@
+ 
+   for (const [index, filePath] of pathsToParse.entries()) {
+     await parseAndPublish(filePath, resumeByPath.get(filePath))
+-    await readBudget.consume(readBytesByPath.get(filePath) ?? 0)
+     // A pending reclaim must finish first: a checkpoint would erase the lost owner that triggers it.
+     if (onCheckpoint && !lostOwnerKeys && checkpointDue()) {
+       // Unparsed files keep their previous record, so ownership matches a scan that stopped here.
+@@ -185,7 +176,6 @@
+       if (current?.hasDeferredClaims) {
+         await parseAndPublish(filePath)
+         onFilesScanned?.(1)
+-        await readBudget.consume(current.size)
+       }
+       if ((index + 1) % YIELD_EVERY_FILES === 0) {
+         await yieldToEventLoop()
+--- before/src/main/usage/source-input/usage-scan-pacing.ts
++++ current/src/main/usage/source-input/usage-scan-pacing.ts
+@@ -1,50 +0,0 @@
+-// A cold scan of a large history must not saturate the disk an agent or editor is also using.
+-export const USAGE_SCAN_MAX_READ_BYTES_PER_SECOND = 32 * 1024 * 1024
+-// Below this lead, sleeping costs more wakeups than it saves disk time.
+-const MIN_PAUSE_MS = 50
+-// Stays far inside the scan worker's no-progress deadline; debt beyond it is forgiven.
+-const MAX_PAUSE_MS = 5_000
+-
+-/** Paces transcript reads to an average rate; small incremental scans never wait. */
+-export class UsageScanReadBudget {
+-  private startedAt = Date.now()
+-  private bytes = 0
+-
+-  constructor(private readonly bytesPerSecond = USAGE_SCAN_MAX_READ_BYTES_PER_SECOND) {}
+-
+-  async consume(bytes: number): Promise<void> {
+-    if (!(bytes > 0)) {
+-      return
+-    }
+-    this.bytes += bytes
+-    const dueMs = (this.bytes / this.bytesPerSecond) * 1000 - (Date.now() - this.startedAt)
+-    if (dueMs > MAX_PAUSE_MS) {
+-      // One huge read has already happened; pausing for it longer only stalls the scan.
+-      this.startedAt -= dueMs - MAX_PAUSE_MS
+-    }
+-    const pauseMs = Math.min(dueMs, MAX_PAUSE_MS)
+-    if (pauseMs >= MIN_PAUSE_MS) {
+-      await new Promise((resolve) => setTimeout(resolve, pauseMs))
+-    }
+-  }
+-}
+-
+-// A paced cold scan can outlast a session; saving progress lets the next launch resume instead of restart.
+-export const USAGE_SCAN_CHECKPOINT_INTERVAL_MS = 30_000
+-
+-/** Saves the per-source records a scan would leave if it stopped now. */
+-export type UsageScanCheckpoint<T> = (sources: T[]) => Promise<void>
+-
+-export function createUsageScanCheckpointClock(
+-  intervalMs = USAGE_SCAN_CHECKPOINT_INTERVAL_MS
+-): () => boolean {
+-  let last = Date.now()
+-  return () => {
+-    const now = Date.now()
+-    if (now - last < intervalMs) {
+-      return false
+-    }
+-    last = now
+-    return true
+-  }
+-}
+--- /dev/null
++++ current/src/main/usage/source-input/usage-scan-checkpoint.ts
+@@ -0,0 +1,19 @@
++// Save progress so an interrupted cold scan resumes instead of restarting.
++export const USAGE_SCAN_CHECKPOINT_INTERVAL_MS = 30_000
++
++/** Saves the per-source records a scan would leave if it stopped now. */
++export type UsageScanCheckpoint<T> = (sources: T[]) => Promise<void>
++
++export function createUsageScanCheckpointClock(
++  intervalMs = USAGE_SCAN_CHECKPOINT_INTERVAL_MS
++): () => boolean {
++  let last = Date.now()
++  return () => {
++    const now = Date.now()
++    if (now - last < intervalMs) {
++      return false
++    }
++    last = now
++    return true
++  }
++}
+--- before/src/main/usage/provider-lifecycle/usage-provider-store-lifecycle.ts
++++ current/src/main/usage/provider-lifecycle/usage-provider-store-lifecycle.ts
+@@ -30,6 +30,7 @@
+   private readonly loaded: Promise<void>
+   private readonly schemaVersion: number
+   private scanPromise: Promise<void> | null = null
++  private readonly maintenance = new Set<Promise<void>>()
+   private stopping = false
+   private tokenReporter: AgentTokenUsageReporter | null = null
+   private readonly writer: UsageCacheSnapshotWriter
+@@ -71,6 +72,7 @@
+ 
+   async flush(): Promise<void> {
+     await this.loaded
++    await Promise.all(this.maintenance)
+     await this.inlineCache.settle()
+     await this.tokenReporter?.flush()
+     await this.writer.flush()
+@@ -255,21 +257,36 @@
+         this.inlineCache.active = false
+         this.state.scanState.lastScanCompletedAt = Date.now()
+         this.state.scanState.lastScanError = null
+-        // Persistence failures do not turn a successful source scan into a scan failure.
+-        await this.writeToDisk().catch(() => {})
+-        await this.reportTokenUsage()
++        this.scheduleMaintenance(true)
+       } catch (error) {
+         if (this.stopping || this.host.signal.aborted) {
+           return
+         }
+         this.state.scanState.lastScanError = error instanceof Error ? error.message : String(error)
+-        await this.writeToDisk().catch(() => {})
++        this.scheduleMaintenance(false)
+       } finally {
+         this.scanPromise = null
+       }
+     })()
+ 
+     await this.scanPromise
++  }
++
++  private scheduleMaintenance(reportTokens: boolean): void {
++    // T3 UsageService returns scan results before persistence; flush still owns queued work.
++    const operation = (async () => {
++      await new Promise<void>((resolve) => setImmediate(resolve))
++      try {
++        await this.writeToDisk()
++      } catch (error) {
++        console.error(`${this.config.logTag} Failed to persist scan state:`, error)
++      }
++      if (reportTokens) {
++        await this.reportTokenUsage()
++      }
++    })()
++    this.maintenance.add(operation)
++    void operation.finally(() => this.maintenance.delete(operation))
+   }
+ 
+   private async reportTokenUsage(): Promise<void> {
+--- /dev/null
++++ current/src/main/usage/provider-lifecycle/usage-refresh-persistence.test.ts
+@@ -0,0 +1,60 @@
++import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { expect, it, vi } from 'vitest'
++import { CodexUsageStore } from '../../codex-usage/store'
++import { codexUsageProvider } from '../../codex-usage/codex-usage-provider'
++import { createTestUsageStoreHost } from '../usage-store-host-test-fixture'
++
++it('releases a completed scan before telemetry and drains its saved state on shutdown', async () => {
++  const directory = await mkdtemp(join(tmpdir(), 'tavro-usage-refresh-'))
++  const telemetryStarted = Promise.withResolvers<void>()
++  const telemetryAllowed = Promise.withResolvers<boolean>()
++  const host = createTestUsageStoreHost({ userDataPath: directory })
++  host.telemetry.isEnabled = () => {
++    telemetryStarted.resolve()
++    return telemetryAllowed.promise
++  }
++  const file = join(directory, 'tavro-codex-usage.json')
++  await writeFile(
++    file,
++    JSON.stringify({
++      schemaVersion: 8,
++      sessions: [],
++      dailyAggregates: [],
++      scanState: { enabled: true }
++    })
++  )
++  const scan = vi.spyOn(codexUsageProvider, 'scan').mockResolvedValue({
++    sessions: [],
++    dailyAggregates: []
++  })
++  const store = new CodexUsageStore(host)
++  try {
++    const refresh = store.refresh(true)
++    await Promise.race([refresh, telemetryStarted.promise])
++    expect(store.getScanState().isScanning).toBe(false)
++    const refreshed = await refresh
++    expect(refreshed.isScanning).toBe(false)
++    expect(refreshed.lastScanError).toBeNull()
++    await telemetryStarted.promise
++    let drained = false
++    const flush = store.flush().then(() => {
++      drained = true
++    })
++    await Promise.resolve()
++    expect(drained).toBe(false)
++    telemetryAllowed.resolve(false)
++    await flush
++    const persisted = JSON.parse(await readFile(file, 'utf8'))
++    expect(persisted.scanState.lastScanCompletedAt).toBe(refreshed.lastScanCompletedAt)
++    expect(persisted.worktreeFingerprint).toBe('[]')
++    expect(persisted).not.toHaveProperty('processedFiles')
++  } finally {
++    telemetryAllowed.resolve(false)
++    await store.settleScansForShutdown()
++    await store.flush()
++    scan.mockRestore()
++    await rm(directory, { recursive: true, force: true })
++  }
++})
+--- before/src/renderer/src/components/stats/t3-code/T3UsageModal.tsx
++++ current/src/renderer/src/components/stats/t3-code/T3UsageModal.tsx
+@@ -120,9 +120,6 @@
+   }
+   const refresh = () => {
+     if (!showingLimits) {
+-      if (data.selectedRange) {
+-        data.setRangeForAll(data.selectedRange)
+-      }
+       data.refresh()
+       return
+     }
+--- before/src/renderer/src/components/stats/use-usage-overview-data.ts
++++ current/src/renderer/src/components/stats/use-usage-overview-data.ts
+@@ -216,18 +216,19 @@
+     Object.values(knownProviders).some((state) => !state)
+ 
+   const refresh = (): void => {
++    const untilTime = new Date(Math.floor(Date.now() / 60_000) * 60_000).toISOString()
+     void Promise.all([
+       claudeScanState?.enabled || claudeFailure || !claudeScanState
+-        ? refreshClaudeUsage()
++        ? refreshClaudeUsage(untilTime)
+         : Promise.resolve(),
+       codexScanState?.enabled || codexFailure || !codexScanState
+-        ? refreshCodexUsage()
++        ? refreshCodexUsage(untilTime)
+         : Promise.resolve(),
+       openCodeScanState?.enabled || openCodeFailure || !openCodeScanState
+-        ? refreshOpenCodeUsage()
++        ? refreshOpenCodeUsage(untilTime)
+         : Promise.resolve(),
+       museScanState?.enabled || museFailure || !museScanState
+-        ? refreshMuseUsage()
++        ? refreshMuseUsage(untilTime)
+         : Promise.resolve()
+     ])
+   }
+@@ -239,7 +240,10 @@
+       setMuseUsageScope(scope)
+     ])
+   }
+-  const setRangeForAll = (range: UsageRange, untilTime = new Date().toISOString()): void => {
++  const setRangeForAll = (
++    range: UsageRange,
++    untilTime = new Date(Math.floor(Date.now() / 60_000) * 60_000).toISOString()
++  ): void => {
+     void Promise.all([
+       setClaudeUsageRange(range, untilTime),
+       setCodexUsageRange(range, untilTime),
+--- before/src/renderer/src/store/slices/usage/usage-provider-slice.ts
++++ current/src/renderer/src/store/slices/usage/usage-provider-slice.ts
+@@ -1,6 +1,7 @@
+ import type { StateCreator } from 'zustand'
+ import type {
+-  UsageApi,
++  UsageReadIntent as Intent,
++  UsageReadOperation as Operation,
+   ProviderUsageSlice,
+   UsageProviderConfig
+ } from './usage-provider-slice-contract'
+@@ -14,6 +15,7 @@
+   createEmptyUsageNumbers
+ } from './usage-provider-slice-state'
+ import { createUsageProviderHostWrites } from './usage-provider-host-writes'
++import { createUsageProviderProjection } from './usage-provider-projection'
+ 
+ export function createUsageProviderSlice<
+   Prefix extends string,
+@@ -26,16 +28,6 @@
+     const { shownView, read, update, updateFailure, stopLoading, markLoading } =
+       createUsageProviderHostWrites<T>(config.prefix, set, get)
+ 
+-    type Intent = 0 | 1 | 2
+-    type Operation = {
+-      /** The Stats host view this operation serves; once it is no longer shown, the operation neither writes nor runs queued intents. */
+-      view: number
+-      intent: Intent
+-      phase: 'reading' | 'refreshing' | 'projecting'
+-      disconnected: boolean
+-      readOnFailure: boolean
+-      promise: Promise<void>
+-    }
+     // A lost connection or a view no longer shown ends the operation at its next step.
+     const ended = (op: Operation): boolean => op.disconnected || op.view !== shownView()
+     let operation: Operation | null = null
+@@ -43,46 +35,13 @@
+     const queueIntent = (intent: Intent): void => {
+       pending = pending === null || intent > pending ? intent : pending
+     }
+-    const project = async (
+-      api: UsageApi<T>,
+-      current: Operation,
+-      beforeRefresh: boolean
+-    ): Promise<T['snapshot']['scanState'] | undefined> => {
+-      while (!ended(current)) {
+-        const { scope, range, untilTime } = read()
+-        const snapshot = await api.getSnapshot(
+-          { scope, range, limit: 10, untilTime },
+-          current.intent === 0 ? 'recovery' : undefined
+-        )
+-        if (ended(current)) {
+-          return
+-        }
+-        if (scope !== read().scope || range !== read().range || untilTime !== read().untilTime) {
+-          continue
+-        }
+-        const loading = pending === 2 || (beforeRefresh && current.intent === 2)
+-        if (
+-          beforeRefresh &&
+-          current.intent > 0 &&
+-          snapshot.scanState.lastScanCompletedAt === null &&
+-          !config.hasCachedData(snapshot.scanState)
+-        ) {
+-          update(current.view, {
+-            scanState: { ...snapshot.scanState, isScanning: true, lastScanError: null }
+-          })
+-        } else {
+-          update(current.view, {
+-            ...snapshot,
+-            hourly: snapshot.hourly,
+-            hourlyUnavailable: snapshot.hourlyUnavailable ?? false,
+-            window: snapshot.window,
+-            scanState: loading ? { ...snapshot.scanState, isScanning: true } : snapshot.scanState
+-          })
+-        }
+-        return snapshot.scanState
+-      }
+-      return undefined
+-    }
++    const project = createUsageProviderProjection<T>({
++      read,
++      update,
++      ended,
++      forcePending: () => pending === 2,
++      hasCachedData: config.hasCachedData
++    })
+     const request = (intent: Intent, recovery = false): Promise<void> => {
+       const target = get().statsHost
+       const view = get().statsHostEpoch
+@@ -100,6 +59,12 @@
+           if (operation.disconnected) {
+             queueIntent(0)
+           }
++        } else if (
++          !operation.disconnected &&
++          operation.phase === 'reading' &&
++          intent > operation.intent
++        ) {
++          operation.intent = intent
+         } else if (
+           operation.disconnected ||
+           intent > operation.intent ||
+@@ -136,7 +101,7 @@
+       // Publish the operation before the first port handshake can notify mounted readers.
+       current.promise = Promise.resolve()
+         .then(async () => {
+-          let next: Intent | null = intent
++          let next: Intent | null = current.intent
+           while (next !== null && view === shownView()) {
+             current.intent = next
+             current.phase = 'reading'
+@@ -144,26 +109,32 @@
+             current.readOnFailure = false
+             pending = null
+             try {
+-              const state = await api.getScanState(next === 0 ? 'recovery' : undefined)
++              const state = await api.getScanState(current.intent === 0 ? 'recovery' : undefined)
+               if (ended(current)) {
+                 throw new Error('Usage disconnected.')
+               }
+               if (state) {
+                 update(view, {
+                   scanState:
+-                    (next === 2 || pending === 2) && state.enabled
++                    (current.intent === 2 || pending === 2) && state.enabled
+                       ? { ...state, isScanning: true }
+                       : state
+                 })
+                 if (state.enabled) {
+-                  const baseline = await project(api, current, next > 0)
++                  const baseline =
++                    current.intent === 2 && read().summary !== null
++                      ? (read().scanState ?? undefined)
++                      : await project(api, current, current.intent > 0)
+                   if (ended(current)) {
+                     throw new Error('Usage disconnected.')
+                   }
+-                  if (next > 0) {
++                  if (current.intent > 0) {
+                     current.phase = 'refreshing'
++                    if (current.intent === 2) {
++                      markLoading(view)
++                    }
+                     const olderFailure = read().failure
+-                    const refreshed = await api.refresh({ force: next === 2 })
++                    const refreshed = await api.refresh({ force: current.intent === 2 })
+                     if (ended(current)) {
+                       throw new Error('Usage disconnected.')
+                     }
+@@ -176,11 +147,11 @@
+                       completed?.enabled &&
+                       !completed.isScanning &&
+                       !completed.lastScanError &&
+-                      ((next === 2 &&
++                      ((current.intent === 2 &&
+                         refreshed &&
+                         !refreshed.isScanning &&
+                         !refreshed.lastScanError) ||
+-                        (next === 1 &&
++                        (current.intent === 1 &&
+                           olderFailure === read().failure &&
+                           baseline &&
+                           completed.lastScanCompletedAt !== null &&
+@@ -197,7 +168,10 @@
+               if (view !== shownView()) {
+                 break
+               }
+-              updateFailure(view, { read: true, ...(next === 2 ? { refresh: true } : {}) })
++              updateFailure(view, {
++                read: true,
++                ...(current.intent === 2 ? { refresh: true } : {})
++              })
+               if (pending !== 2) {
+                 stopLoading(view)
+               }
+@@ -303,7 +277,12 @@
+       [`fetch${config.name}Usage`]: fetchUsage,
+       [`observe${config.name}Usage`]: observeUsage,
+       [`enable${config.name}Usage`]: () => setEnabled(true),
+-      [`refresh${config.name}Usage`]: () => fetchUsage({ forceRefresh: true })
++      [`refresh${config.name}Usage`]: async (untilTime?: string) => {
++        if (read().range === '24h' && untilTime !== undefined && untilTime !== read().untilTime) {
++          update(shownView(), { ...createEmptyUsageNumbers(), untilTime })
++        }
++        await fetchUsage({ forceRefresh: true })
++      }
+     } as ProviderUsageSlice<Prefix, Name, T>
+   }
+ }
+--- /dev/null
++++ current/src/renderer/src/store/slices/usage/usage-provider-projection.ts
+@@ -0,0 +1,54 @@
++import type { UsageApi, UsageData, UsageReadOperation } from './usage-provider-slice-contract'
++import type { UsageSnapshot, UsageProviderTypes } from './usage-provider-types'
++
++export function createUsageProviderProjection<
++  T extends UsageProviderTypes<string, string, UsageSnapshot>
++>(options: {
++  read: () => UsageData<T>
++  update: (view: number, patch: Partial<UsageData<T>>) => void
++  ended: (operation: UsageReadOperation) => boolean
++  forcePending: () => boolean
++  hasCachedData: (state: T['snapshot']['scanState']) => boolean
++}) {
++  const { read, update, ended, forcePending, hasCachedData } = options
++  return async (
++    api: UsageApi<T>,
++    current: UsageReadOperation,
++    beforeRefresh: boolean
++  ): Promise<T['snapshot']['scanState'] | undefined> => {
++    while (!ended(current)) {
++      const { scope, range, untilTime } = read()
++      const snapshot = await api.getSnapshot(
++        { scope, range, limit: 10, untilTime },
++        current.intent === 0 ? 'recovery' : undefined
++      )
++      if (ended(current)) {
++        return
++      }
++      if (scope !== read().scope || range !== read().range || untilTime !== read().untilTime) {
++        continue
++      }
++      const loading = forcePending() || (beforeRefresh && current.intent === 2)
++      if (
++        beforeRefresh &&
++        current.intent > 0 &&
++        snapshot.scanState.lastScanCompletedAt === null &&
++        !hasCachedData(snapshot.scanState)
++      ) {
++        update(current.view, {
++          scanState: { ...snapshot.scanState, isScanning: true, lastScanError: null }
++        })
++      } else {
++        update(current.view, {
++          ...snapshot,
++          hourly: snapshot.hourly,
++          hourlyUnavailable: snapshot.hourlyUnavailable ?? false,
++          window: snapshot.window,
++          scanState: loading ? { ...snapshot.scanState, isScanning: true } : snapshot.scanState
++        })
++      }
++      return snapshot.scanState
++    }
++    return undefined
++  }
++}
+--- before/src/renderer/src/store/slices/usage/usage-provider-slice-contract.ts
++++ current/src/renderer/src/store/slices/usage/usage-provider-slice-contract.ts
+@@ -57,6 +57,16 @@
+   ) => Promise<T['snapshot']>
+ }
+ 
++export type UsageReadIntent = 0 | 1 | 2
++export type UsageReadOperation = {
++  view: number
++  intent: UsageReadIntent
++  phase: 'reading' | 'refreshing' | 'projecting'
++  disconnected: boolean
++  readOnFailure: boolean
++  promise: Promise<void>
++}
++
+ export type ProviderUsageSlice<
+   Prefix extends string,
+   Name extends string,
+@@ -69,7 +79,7 @@
+   Record<`fetch${Name}Usage`, (opts?: { forceRefresh?: boolean }) => Promise<void>> &
+   Record<`observe${Name}Usage`, () => () => void> &
+   Record<`enable${Name}Usage`, () => Promise<void>> &
+-  Record<`refresh${Name}Usage`, () => Promise<void>>
++  Record<`refresh${Name}Usage`, (untilTime?: string) => Promise<void>>
+ 
+ export type UsageProviderConfig<
+   Prefix extends string,

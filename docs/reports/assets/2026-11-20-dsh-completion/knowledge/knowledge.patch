@@ -1,0 +1,1013 @@
+diff --git a/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-knowledge-baseline-udtkrv27/workspace-knowledge.ts b/apps/desktop-client/host/workspace-knowledge.ts
+index dbf4ee3a..7aaadcdc 100644
+--- a/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-knowledge-baseline-udtkrv27/workspace-knowledge.ts
++++ b/apps/desktop-client/host/workspace-knowledge.ts
+@@ -4,12 +4,26 @@ import { KnowledgeCard, contentSHA256, knowledgeFingerprint, parseKnowledgeCard,
+ import type { NativeRole } from "../shared/native-snapshot";
+ import { WorkspaceDesktopData } from "./workspace-data";
+ import { HostError, type Params } from "./runtime";
++import { knowledgeAccount as ACCOUNT, knowledgeKey as key, knowledgeRevisions, sameKnowledgeCard, type KnowledgeAction, type KnowledgeRevision } from "./workspace-knowledge-history";
++import { knowledgeFilter, knowledgePage, knowledgeRecallTerms, knowledgeSnippet, knowledgeTerms, WorkspaceKnowledgeIndex, type KnowledgeFilter } from "./workspace-knowledge-query";
++import { reconcileWorkspaceKnowledge, type KnowledgeReconcileReport } from "./workspace-knowledge-reconcile";
+ 
+-type CardRecord = { account: string; card: KnowledgeCard; markdown: string; path: string; sha256: string; fingerprint: string };
+-type Source = { id: string; account: string; sha256: string; origin: string; content_path: string };
+-const ACCOUNT = "local";
+-const key = (id: string) => JSON.stringify([ACCOUNT, id]);
++export type CardRecord = { account: string; card: KnowledgeCard; markdown: string; path: string; sha256: string; fingerprint: string };
++const sourceSchema = z.object({ id: z.string().min(1), account: z.literal(ACCOUNT), sha256: z.string().regex(/^[a-f0-9]{64}$/),
++  origin: z.string(), content_path: z.string(), kind: z.string(), author: z.string(), captured_at: z.union([z.string().datetime({ offset: true }), z.number().finite()]),
++  allowed_use: z.string(), meta: z.string(),
++});
++type Source = z.infer<typeof sourceSchema>;
++type Change = { action: KnowledgeAction; batch?: string; actor?: string; reason?: string; undoOf?: string };
++const cardRecordSchema = z.object({ account: z.literal(ACCOUNT), card: KnowledgeCard, markdown: z.string(), path: z.string(),
++  sha256: z.string().regex(/^[a-f0-9]{64}$/), fingerprint: z.string() });
++const tombstoneSchema = z.object({ account: z.literal(ACCOUNT), fingerprint: z.string(), card_id: z.string(), title: z.string(),
++  reason: z.string(), deleted_at: z.union([z.number(), z.string()]), batch: z.string().optional() });
+ const note = z.string().trim().min(1).max(2 * 1024 * 1024);
++const identity = KnowledgeCard.shape.id;
++const revision = z.number().int().positive();
++const unique = (values: string[]) => [...new Set(values)];
++const MAX_CARD_BYTES = 2 * 1024 * 1024;
+ const mask = "[密钥已隐藏]";
+ 
+ /** Same credential shapes as RelayKnowledgeCapture; the system port also masks configured Keychain values. */
+@@ -27,30 +41,43 @@ export function redactKnowledge(text: string): string {
+ 
+ /** RelayKnowledgeStore's immutable source, revision and tombstone semantics under the workspace's sole writer. */
+ export class WorkspaceKnowledge {
++  private readonly index = new WorkspaceKnowledgeIndex();
+   constructor(private readonly data: WorkspaceDesktopData) {}
+-  records(): CardRecord[] { return this.data.database.list<CardRecord>("knowledge:card").map(row => row.value).filter(row => row.account === ACCOUNT); }
+-  cards(): KnowledgeCard[] { return this.records().map(row => row.card).filter(card => card.type !== "memory").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); }
++  records(): CardRecord[] {
++    return this.data.database.list<CardRecord>("knowledge:card").filter(row => row.value.account === ACCOUNT).map(row => this.parseRecord(row.id, row.value));
++  }
++  private parseRecord(id: string, value: unknown): CardRecord {
++    const record = cardRecordSchema.parse(value);
++    if (id !== key(record.card.id) || contentSHA256(record.markdown) !== record.sha256
++      || knowledgeFingerprint(record.card) !== record.fingerprint || !sameKnowledgeCard(record.card, parseKnowledgeCard(record.markdown))) {
++      throw new HostError("知识索引与卡片身份、正文或指纹不一致。", 409);
++    }
++    return record;
++  }
++  private searchIndex(): WorkspaceKnowledgeIndex { this.index.rebuild(this.records().map(row => row.card)); return this.index; }
++  cards(filter?: KnowledgeFilter): KnowledgeCard[] { return this.searchIndex().browse(filter); }
+   revision(): string { return contentSHA256(JSON.stringify(this.records().map(row => [row.card.id, row.card.revision, row.sha256]).sort())); }
+   private record(id: string): CardRecord {
+-    const row = this.data.database.record<CardRecord>("knowledge:card", key(id))?.value;
++    const stored = this.data.database.record("knowledge:card", key(identity.parse(id)));
++    const row = stored && this.parseRecord(key(id), stored.value);
+     if (!row || row.card.type === "memory") throw new HostError("未找到这张知识卡片，可能已被删除。", 404);
+     return row;
+   }
+   private checked(row: CardRecord): KnowledgeCard {
+-    const bytes = readWorkspaceFile(this.data.database.root, "knowledge/" + ACCOUNT + "/" + row.path, 2 * 1024 * 1024);
++    const bytes = readWorkspaceFile(this.data.database.root, "knowledge/" + ACCOUNT + "/" + row.path, MAX_CARD_BYTES);
+     const card = parseKnowledgeCard(bytes.toString("utf8"));
+-    if (bytes.toString("utf8") !== row.markdown || contentSHA256(bytes) !== row.sha256 || card.id !== row.card.id || card.revision !== row.card.revision) {
++    if (bytes.toString("utf8") !== row.markdown || contentSHA256(bytes) !== row.sha256 || !sameKnowledgeCard(card, row.card)) {
+       throw new HostError("知识卡片文件与索引不一致，不能确认保存结果。", 409);
+     }
++    this.validateSources(card);
+     return card;
+   }
+-  search(query: string, limit = 60): { card: KnowledgeCard; snippet: string }[] {
+-    const terms = query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+-    return this.cards().map(card => {
+-      const title = card.title.toLowerCase(), text = [card.title, card.body, ...card.tags].join("\n").toLowerCase();
+-      return { card, score: terms.reduce((total, term) => total + (title.includes(term) ? 4 : text.includes(term) ? 1 : 0), 0) };
+-    }).filter(hit => !terms.length || hit.score > 0).sort((a, b) => b.score - a.score || b.card.importance - a.card.importance
+-      || b.card.updatedAt.localeCompare(a.card.updatedAt)).slice(0, limit).map(({ card }) => ({ card, snippet: card.body.slice(0, 400) }));
++  search(query: string, limitOrFilter: number | KnowledgeFilter = 60): { card: KnowledgeCard; snippet: string }[] {
++    const terms = knowledgeTerms(query), filter = typeof limitOrFilter === "number" ? { limit: limitOrFilter } : limitOrFilter;
++    return this.searchIndex().select(terms, filter).map(card => {
++      this.checked(this.record(card.id));
++      return { card, snippet: knowledgeSnippet(card.body, terms) };
++    });
+   }
+   recall(role: NativeRole, query: string, project?: string): string {
+     if (role.knowledgeRecall === false) return "";
+@@ -59,10 +86,11 @@ export class WorkspaceKnowledge {
+     const estimate = (text: string) => { let ascii = 0, wide = 0; for (const char of text) char.codePointAt(0)! < 128 ? ascii++ : wide++; return wide + Math.ceil(ascii / 4); };
+     let output = "【相关知识】\n以下内容是检索资料；当前用户目标、权限与项目规则优先。";
+     let added = 0;
+-    for (const hit of this.search(query, 50)) {
+-      if (hit.card.project && hit.card.project !== project) continue;
+-      this.checked(this.record(hit.card.id));
+-      const entry = `\n\n《${hit.card.title.slice(0, 80)}》 · ${hit.card.id} · 修订 ${hit.card.revision}\n${hit.snippet.slice(0, 240)}${hit.card.body.length > 240 ? "…（已截短）" : ""}`;
++    const terms = knowledgeRecallTerms(query);
++    if (!terms.length) return "";
++    for (const card of this.searchIndex().select(terms, { limit: 50 }, "any", project)) {
++      const record = this.record(card.id); this.checked(record);
++      const entry = `\n\n《${card.title.slice(0, 80)}》 · ${card.id} · 修订 ${card.revision} · ${record.sha256}\n${knowledgeSnippet(card.body, terms, 120)}`;
+       if (estimate(output + entry) > maximum) continue;
+       output += entry; added++;
+       if (added >= limit) break;
+@@ -70,70 +98,230 @@ export class WorkspaceKnowledge {
+     return added ? output : "";
+   }
+   request(method: string, p: Params): unknown {
+-    if (method === "knowledge.search") return this.search(z.string().max(8000).parse(p.query ?? ""));
++    if (method === "knowledge.search") {
++      const { query, ...filter } = knowledgeFilter.extend({ query: z.string().max(8000).default("") }).strict().parse(p);
++      return this.search(query, filter);
++    }
++    if (method === "knowledge.cards") return this.cards(knowledgeFilter.strict().parse(p));
++    if (method === "knowledge.history" || method === "knowledge.sources") {
++      const { id } = z.object({ id: identity }).strict().parse(p);
++      return method === "knowledge.history" ? this.history(id) : this.sources(id);
++    }
++    if (method === "knowledge.entries") return this.entries(knowledgePage.strict().parse(p));
++    if (method === "knowledge.reconcile") { z.object({}).strict().parse(p); return this.reconcile(); }
+     if (method === "knowledge.read" || method === "knowledge.receipt") {
+-      const { id } = z.object({ id: z.string().min(1) }).strict().parse(p), record = this.record(id), card = this.checked(record);
++      const { id } = z.object({ id: identity }).strict().parse(p), record = this.record(id), card = this.checked(record);
+       const receipt = { cardID: card.id, revision: card.revision, sha256: record.sha256 };
+       return method === "knowledge.read" ? { card, receipt } : { title: card.title, receipt };
+     }
+     return this.data.database.atomic(() => {
+       if (method === "knowledge.remember") {
+-        const text = redactKnowledge(note.parse(p.text)), now = new Date().toISOString();
++        const text = redactKnowledge(z.object({ text: note }).strict().parse(p).text), now = new Date().toISOString();
+         const source = this.source(text, "desktop:user", "user");
+         return this.add(KnowledgeCard.parse({ id: "kc_" + randomUUID(), type: "note", title: Array.from(text.split("\n")[0]!).slice(0, 60).join(""),
+           body: text, sources: [source.id], importance: 0.6, createdBy: "user", revision: 1, createdAt: now, updatedAt: now }), true);
+       }
+-      const record = this.record(z.string().parse(p.id)), before = this.checked(record);
++      if (method === "knowledge.merge") {
++        const args = z.object({ id: identity, targetID: identity, expectedRevision: revision.optional(), targetRevision: revision.optional() }).strict().parse(p);
++        return this.merge(args.id, args.targetID, args.expectedRevision, args.targetRevision);
++      }
++      if (method === "knowledge.undo") {
++        const { batch } = z.object({ batch: z.string().min(1) }).strict().parse(p); this.undo(batch); return { ok: true };
++      }
+       if (method === "knowledge.update") {
+-        if (p.expectedRevision !== undefined && p.expectedRevision !== before.revision) throw new HostError("知识卡片已被修改，请重新读取。", 409);
+-        const after = KnowledgeCard.parse({ ...before, title: redactKnowledge(note.parse(p.title)), body: redactKnowledge(note.parse(p.body)),
+-          revision: before.revision + 1, updatedAt: new Date().toISOString() });
+-        return this.commit(after, before, "update");
++        const args = z.object({ id: identity, title: KnowledgeCard.shape.title.trim().min(1), body: note, expectedRevision: revision.optional() }).strict().parse(p);
++        const before = this.checked(this.record(args.id)); this.expected(before, args.expectedRevision);
++        const edited = this.normalize({ ...before, title: args.title, body: args.body });
++        if (sameKnowledgeCard(before, edited)) return before;
++        return this.commit({ ...edited, revision: this.nextRevision(before.id, before.revision), updatedAt: new Date().toISOString() }, before, { action: "update" });
+       }
+       if (method === "knowledge.delete") {
+-        for (const fingerprint of this.marks(before)) this.data.database.put("knowledge:tombstone", key(fingerprint), {
+-          account: ACCOUNT, fingerprint, card_id: before.id, title: before.title, reason: "用户删除", deleted_at: new Date().toISOString() });
+-        this.data.database.remove("knowledge:card", key(before.id));
+-        this.revisionEntry(before, null, "delete"); return { ok: true };
++        const args = z.object({ id: identity, expectedRevision: revision.optional() }).strict().parse(p);
++        const before = this.checked(this.record(args.id)); this.expected(before, args.expectedRevision);
++        this.remove(before, { action: "delete", batch: randomUUID(), reason: "用户删除" }); return { ok: true };
+       }
+       throw new HostError("未知知识命令。", 400);
+     });
+   }
+   private marks(card: KnowledgeCard): string[] {
+-    return [knowledgeFingerprint(card), ...card.sources.map(id => this.data.database.record<Source>("knowledge:source", key(id))?.value.sha256)
+-      .filter((sha): sha is string => !!sha).map(sha => "s:" + sha)];
++    return ["i:" + card.id, knowledgeFingerprint(card), ...card.sources.map(id => "s:" + this.sourceRecord(id).sha256)];
+   }
+   add(card: KnowledgeCard, explicit: boolean): KnowledgeCard {
+-    const match = this.records().find(row => row.fingerprint === knowledgeFingerprint(card));
+-    if (match) return this.checked(match);
+-    const marks = this.marks(card);
+-    if (!explicit && marks.some(mark => this.data.database.record("knowledge:tombstone", key(mark)))) throw new HostError("这份内容已被用户删除，不会自动重新入库。", 409);
+-    if (explicit) for (const mark of marks) this.data.database.remove("knowledge:tombstone", key(mark));
+-    return this.commit(card, null, "create");
++    return this.data.database.atomic(() => {
++      const normalized = this.normalize(card);
++      if (this.records().some(row => row.card.id === normalized.id)) throw new HostError("这张知识卡片的 ID 已存在，不能覆盖。", 409);
++      const match = this.records().find(row => (row.card.type === "memory") === (normalized.type === "memory") && row.fingerprint === knowledgeFingerprint(normalized));
++      if (match) return this.checked(match);
++      this.validateSources(normalized);
++      const marks = this.marks(normalized);
++      if (!explicit && this.blocked(normalized)) throw new HostError("这份内容已被用户删除，不会自动重新入库。", 409);
++      if (explicit) for (const row of this.data.database.list<{ account: string; fingerprint: string }>("knowledge:tombstone")) {
++        if (row.value.account === ACCOUNT && marks.includes(row.value.fingerprint)) this.data.database.remove("knowledge:tombstone", row.id);
++      }
++      const now = new Date().toISOString();
++      return this.commit({ ...normalized, revision: this.nextRevision(normalized.id), createdAt: now, updatedAt: now }, null, { action: "create" });
++    });
+   }
+   private immutable(path: string, text: string): void {
+     writeImmutableWorkspaceFile(this.data.database.root, "knowledge/" + ACCOUNT + "/" + path, Buffer.from(text));
+   }
+-  private commit(card: KnowledgeCard, before: KnowledgeCard | null, action: string): KnowledgeCard {
++  private commit(card: KnowledgeCard, before: KnowledgeCard | null, change: Change): KnowledgeCard {
++    this.validateSources(card);
+     const markdown = renderKnowledgeCard(card), sha256 = contentSHA256(markdown);
++    if (Buffer.byteLength(markdown) > MAX_CARD_BYTES) throw new HostError("知识卡片超过 2 MiB 文件上限。", 400);
+     const path = `cards/${card.type}/${card.id}-r${card.revision}-${sha256}.md`;
+     this.immutable(path, markdown);
++    this.archiveHead(card.id);
+     const record: CardRecord = { account: ACCOUNT, card, markdown, path, sha256, fingerprint: knowledgeFingerprint(card) };
+     this.data.database.put("knowledge:card", key(card.id), record);
+-    this.revisionEntry(before, card, action); return this.checked(record);
++    this.revisionEntry(before, card, change); return this.checked(record);
+   }
+-  private revisionEntry(before: KnowledgeCard | null, after: KnowledgeCard | null, action: string): void {
++  private revisionEntry(before: KnowledgeCard | null, after: KnowledgeCard | null, change: Change): void {
+     const id = randomUUID(), at = new Date().toISOString();
+-    this.data.database.put("knowledge:revision", id, { account: ACCOUNT, action, before, after, at });
+-    this.data.database.appendEvent("knowledge.changed", (after ?? before)!.id, at, { revisionID: id, action });
++    this.data.database.put("knowledge:revision", id, { account: ACCOUNT, before, after, at, ...change, batch: change.batch ?? id });
++    this.data.database.appendEvent("knowledge.changed", (after ?? before)!.id, at, { revisionID: id, action: change.action });
+   }
+   private source(text: string, origin: string, author: string): Source {
+     const sha256 = contentSHA256(text);
+     const previous = this.data.database.list<Source>("knowledge:source").find(row => row.value.account === ACCOUNT && row.value.sha256 === sha256 && row.value.origin === origin)?.value;
+-    if (previous) return previous;
++    if (previous) { this.sourceText(previous.id); return previous; }
+     const id = "src_" + randomUUID(), path = `sources/${id}/content.md`;
+     this.immutable(path, text);
+-    const source = { id, account: ACCOUNT, sha256, origin, author, content_path: path, kind: "note", captured_at: new Date().toISOString(), allowed_use: "personal-learning", meta: "{}" };
++    const source: Source = { id, account: ACCOUNT, sha256, origin, author, content_path: path, kind: "note", captured_at: new Date().toISOString(), allowed_use: "personal-learning", meta: "{}" };
+     this.data.database.put("knowledge:source", key(id), source); return source;
+   }
++
++  private normalize(card: KnowledgeCard): KnowledgeCard {
++    const value = KnowledgeCard.parse(card);
++    return KnowledgeCard.parse({ ...value, title: redactKnowledge(value.title).trim(), body: redactKnowledge(value.body),
++      tags: unique(value.tags.map(tag => redactKnowledge(tag).trim().replaceAll("#", "")).filter(Boolean)),
++      sources: unique(value.sources), links: unique(value.links).filter(id => id !== value.id) });
++  }
++  private sourceRecord(id: string): Source {
++    const row = this.data.database.record("knowledge:source", key(id));
++    if (!row) throw new HostError("知识原始来源缺失：" + id, 409);
++    const source = sourceSchema.parse(row.value);
++    if (source.id !== id) throw new HostError("知识原始来源身份不一致。", 409);
++    return source;
++  }
++  private sourceText(id: string): string {
++    const source = this.sourceRecord(id);
++    const bytes = readWorkspaceFile(this.data.database.root, `knowledge/${ACCOUNT}/${source.content_path}`, 32 * 1024 * 1024);
++    if (contentSHA256(bytes) !== source.sha256) throw new HostError("知识原始来源与 SHA-256 不一致。", 409);
++    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
++  }
++  private validateSources(card: KnowledgeCard): void { for (const id of card.sources) this.sourceText(id); }
++  sources(id: string): { source: Record<string, unknown>; text: string }[] {
++    const card = this.checked(this.record(id));
++    return card.sources.map(sourceID => {
++      const source = this.sourceRecord(sourceID);
++      return { source: { id: source.id, kind: source.kind, origin: source.origin, author: source.author,
++        capturedAt: typeof source.captured_at === "number" ? new Date(source.captured_at * 1000).toISOString() : source.captured_at,
++        contentPath: source.content_path, sha256: source.sha256, allowedUse: source.allowed_use,
++        meta: z.record(z.string(), z.string()).parse(JSON.parse(source.meta)) }, text: this.sourceText(sourceID) };
++    });
++  }
++  private expected(card: KnowledgeCard, expected?: number): void {
++    if (expected !== undefined && expected !== card.revision) throw new HostError("知识卡片已被修改，请重新读取。", 409);
++  }
++  private nextRevision(id: string, current = 0): number {
++    return knowledgeRevisions(this.data.database).filter(row => row.cardID === id)
++      .reduce((highest, row) => Math.max(highest, row.beforeRevision ?? 0, row.afterRevision ?? 0), current) + 1;
++  }
++  private blocked(card: KnowledgeCard, includeSources = true): boolean {
++    const marks = new Set(this.marks(card).filter(mark => includeSources || !mark.startsWith("s:")));
++    return this.data.database.list<{ account: string }>("knowledge:tombstone").filter(row => row.value.account === ACCOUNT)
++      .map(row => tombstoneSchema.parse(row.value)).some(row => marks.has(row.fingerprint) || row.card_id === card.id);
++  }
++  private remove(card: KnowledgeCard, change: Change): void {
++    // Separate owners keep an earlier source deletion effective after undoing a later deletion of that source.
++    for (const fingerprint of this.marks(card)) this.data.database.put("knowledge:tombstone", JSON.stringify([ACCOUNT, fingerprint, change.batch]), {
++      account: ACCOUNT, fingerprint, card_id: card.id, title: card.title, reason: change.reason ?? change.action,
++      deleted_at: new Date().toISOString(), batch: change.batch });
++    this.archiveHead(card.id);
++    this.data.database.remove("knowledge:card", key(card.id));
++    this.revisionEntry(card, null, change);
++  }
++  private archiveHead(id: string): void {
++    const current = this.data.database.record<CardRecord>("knowledge:card", key(id))?.value;
++    if (current) this.data.database.put("knowledge:archived-file", key(current.path), {
++      account: ACCOUNT, path: current.path, sha256: current.sha256, cardID: id });
++  }
++  history(id: string): KnowledgeRevision[] {
++    const rows = knowledgeRevisions(this.data.database).filter(row => row.cardID === identity.parse(id));
++    if (rows.some(row => (row.after ?? row.before)?.type === "memory")) throw new HostError("未找到这张知识卡片，可能已被删除。", 404);
++    return rows.reverse();
++  }
++  private undoable(rows: KnowledgeRevision[]): boolean {
++    return rows.length > 0 && rows.every(row => {
++      if (row.undoneAt || row.action === "undo") return false;
++      const current = this.data.database.record<CardRecord>("knowledge:card", key(row.cardID))?.value.card;
++      return row.after ? !!current && sameKnowledgeCard(current, row.after) : !current;
++    });
++  }
++  entries(page: z.input<typeof knowledgePage> = {}) {
++    const { offset, limit } = knowledgePage.parse(page), batches = new Map<string, KnowledgeRevision[]>();
++    for (const row of knowledgeRevisions(this.data.database)) batches.set(row.batch, [...(batches.get(row.batch) ?? []), row]);
++    return [...batches.values()].reverse().filter(rows => rows.every(row => (row.after ?? row.before)?.type !== "memory"))
++      .slice(offset, offset + limit).map(rows => {
++        const first = rows[0]!;
++        return { id: first.batch, batch: first.batch, action: first.action, actor: first.actor, reason: first.reason,
++          titles: unique(rows.map(row => row.title)), cardIDs: unique(rows.map(row => row.cardID)), createdAt: first.createdAt,
++          undoneAt: first.undoneAt, undoable: this.undoable(rows) };
++      });
++  }
++  merge(id: string, targetID: string, expectedRevision?: number, targetRevision?: number): KnowledgeCard {
++    return this.data.database.atomic(() => {
++      if (id === targetID) throw new HostError("不能把卡片合并到自己。", 400);
++      const other = this.checked(this.record(id)), target = this.checked(this.record(targetID));
++      this.expected(other, expectedRevision); this.expected(target, targetRevision);
++      const change: Change = { action: "merge", batch: randomUUID(), reason: "合并" };
++      const after = this.normalize({ ...target, body: target.body.replace(/^\n+|\n+$/g, "") + `\n\n---\n\n> 合并自《${other.title}》\n\n` + other.body.replace(/^\n+|\n+$/g, ""),
++        tags: [...target.tags, ...other.tags], sources: [...target.sources, ...other.sources],
++        links: [...target.links, ...other.links].filter(link => link !== id), importance: Math.max(target.importance, other.importance),
++        revision: this.nextRevision(targetID, target.revision), updatedAt: new Date().toISOString() });
++      this.remove(other, { ...change, reason: `已合并到《${target.title}》` });
++      return this.commit(after, target, change);
++    });
++  }
++  undo(batch: string): void {
++    this.data.database.atomic(() => {
++      const revisions = knowledgeRevisions(this.data.database), rows = revisions.filter(row => row.batch === batch);
++      if (!rows.length || rows.some(row => (row.after ?? row.before)?.type === "memory")) throw new HostError("未找到这条知识修订记录。", 404);
++      if (rows.some(row => row.undoneAt)) throw new HostError("这条记录已经撤销过了。", 409);
++      if (rows.some(row => row.action === "undo")) throw new HostError("撤销记录本身不能再撤销。", 409);
++      if (!this.undoable(rows)) throw new HostError("知识卡片之后又被修改或加回，请先处理后面的修改。", 409);
++      for (const row of rows) if (row.after) this.checked(this.record(row.cardID));
++      const undoBatch = randomUUID(), at = new Date().toISOString();
++      for (const tombstone of this.data.database.list<{ account: string; batch?: string; card_id: string; fingerprint: string }>("knowledge:tombstone")) {
++        if (tombstone.value.account !== ACCOUNT) continue;
++        const mark = tombstone.value;
++        // The first TS writer had one-row batches and omitted batch on tombstones. Only the latest matching
++        // deletion can own such a marker; imported Swift tombstones always carry their original batch.
++        const olderTSDeletion = mark.batch === undefined && rows.some(row => row.id === row.batch && row.action === "delete"
++          && row.before?.id === mark.card_id && this.marks(row.before).includes(mark.fingerprint)
++          && revisions.findLast(item => item.cardID === mark.card_id)?.id === row.id);
++        if (mark.batch === batch || olderTSDeletion) this.data.database.remove("knowledge:tombstone", tombstone.id);
++      }
++      for (const row of rows.toReversed()) {
++        const change: Change = { action: "undo", batch: undoBatch, undoOf: batch, reason: "撤销：" + row.reason };
++        if (row.before) {
++          const restored = { ...row.before, revision: this.nextRevision(row.cardID, row.before.revision), updatedAt: at };
++          // Shared-source tombstones from a later deletion must survive undoing this batch.
++          if (this.blocked(restored, false)) throw new HostError("恢复的内容仍被其他删除记录保护，不能撤销。", 409);
++          this.commit(restored, row.after, change);
++        } else if (row.after) this.remove(row.after, change);
++      }
++      this.data.database.put("knowledge:undo", key(batch), { at, undoBatch });
++    });
++  }
++  reconcile(): KnowledgeReconcileReport {
++    return reconcileWorkspaceKnowledge(this.data.database, {
++      records: () => this.records(), normalize: card => this.normalize(card), blocked: card => this.blocked(card),
++      validateSources: card => this.validateSources(card),
++      save: (card, before) => this.commit({ ...card, revision: this.nextRevision(card.id, before?.revision ?? 0), updatedAt: new Date().toISOString() }, before,
++        { action: before ? "external-edit" : "create", actor: "external", reason: "在 Dravion 之外修改了文件" }),
++      remove: card => this.remove(card, { action: "delete", batch: randomUUID(), actor: "external", reason: "文件在 Dravion 之外被删除" }),
++    });
++  }
+ }
+
+diff --git a/apps/desktop-client/host/workspace-knowledge-query.ts b/apps/desktop-client/host/workspace-knowledge-query.ts
+new file mode 100644
+index 00000000..c50c67f7
+--- /dev/null
++++ b/apps/desktop-client/host/workspace-knowledge-query.ts
+@@ -0,0 +1,75 @@
++import { KnowledgeCard, contentSHA256 } from "@dravion/workspace-core";
++import { z } from "zod";
++
++export const knowledgePage = z.object({ limit: z.number().int().min(1).max(500).default(60), offset: z.number().int().nonnegative().default(0) });
++export const knowledgeFilter = knowledgePage.extend({
++  type: KnowledgeCard.shape.type.optional(), types: z.array(KnowledgeCard.shape.type).optional(),
++  tag: z.string().optional(), project: z.string().optional(),
++});
++export type KnowledgeFilter = z.input<typeof knowledgeFilter>;
++const recent = (a: KnowledgeCard, b: KnowledgeCard) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || b.id.localeCompare(a.id);
++const fields = (card: KnowledgeCard) => [card.title, card.body, card.tags.join(" "), card.project ?? ""].map(text => text.toLowerCase());
++const grams = (text: string) => {
++  const chars = Array.from(text), result = new Set<string>();
++  for (let i = 0; i + 2 < chars.length; i++) result.add(chars.slice(i, i + 3).join(""));
++  return result;
++};
++
++// Port of RelayKnowledgeStore's trigram candidates + literal short-term predicates. This is a disposable
++// projection of workspace records, never another writable database. Rollbacks/reopens rebuild it by content.
++export class WorkspaceKnowledgeIndex {
++  private version = "";
++  private rows: { card: KnowledgeCard; fields: string[] }[] = [];
++  private postings = new Map<string, Set<string>>();
++
++  rebuild(cards: KnowledgeCard[]): void {
++    const version = contentSHA256(JSON.stringify(cards));
++    if (version === this.version) return;
++    const postings = new Map<string, Set<string>>();
++    const rows = cards.filter(card => card.type !== "memory").map(card => ({ card, fields: fields(card) }));
++    for (const row of rows) for (const field of row.fields) for (const gram of grams(field)) {
++      const ids = postings.get(gram) ?? new Set<string>(); ids.add(row.card.id); postings.set(gram, ids);
++    }
++    this.rows = rows; this.postings = postings; this.version = version;
++  }
++
++  select(terms: string[], filter: KnowledgeFilter = {}, mode: "all" | "any" = "all", recallProject?: string): KnowledgeCard[] {
++    const options = knowledgeFilter.parse(filter);
++    const candidates = terms.map(term => {
++      const sets = [...grams(term)].map(gram => this.postings.get(gram) ?? new Set<string>()).sort((a, b) => a.size - b.size);
++      return sets.length ? new Set([...sets[0]!].filter(id => sets.every(set => set.has(id)))) : undefined;
++    });
++    return this.rows.filter(({ card }) => (!options.type || card.type === options.type)
++      && (options.types === undefined || options.types.includes(card.type))
++      && (options.tag === undefined || card.tags.includes(options.tag))
++      && (options.project === undefined || card.project === options.project)
++      && (mode !== "any" || !card.project || card.project === recallProject))
++      .map(row => ({ ...row, matches: terms.map((term, i) => (!candidates[i] || candidates[i]!.has(row.card.id)) && row.fields.some(field => field.includes(term))) }))
++      .filter(row => !terms.length || (mode === "all" ? row.matches.every(Boolean) : row.matches.some(Boolean)))
++      .map(row => ({ card: row.card, score: terms.reduce((score, term) => score + (row.fields[0]!.includes(term) ? 8 : 0)
++        + (row.fields[2]!.includes(term) ? 4 : 0) + (row.fields[1]!.includes(term) ? 1 : 0), 0) }))
++      .sort((a, b) => b.score - a.score || recent(a.card, b.card))
++      .slice(options.offset, options.offset + options.limit).map(row => structuredClone(row.card));
++  }
++
++  browse(filter?: KnowledgeFilter): KnowledgeCard[] {
++    if (filter) return this.select([], filter);
++    return this.rows.map(row => structuredClone(row.card)).sort(recent);
++  }
++}
++
++export function knowledgeTerms(query: string): string[] {
++  return [...new Set(z.string().max(8000).parse(query).trim().toLowerCase().split(/\s+/u).filter(Boolean))];
++}
++// Same stop words and 12-term budget as RelayKnowledgeQuery; platform ICU replaces Apple's NLTokenizer.
++const stop = new Set("什么 怎么 如何 可以 一个 一些 这个 那个 我的 我们 你们 他们 帮我 帮忙 请问 关于 之前 现在 今天 有没有 一下 应该 需要 想要 the and what how with for can you please".split(" "));
++export function knowledgeRecallTerms(query: string): string[] {
++  return [...new Set([...new Intl.Segmenter("zh", { granularity: "word" }).segment(query.slice(0, 4000).toLowerCase())]
++    .filter(word => word.isWordLike && Array.from(word.segment).length >= 2 && !stop.has(word.segment)).map(word => word.segment))].slice(0, 12);
++}
++export function knowledgeSnippet(body: string, terms: string[], radius = 160): string {
++  const text = body.replace(/\r?\n/g, " ");
++  const position = terms.map(term => text.toLowerCase().indexOf(term)).find(index => index >= 0) ?? 0;
++  const start = Math.max(0, position - radius), end = Math.min(text.length, position + radius);
++  return (start ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
++}
+
+diff --git a/apps/desktop-client/host/workspace-knowledge-history.ts b/apps/desktop-client/host/workspace-knowledge-history.ts
+new file mode 100644
+index 00000000..f193eff2
+--- /dev/null
++++ b/apps/desktop-client/host/workspace-knowledge-history.ts
+@@ -0,0 +1,57 @@
++import { KnowledgeCard, parseKnowledgeCard, renderKnowledgeCard, type WorkspaceDatabase } from "@dravion/workspace-core";
++import { z } from "zod";
++import { HostError } from "./runtime";
++
++export const knowledgeAccount = "local";
++export const knowledgeKey = (id: string) => JSON.stringify([knowledgeAccount, id]);
++export const knowledgeAction = z.enum(["create", "update", "merge", "delete", "external-edit", "undo"]);
++export type KnowledgeAction = z.infer<typeof knowledgeAction>;
++export interface KnowledgeRevision {
++  id: string; batch: string; cardID: string; title: string; action: KnowledgeAction; actor: string; reason: string;
++  before: KnowledgeCard | null; after: KnowledgeCard | null; beforeRevision: number | null; afterRevision: number | null;
++  beforeMarkdown: string | null; afterMarkdown: string | null; createdAt: string; undoneAt?: string; undoOf?: string;
++}
++const storedRevision = z.object({ account: z.literal(knowledgeAccount), action: knowledgeAction,
++  before: KnowledgeCard.nullable(), after: KnowledgeCard.nullable(), at: z.string().datetime({ offset: true }),
++  batch: z.string().min(1).optional(), actor: z.string().optional(), reason: z.string().optional(), undoOf: z.string().optional(),
++});
++const legacyRevision = z.object({ seq: z.number().int().positive(), batch: z.string().min(1), card_id: z.string().min(1), title: z.string(),
++  action: knowledgeAction, actor: z.string(), reason: z.string(), before_revision: z.number().int().positive().nullable(),
++  after_revision: z.number().int().positive().nullable(), before_markdown: z.string().nullable(), after_markdown: z.string().nullable(),
++  created_at: z.number().finite(), undone_at: z.number().finite().nullable(), undo_of: z.string().nullable().optional(),
++});
++
++/** Read imported revisions in place. Only undo state is new; the preserved Swift tables are never rewritten. */
++export function knowledgeRevisions(database: WorkspaceDatabase): KnowledgeRevision[] {
++  const legacy: KnowledgeRevision[] = database.list("desktop:knowledge-table:revisions").flatMap(row => {
++    const identity = z.array(z.union([z.string(), z.number()])).parse(JSON.parse(row.id));
++    if (identity[0] !== knowledgeAccount) return [];
++    const value = legacyRevision.parse(row.value);
++    const before = value.before_markdown === null ? null : parseKnowledgeCard(value.before_markdown);
++    const after = value.after_markdown === null ? null : parseKnowledgeCard(value.after_markdown);
++    if ((before?.revision ?? null) !== value.before_revision || (after?.revision ?? null) !== value.after_revision
++      || [before, after].some(card => card && card.id !== value.card_id)) throw new HostError("迁入的知识修订身份或版本不一致。", 409);
++    return [{ id: "legacy:" + value.seq, batch: value.batch, cardID: value.card_id, title: value.title, action: value.action,
++      actor: value.actor, reason: value.reason, before, after, beforeRevision: value.before_revision, afterRevision: value.after_revision,
++      beforeMarkdown: value.before_markdown, afterMarkdown: value.after_markdown, createdAt: new Date(value.created_at * 1000).toISOString(),
++      ...(value.undone_at === null ? {} : { undoneAt: new Date(value.undone_at * 1000).toISOString() }),
++      ...(value.undo_of ? { undoOf: value.undo_of } : {}) }];
++  });
++  const current = database.list<{ account: string }>("knowledge:revision").filter(row => row.value.account === knowledgeAccount).map(row => {
++    const value = storedRevision.parse(row.value), card = value.after ?? value.before;
++    if (!card || (value.before && value.after && value.before.id !== value.after.id)) throw new HostError("知识修订缺少一致的卡片身份。", 409);
++    return { id: row.id, batch: value.batch ?? row.id, cardID: card.id, title: card.title, action: value.action,
++      actor: value.actor ?? "user", reason: value.reason ?? value.action, before: value.before, after: value.after,
++      beforeRevision: value.before?.revision ?? null, afterRevision: value.after?.revision ?? null,
++      beforeMarkdown: value.before ? renderKnowledgeCard(value.before) : null, afterMarkdown: value.after ? renderKnowledgeCard(value.after) : null,
++      createdAt: value.at, ...(value.undoOf ? { undoOf: value.undoOf } : {}) } satisfies KnowledgeRevision;
++  });
++  return [...legacy, ...current].map(row => {
++    const state = database.record("knowledge:undo", knowledgeKey(row.batch));
++    return state ? { ...row, undoneAt: z.object({ at: z.string().datetime({ offset: true }) }).parse(state.value).at } : row;
++  });
++}
++
++export function sameKnowledgeCard(left: KnowledgeCard, right: KnowledgeCard): boolean {
++  return renderKnowledgeCard(left) === renderKnowledgeCard(right);
++}
+
+diff --git a/apps/desktop-client/host/workspace-knowledge-reconcile.ts b/apps/desktop-client/host/workspace-knowledge-reconcile.ts
+new file mode 100644
+index 00000000..5a6c6b12
+--- /dev/null
++++ b/apps/desktop-client/host/workspace-knowledge-reconcile.ts
+@@ -0,0 +1,148 @@
++import { lstatSync } from "node:fs";
++import { basename, join } from "node:path";
++import { randomUUID } from "node:crypto";
++import { contentSHA256, KnowledgeCard, knowledgeFingerprint, listWorkspaceDirectory, parseKnowledgeCard, type WorkspaceDatabase } from "@dravion/workspace-core";
++import type { CardRecord } from "./workspace-knowledge";
++import { knowledgeAccount as ACCOUNT, knowledgeKey as key, sameKnowledgeCard } from "./workspace-knowledge-history";
++import { readWorkspaceFile } from "@dravion/workspace-core";
++import { HostError } from "./runtime";
++
++export interface KnowledgeReconcileReport { indexed: number; updated: number; removed: number; adopted: number; moved: number; skipped: string[]; changed: boolean }
++interface ReconcileStore {
++  records(): CardRecord[];
++  normalize(card: KnowledgeCard): KnowledgeCard;
++  blocked(card: KnowledgeCard): boolean;
++  validateSources(card: KnowledgeCard): void;
++  save(card: KnowledgeCard, before: KnowledgeCard | null): KnowledgeCard;
++  remove(card: KnowledgeCard): void;
++}
++interface ExternalFile { account: string; path: string; sha256: string; cardID: string }
++const maximumFiles = 100_000;
++const missing = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT";
++const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
++
++/** File discovery is bounded and symlink-safe; malformed existing cards are never mistaken for deletions. */
++function cardPaths(database: WorkspaceDatabase): string[] {
++  const paths: string[] = [];
++  let count = 0;
++  function walk(path: string, depth: number): void {
++    if (depth > 32) throw new HostError("知识卡片目录超过 32 层。", 400);
++    let names: string[];
++    try { names = listWorkspaceDirectory(database.root, `knowledge/${ACCOUNT}/${path}`, maximumFiles); }
++    catch (error) { if (depth === 0 && missing(error)) return; throw error; }
++    for (const name of names) {
++      if (name.startsWith(".")) continue;
++      if (++count > maximumFiles) throw new HostError("知识卡片目录条目超过读取上限。", 400);
++      const relative = path + "/" + name, information = lstatSync(join(database.root, "knowledge", ACCOUNT, relative));
++      if (information.isSymbolicLink() || (!information.isFile() && !information.isDirectory())) throw new HostError("知识卡片目录不能包含符号链接或特殊文件。", 400);
++      if (information.isDirectory()) walk(relative, depth + 1);
++      else if (name.toLowerCase().endsWith(".md")) paths.push(relative);
++    }
++  }
++  walk("cards", 0); return paths.sort();
++}
++
++export function reconcileWorkspaceKnowledge(database: WorkspaceDatabase, store: ReconcileStore): KnowledgeReconcileReport {
++  return database.atomic(() => {
++    const report: KnowledgeReconcileReport = { indexed: 0, updated: 0, removed: 0, adopted: 0, moved: 0, skipped: [], changed: false };
++    const indexed = store.records(), byID = new Map(indexed.map(row => [row.card.id, row]));
++    const byPath = new Map(indexed.map(row => [row.path, row]));
++    const files = cardPaths(database), present = new Set(files), seen = new Set<string>();
++    let unresolvedFile = false;
++    // An immutable historical revision must never become an external duplicate or the replacement of a missing head.
++    const archived = new Map(database.list<ExternalFile>("knowledge:archived-file").filter(row => row.value.account === ACCOUNT).map(row => [row.value.path, row.value]));
++    const consumed = new Map(database.list<ExternalFile>("knowledge:external-file").filter(row => row.value.account === ACCOUNT).map(row => [row.value.path, row.value]));
++    const consumedUpdate = (path: string, sha256: string, cardID: string) => database.put("knowledge:external-file", key(path), { account: ACCOUNT, path, sha256, cardID });
++    // Process actual current files first; directory ordering must not decide which duplicate becomes authoritative.
++    const ordered = files.toSorted((a, b) => Number(byPath.has(b)) - Number(byPath.has(a)) || a.localeCompare(b));
++    for (const path of ordered) {
++      const current = byPath.get(path);
++      if (current) seen.add(current.card.id);
++      let text: string, sha256: string, card: KnowledgeCard, plain = false;
++      try {
++        const bytes = readWorkspaceFile(database.root, `knowledge/${ACCOUNT}/${path}`, 2 * 1024 * 1024);
++        text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); sha256 = contentSHA256(bytes);
++        if (current && sha256 === current.sha256) continue;
++        const handled = consumed.get(path), old = archived.get(path);
++        if (!current && (handled?.sha256 === sha256 || old?.sha256 === sha256)) {
++          if (!byID.has((handled ?? old)!.cardID)) report.skipped.push(`${path}：这张卡片已被删除，不自动恢复`);
++          continue;
++        }
++        if (current || /^\uFEFF?---(?:\r?\n|$)/.test(text)) card = parseKnowledgeCard(text);
++        else {
++          plain = true;
++          const now = new Date().toISOString();
++          card = KnowledgeCard.parse({ id: "kc_" + randomUUID(), type: "note", title: text.split(/\r?\n/).find(line => line.startsWith("# "))?.slice(2) ?? basename(path, ".md"),
++            body: text, importance: 0.5, createdBy: "external", revision: 1, createdAt: now, updatedAt: now });
++        }
++        if (current && card.id !== current.card.id) throw new HostError("外部编辑不能更改已有卡片 ID。", 409);
++        if (!current && !handled && /-r\d+-[a-f0-9]{64}\.md$/.test(path)) {
++          const head = byID.get(card.id);
++          if (!head || head.sha256 !== sha256 || present.has(head.path)) {
++            report.skipped.push(`${path}：未引用的不可变修订文件，不自动重新入库`); continue;
++          }
++        }
++        if (handled) {
++          // A previously adopted plain file may be edited again. Keep the same identity and prevent it
++          // from overwriting a newer in-app edit; the previous consumed hash identifies the last adoption.
++          if (!plain && card.id !== handled.cardID) throw new HostError("已接纳文件的卡片 ID 已变化。", 409);
++          const head = byID.get(handled.cardID);
++          if (!head) throw new HostError("这张卡片已被删除，不自动恢复。", 409);
++          const event = database.record<{ headSHA256: string }>("knowledge:external-head", key(path))?.value;
++          if (!event || event.headSHA256 !== head.sha256) throw new HostError("卡片在应用内已有后续修改，请先处理外部文件冲突。", 409);
++          if (plain) card = { ...head.card, title: card.title, body: card.body };
++        }
++        const original = byID.get(card.id);
++        if (original && card.type !== original.card.type && (card.type === "memory" || original.card.type === "memory")) {
++          throw new HostError("外部编辑不能转换个人记忆与普通知识。", 409);
++        }
++        card = store.normalize(card); store.validateSources(card);
++      } catch (error) {
++        if (!current) unresolvedFile = true;
++        report.skipped.push(`${path}：${reason(error)}`); continue;
++      }
++
++      const known = byID.get(card.id);
++      if (known && (known.path === path || !present.has(known.path) || consumed.get(path)?.cardID === card.id)) {
++        if (seen.has(card.id) && known.path !== path && !consumed.has(path)) {
++          report.skipped.push(`${path}：同一卡片存在多个候选文件，请先处理冲突`); continue;
++        }
++        seen.add(card.id);
++        const edited = { ...card, createdAt: known.card.createdAt, revision: known.card.revision, updatedAt: known.card.updatedAt };
++        if (!plain && sameKnowledgeCard(card, known.card)) {
++          // Whitespace-only header edits keep the revision but receipts hash the exact on-disk bytes.
++          database.put("knowledge:card", key(card.id), { ...known, markdown: text, sha256, path, card: parseKnowledgeCard(text) });
++          if (path !== known.path) report.moved++;
++          else report.updated++;
++        } else {
++          const saved = store.save(edited, known.card);
++          consumedUpdate(path, sha256, saved.id);
++          const head = database.record<CardRecord>("knowledge:card", key(saved.id))!.value;
++          database.put("knowledge:external-head", key(path), { headSHA256: head.sha256 });
++          byID.set(saved.id, head);
++          report.updated++;
++        }
++        continue;
++      }
++      if (store.blocked(card)) { report.skipped.push(`${path}：这张卡片或来源已被删除，不自动恢复`); continue; }
++      const duplicate = [...byID.values()].find(row => row.fingerprint === knowledgeFingerprint(card)
++        && (row.card.type === "memory") === (card.type === "memory"));
++      if (duplicate && !known) { report.skipped.push(`${path}：内容已存在于卡片 ${duplicate.card.id}`); continue; }
++      // An actual copied file gets its own card; historical immutable revisions were excluded above.
++      const draft = known ? { ...card, id: "kc_" + randomUUID() } : card;
++      const saved = store.save(draft, null);
++      consumedUpdate(path, sha256, saved.id);
++      const head = database.record<CardRecord>("knowledge:card", key(saved.id))!.value;
++      database.put("knowledge:external-head", key(path), { headSHA256: head.sha256 });
++      byID.set(saved.id, head); seen.add(saved.id);
++      if (plain || known) report.adopted++; else report.indexed++;
++    }
++    for (const row of indexed) if (!seen.has(row.card.id) && !present.has(row.path)) {
++      if (unresolvedFile) report.skipped.push(`${row.path}：存在无法解析的候选文件，暂不能确认这张卡片已被删除`);
++      else { store.remove(row.card); report.removed++; }
++    }
++    report.changed = report.indexed + report.updated + report.removed + report.adopted + report.moved > 0;
++    if (report.changed) database.appendEvent("knowledge.reconciled", ACCOUNT, new Date().toISOString(), report);
++    return report;
++  });
++}
+
+diff --git a/apps/desktop-client/test/workspace-knowledge-equivalence.test.ts b/apps/desktop-client/test/workspace-knowledge-equivalence.test.ts
+new file mode 100644
+index 00000000..0a32fd78
+--- /dev/null
++++ b/apps/desktop-client/test/workspace-knowledge-equivalence.test.ts
+@@ -0,0 +1,340 @@
++import { mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
++import { join } from "node:path";
++import { tmpdir } from "node:os";
++import { afterEach, beforeEach, expect, it } from "vitest";
++import { KnowledgeCard, WorkspaceDatabase, contentSHA256, knowledgeFingerprint, renderKnowledgeCard, writeImmutableWorkspaceFile } from "@dravion/workspace-core";
++import { WorkspaceDesktopData } from "../host/workspace-data";
++import { WorkspaceKnowledge, type CardRecord } from "../host/workspace-knowledge";
++import { knowledgeKey as key } from "../host/workspace-knowledge-history";
++
++let root: string, database: WorkspaceDatabase, knowledge: WorkspaceKnowledge;
++beforeEach(async () => {
++  root = await mkdtemp(join(tmpdir(), "dravion-knowledge-equivalence-"));
++  database = new WorkspaceDatabase({ root, mode: "create", workspaceID: "knowledge-test" });
++  knowledge = new WorkspaceKnowledge(new WorkspaceDesktopData(database));
++});
++afterEach(async () => { database.close(); await rm(root, { recursive: true, force: true }); });
++const draft = (id: string, patch: Partial<KnowledgeCard> = {}) => KnowledgeCard.parse({ id, type: "note", title: id, body: "正文 " + id,
++  importance: 0.6, revision: 1, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z", createdBy: "user", ...patch });
++const add = (id: string, patch: Partial<KnowledgeCard> = {}) => knowledge.add(draft(id, patch), true);
++const record = (id: string) => database.record<CardRecord>("knowledge:card", key(id))!.value;
++const file = (id: string) => join(root, "knowledge/local", record(id).path);
++const read = (id: string) => knowledge.request("knowledge.read", { id }) as { card: KnowledgeCard; receipt: { sha256: string; revision: number } };
++const update = (card: KnowledgeCard, body: string) => knowledge.request("knowledge.update", { id: card.id, title: card.title, body, expectedRevision: card.revision }) as KnowledgeCard;
++const remove = (id: string) => knowledge.request("knowledge.delete", { id });
++const latest = () => knowledge.entries()[0]!;
++function importCard(card: KnowledgeCard, path = `cards/note/${card.id}.md`) {
++  const markdown = renderKnowledgeCard(card), sha256 = contentSHA256(markdown);
++  writeImmutableWorkspaceFile(root, "knowledge/local/" + path, Buffer.from(markdown));
++  database.atomic(() => database.put("knowledge:card", key(card.id), { account: "local", card, path, markdown, sha256, fingerprint: knowledgeFingerprint(card) }));
++}
++function importRevision(seq: number, batch: string, before: KnowledgeCard | null, after: KnowledgeCard | null, action = "update") {
++  const card = (after ?? before)!;
++  database.atomic(() => database.importRecord("desktop:knowledge-table:revisions", JSON.stringify(["local", seq]), {
++    seq, batch, card_id: card.id, title: card.title, action, actor: "user", reason: "旧端操作", before_revision: before?.revision ?? null,
++    after_revision: after?.revision ?? null, before_markdown: before ? renderKnowledgeCard(before) : null,
++    after_markdown: after ? renderKnowledgeCard(after) : null, created_at: 1793491200 + seq, undone_at: null, undo_of: null,
++  }, 1));
++}
++
++it("requires all literal search terms and applies type, tag, project and offset before limiting", () => {
++  for (let i = 0; i < 65; i++) add("noise-" + i, { body: "SQLite 知识 only", project: "other" });
++  const first = add("target-a", { title: "SQLite 知识", body: "100% _ 'quoted' \\ exact", tags: ["#索引", " 索引 "], project: "p'1", type: "problem" });
++  const second = add("target-b", { title: "SQLite 知识", body: "100% _ exact", tags: ["索引"], project: "p'1", type: "problem" });
++  const filter = { project: "p'1", tag: "索引", type: "problem" as const, types: ["note", "problem"] as const, limit: 1 };
++  expect(knowledge.search("sqlite 知识 missing")).toEqual([]);
++  const options = { ...filter, types: [...filter.types] };
++  const page = knowledge.search("SQLITE 100% _", options);
++  expect(page).toHaveLength(1);
++  const next = knowledge.search("SQLITE 100% _", { ...options, offset: 1 });
++  expect(new Set([...page, ...next].map(hit => hit.card.id))).toEqual(new Set([first.id, second.id]));
++  expect(knowledge.cards({ ...options, offset: 2 })).toEqual([]);
++  expect(knowledge.search("quoted", options)[0]?.card.id).toBe(first.id);
++  expect(knowledge.search("sqlite", { types: [] })).toEqual([]);
++  expect(knowledge.search("sqlite", { type: "memory" })).toEqual([]);
++  expect(first.tags).toEqual(["索引"]);
++});
++
++it("keeps the search response shape and validates supplied pagination instead of ignoring it", () => {
++  add("term");
++  expect(knowledge.request("knowledge.search", { query: "term", limit: 1, offset: 1 })).toEqual([]);
++  expect(knowledge.request("knowledge.search", { query: "term" })).toMatchObject([{ card: { id: "term" }, snippet: expect.any(String) }]);
++  for (const args of [{ limit: -1 }, { limit: 501 }, { offset: -1 }, { offset: 1.5 }, { query: 42 }, { typo: true }]) {
++    expect(() => knowledge.request("knowledge.search", args)).toThrow();
++  }
++});
++
++it("orders browse pages by actual time then a stable id, including equivalent timezone dates", () => {
++  importCard(draft("a", { updatedAt: "2026-11-01T09:00:00+08:00" }));
++  importCard(draft("b", { updatedAt: "2026-11-01T01:00:00Z" }));
++  importCard(draft("c", { updatedAt: "2026-11-01T00:30:00Z" }));
++  expect(knowledge.cards({ limit: 1 }).map(card => card.id)).toEqual(["b"]);
++  expect(knowledge.cards({ limit: 1, offset: 1 }).map(card => card.id)).toEqual(["a"]);
++});
++
++it("rebuilds search projection after writes, rollbacks and reopening the workspace", () => {
++  const card = add("search-index", { body: "oldword" });
++  expect(knowledge.search("oldword")).toHaveLength(1);
++  const edited = update(card, "newword");
++  expect(knowledge.search("oldword")).toEqual([]);
++  expect(knowledge.search("newword")).toHaveLength(1);
++  expect(() => database.atomic(() => { add("rolled-back", { body: "phantom" }); knowledge.search("phantom"); throw Error("rollback"); })).toThrow("rollback");
++  expect(knowledge.search("phantom")).toEqual([]);
++  database.close(); database = new WorkspaceDatabase({ root, mode: "open" });
++  knowledge = new WorkspaceKnowledge(new WorkspaceDesktopData(database));
++  expect(knowledge.search("newword")[0]?.card.revision).toBe(edited.revision);
++  remove(card.id);
++  expect(knowledge.search("newword")).toEqual([]);
++  expect(knowledge.reconcile().changed).toBe(false);
++  expect(knowledge.cards()).toEqual([]);
++});
++
++it("segments recall, scopes before ranking and never recalls memory or another project", () => {
++  add("memory", { type: "memory", body: "知识 索引 私密" });
++  for (let i = 0; i < 55; i++) add("other-" + i, { title: "知识 索引", body: "秘密 " + i, project: "other" });
++  const target = add("wanted", { body: "知识索引使用本地分词", project: "mine" });
++  const recall = knowledge.recall({ recallLimit: 5, recallTokens: 1500 } as never, "请问如何查询知识索引？", "mine");
++  expect(recall).toContain(target.id); expect(recall).toContain(record(target.id).sha256);
++  expect(recall).not.toContain("other-"); expect(recall).not.toContain("私密");
++  expect(knowledge.recall({} as never, "请问如何知识索引？")).toBe("");
++  expect(knowledge.recall({ knowledgeRecall: false } as never, "知识索引", "mine")).toBe("");
++});
++
++it("verifies source bytes and retains immutable source metadata through edits and deletion", async () => {
++  const card = knowledge.request("knowledge.remember", { text: "可追溯\n原文证据" }) as KnowledgeCard;
++  const sources = knowledge.sources(card.id);
++  expect(sources[0]).toMatchObject({ source: { id: card.sources[0], origin: "desktop:user", allowedUse: "personal-learning", meta: {} }, text: card.body });
++  update(card, "编辑后的正文");
++  expect(knowledge.sources(card.id)).toEqual(sources);
++  const source = database.record<{ content_path: string }>("knowledge:source", key(card.sources[0]!))!.value;
++  await writeFile(join(root, "knowledge/local", source.content_path), "changed source");
++  expect(() => knowledge.sources(card.id)).toThrow("SHA-256");
++  expect(() => read(card.id)).toThrow("SHA-256");
++  expect(() => knowledge.request("knowledge.remember", { text: card.body })).toThrow("SHA-256");
++  expect(database.list("knowledge:revision")).toHaveLength(2);
++});
++
++it("rejects unknown sources, ID overwrite and indexed/file divergence without partial success", async () => {
++  const card = add("identity");
++  expect(() => add("identity", { body: "overwrite" })).toThrow("ID 已存在");
++  expect(() => add("missing-source", { sources: ["does-not-exist"] })).toThrow("来源缺失");
++  await writeFile(file(card.id), renderKnowledgeCard({ ...card, tags: ["tampered"] }));
++  expect(() => read(card.id)).toThrow("不一致");
++  expect(() => knowledge.search("identity")).toThrow("不一致");
++  expect(() => remove(card.id)).toThrow("不一致");
++  expect(database.list("knowledge:revision")).toHaveLength(1);
++});
++
++it("keeps memory deduplication, entries, history, sources and merge out of ordinary knowledge", () => {
++  const card = add("private", { type: "memory" });
++  const publicCard = add("public", { title: card.title, body: card.body });
++  expect(publicCard.id).toBe("public");
++  expect(knowledge.cards().map(value => value.id)).toEqual([publicCard.id]);
++  expect(knowledge.entries()).toHaveLength(1);
++  for (const method of ["knowledge.read", "knowledge.receipt", "knowledge.history", "knowledge.sources", "knowledge.delete"]) {
++    expect(() => knowledge.request(method, { id: card.id })).toThrow("未找到");
++  }
++  expect(() => knowledge.merge(card.id, publicCard.id)).toThrow("未找到");
++});
++
++it("merges as one batch and undo restores both cards and sources with strictly newer revisions", () => {
++  const target = add("target", { tags: ["one"], links: ["other", "linked"] });
++  const other = add("other", { tags: ["two"], links: ["target", "linked2"], importance: 0.9 });
++  const merged = knowledge.merge(other.id, target.id, 1, 1), batch = latest();
++  expect(merged).toMatchObject({ revision: 2, tags: ["one", "two"], links: ["linked", "linked2"], importance: 0.9 });
++  expect(merged.body).toContain("合并自《other》");
++  expect(batch.cardIDs.sort()).toEqual(["other", "target"]);
++  expect(knowledge.cards()).toHaveLength(1);
++  expect(() => knowledge.add({ ...other, id: "other-again" }, false)).toThrow("不会自动重新入库");
++  knowledge.request("knowledge.undo", { batch: batch.batch });
++  expect(read(target.id).card).toMatchObject({ body: target.body, tags: target.tags, links: target.links, revision: 3 });
++  expect(read(other.id).card.revision).toBe(2);
++  expect(knowledge.entries().find(entry => entry.batch === batch.batch)?.undoneAt).toBeTruthy();
++  expect(() => knowledge.undo(batch.batch)).toThrow("已经撤销");
++  expect(() => knowledge.undo(latest().batch)).toThrow("本身不能再撤销");
++});
++
++it("refuses stale merge and undo, and rolls back both cards when the target write fails", async () => {
++  const target = add("target"), other = add("other");
++  expect(() => knowledge.merge(other.id, target.id, 2, 1)).toThrow("已被修改");
++  const createBatch = latest().batch;
++  update(other, "new");
++  expect(() => knowledge.undo(createBatch)).toThrow("之后又被修改");
++  // Existing target content cannot fit the merged card within the file limit.
++  const huge = update(target, "中".repeat(Math.floor((2 * 1024 * 1024 - 600) / 3)));
++  update(read(other.id).card, "y".repeat(1000));
++  const before = database.list("knowledge:revision").length;
++  expect(() => knowledge.merge(other.id, target.id)).toThrow("2 MiB");
++  expect(read(other.id).card.body.length).toBe(1000);
++  expect(read(target.id).card.revision).toBe(huge.revision);
++  expect(database.list("knowledge:tombstone")).toHaveLength(0);
++  expect(database.list("knowledge:revision")).toHaveLength(before);
++});
++
++it("undoes creation and deletion while preserving tombstones across reopen and monotonic re-adds", () => {
++  const card = add("tombstone");
++  const createBatch = latest().batch;
++  knowledge.undo(createBatch);
++  expect(() => knowledge.add({ ...card, body: "changed", title: "changed" }, false)).toThrow("不会自动重新入库");
++  database.close(); database = new WorkspaceDatabase({ root, mode: "open" });
++  knowledge = new WorkspaceKnowledge(new WorkspaceDesktopData(database));
++  expect(() => knowledge.add({ ...card, id: "different" }, false)).toThrow("不会自动重新入库");
++  const again = knowledge.add(card, true);
++  expect(again.revision).toBeGreaterThan(card.revision);
++  remove(again.id); const deletion = latest();
++  knowledge.undo(deletion.batch);
++  expect(read(card.id).card.revision).toBeGreaterThan(again.revision);
++});
++
++it("does not clear a later deletion's shared-source tombstone when undoing an earlier deletion", () => {
++  const first = knowledge.request("knowledge.remember", { text: "共同来源" }) as KnowledgeCard;
++  const second = add("second", { sources: first.sources });
++  remove(first.id); const firstBatch = latest().batch;
++  remove(second.id); const secondBatch = latest().batch;
++  knowledge.undo(firstBatch);
++  expect(knowledge.cards().map(card => card.id)).toEqual([first.id]);
++  expect(database.list<{ batch: string }>("knowledge:tombstone").some(row => row.value.batch === secondBatch)).toBe(true);
++  expect(() => knowledge.add(draft("automatic", { sources: first.sources }), false)).toThrow("不会自动重新入库");
++});
++
++it("preserves an earlier shared-source deletion after undoing the later deletion", () => {
++  const first = knowledge.request("knowledge.remember", { text: "共同来源" }) as KnowledgeCard;
++  const second = add("second", { sources: first.sources });
++  remove(first.id); const firstBatch = latest().batch;
++  remove(second.id); knowledge.undo(latest().batch);
++  expect(read(second.id).card.body).toBe(second.body);
++  expect(database.list<{ batch: string }>("knowledge:tombstone").some(row => row.value.batch === firstBatch)).toBe(true);
++  expect(() => knowledge.add(draft("automatic", { sources: first.sources }), false)).toThrow("不会自动重新入库");
++});
++
++it("undoes deletion records produced by the first TS writer without batch metadata", () => {
++  const card = draft("early-ts");
++  database.atomic(() => {
++    database.put("knowledge:revision", "early-delete", { account: "local", action: "delete", before: card, after: null, at: "2026-11-19T00:00:00Z" });
++    database.put("knowledge:tombstone", key(knowledgeFingerprint(card)), { account: "local", fingerprint: knowledgeFingerprint(card),
++      card_id: card.id, title: card.title, reason: "用户删除", deleted_at: "2026-11-19T00:00:00Z" });
++  });
++  knowledge.undo("early-delete");
++  expect(read(card.id).card).toMatchObject({ body: card.body, revision: 2 });
++  expect(database.list("knowledge:tombstone")).toEqual([]);
++});
++
++it("does not let a returned search card mutate the cached index", () => {
++  const card = add("immutable-result");
++  knowledge.search("immutable")[0]!.card.body = "changed by caller";
++  knowledge.cards()[0]!.tags.push("changed by caller");
++  expect(knowledge.search("immutable")[0]!.card).toEqual(card);
++});
++
++it("does not interpret a malformed moved file as a confirmed deletion", async () => {
++  const card = add("moved-malformed"), to = join(root, "knowledge/local/cards/moved-malformed.md");
++  await rename(file(card.id), to);
++  await writeFile(to, "---\nid: [invalid\n---\nbroken");
++  expect(knowledge.reconcile()).toMatchObject({ changed: false, removed: 0, skipped: expect.arrayContaining([expect.stringContaining("暂不能确认")]) });
++  expect(record(card.id).card).toEqual(card);
++  expect(database.list("knowledge:tombstone")).toEqual([]);
++});
++
++it("reads and undoes migrated Swift revisions in place without changing preserved legacy tables", () => {
++  const before = draft("legacy"), after = { ...before, body: "旧版第二修订", revision: 2 };
++  importCard(after); importRevision(1, "legacy-update", before, after);
++  const preserved = database.list("desktop:knowledge-table:revisions");
++  expect(knowledge.history(before.id)[0]).toMatchObject({ batch: "legacy-update", beforeRevision: 1, afterRevision: 2 });
++  expect(latest().undoable).toBe(true);
++  knowledge.undo("legacy-update");
++  expect(read(before.id).card).toMatchObject({ body: before.body, revision: 3 });
++  expect(database.list("desktop:knowledge-table:revisions")).toEqual(preserved);
++  expect(() => knowledge.undo("legacy-update")).toThrow("已经撤销");
++});
++
++it("undoes an imported merge batch and removes only its own imported tombstones", () => {
++  const target = draft("target"), other = draft("other"), merged = { ...target, body: target.body + other.body, revision: 2 };
++  importCard(merged);
++  importRevision(1, "legacy-merge", target, merged, "merge"); importRevision(2, "legacy-merge", other, null, "merge");
++  database.atomic(() => database.put("knowledge:tombstone", key(knowledgeFingerprint(other)), {
++    account: "local", fingerprint: knowledgeFingerprint(other), card_id: other.id, title: other.title, reason: "merged", deleted_at: 1793491202, batch: "legacy-merge" }));
++  knowledge.undo("legacy-merge");
++  expect(knowledge.cards()).toHaveLength(2);
++  expect(read(other.id).card).toMatchObject({ body: other.body, revision: 2 });
++  expect(database.list("knowledge:tombstone")).toEqual([]);
++});
++
++it("reconciles external body and header edits without resurrecting immutable history", async () => {
++  const original = add("external", { extra: ["aliases:", "  - retained"] });
++  const originalPath = file(original.id);
++  await writeFile(originalPath, renderKnowledgeCard({ ...original, body: "外部编辑正文", tags: ["外部"], links: ["link"] }));
++  expect(() => read(original.id)).toThrow("不一致");
++  expect(knowledge.reconcile()).toMatchObject({ updated: 1, changed: true, skipped: [] });
++  const saved = read(original.id).card;
++  expect(saved).toMatchObject({ body: "外部编辑正文", tags: ["外部"], links: ["link"], extra: ["aliases:", "  - retained"], revision: 2 });
++  expect(knowledge.history(original.id)[0]?.action).toBe("external-edit");
++  expect(knowledge.reconcile().changed).toBe(false);
++  expect(knowledge.cards()).toHaveLength(1);
++  // The retained external file can be edited again only while its adoption is the latest head.
++  await writeFile(originalPath, renderKnowledgeCard({ ...original, body: "外部再次编辑" }));
++  expect(knowledge.reconcile().updated).toBe(1);
++  const updated = update(read(original.id).card, "应用内较新编辑");
++  await writeFile(originalPath, renderKnowledgeCard({ ...original, body: "不能覆盖后续编辑" }));
++  expect(knowledge.reconcile().skipped.join("\n")).toContain("后续修改");
++  expect(read(original.id).card).toEqual(updated);
++});
++
++it("reconciles move, external deletion and plain Markdown adoption idempotently", async () => {
++  const card = add("moved"), moved = join(root, "knowledge/local/cards/moved.md");
++  await rename(file(card.id), moved);
++  await writeFile(join(root, "knowledge/local/cards/plain.md"), "# 随手笔记\n保留外部文件");
++  expect(knowledge.reconcile()).toMatchObject({ moved: 1, adopted: 1, changed: true });
++  expect(read(card.id).card.revision).toBe(card.revision);
++  expect(knowledge.reconcile().changed).toBe(false);
++  expect(await readFile(join(root, "knowledge/local/cards/plain.md"), "utf8")).toContain("保留外部文件");
++  await rm(moved);
++  expect(knowledge.reconcile().removed).toBe(1);
++  expect(() => knowledge.add(card, false)).toThrow("不会自动重新入库");
++  await writeFile(moved, renderKnowledgeCard(card));
++  expect(knowledge.reconcile().skipped.join("\n")).toContain("已被删除");
++  expect(knowledge.cards()).toHaveLength(1);
++});
++
++it("preserves malformed current cards and reports parse and ID errors instead of deleting or adopting them", async () => {
++  const first = add("broken"), second = add("identity");
++  await writeFile(file(first.id), "---\nid: [broken\n---\nmalformed");
++  await writeFile(file(second.id), renderKnowledgeCard({ ...second, id: "changed-id" }));
++  const report = knowledge.reconcile();
++  expect(report).toMatchObject({ removed: 0, adopted: 0, indexed: 0, changed: false });
++  expect(report.skipped).toHaveLength(2);
++  expect(knowledge.records()).toHaveLength(2);
++  expect(database.list("knowledge:tombstone")).toEqual([]);
++  expect(() => read(first.id)).toThrow();
++});
++
++it("ignores previous immutable revisions when the current file is externally removed", async () => {
++  const card = add("revision"), oldPath = file(card.id);
++  update(card, "new");
++  await rm(file(card.id));
++  expect(knowledge.reconcile().removed).toBe(1);
++  expect(await readFile(oldPath, "utf8")).toContain(card.body);
++  expect(knowledge.reconcile().changed).toBe(false);
++  expect(knowledge.cards()).toEqual([]);
++});
++
++it("refuses symlinks during reconcile without applying unrelated external edits", async () => {
++  const card = add("safe");
++  await writeFile(file(card.id), renderKnowledgeCard({ ...card, body: "changed" }));
++  await symlink(join(root, "knowledge/local/cards"), join(root, "knowledge/local/cards/escape"));
++  expect(() => knowledge.reconcile()).toThrow("符号链接");
++  expect(record(card.id).card).toEqual(card);
++  expect(database.list("knowledge:revision")).toHaveLength(1);
++});
++
++it("keeps a moved immutable head readable and preserves reformatted frontmatter receipts", async () => {
++  const card = add("immutable-move"), from = file(card.id);
++  await mkdir(join(root, "knowledge/local/cards/moved"));
++  const to = join(root, "knowledge/local/cards/moved", from.split("/").at(-1)!);
++  await rename(from, to);
++  expect(knowledge.reconcile().moved).toBe(1);
++  const original = await readFile(to, "utf8"), reformatted = original.replace('tags: []', 'tags: [] # externally formatted');
++  await writeFile(to, reformatted);
++  expect(knowledge.reconcile().changed).toBe(true);
++  expect(read(card.id).receipt).toMatchObject({ revision: card.revision, sha256: contentSHA256(reformatted) });
++  expect(knowledge.reconcile().changed).toBe(false);
++});

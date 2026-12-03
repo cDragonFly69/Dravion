@@ -1,0 +1,226 @@
+--- before/apps/desktop-client/renderer/composer-workspace.test.tsx
++++ after/apps/desktop-client/renderer/composer-workspace.test.tsx
+@@ -86,9 +86,10 @@
+   expect(container.querySelector('[role="alert"]')).not.toBeNull();
+   expect(container.querySelector<HTMLButtonElement>('.dv-composer-workspace > button')?.disabled).toBe(true);
+ });
+-it("mounts translation only once above the composer and retains lower access, model and send controls", () => {
++it("mounts translation once inside the composer above the draft and retains lower access, model and send controls", () => {
+   const source = readFileSync(new NodeURL("../../../third_party/openmausbot-ui/src/components/Composer.tsx", import.meta.url), "utf8");
+   expect(source.match(/<ComposerTranslation\b/g)).toHaveLength(1);
+-  expect(source.indexOf("<ComposerWorkspaceToolbar")).toBeLessThan(source.indexOf('<div ref={shellRef}'));
++  expect(source.indexOf("<ComposerWorkspaceToolbar")).toBeGreaterThan(source.indexOf('<div ref={shellRef}'));
++  expect(source.indexOf("<ComposerWorkspaceToolbar")).toBeLessThan(source.indexOf("<MentionTextarea"));
+   expect(source).toContain("<ApprovalChip"); expect(source).toContain("{modelControls}"); expect(source).toContain("<ComposerSendButton");
+ });
+--- before/apps/desktop-client/renderer/composer.css
++++ after/apps/desktop-client/renderer/composer.css
+@@ -5,11 +5,8 @@
+   align-items: center;
+   flex-wrap: wrap;
+   gap: 4px 10px;
+-  min-height: 43px;
+-  margin: 0 14px -1px;
+-  padding: 6px 12px 7px;
+-  border-radius: 17px 17px 0 0;
+-  background: color-mix(in srgb, var(--color-ink) 4%, var(--color-app));
++  min-height: 28px;
++  margin-bottom: 8px;
+   color: var(--color-ink-secondary);
+   font-size: 12px;
+ }
+--- before/apps/desktop-client/scripts/smoke-composer-controls.mjs
++++ after/apps/desktop-client/scripts/smoke-composer-controls.mjs
+@@ -127,17 +127,19 @@
+   const geometry = await composer.evaluate(element => {
+     const shell = element.getBoundingClientRect();
+     const input = element.querySelector("textarea").getBoundingClientRect();
++    const toolbar = element.querySelector('[role="toolbar"][aria-label="会话工作环境"]').getBoundingClientRect();
+     const tools = element.querySelector("[data-composer-tools]").getBoundingClientRect();
+     const actions = element.querySelector("[data-composer-actions]").getBoundingClientRect();
+-    return { height: shell.height, radius: getComputedStyle(element).borderRadius, inputTop: input.top, inputBottom: input.bottom,
++    return { height: shell.height, radius: getComputedStyle(element).borderRadius, toolbarTop:toolbar.top, toolbarBottom:toolbar.bottom, shellTop:shell.top, inputTop: input.top, inputBottom: input.bottom,
+       toolsTop: tools.top, actionsTop: actions.top, toolsLeft: tools.left, actionsLeft: actions.left };
+   });
+-  assert.ok(geometry.height >= 100 && geometry.height <= 112, JSON.stringify(geometry));
++  assert.ok(geometry.height >= 126 && geometry.height <= 138, JSON.stringify(geometry));
+   assert.equal(geometry.radius, "22px");
++  assert.ok(geometry.toolbarTop > geometry.shellTop && geometry.toolbarBottom <= geometry.inputTop);
+   assert.ok(geometry.inputBottom <= geometry.toolsTop && geometry.inputBottom <= geometry.actionsTop);
+   assert.ok(geometry.toolsLeft < geometry.actionsLeft);
+   await capture("composer-controls-light.png");
+-  checks.push("default composer is a 100px-class rounded rectangle, with text above attachment/permission and model/send controls");
++  checks.push("default composer is a single rounded surface containing workspace toolbar, draft and lower attachment/permission and model/send controls");
+ 
+   await open();
+   assert.deepEqual(await sources.getByRole("tab").allTextContents(), ["Claude CLI", "Codex", "DSH", "WorkBuddy", "豆包", "Pi API", "DeepSeek API"]);
+--- before/apps/desktop-client/scripts/smoke-right-panel.mjs
++++ after/apps/desktop-client/scripts/smoke-right-panel.mjs
+@@ -29,14 +29,44 @@
+     assert.equal(await page.locator('[data-chathead-controls] button').count(), 0, "会话侧栏入口固定在窗口层，聊天头部不重复渲染");
+     assert.equal(await panel.getAttribute("data-open"), "false");
+     const placement = await composer.evaluate(element => {
+-      const translation = element.parentElement.querySelector('.dv-translation-toggle').getBoundingClientRect();
++      const translation = element.querySelector('.dv-translation-toggle').getBoundingClientRect();
+       const permission = element.querySelector('[data-approval-chip]').getBoundingClientRect();
+       const textarea = element.querySelector('textarea').getBoundingClientRect();
+       return { translation: { x:translation.x,y:translation.y,bottom:translation.bottom }, permission:{x:permission.x,y:permission.y,right:permission.right}, inputTop:textarea.top };
+     });
+     assert.ok(placement.translation.bottom <= placement.inputTop);
+     assert.ok(placement.permission.y >= placement.inputTop);
++    const inspectComposerSurface = async appearance => {
++      const surface = await composer.evaluate(element => {
++        const toolbar = element.querySelector('[role="toolbar"][aria-label="会话工作环境"]');
++        const container = element.classList.contains('dv-reference-composer') ? element : toolbar.parentElement;
++        const shell = container.getBoundingClientRect(), bounds = toolbar.getBoundingClientRect();
++        const css = getComputedStyle(toolbar), input = element.querySelector('textarea').getBoundingClientRect();
++        return { height:shell.height, toolbarInside:element.contains(toolbar), background:css.backgroundColor,
++          border:css.borderWidth, radius:css.borderRadius, marginLeft:css.marginLeft, marginRight:css.marginRight,
++          toolbar:{x:bounds.x,y:bounds.y,right:bounds.right,bottom:bounds.bottom},
++          shell:{x:shell.x,y:shell.y,right:shell.right,bottom:shell.bottom}, inputTop:input.top,
++          inputInside:input.left >= shell.left && input.right <= shell.right,
++          width:container.clientWidth, scrollWidth:container.scrollWidth,
++          overflow:container.scrollWidth > container.clientWidth };
++      });
++      assert.equal(surface.toolbarInside, true);
++      assert.equal(surface.background, 'rgba(0, 0, 0, 0)');
++      assert.equal(surface.border, '0px');
++      assert.equal(surface.radius, '0px');
++      assert.equal(surface.marginLeft, '0px');
++      assert.equal(surface.marginRight, '0px');
++      assert.equal(surface.inputInside, true);
++      assert.ok(surface.toolbar.right - surface.toolbar.x > 200);
++      assert.ok(surface.toolbar.x >= surface.shell.x && surface.toolbar.right <= surface.shell.right);
++      assert.ok(surface.toolbar.y >= surface.shell.y && surface.toolbar.bottom <= surface.inputTop);
++      assert.equal(surface.overflow, false, JSON.stringify(surface));
++      geometry.push({ composerSurface:{appearance,...surface} });
++      await page.mouse.move(20, 80);
++      await composer.screenshot({ path:join(output, `composer-integrated-${appearance}.png`), animations:'disabled' });
++    };
+     await toolbar.getByRole("button", { name: /工作文件夹/ }).waitFor();
++    await inspectComposerSurface('light');
+     const leftTrigger = page.getByRole("button", { name: "导航侧栏", exact: true });
+     const leftBefore = await leftTrigger.boundingBox(), leftIcon = await leftTrigger.locator("svg").innerHTML();
+     await leftTrigger.click();
+@@ -211,6 +241,7 @@
+     await inspectTranslation("dark-enabled");
+     await translationToggle.click();
+     await until(() => translationToggle.getAttribute("aria-pressed"), value => value === "false", "深色下关闭翻译");
++    await inspectComposerSurface('dark');
+     checks.push("14px translation text; transparent 24px target without border or shadow in both themes and toggle states; Space activation and visible keyboard focus");
+     await page.emulateMedia({ reducedMotion:"reduce" });
+     assert.ok(await panel.evaluate(node => getComputedStyle(node).transitionDuration.split(',').every(value => parseFloat(value) <= 0.001)));
+@@ -221,6 +252,14 @@
+     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+     geometry.push({ narrow:bounds });
+     checks.push("light/dark, reduced motion and 900×640 viewport remain usable");
++    if (await trigger.getAttribute('aria-expanded') === 'true') await trigger.click();
++    await page.setViewportSize({ width:760,height:640 });
++    await until(() => composer.evaluate(element => !element.classList.contains('dv-reference-composer') && element.querySelector('[role="toolbar"]').getBoundingClientRect().width > 200), Boolean, '手机输入容器完成布局');
++    await inspectComposerSurface('phone-dark');
++    assert.equal(await input.inputValue(), "展开侧栏后仍保留这段草稿");
++    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
++    await capture('composer-phone-dark.png');
++    checks.push("workspace toolbar shares the composer surface without its own background, border or corners; 760px phone layout retains the draft without overflow");
+     await writeFile(join(output,"right-panel-geometry.json"), JSON.stringify(geometry,null,2)+"\n");
+     return checks;
+   } finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+--- before/third_party/openmausbot-ui/DRAVION-PATCHES.md
++++ after/third_party/openmausbot-ui/DRAVION-PATCHES.md
+@@ -1,4 +1,6 @@
+ # Dravion 对 OpenMausBot 前端的适配
++
++2026-11-23 的运行详情退出修复为 InspectorPanel 增加可见的“返回聊天”按钮、Esc 关闭和输入框焦点恢复，复用原 toggleInspector 状态及事件数据。use-panel-escape 从 Dravion 既有 panel-keyboard 提取为共享 Hook，保持菜单、模态和输入法优先。中文补齐运行详情与标签名称；固定侧栏控件的互斥协调位于 DravionExtension／RightPanel。未引入外部依赖或新的面板状态，验证见运行详情退出修复报告。
+ 
+ 2026-11-23 ModelPicker 在输入框内挂载 Dravion 自有 ComposerEffortControl 与 ComposerContextUsage：等级使用所选目录的原生档位，原 dispatch 与模型完整目录继续复用；上下文按会话、模型、连接和供应商匹配，只显示客户端报告。WireTask.context 与 store.Task 传递最近测量，独立于分页历史的累计费用。滑条、圆环、定位和无障碍操作由现有 React／CSS／Lucide 完成，未引入新依赖，见模型控件交付报告。
+ 
+@@ -76,6 +78,8 @@
+ 
+ 2026-11-23 的输入框调整在 `Composer.tsx` 顶部挂载 Dravion 的 `ComposerWorkspaceToolbar`，将已有翻译入口移至工作文件夹旁，权限、模型和发送仍使用原输入框控件。目录绑定、运行中保护和翻译 API 配置位于 Dravion 自有宿主与渲染器；未新增上游业务状态。当前文件摘要已更新，原摘要与许可保留，验收见[本轮报告](../../docs/reports/2026-11-23-translation-network-composer.md)。
+ 
++同日按用户反馈将工具栏移入原输入区表面，桌面共用原边框、底色与圆角，手机放在既有文字输入容器内。移除顶部灰条的独立背景、缩进和重叠，保留原草稿、目录、翻译与发送逻辑；未增加依赖。细化验收见[输入框整体优化](../../docs/reports/2026-11-23-composer-integrated-surface.md)。
++
+ 同轮将 `ChatView.tsx` 和 `RoomHeader.tsx` 的会话侧栏入口移到 Dravion 常驻面板层。全窗口始终只有一个固定开关，展开、收起或切换文件与工作流页面时不移动、不替换图标；上游不保留重复按钮。两份文件摘要同步更新，面板状态与键盘行为仍复用原 Dravion 实现。
+ 
+ 原版 src、shared、public 和必要的纯函数依赖保留。server、完整 Electron 主进程、enterprise、用户数据、密钥、数据库、依赖目录与 Git 元数据未导入。package.json 是 Dravion 的前端依赖清单，原 package.json 保存在 upstream-package.json。
+--- before/third_party/openmausbot-ui/patch-manifest.json
++++ after/third_party/openmausbot-ui/patch-manifest.json
+@@ -120,7 +120,7 @@
+     {
+       "path": "src/components/Composer.tsx",
+       "originalSHA256": "9b1dbbce09b02e0f34bb267ce368bd6d6b7f64afcab41e6856fd742efe9af8c3",
+-      "currentSHA256": "33afef29a86e1a27399c277b62d766d1235b733fd4824153e859fc5a3320e8cb"
++      "currentSHA256": "0bd31ff2f9db7c70e8ed5c8072c5de518f941c1c234f0ce16985f0f07b44b7e9"
+     },
+     {
+       "path": "src/components/ComposerPlusMenu.tsx",
+@@ -370,7 +370,7 @@
+     {
+       "path": "src/locales/en.json",
+       "originalSHA256": "5f98be5d231e0ece94d36d6e72b3f36fa319ce524b2ffbb36ec8f130ff6e9de7",
+-      "currentSHA256": "d83b5e69f269d71712126bc9717ad027e6372f5ac3de3d55e847964b58897eff"
++      "currentSHA256": "de7d16bc8707fd7236aebd1c0167a8cae4b9583f0de9382e1a413c69d36a6373"
+     },
+     {
+       "path": "src/locales/pt-br.json",
+@@ -385,7 +385,7 @@
+     {
+       "path": "src/locales/zh.json",
+       "originalSHA256": "ba47f5b69774ffbce670e43959a90551363325aeafa040efd7d55840e0330ded",
+-      "currentSHA256": "dce5669db7ae6fcada330af61fe606d2974b837ad9117297a5918a88fed13b84"
++      "currentSHA256": "0ebcb9fe10dcc972329e4b0fd650ee824ccf1ce559836a4ce7ed1d55a0cc6741"
+     },
+     {
+       "path": "src/state/bot-patch-queue.ts",
+@@ -466,6 +466,11 @@
+       "path": "src/lib/focus-message.ts",
+       "originalSHA256": "b4bd5cd6566381ee122d658b85c6ae6a4b0b7913095687fdf6b0cbefb0fe6c24",
+       "currentSHA256": "ee4f224146bb5826ebb949b579678a055633039e9e7f1f6376c507b1ead5db7b"
++    },
++    {
++      "path": "src/components/InspectorPanel.tsx",
++      "originalSHA256": "fe70a4a9e109f9aea34d33d8c8b4b22d1e9bcfce75eb743a96f19d7ff57782d5",
++      "currentSHA256": "3abc4acbc6fa45cc6e69a0a020a65acf29a5a04f359e2f3e13cd60684377ec52"
+     }
+   ],
+   "glueFiles": [
+@@ -488,6 +493,11 @@
+       "path": "shared/message-bookmarks.ts",
+       "currentSHA256": "eab67da0a52826aa1362ef6b98f1dc4cd40c7fc8d47dc36897d4e96ee5ebcc7a",
+       "derivedFrom": "Dravion conversation bookmark limit"
++    },
++    {
++      "path": "src/hooks/use-panel-escape.ts",
++      "derivedFrom": "apps/desktop-client/renderer/panel-keyboard.ts",
++      "currentSHA256": "28db991b1029db00a2be6cfd93c830ced047e75cff80a806009b226df5fb0bed"
+     }
+   ],
+   "removedFiles": [
+--- before/third_party/openmausbot-ui/src/components/Composer.tsx
++++ after/third_party/openmausbot-ui/src/components/Composer.tsx
+@@ -1,4 +1,4 @@
+-// Modified by Dravion, 2026-11-23: shared Orb feedback, model controls and a workspace toolbar above the existing draft.
++// Modified by Dravion, 2026-11-23: shared Orb feedback, model controls and an integrated workspace toolbar above the existing draft.
+ import { ComposerWorkspaceToolbar, TaskIsolationChoice, TaskLongRunChoice } from "@dravion/chat-tools";
+ import { ComposerTranslation, type ComposerTranslationHandle } from "@dravion/desktop-extension";
+ import { directMessageSent, roomMessageSent } from "@/lib/product-events";
+@@ -777,9 +777,6 @@
+             data-composer-backdrop
+             className={cn("pointer-events-none absolute -left-5 -right-5 bg-app", advanced ? "-bottom-3 top-1/2" : cn("top-0", simpleDock ? "-bottom-4" : "-bottom-3"))}
+           />
+-        <ComposerWorkspaceToolbar threadID={threadId} groupID={group?.id}>
+-          <ComposerTranslation control={translationControl} text={composedText} channelID={threadId} disabled={locked || attachmentPending} />
+-        </ComposerWorkspaceToolbar>
+         <div ref={shellRef} data-tour="composer" data-multiline={multiline ? "" : undefined} className={cn("dv-orb-input @container/composer relative z-[1]", !singleRow && "dv-reference-composer", singleRow ? "flex items-end gap-2" : simpleDock ? cn(SIMPLE_COMPOSER, multiline ? "rounded-[18px]" : "rounded-[22px]") : cn("rounded-2xl px-2 py-1.5", ELEVATED_FLOAT))}>
+         <OrbDecoration />
+         {singleRow && !locked && (
+@@ -800,6 +797,9 @@
+           </div>
+         )}
+         <div className={singleRow ? cn("min-w-0 flex-1 rounded-[26px] px-3 py-1.5", ELEVATED_FLOAT) : "contents"}>
++        <ComposerWorkspaceToolbar threadID={threadId} groupID={group?.id}>
++          <ComposerTranslation control={translationControl} text={composedText} channelID={threadId} disabled={locked || attachmentPending} />
++        </ComposerWorkspaceToolbar>
+         {replyTo && <ComposerReplyStrip message={replyTo} fallbackName={bot?.name} onClear={onClearReply} />}
+         {!locked && !singleRow && goal?.on && <div className="flex flex-wrap items-center gap-2 pb-2" data-task-options>
+           <TaskLongRunChoice text={text} onChange={editText} /><TaskIsolationChoice text={text} onChange={editText} />

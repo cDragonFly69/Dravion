@@ -1,0 +1,56 @@
+sidebar-tests.log
+> @dravion/desktop-client@0.1.0 test:sidebar
+> vitest run --config renderer/sidebar-workspace.vitest.config.ts
+ Test Files  1 passed (1)
+      Tests  36 passed (36)
+   Duration  1.45s (tests 43%, transform 23%, import 21%, environment 13%)
+
+desktop-tests.log
+> @dravion/desktop-client@0.1.0 test
+> vitest run --config vitest.config.ts
+ Test Files  21 passed (21)
+      Tests  320 passed (320)
+   Duration  813ms (tests 59%, import 29%, transform 8%, worker 4%)
+
+typecheck.log
+> @dravion/desktop-client@0.1.0 typecheck
+> tsc --noEmit -p tsconfig.json
+
+verify-final.log
+> verify
+> npm run check:boundaries && npm run check:licenses && npm run check:architecture && npm run test:architecture-audit && npm run typecheck && npm test
+> check:boundaries
+> node scripts/check-boundaries.mjs
+boundaries ok (2 packs checked)
+> check:licenses
+> node scripts/check-licenses.mjs
+licenses ok (51 registered sources, 3 restricted, 3 authorized)
+> check:architecture
+> node scripts/architecture-audit.mjs --check
+architecture inventory ok (60 routes, 88 Zod schemas)
+> test:architecture-audit
+> node --test scripts/architecture-audit.test.mjs
+> typecheck
+> tsc -b
+> test
+> vitest run
+ Test Files  50 passed (50)
+      Tests  568 passed (568)
+   Duration  16.17s (tests 85%, import 12%, transform 2%)
+
+package.log
+> @dravion/desktop-client@0.1.0 package:mac
+> npm run build:native && node scripts/build-macos-bridges.mjs && node scripts/prepare-pi-sidecar.mjs && npm run build && node scripts/prepare-resources.mjs && electron-builder --mac dir --arm64 --publish never
+> @dravion/desktop-client@0.1.0 build:native
+> node scripts/build-native.mjs
+Build complete! (0.59秒)
+Build complete! (0.18秒)
+Build complete! (0.18秒)
+> @dravion/desktop-client@0.1.0 build
+> npm run build:ui && npm run build:host
+> @dravion/desktop-client@0.1.0 build:ui
+> vite build
+✓ built in 17.69s
+> @dravion/desktop-client@0.1.0 build:host
+> node scripts/build-host.mjs
+MAC_PACKAGE_VERIFIED /Users/dragonfly/codeproject/Dravion/apps/desktop-client/release/mac-arm64/Dravion.app

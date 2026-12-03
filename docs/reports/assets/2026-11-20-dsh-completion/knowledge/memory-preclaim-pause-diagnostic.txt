@@ -1,0 +1,50 @@
+
+> @dravion/desktop-client@0.1.0 test
+> vitest run --config vitest.config.ts test/workspace-memory-runtime.test.ts -t explicitly blocks a second
+
+
+ RUN  v5.0.5 /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+
+ ❯ test/workspace-memory-runtime.test.ts (17 tests | 1 failed | 16 skipped) 1065ms
+   × explicitly blocks a second frozen queue after a real memory change without silently renewing its grant 1065ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/workspace-memory-runtime.test.ts > explicitly blocks a second frozen queue after a real memory change without silently renewing its grant
+AssertionError: expected [ …(2) ] to be 1 // Object.is equality
+
+- Expected:
+1
+
++ Received:
+[
+  "执行准备失败，未发出调用：原冻结提示与记忆上下文不一致，未替换原工作。",
+  "执行准备失败，未发出调用：原冻结提示与记忆上下文不一致，未替换原工作。",
+]
+
+ ❯ test/workspace-memory-runtime.test.ts:109:97
+    107|   await expect.poll(() => f.requests.length).toBe(1);
+    108|   read.resolve(f.snapshot());
+    109|   await expect.poll(() => f.agent.calls.length || queued.map(work => b…
+       |                                                                                                 ^
+    110|   const stale = queued.find(work => work.assignmentID !== f.agent.call…
+    111|   await expect.poll(() => blocked(f.runtime, stale)).toContain("权限、记忆或…
+
+Caused by: Error: Matcher did not succeed in time.
+ ❯ test/workspace-memory-runtime.test.ts:109:3
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 16 skipped (17)
+   Start at  14:57:03
+   Duration  1.42s (tests 82%, import 13%, transform 5%)
+
+npm error Lifecycle script `test` failed with error:
+npm error code 1
+npm error path /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+npm error workspace @dravion/desktop-client@0.1.0
+npm error location /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+npm error command failed
+npm error command sh -c vitest run --config vitest.config.ts test/workspace-memory-runtime.test.ts -t 'explicitly blocks a second'

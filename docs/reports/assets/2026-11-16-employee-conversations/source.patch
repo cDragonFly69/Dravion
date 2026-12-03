@@ -1,0 +1,922 @@
+--- a/apps/desktop-client/renderer/chat-tools.tsx
++++ b/apps/desktop-client/renderer/chat-tools.tsx
+@@ -3,7 +3,9 @@
+ import { useStore } from "@/state/store";
+ import { browserScope } from "../shared/chat-scope";
+ import { artifactsOf } from "../shared/artifacts";
++import { EmployeeConversations } from "./EmployeeConversations";
+ import "./desktop-api";
++export { EmployeeConversationWorkspace } from "./EmployeeConversations";
+ export { ProjectTeamControls } from "./ProjectTeamControls";
+ export { EffortRepairNotice } from "./effort-repair";
+ export { PublicProgressRow } from "./chat-progress";
+@@ -23,6 +25,7 @@
+     return () => window.removeEventListener("dravion:terminal-visibility", changed);
+   }, []);
+   return <span className="dv-chat-tools">
++    <EmployeeConversations />
+     <button type="button" className="dv-chat-tool" aria-label="生成文件" title={`文件、阶段资料与规格（最近 ${artifacts.length} 个文件）`}
+       onClick={() => window.dispatchEvent(new CustomEvent("dravion:artifacts-open", { detail: { threadID } }))}><Files size={17} /></button>
+     {window.ogb?.platform === "darwin" && threadID.startsWith("task:") && <button type="button" className="dv-chat-tool" aria-label="任务轨迹" title="任务轨迹"
+--- a/apps/desktop-client/renderer/chat-notices.vitest.config.ts
++++ b/apps/desktop-client/renderer/chat-notices.vitest.config.ts
+@@ -8,7 +8,9 @@
+   define: desktopConfig.define,
+   esbuild: { jsx: "automatic" },
+   test: {
+-    include: ["apps/desktop-client/renderer/effort-repair.test.tsx",
++    include: ["apps/desktop-client/renderer/employee-conversations.test.tsx",
++      "apps/desktop-client/renderer/employee-conversation-restore.test.tsx",
++      "apps/desktop-client/renderer/effort-repair.test.tsx",
+       "apps/desktop-client/renderer/artifact-preview.test.tsx",
+       "apps/desktop-client/renderer/artifact-thread.test.ts",
+       "apps/desktop-client/renderer/chat-progress.test.tsx",
+--- a/apps/desktop-client/scripts/smoke-electron.mjs
++++ b/apps/desktop-client/scripts/smoke-electron.mjs
+@@ -32,6 +32,7 @@
+ import { smokeExecutionNotices } from "./smoke-execution-notices.mjs";
+ import { recordExecutionNotices } from "./record-execution-notices.mjs";
+ import { smokeEmployeeSelection } from "./smoke-employee-selection.mjs";
++import { smokeEmployeeConversations } from "./smoke-employee-conversations.mjs";
+ import { localDSHFixtureEnvironment, smokeLocalDSH } from "./smoke-local-dsh.mjs";
+ import { smokeDSHPlugins } from "./smoke-dsh-plugins.mjs";
+ import { smokeWorkEvidence } from "./smoke-work-evidence.mjs";
+@@ -62,10 +63,11 @@
+ const recordExecution = process.argv.includes("--record-execution-notices");
+ const recordWalkthrough = process.argv.includes("--record-walkthrough");
+ const employeeSelection = process.argv.includes("--employee-selection");
++const employeeConversations = process.argv.includes("--employee-conversations");
+ const localDSH = process.argv.includes("--local-dsh");
+ const dshPlugins = process.argv.includes("--dsh-plugins");
+ const workEvidence = process.argv.includes("--work-evidence");
+-if ([macFeatures,avatarGreetings,interactionEffects,characterAvatars,composerControls,regressionFixes,workspace,browserOverlays,uiRefinement,projectTeam,botSkills,projectCard,githubConnector,messageActions,artifacts,toolImages,turnChanges,localPlugins,knowledgeReceipt,executionNotices,recordExecution,recordWalkthrough,employeeSelection,localDSH,dshPlugins,workEvidence].filter(Boolean).length > 1) throw new Error("每次运行只选择一组专项验收。");
++if ([macFeatures,avatarGreetings,interactionEffects,characterAvatars,composerControls,regressionFixes,workspace,browserOverlays,uiRefinement,projectTeam,botSkills,projectCard,githubConnector,messageActions,artifacts,toolImages,turnChanges,localPlugins,knowledgeReceipt,executionNotices,recordExecution,recordWalkthrough,employeeSelection,employeeConversations,localDSH,dshPlugins,workEvidence].filter(Boolean).length > 1) throw new Error("每次运行只选择一组专项验收。");
+ if (localDSH && process.platform !== "darwin") throw new Error("本地 DSH 桌面验收目前仅支持 macOS。");
+ const ownedPIDs = new Set();
+ if (development && process.env.DRAVION_SMOKE_BINARY) throw new Error("开发验收与打包验收不能同时指定。");
+@@ -159,6 +161,8 @@
+     checks = await smokeWorkEvidence({ page, snapshot, until, output });
+   } else if (localDSH) {
+     checks = await smokeLocalDSH({ page, snapshot, until, output });
++  } else if (employeeConversations) {
++    checks = await smokeEmployeeConversations({ page, snapshot, until, output });
+   } else if (employeeSelection) {
+     checks = await smokeEmployeeSelection({ page, snapshot, until, output });
+   } else if (recordExecution || recordWalkthrough) {
+@@ -275,7 +279,7 @@
+     checks.push("no unexpected API server errors");
+   }
+   result = { result: "passed", platform: process.platform, packaged: permissions.host.packaged, development, fixture: true, usedRealModel: false,
+-    usedRealDSH: localDSH || dshPlugins, suite: dshPlugins ? "dsh-plugins" : workEvidence ? "work-evidence" : localDSH ? "local-dsh" : employeeSelection ? "employee-selection" : recordWalkthrough ? "record-walkthrough" : recordExecution ? "record-execution-notices" : executionNotices ? "execution-notices" : knowledgeReceipt ? "knowledge-receipt" : macFeatures ? "mac-features" : avatarGreetings ? "avatar-greetings" : interactionEffects ? "interaction-effects" : characterAvatars ? "character-avatars" : composerControls ? "composer-controls" : regressionFixes ? "regression-fixes" : workspace ? "workspace" : browserOverlays ? "browser-overlays" : uiRefinement ? "ui-refinement" : projectTeam ? "project-team" : botSkills ? "bot-skills" : projectCard ? "project-card" : githubConnector ? "github-connector" : messageActions ? "message-actions" : artifacts ? "artifacts" : toolImages ? "tool-images" : turnChanges ? "turn-changes" : localPlugins ? "local-plugins" : "baseline", checks: [...checks, "no renderer exceptions"] };
++    usedRealDSH: localDSH || dshPlugins, suite: dshPlugins ? "dsh-plugins" : workEvidence ? "work-evidence" : localDSH ? "local-dsh" : employeeConversations ? "employee-conversations" : employeeSelection ? "employee-selection" : recordWalkthrough ? "record-walkthrough" : recordExecution ? "record-execution-notices" : executionNotices ? "execution-notices" : knowledgeReceipt ? "knowledge-receipt" : macFeatures ? "mac-features" : avatarGreetings ? "avatar-greetings" : interactionEffects ? "interaction-effects" : characterAvatars ? "character-avatars" : composerControls ? "composer-controls" : regressionFixes ? "regression-fixes" : workspace ? "workspace" : browserOverlays ? "browser-overlays" : uiRefinement ? "ui-refinement" : projectTeam ? "project-team" : botSkills ? "bot-skills" : projectCard ? "project-card" : githubConnector ? "github-connector" : messageActions ? "message-actions" : artifacts ? "artifacts" : toolImages ? "tool-images" : turnChanges ? "turn-changes" : localPlugins ? "local-plugins" : "baseline", checks: [...checks, "no renderer exceptions"] };
+ } catch (error) {
+   const page = browser?.contexts().flatMap(context => context.pages()).find(page => page.url().startsWith("http://127.0.0.1:"));
+   if (page && fixtureDirectory) {
+--- a/apps/desktop-client/host/server.ts
++++ b/apps/desktop-client/host/server.ts
+@@ -94,6 +94,15 @@
+   let timer: NodeJS.Timeout | undefined;
+   let failure: string | undefined;
+   let closing: Promise<void> | undefined;
++  const selectionWrites = new Map<string, Promise<unknown>>();
++  function changeSelection<T>(owner: string, change: () => Promise<T>): Promise<T> {
++    const previous = selectionWrites.get(owner) ?? Promise.resolve();
++    const result = previous.then(change, change);
++    selectionWrites.set(owner, result);
++    const release = () => { if (selectionWrites.get(owner) === result) selectionWrites.delete(owner); };
++    void result.then(release, release);
++    return result;
++  }
+   async function refresh(): Promise<void> {
+     if (refreshing) { again = true; return refreshing; }
+     refreshing = (async () => {
+@@ -372,19 +381,27 @@
+       }
+       if (suffix === "tasks" && method === "POST" && kind === "bots") {
+         z.object({}).strict().parse(await body(request));
+-        const bot = selected(kind, id).entity;
+-        const employeeID = id === "assistant" ? raw.assistant.settings?.employeeID : id;
+-        if (!employeeID) throw new HostError("先选择一位回答员工。", 409);
+-        const projectID = id === "assistant" ? raw.assistant.settings?.projectID : raw.employees.find(employee => employee.role.id === employeeID)?.profile.projectID;
+-        const channel = await command<{ id: string; name: string }>("channel.create", { name: bot.name + " · 新聊天", purpose: "旁聊", leadID: employeeID, memberIDs: [employeeID], ...(projectID ? { projectID } : {}) });
+-        const threads = raw.ui[`threads:${id}`] ? z.array(z.object({ channelID: z.string(), title: z.string() })).parse(JSON.parse(raw.ui[`threads:${id}`]!)) : [];
+-        await saveUI(`threads:${id}`, [...threads, { channelID: channel.id, title: channel.name }]); await saveUI(`selected:${id}`, channel.id);
+-        json(response, { bot: selected(kind, id).entity }); return;
++        const bot = await changeSelection(`${kind}:${id}`, async () => {
++          const current = selected(kind, id).entity;
++          const employeeID = id === "assistant" ? raw.assistant.settings?.employeeID : id;
++          if (!employeeID) throw new HostError("先选择一位回答员工。", 409);
++          const projectID = id === "assistant" ? raw.assistant.settings?.projectID : raw.employees.find(employee => employee.role.id === employeeID)?.profile.projectID;
++          const channel = await command<{ id: string; name: string }>("channel.create", { name: "新会话 " + (current.tasks?.length ?? 1), purpose: "旁聊", leadID: employeeID, memberIDs: [employeeID], ...(projectID ? { projectID } : {}) });
++          const threads = raw.ui[`threads:${id}`] ? z.array(z.object({ channelID: z.string(), title: z.string() })).parse(JSON.parse(raw.ui[`threads:${id}`]!)) : [];
++          await saveUI(`threads:${id}`, [...threads, { channelID: channel.id, title: channel.name }]); await saveUI(`selected:${id}`, channel.id);
++          return selected(kind, id).entity;
++        });
++        json(response, { bot }); return;
+       }
+       if (suffix.startsWith("tasks/") && method === "POST") {
+         z.object({}).strict().parse(await body(request));
+-        const threadID = decodeURIComponent(suffix.slice(6)); selected(kind!, id, threadID);
+-        await saveUI(`selected:${id}`, threadID); json(response, { [kind === "bots" ? "bot" : "group"]: selected(kind!, id).entity }); return;
++        const threadID = decodeURIComponent(suffix.slice(6));
++        const entity = await changeSelection(`${kind}:${id}`, async () => {
++          selected(kind!, id, threadID);
++          await saveUI(`selected:${id}`, threadID);
++          return selected(kind!, id).entity;
++        });
++        json(response, { [kind === "bots" ? "bot" : "group"]: entity }); return;
+       }
+       if (suffix.startsWith("tasks/") && method === "PATCH") {
+         const threadID = decodeURIComponent(suffix.slice(6)), p = await body(request); selected(kind!, id, threadID);
+--- a/apps/desktop-client/host/projection.ts
++++ b/apps/desktop-client/host/projection.ts
+@@ -402,10 +402,11 @@
+   const selection = modelSelection(role);
+   const tasks: WireTask[] = threads.map(thread => {
+     const activity = threadActivity(thread.channelID, raw), messages = threadMessages(thread.channelID, raw);
++    const updatedAt = messages.at(-1)?.at ?? createdAt(thread.channelID, raw);
+     return { threadId: thread.channelID, title: thread.title, createdAt: createdAt(thread.channelID, raw),
+       ...threadPreferences(thread.channelID, raw), modelSelection: selection, followsBotModel: true,
+       busy: activity.busy, activity: activity.activity, ...(activity.turnStartedAt === undefined ? {} : { turnStartedAt: activity.turnStartedAt }),
+-      unread: unread(thread.channelID, raw), updatedAt: messages.at(-1)?.at ?? createdAt(thread.channelID, raw) };
++      unread: unread(thread.channelID, raw), updatedAt, lastThreadOrderAt: updatedAt };
+   });
+   const threadId = selectedThread(id, tasks.map(task => task.threadId), raw), activity = threadActivity(threadId, raw);
+   const messages = threadMessages(threadId, raw);
+--- a/apps/desktop-client/test/server.test.ts
++++ b/apps/desktop-client/test/server.test.ts
+@@ -48,6 +48,12 @@
+     if (method === "snapshot") result = this.raw;
+     else if (method === "model.catalog") result = this.catalog;
+     else if (method === "messages") result = this.history;
++    else if (method === "channel.create") {
++      const channel = { id: "side-" + (this.raw.channels.length + 1), name: params.name as string, purpose: params.purpose as string,
++        leadID: params.leadID as string, memberIDs: params.memberIDs as string[], createdAt: WHEN,
++        ...(params.projectID ? { projectID: params.projectID as string } : {}) };
++      this.raw.channels.push(channel); result = channel;
++    }
+     else if (method === "ui.set") this.raw.ui[params.key as string] = params.value as string;
+     else if (method === "assistant.name") this.raw.assistant.name = params.name as string;
+     else if (method === "role.patch") {
+@@ -177,6 +183,72 @@
+   return { runtime, root, renderer, server };
+ }
+ 
++describe("employee conversation ownership", () => {
++  type BotResult = { bot: { id: string; threadId: string; tasks: { threadId: string; title: string }[]; messages: { text?: string }[] } };
++  const create = (server: Server) => call<BotResult>(server, "/api/bots/engineer/tasks", { method: "POST", body: {} });
++  const select = (server: Server, id: string, thread: string) => call<BotResult>(server, `/api/bots/${id}/tasks/${encodeURIComponent(thread)}`, { method: "POST", body: {} });
++
++  it("creates separate threads, resumes the old messages and restores selection from the same host state", async () => {
++    const { runtime, server } = await start();
++    const first = await create(server), second = await create(server);
++    expect(first.status).toBe(200); expect(second.status).toBe(200);
++    const firstID = first.json.bot.threadId, secondID = second.json.bot.threadId;
++    expect(firstID).not.toBe(secondID);
++    expect(second.json.bot.tasks.map(task => task.title)).toEqual(["日常聊天", "新会话 1", "新会话 2"]);
++    expect(runtime.raw.channels.map(channel => channel.memberIDs)).toEqual([[ROLE.id], [ROLE.id]]);
++    const send = await call(server, "/api/bots/engineer/messages", { method: "POST", body: { threadId: firstID, sendId: "resume-1", text: "旧会话继续" } });
++    expect(send.status).toBe(200);
++    expect((await select(server, "engineer", secondID)).json.bot.messages).toEqual([]);
++    expect((await select(server, "engineer", firstID)).json.bot.messages.map(message => message.text)).toEqual(["旧会话继续"]);
++    const restarted = await start(runtime);
++    const restored = await call<{ bots: BotResult["bot"][]; groups: { id: string }[] }>(restarted.server, "/api/bots");
++    expect(restored.status).toBe(200);
++    expect(restored.json.bots.find(bot => bot.id === ROLE.id)?.threadId).toBe(firstID);
++    expect(restored.json.bots.find(bot => bot.id === ROLE.id)?.tasks).toHaveLength(3);
++    expect(restored.json.groups).toEqual([]);
++  });
++
++  it("rejects opening and sending to another bot's thread", async () => {
++    const { runtime, server } = await start();
++    const created = await create(server), thread = created.json.bot.threadId;
++    const writes = runtime.writes.length;
++    expect((await select(server, "assistant", thread)).status).toBe(409);
++    expect((await call(server, "/api/bots/assistant/messages", { method: "POST", body: { threadId: thread, sendId: "foreign", text: "不应发送" } })).status).toBe(409);
++    expect(runtime.writes).toHaveLength(writes);
++  });
++
++  it("keeps both conversations when two creation requests overlap", async () => {
++    const { runtime, server } = await start();
++    const request = runtime.request.bind(runtime);
++    vi.spyOn(runtime, "request").mockImplementation(async (method, params) => {
++      const result = await request(method, params);
++      if (method === "channel.create" || method === "ui.set") await new Promise(resolve => setTimeout(resolve, 5));
++      return result;
++    });
++    const created = await Promise.all([create(server), create(server)]);
++    expect(created.map(response => response.status)).toEqual([200, 200]);
++    const all = await call<{ bots: BotResult["bot"][] }>(server, "/api/bots");
++    expect(all.status).toBe(200);
++    const tasks = all.json.bots.find(bot => bot.id === ROLE.id)!.tasks;
++    expect(tasks.map(task => task.threadId).toSorted()).toEqual(["dm:engineer", ...created.map(response => response.json.bot.threadId)].toSorted());
++    expect(new Set(tasks.map(task => task.title)).size).toBe(3);
++  });
++
++  it("reports a rejected creation and lets the next request proceed", async () => {
++    const { runtime, server } = await start();
++    const request = runtime.request.bind(runtime);
++    let reject = true;
++    vi.spyOn(runtime, "request").mockImplementation(async (method, params) => {
++      if (method === "channel.create" && reject) { reject = false; throw new HostError("保存会话失败", 503); }
++      return request(method, params);
++    });
++    const results = await Promise.all([create(server), create(server)]);
++    expect(results.map(response => response.status)).toEqual([503, 200]);
++    expect(results[0]!.text).toContain("保存会话失败");
++    expect(results[1]!.json.bot.tasks).toHaveLength(2);
++  });
++});
++
+ describe("native-backed compatibility routes", () => {
+   it("lists original receipt identities and persists read flags without approving a receipt", async () => {
+     const runtime = new MemoryRuntime();
+--- a/apps/desktop-client/test/projection.test.ts
++++ b/apps/desktop-client/test/projection.test.ts
+@@ -300,7 +300,8 @@
+     raw.messages["side-1"] = [message({ id: "side-user", channelID: "side-1", text: "私有旁聊", assignmentIDs: [] })];
+     let projected = projectSnapshot(raw);
+     expect(projected.bots[1]?.threadId).toBe("side-1");
+-    expect(projected.bots[1]?.tasks?.find(task => task.threadId === "side-1")).toMatchObject({ title: "保存的标题", pinned: true });
++    expect(projected.bots[1]?.tasks?.find(task => task.threadId === "side-1")).toMatchObject({ title: "保存的标题", pinned: true,
++      lastThreadOrderAt: new Date(raw.messages["side-1"]![0]!.createdAt).getTime() });
+     expect(projected.bots[1]?.messages[0]?.text).toBe("私有旁聊");
+     expect(projected.groups.map(group => group.id)).toEqual(["group-1"]);
+     raw.ui["selected:engineer"] = "group-1";
+--- a/third_party/openmausbot-ui/src/components/Sidebar.tsx
++++ b/third_party/openmausbot-ui/src/components/Sidebar.tsx
+@@ -8,7 +8,6 @@
+ import { approvalModeFor } from "../../shared/approval-mode";
+ import { liveActivityLabel, sidebarMessage } from "@/lib/live-activity";
+ import { SidebarWorkingStep } from "./SidebarWorkingStep";
+-import { openBotRow } from "@/state/thread-navigation";
+ import { llmThreadTitlesEnabled } from "@/lib/feature-flags";
+ 
+ import { BotAvatar } from "./Avatar";
+@@ -868,7 +867,7 @@
+     if (renaming) return;
+     const insideRenameInput = event.target instanceof HTMLInputElement;
+     if (botListItemPointerIntent(event.type, insideRenameInput) === "select") {
+-      openBotRow(dispatch, bot, showThreads, selected);
++      openBot(dispatch, bot, true);
+     }
+   };
+ 
+@@ -897,7 +896,7 @@
+           if (drag && stepKey(event)) { event.preventDefault(); drag.step(bot.id, stepKey(event)!); return; }
+           if (event.key === "Enter" || event.key === " ") {
+             event.preventDefault();
+-            openBotRow(dispatch, bot, showThreads, selected);
++            openBot(dispatch, bot, true);
+           }
+         }}
+         onContextMenu={onContextMenu}
+--- a/third_party/openmausbot-ui/src/components/SidebarTiles.tsx
++++ b/third_party/openmausbot-ui/src/components/SidebarTiles.tsx
+@@ -6,8 +6,7 @@
+ import { t } from "@/lib/i18n";
+ import { useLiveMedia } from "@/lib/live-call-media";
+ import { stateForBot } from "@/lib/mascot";
+-import { useShowThreads } from "@/lib/thread-preferences";
+-import { api, openBotRow, useStore, type Bot } from "@/state/store";
++import { api, openBot, useStore, type Bot } from "@/state/store";
+ import { useChiefStepOpen } from "@/lib/default-bot";
+ 
+ import { BotAvatar } from "./Avatar";
+@@ -26,7 +25,6 @@
+ 
+ export const SidebarBotTile = memo(function SidebarBotTile({ primary = false, drag, dragging, drop, prevId, nextId, ...row }: TileProps) {
+   const { bot, selected, deleting, mascotMotion, pendingQueued, instances, liveCall, dispatch, onMenu, renameRequest } = row;
+-  const showThreads = useShowThreads();
+   const liveMedia = useLiveMedia();
+   const remoteClient = typeof window !== "undefined" && window.ogb?.remoteClient?.active === true;
+   const [renaming, setRenaming] = useState(false);
+@@ -38,7 +36,7 @@
+   const status = waiting ? t("sidebar.preview.waiting") : working ? t("chat.activity.working") : teammateWait ? t("sidebar.preview.waitingOnTeammate") : queued ? t("task.queued") : "";
+   const label = [bot.name, bot.chiefOfStaff ? t("sidebar.bot.chiefOfStaff") : "", onLiveCall ? t("call.live.badge") : "", status, unread ? t("task.unread") : ""].filter(Boolean).join(" · ");
+   const reorder = pinnedCircleDragHandlers(bot.id, { drag, dragging, prevId, nextId });
+-  const open = () => openBotRow(dispatch, bot, showThreads, selected);
++  const open = () => openBot(dispatch, bot, true);
+   const rename = (name: string) => {
+     if (!remoteClient) return dispatch({ type: "updateBot", botId: bot.id, patch: { name } });
+     void api(`/api/bots/${bot.id}/profile`, { method: "PATCH", body: JSON.stringify({ name }) })
+--- a/third_party/openmausbot-ui/DRAVION-PATCHES.md
++++ b/third_party/openmausbot-ui/DRAVION-PATCHES.md
+@@ -1,4 +1,6 @@
+ # Dravion 对 OpenMausBot 前端的适配
++
++2026-11-15 的员工多会话入口复用原 `filterTasks`、`orderedThreadList`、相对时间与 Store 的新建／切换动作，界面位于 `apps/desktop-client/renderer/EmployeeConversations.tsx`。`ChatView.tsx` 只增加页面容器，打开时左侧显示会话列表，右侧保留同一个聊天、历史分页与输入框，切换后列表不关闭。`Sidebar.tsx` 与 `SidebarTiles.tsx` 通过既有 `openBot` 保留员工上次选中的会话；`store.tsx` 移除隐藏会话树时在首次加载强制回主会话的 effect，使宿主恢复的选择保持有效。消息、草稿、调用和线程身份沿用原路径，没有第二份业务存储。回归及隔离窗口证据见 `docs/reports/2026-11-16-employee-conversations.md`。
+ 
+ 2026-11-14 的员工选择修复将 `Sidebar.tsx` 员工行的头像恢复为整行聊天入口的一部分，移除单独打开详情的按钮和事件。鼠标点击、Enter 和空格统一走既有聊天选择；顶部聊天标题、菜单和私人 Bot 的明确详情入口继续保留。复用原头像、工作状态与导航，不增加详情状态。验证见 `docs/reports/2026-11-14-workbuddy-session-and-employee-selection.md`。
+ 
+--- a/third_party/openmausbot-ui/patch-manifest.json
++++ b/third_party/openmausbot-ui/patch-manifest.json
+@@ -2,7 +2,7 @@
+   "schemaVersion": 1,
+   "upstreamCommit": "f9c25dd2400c62e7e322c894cef32b5203096cbf",
+   "importedOn": "2026-11-10",
+-  "patchedOn": "2026-11-14",
++  "patchedOn": "2026-11-15",
+   "baselineManifest": "source-manifest.json",
+   "notes": "DRAVION-PATCHES.md",
+   "originalFileCount": 2190,
+@@ -85,7 +85,7 @@
+     {
+       "path": "src/components/ChatView.tsx",
+       "originalSHA256": "62ed8f135893e9e1b339646c391046e2004ecfde1226160134bbe2b9ff26019f",
+-      "currentSHA256": "55383740ba4a21b3177896661b6c5e773abf950718017fceef9238adc6ee13ee"
++      "currentSHA256": "5d7effc4c39b7b42458d7581c9bdc41d52d17e78f1c6fbc73173ed6c220d5b97"
+     },
+     {
+       "path": "src/components/CodeBlock.tsx",
+@@ -155,7 +155,7 @@
+     {
+       "path": "src/components/Sidebar.tsx",
+       "originalSHA256": "33408975c537649a241a63b44c7740b75d7afff75eb01441d25c5868d281de84",
+-      "currentSHA256": "5560f898974001b47c6b7fdb179866dafaa0825b8fc8173268ff002e4c4bdb8c"
++      "currentSHA256": "92883febe4247456baae0a1736fd02fd1ef9df85c5c0f87c64b3b105385c92a0"
+     },
+     {
+       "path": "src/components/SidebarConnectApps.test.ts",
+@@ -185,7 +185,7 @@
+     {
+       "path": "src/components/SidebarTiles.tsx",
+       "originalSHA256": "b2b8157cb93a8ea19dce803396dc4151a06b3328c29a87c4c6f37f6e9c676611",
+-      "currentSHA256": "f3e438fc33fc0e7df19d65397d52a05a7377df37840afd06661c322606222a4f"
++      "currentSHA256": "d673565900e587df5a9625c512e4d9c752408b580d760616b6e6aea93871c1c2"
+     },
+     {
+       "path": "src/components/SimpleModelMenu.tsx",
+@@ -340,7 +340,7 @@
+     {
+       "path": "src/state/store.tsx",
+       "originalSHA256": "75b030a0312c7cd0d5db28d1d7ae2b733f913b2c43fcff2e56bcd54ee9036d03",
+-      "currentSHA256": "2ee294837e2ef7b1cb3ed0ea51d94d059231d5e4686e547bb4fd9415f023d897"
++      "currentSHA256": "1fb1fa033a40c841e2ee8b7b94d978f688fffa853a62a359b1b0b475160f90bd"
+     },
+     {
+       "path": "src/styles.css",
+--- a/apps/desktop-client/renderer/sidebar-workspace.test.tsx
++++ b/apps/desktop-client/renderer/sidebar-workspace.test.tsx
+@@ -231,6 +231,23 @@
+     expect(currentState.selectedId).toBe(project.id);
+   });
+ 
++  it("reopens the employee's selected conversation when the sidebar thread tree is hidden", async () => {
++    const remembered = employee("engineer", { mainThreadId: "dm:engineer", threadId: "side-engineer", tasks: [
++      { threadId: "dm:engineer", title: "日常聊天", createdAt: 1, unread: true },
++      { threadId: "side-engineer", title: "新会话 1", createdAt: 2 },
++    ] });
++    await draw({ ...baseState(), selectedId: assistant.id, bots: bots.map(bot => bot.id === remembered.id ? remembered : bot) });
++    const row = container.querySelector<HTMLElement>('[data-sidebar-bot-row="engineer"]')!;
++    await click(row);
++    expect(actions).toContainEqual({ type: "select", id: remembered.id });
++    expect(actions.some(action => action.type === "switchTask")).toBe(false);
++    expect(currentState.bots.find(bot => bot.id === remembered.id)?.threadId).toBe("side-engineer");
++    actions.length = 0;
++    for (const key of ["Enter", " "]) await act(async () => row.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
++    expect(actions.filter(action => action.type === "select")).toHaveLength(2);
++    expect(actions.some(action => action.type === "switchTask")).toBe(false);
++  });
++
+   it("keeps avatar details separate from body and keyboard chat activation", async () => {
+     await draw();
+     const tile = container.querySelector<HTMLElement>('[data-sidebar-tile="primary"]')!;
+--- a/third_party/openmausbot-ui/src/state/store.tsx
++++ b/third_party/openmausbot-ui/src/state/store.tsx
+@@ -20,7 +20,7 @@
+ import type { NotificationLogEntry } from "../../shared/notification";
+ import { isNotificationFeedAction, reduceNotificationFeed, type NotificationFeedAction } from "./notification-feed";
+ import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
+-import { botOpensTo, closeTrayUnlessShown, closeUnpinnedTray, openBot, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
++import { closeTrayUnlessShown, closeUnpinnedTray, openThread, visibleNotificationThread, withRememberedTrayPin } from "./thread-navigation";
+ import { patchGroupTask } from "./thread-edits";
+ import type { EngineInstall } from "./engine-install";
+ import { optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
+@@ -2934,14 +2934,6 @@
+     };
+     return wrapped;
+   }, [botPatchQueue]);
+-
+-  const launched = useRef(false);
+-  useEffect(() => {
+-    if (!state.hydrated || launched.current) return;
+-    launched.current = true;
+-    const bot = state.bots.find((candidate) => candidate.id === state.selectedId);
+-    if (bot && state.activeView === "chat" && botOpensTo(bot, showThreads) !== bot.threadId) openBot(dispatch, bot, showThreads);
+-  }, [state.hydrated, state.bots, state.selectedId, state.activeView, showThreads, dispatch]);
+ 
+   useEffect(() => {
+     let alive = true;
+--- a/third_party/openmausbot-ui/src/components/ChatView.tsx
++++ b/third_party/openmausbot-ui/src/components/ChatView.tsx
+@@ -1,6 +1,6 @@
+ // Modified by Dravion, 2026-11-12: native terminal dock, scoped browser controls, and model controls in the composer.
+ import { createContext, memo, use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode } from "react";
+-import { DravionChatTools, EffortRepairNotice, PublicProgressRow, TerminalDockMount, TurnChangesCard } from "@dravion/chat-tools";
++import { DravionChatTools, EffortRepairNotice, EmployeeConversationWorkspace, PublicProgressRow, TerminalDockMount, TurnChangesCard } from "@dravion/chat-tools";
+ import { useAdvancedMode } from "@/lib/interface-mode";
+ import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
+ import { ThreadLinkContext } from "@/components/ThreadLinkMenu";
+@@ -1018,6 +1018,7 @@
+ 
+   return (
+     <ThreadLinkContext value={threadLink}>
++    <EmployeeConversationWorkspace key={profile.id} bot={profile}>
+     <main className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
+       <CallOverlay bot={bot} />
+       <GlassScrollFrame className="flex-1 [--glass-tint:var(--color-app)]">
+@@ -1308,6 +1309,7 @@
+       </GlassScrollFrame>
+       <TerminalDockMount />
+     </main>
++    </EmployeeConversationWorkspace>
+     </ThreadLinkContext>
+   );
+ }
+--- /dev/null
++++ b/apps/desktop-client/renderer/EmployeeConversations.tsx
+@@ -0,0 +1,132 @@
++import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
++import { ArrowLeft, Check, MessageSquare, Plus, Search } from "lucide-react";
++import { useStore, type Bot } from "@/state/store";
++import { filterTasks } from "@/components/TaskPicker";
++import { formatUpdatedAt, orderedThreadList, threadRecency, threadUpdatedLabel, useRelativeNow } from "@/components/SidebarThreadRow";
++import { localizedTaskTitle } from "@/lib/task-title";
++import { imeComposing } from "@/lib/send-key";
++import { button } from "./controls";
++import "./employee-conversations.css";
++
++type ConversationWorkspace = {
++  bot: Bot; open: boolean; creating: boolean; error: string;
++  create: () => void; choose: (threadId: string) => void; toggle: () => void; close: () => void;
++  trigger: RefObject<HTMLButtonElement | null>;
++};
++const WorkspaceContext = createContext<ConversationWorkspace | null>(null);
++
++export function EmployeeConversationWorkspace({ bot, children }: { bot: Bot; children: ReactNode }) {
++  const { dispatch } = useStore();
++  const [open, setOpen] = useState(false);
++  const [creating, setCreating] = useState(false);
++  const [error, setError] = useState("");
++  const pending = useRef(false);
++  const mounted = useRef(true);
++  const trigger = useRef<HTMLButtonElement>(null);
++
++  useEffect(() => {
++    mounted.current = true;
++    return () => { mounted.current = false; };
++  }, []);
++
++  function create() {
++    if (pending.current) return;
++    pending.current = true;
++    setCreating(true);
++    setError("");
++    dispatch({ type: "newTask", botId: bot.id,
++      onCreated: () => {
++        pending.current = false;
++        if (mounted.current) setCreating(false);
++      },
++      onError: message => {
++        pending.current = false;
++        if (mounted.current) { setCreating(false); setError(message); setOpen(true); }
++      },
++    });
++  }
++
++  function close() { setOpen(false); trigger.current?.focus(); }
++  function choose(threadId: string) {
++    if (threadId !== bot.threadId) dispatch({ type: "switchTask", botId: bot.id, threadId });
++  }
++
++  const workspace = { bot, open, creating, error, create, choose, close, toggle: () => setOpen(value => !value), trigger };
++  return <WorkspaceContext.Provider value={workspace}>
++    <div className="dv-conversation-workspace" data-dv-conversations={open ? "open" : undefined}
++      role={open ? "region" : undefined} aria-label={open ? `${bot.name}的会话` : undefined}>
++      {open && <ConversationList workspace={workspace} />}
++      <div className="dv-conversation-history" data-conversation-history>{children}</div>
++    </div>
++  </WorkspaceContext.Provider>;
++}
++
++export function EmployeeConversations() {
++  const workspace = useContext(WorkspaceContext);
++  if (!workspace || workspace.bot.id === "assistant") return null;
++  const { bot, open, creating, create, toggle, trigger } = workspace;
++  return <>
++    {!open && <button type="button" className="dv-conversation-trigger" aria-label="新建会话" title="为当前员工新建会话"
++      disabled={creating} aria-busy={creating} onClick={create}>
++      <Plus size={15} aria-hidden="true" /><span>{creating ? "正在创建…" : "新建会话"}</span>
++    </button>}
++    <button ref={trigger} type="button" className="dv-conversation-trigger" aria-label="会话" title={`查看${bot.name}的所有会话`}
++      aria-expanded={open} aria-controls={open ? "dv-conversations-list" : undefined} onClick={toggle}>
++      <MessageSquare size={15} aria-hidden="true" /><span>会话</span><span className="dv-conversation-count">{bot.tasks?.length ?? 0}</span>
++    </button>
++  </>;
++}
++
++function ConversationList({ workspace }: { workspace: ConversationWorkspace }) {
++  const { bot, creating, error, create, choose, close } = workspace;
++  const list = useRef<HTMLElement>(null);
++  const [query, setQuery] = useState("");
++  const now = useRelativeNow();
++  const tasks = orderedThreadList(bot.tasks ?? []);
++  const visible = filterTasks(tasks, query);
++
++  return <aside ref={list} className="dv-conversations-sidebar" aria-label="当前员工的会话列表"
++    onKeyDown={event => {
++      if (event.key === "Escape" && !imeComposing(event.nativeEvent)) { event.preventDefault(); event.stopPropagation(); close(); }
++    }}>
++    <header className="dv-conversations-header">
++      <button type="button" className="dv-conversations-back" aria-label="关闭会话列表" onClick={close}>
++        <ArrowLeft size={16} aria-hidden="true" /><span>返回员工</span>
++      </button>
++      <h2>会话<span>{tasks.length}</span></h2>
++      <p title={bot.name}>{bot.name}</p>
++    </header>
++    <div className="dv-conversations-create"><button type="button" className={button} aria-label="新建会话" disabled={creating} aria-busy={creating} onClick={create}>
++      <Plus size={15} aria-hidden="true" />{creating ? "正在创建…" : "新建会话"}
++    </button></div>
++    <div className="dv-conversations-search">
++      <Search size={16} aria-hidden="true" />
++      <input autoFocus aria-label="搜索当前员工的会话" placeholder="搜索会话" value={query} onChange={event => setQuery(event.target.value)}
++        onKeyDown={event => {
++          if (imeComposing(event.nativeEvent)) return;
++          if (event.key === "Enter" && visible[0]) { event.preventDefault(); choose(visible[0].threadId); }
++          if (event.key === "ArrowDown") { event.preventDefault(); list.current?.querySelector<HTMLButtonElement>("[data-conversation-row]")?.focus(); }
++        }} />
++    </div>
++    {error && <p role="alert" className="dv-error dv-conversations-error">{error}</p>}
++    <ul id="dv-conversations-list" className="dv-conversations-list" aria-label="当前员工的会话">
++      {visible.map(task => {
++        const active = task.threadId === bot.threadId;
++        const updated = threadRecency(task);
++        const status = task.busy ? "进行中" : task.activity === "waiting-on-you" ? "待回复" : task.activity === "no-signal" ? "执行待确认" : task.unread ? "未读" : "";
++        return <li key={task.threadId}><button type="button" className="dv-conversation-row" data-conversation-row={task.threadId}
++          aria-current={active ? "page" : undefined} onClick={() => choose(task.threadId)}>
++          <span className="dv-conversation-symbol"><MessageSquare size={16} aria-hidden="true" /></span>
++          <span className="dv-conversation-label"><span className="dv-conversation-title">{localizedTaskTitle(task.title)}</span>
++            <span className="dv-conversation-meta">
++              {status && <span>{status}</span>}
++              {updated > 0 && <time dateTime={new Date(updated).toISOString()} title={formatUpdatedAt(updated)}>{threadUpdatedLabel(updated, now)}</time>}
++            </span>
++          </span>
++          {active && <Check className="dv-conversation-current" size={15} aria-label="当前会话" />}
++        </button></li>;
++      })}
++      {!visible.length && <li className="dv-conversations-empty">{query.trim() ? "没有找到匹配的会话" : "还没有会话，创建一个开始聊天。"}</li>}
++    </ul>
++  </aside>;
++}
+--- /dev/null
++++ b/apps/desktop-client/renderer/employee-conversations.css
+@@ -0,0 +1,33 @@
++.dv-conversation-workspace { display:flex; flex:1; min-width:0; min-height:0; height:100%; background:var(--color-app); }
++.dv-conversation-history { display:flex; flex:1; min-width:0; min-height:0; }
++#root:has([data-dv-conversations="open"]) aside[data-sidebar] { display:none; }
++.dv-conversation-trigger { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:30px; padding:0 9px; border:1px solid color-mix(in srgb,var(--color-hairline) 55%,transparent); border-radius:999px; color:var(--color-ink-secondary); font-size:12px; white-space:nowrap; cursor:pointer; -webkit-app-region:no-drag; }
++.dv-conversation-trigger:hover,.dv-conversation-trigger[aria-expanded=true] { background:var(--color-raised); color:var(--color-ink); }
++.dv-conversation-trigger:disabled { opacity:.5; cursor:wait; }
++.dv-conversation-trigger:focus-visible,.dv-conversations-sidebar button:focus-visible { outline:2px solid var(--color-focus); outline-offset:-2px; }
++.dv-conversation-count { font-size:11px; opacity:.7; font-variant-numeric:tabular-nums; }
++.dv-conversations-sidebar { display:flex; flex-direction:column; flex:0 0 280px; min-height:0; border-right:1px solid color-mix(in srgb,var(--color-hairline) 65%,transparent); background:var(--color-panel); color:var(--color-ink); font-size:13px; }
++.dv-conversations-header { flex-shrink:0; padding:18px 20px 16px; }
++.dv-conversations-back { display:inline-flex; align-items:center; gap:7px; margin:0 0 24px -5px; padding:5px; border-radius:7px; color:var(--color-ink-secondary); font-size:12px; cursor:pointer; -webkit-app-region:no-drag; }
++.dv-conversations-back:hover { background:var(--color-raised); color:var(--color-ink); }
++.dv-conversations-header h2 { display:flex; align-items:baseline; gap:9px; margin:0; font-size:21px; font-weight:600; }
++.dv-conversations-header h2 span { color:var(--color-ink-secondary); font-size:12px; font-weight:400; font-variant-numeric:tabular-nums; }
++.dv-conversations-header p { margin:7px 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--color-ink-secondary); }
++.dv-conversations-create { flex-shrink:0; padding:0 16px 12px; }
++.dv-conversations-create button { width:100%; justify-content:center; min-height:36px; }
++.dv-conversations-search { display:flex; flex-shrink:0; align-items:center; gap:8px; margin:0 16px 14px; padding:9px 10px; border:1px solid var(--color-hairline); border-radius:9px; color:var(--color-ink-secondary); background:var(--color-app); }
++.dv-conversations-search:focus-within { border-color:var(--color-ink-secondary); }
++.dv-conversations-search input { min-width:0; width:100%; outline:none; background:transparent; color:var(--color-ink); font:inherit; }
++.dv-conversations-list { flex:1; min-height:0; overflow-y:auto; list-style:none; margin:0; padding:0 10px 16px; }
++.dv-conversation-row { display:flex; align-items:center; gap:10px; width:100%; padding:13px 10px; border-radius:11px; text-align:left; cursor:pointer; color:var(--color-ink); }
++.dv-conversation-row:hover { background:color-mix(in srgb,var(--color-raised) 65%,transparent); }
++.dv-conversation-row[aria-current] { background:var(--color-raised); }
++.dv-conversation-symbol { display:grid; place-items:center; flex:none; width:24px; color:var(--color-ink-secondary); }
++.dv-conversation-label { flex:1; min-width:0; }
++.dv-conversation-title { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:500; }
++.dv-conversation-meta { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-height:17px; margin-top:5px; font-size:11px; color:var(--color-ink-secondary); }
++.dv-conversation-current { flex:none; color:var(--color-ink-secondary); }
++.dv-conversations-empty { padding:30px 12px; text-align:center; color:var(--color-ink-secondary); font-size:13px; line-height:1.7; }
++.dv-conversations-error { margin:0 16px 12px; }
++@media(max-width:1050px) { .dv-conversations-sidebar { flex-basis:230px; } }
++@media(max-width:700px) { .dv-conversations-sidebar { flex-basis:190px; } .dv-conversations-header { padding-inline:14px; } .dv-conversations-create { padding-inline:10px; } .dv-conversations-search { margin-inline:10px; } }
+--- /dev/null
++++ b/apps/desktop-client/renderer/employee-conversations.test.tsx
+@@ -0,0 +1,127 @@
++import { act, useState } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { initialState, reducer, StoreContext, type Action, type AppState, type Bot } from "@/state/store";
++import { EmployeeConversations, EmployeeConversationWorkspace } from "./EmployeeConversations";
++
++const employee = (id: string, extra: Partial<Bot> = {}): Bot => ({
++  id, name: id, threadId: `dm:${id}`, title: "", description: "", notifications: false,
++  color: "green", unread: false, modelSelection: { instanceId: "fixture", model: "fixture" }, messages: [], ...extra,
++});
++const bot = employee("engineer", { name: "工程师", busy: true, tasks: [
++  { threadId: "dm:engineer", title: "日常聊天", createdAt: 100, lastThreadOrderAt: 400, updatedAt: 400 },
++  { threadId: "side-1", title: "检查登录问题", createdAt: 200, lastThreadOrderAt: 200, updatedAt: 200 },
++  { threadId: "side-2", title: "界面讨论", createdAt: 300, lastThreadOrderAt: 300, updatedAt: 300 },
++] });
++const other = employee("designer", { tasks: [{ threadId: "designer-side", title: "其他员工的私聊", createdAt: 500, busy: true }] });
++let root: Root, container: HTMLDivElement, currentState: AppState;
++let select: (id: string) => void;
++const actions: Action[] = [];
++const refresh = async () => {};
++
++function Harness() {
++  const [state, setState] = useState<AppState>({ ...initialState, selectedId: bot.id, activeView: "chat", bots: [bot, other] });
++  currentState = state;
++  select = id => setState(previous => ({ ...previous, selectedId: id }));
++  const dispatch = (action: Action) => { actions.push(action); setState(previous => reducer(previous, action)); };
++  const selected = state.bots.find(candidate => candidate.id === state.selectedId)!;
++  return <StoreContext.Provider value={{ state, dispatch, flushBotPatches: async () => null, refreshInstances: refresh, refreshModels: refresh }}>
++    <EmployeeConversationWorkspace key={selected.id} bot={selected}>
++      <EmployeeConversations />
++      <textarea aria-label="当前聊天草稿" defaultValue="保留原草稿" />
++    </EmployeeConversationWorkspace>
++  </StoreContext.Provider>;
++}
++const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(element => element.getAttribute("aria-label") === label)!;
++const click = async (element: HTMLElement) => { expect(element).not.toBeNull(); await act(async () => element.click()); };
++const rows = () => [...container.querySelectorAll<HTMLButtonElement>("[data-conversation-row]")];
++const panel = () => container.querySelector('[data-dv-conversations="open"]');
++const input = () => container.querySelector<HTMLInputElement>("input")!;
++const search = async (query: string) => {
++  await act(async () => {
++    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(), query);
++    input().dispatchEvent(new Event("input", { bubbles: true }));
++  });
++};
++
++beforeEach(async () => {
++  actions.length = 0;
++  localStorage.clear();
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
++  await act(async () => root.render(<Harness />));
++});
++afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
++
++describe("employee conversations", () => {
++  it("opens only this employee's conversations in recent order with the current one marked", async () => {
++    expect(panel()).toBeNull();
++    expect(button("新建会话").disabled).toBe(false);
++    await click(button("会话"));
++    expect(rows().map(row => row.dataset.conversationRow)).toEqual(["dm:engineer", "side-2", "side-1"]);
++    expect(rows()[0]?.getAttribute("aria-current")).toBe("page");
++    expect(container.textContent).not.toContain("其他员工的私聊");
++    expect(container.querySelector("h2")?.textContent).toBe("会话3");
++  });
++
++  it("keeps the list open after selecting a conversation and preserves the original chat surface", async () => {
++    const draft = container.querySelector("textarea");
++    button("会话").focus();
++    await click(button("会话")); await search("登录");
++    expect(rows()).toHaveLength(1);
++    await act(async () => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
++    expect(actions).toEqual([{ type: "switchTask", botId: bot.id, threadId: "side-1" }]);
++    expect(panel()).not.toBeNull();
++    expect(input().value).toBe("登录");
++    expect(container.querySelector("textarea")).toBe(draft);
++    expect(currentState.bots[0]?.tasks).toHaveLength(3);
++    await click(button("关闭会话列表"));
++    expect(panel()).toBeNull();
++    expect(document.activeElement).toBe(button("会话"));
++    expect(container.querySelector("textarea")).toBe(draft);
++    expect(draft?.value).toBe("保留原草稿");
++  });
++
++  it("keeps IME confirmation separate from choosing a search result and shows an empty search", async () => {
++    await click(button("会话")); await search("登录");
++    await act(async () => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true })));
++    expect(actions).toEqual([]); expect(panel()).not.toBeNull();
++    await search("未找到"); expect(rows()).toHaveLength(0);
++    expect(container.textContent).toContain("没有找到匹配的会话");
++  });
++
++  it("reopening the current conversation leaves the list and history in place", async () => {
++    await click(button("会话")); await click(rows()[0]!);
++    expect(actions).toEqual([]); expect(panel()).not.toBeNull();
++    expect(currentState.bots[0]).toEqual(bot);
++  });
++
++  it("creates once while pending, exposes failures and allows retry without discarding the old conversation", async () => {
++    await act(async () => { button("新建会话").click(); button("新建会话").click(); });
++    expect(actions).toHaveLength(1); expect(button("新建会话").disabled).toBe(true);
++    const creation = actions[0]; if (creation?.type !== "newTask") throw new Error("Missing creation action");
++    expect(creation.botId).toBe(bot.id);
++    await act(async () => creation.onError?.("保存失败，请重试"));
++    expect(container.querySelector('[role="alert"]')?.textContent).toBe("保存失败，请重试");
++    expect(currentState.bots[0]).toEqual(bot);
++    await click(button("新建会话"));
++    const retry = actions[1]; if (retry?.type !== "newTask") throw new Error("Missing retry action");
++    await act(async () => retry.onCreated?.());
++    expect(button("新建会话").disabled).toBe(false); expect(panel()).not.toBeNull();
++    expect(container.querySelector('[role="alert"]')).toBeNull();
++  });
++
++  it("dismisses stale content when the selected employee changes", async () => {
++    await click(button("会话")); await search("登录");
++    await act(async () => select(other.id));
++    expect(panel()).toBeNull();
++    await click(button("会话"));
++    expect(input().value).toBe(""); expect(rows().map(row => row.dataset.conversationRow)).toEqual(["designer-side"]);
++  });
++
++  it("closes the list with Escape and returns focus to its trigger", async () => {
++    await click(button("会话"));
++    await act(async () => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
++    expect(panel()).toBeNull(); expect(document.activeElement).toBe(button("会话"));
++  });
++});
+--- /dev/null
++++ b/apps/desktop-client/renderer/employee-conversation-restore.test.tsx
+@@ -0,0 +1,35 @@
++import { act, type Dispatch } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import { initialState, StoreProvider, useStore, type Action, type AppState, type Bot } from "@/state/store";
++
++const bot: Bot = { id: "engineer", name: "工程师", threadId: "side-engineer", mainThreadId: "dm:engineer",
++  title: "", description: "", color: "green", notifications: false, unread: false, messages: [],
++  modelSelection: { instanceId: "fixture", model: "fixture" }, tasks: [
++    { threadId: "dm:engineer", title: "日常聊天", createdAt: 1 }, { threadId: "side-engineer", title: "新会话 1", createdAt: 2 },
++  ] };
++class OfflineEvents { onopen = null; onerror = null; onmessage = null; close() {} }
++const original = { bots: initialState.bots, selectedId: initialState.selectedId };
++let root: Root, container: HTMLDivElement, state: AppState, dispatch: Dispatch<Action>;
++let requests: ReturnType<typeof vi.fn<typeof fetch>>;
++function Probe() { ({ state, dispatch } = useStore()); return null; }
++
++beforeEach(async () => {
++  localStorage.clear(); localStorage.setItem("omb-show-threads", "0");
++  Object.assign(initialState, { bots: [bot], selectedId: bot.id });
++  requests = vi.fn<typeof fetch>(() => new Promise(() => {}));
++  vi.stubGlobal("fetch", requests); vi.stubGlobal("EventSource", OfflineEvents); vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
++  await act(async () => root.render(<StoreProvider><Probe /></StoreProvider>));
++});
++afterEach(async () => {
++  await act(async () => root.unmount()); container.remove(); Object.assign(initialState, original); localStorage.clear(); vi.unstubAllGlobals();
++});
++
++it("keeps the host's selected employee conversation after hydration with the sidebar tree hidden", async () => {
++  await act(async () => dispatch({ type: "hydrate", bots: [bot], groups: [], sections: [], computerControl: {} }));
++  expect(state.hydrated).toBe(true);
++  expect(state.bots[0]?.threadId).toBe("side-engineer");
++  expect(state.bots[0]?.switchingTo).toBeUndefined();
++  expect(requests.mock.calls.filter(([url, options]) => String(url).includes("/tasks/") && options?.method === "POST")).toEqual([]);
++});
+--- /dev/null
++++ b/apps/desktop-client/scripts/smoke-employee-conversations.mjs
+@@ -0,0 +1,144 @@
++import assert from "node:assert/strict";
++import { writeFile } from "node:fs/promises";
++import { join } from "node:path";
++
++export async function smokeEmployeeConversations({ page, snapshot, until, output }) {
++  assert.equal((await snapshot()).fixture, true);
++  const checks = [], geometry = [];
++  const projected = () => page.evaluate(async () => {
++    const response = await fetch("/api/bots");
++    if (!response.ok) throw new Error(await response.text());
++    return response.json();
++  });
++  const employee = state => state.bots.find(bot => bot.id === "engineer");
++  const composer = () => page.locator('[data-tour="composer"]').first().locator("textarea");
++  const name = employee(await projected()).name;
++  const workspace = page.getByRole("region", { name: `${name}的会话`, exact: true });
++  const list = page.getByRole("complementary", { name: "当前员工的会话列表", exact: true });
++  const history = () => page.locator("[data-conversation-history]");
++  const picker = () => page.getByRole("button", { name: "会话", exact: true });
++  const open = async () => {
++    if (await picker().getAttribute("aria-expanded") !== "true") await picker().click();
++    await workspace.waitFor();
++  };
++  const close = async () => {
++    await list.getByRole("button", { name: "关闭会话列表", exact: true }).click();
++    await until(() => workspace.count(), count => count === 0, "返回员工导航");
++  };
++  const select = async threadId => {
++    await open();
++    await page.locator(`[data-conversation-row="${threadId}"]`).click();
++    await until(projected, state => employee(state)?.threadId === threadId, "打开原会话");
++    await until(() => page.locator('[data-conversation-row][aria-current="page"]').getAttribute("data-conversation-row"), id => id === threadId, "左侧当前项跟随会话选择");
++    assert.equal(await list.isVisible(), true);
++    assert.equal(await history().locator('[data-tour="composer"]').count(), 1);
++  };
++  const sent = async (threadId, text) => until(snapshot, raw => raw.messages[threadId]?.some(message => message.authorKind === "user" && message.text === text), "消息保存到当前会话");
++  const replied = async (threadId, text) => until(snapshot, raw => {
++    const rows = raw.messages[threadId] ?? [], user = rows.find(message => message.authorKind === "user" && message.text === text);
++    return user && rows.some(message => message.authorKind === "employee" && message.seq > user.seq);
++  }, "原会话接回执行结果");
++
++  await page.getByRole("tab", { name: "员工", exact: true }).click();
++  await page.locator('[data-sidebar-bot-row="engineer"]').click();
++  await picker().waitFor();
++  const main = employee(await projected()).threadId;
++  const mainText = "请在这段日常会话中检查项目。";
++  await composer().fill(mainText); await composer().press("Enter"); await sent(main, mainText);
++  await page.getByRole("button", { name: "新建会话", exact: true }).click();
++  const first = employee(await until(projected, state => employee(state)?.tasks.length === 2 && employee(state)?.threadId !== main, "新建独立会话"));
++  const side = first.threadId;
++  assert.equal(first.messages.length, 0);
++  await until(() => composer().inputValue(), text => text === "", "新会话使用空白输入框");
++  assert.equal(await page.getByText(mainText, { exact: true }).count(), 0);
++  const sideText = "这里单独讨论发布计划。";
++  await composer().fill(sideText); await composer().press("Enter"); await replied(side, sideText); await replied(main, mainText);
++  const firstReplies = await snapshot();
++  assert.equal(firstReplies.messages[side].filter(message => message.authorKind === "user").length, 1);
++  assert.equal(firstReplies.messages[main].filter(message => message.authorKind === "user").length, 1);
++  checks.push("运行中的日常会话可新建独立会话；后台回复仍进入原会话，消息互不混入");
++
++  await composer().fill("这条发布草稿先留在当前会话。");
++  await select(main);
++  await page.getByText(mainText, { exact: true }).waitFor();
++  assert.equal(await page.getByText(sideText, { exact: true }).count(), 0);
++  await until(() => composer().inputValue(), text => text === "", "旧会话恢复自己的输入框");
++  const continuation = "继续上面的项目检查，并保留原会话。";
++  await composer().fill(continuation);
++  await select(side);
++  await until(() => composer().inputValue(), text => text === "这条发布草稿先留在当前会话。", "切换后恢复独立草稿");
++  await select(main);
++  await until(() => composer().inputValue(), text => text === continuation, "旧会话草稿没有丢失");
++  await composer().press("Enter"); await replied(main, continuation);
++  assert.equal(employee(await projected()).tasks.length, 2);
++  await history().getByText(mainText, { exact: true }).waitFor();
++  await history().getByText(continuation, { exact: true }).waitFor();
++  checks.push("左侧列表保持展开；右侧查看同一会话的多轮历史并直接续聊，各会话分别恢复草稿");
++
++  await list.getByRole("button", { name: "新建会话", exact: true }).click();
++  const third = employee(await until(projected, state => employee(state)?.tasks.length === 3 && employee(state)?.threadId !== main, "从会话列表新建"));
++  assert.notEqual(third.threadId, side);
++  assert.equal(await list.isVisible(), true);
++  await close();
++  await page.locator('[data-sidebar-bot-row="architect"]').click();
++  await page.getByRole("button", { name: "新建会话", exact: true }).click();
++  await until(projected, state => state.bots.find(bot => bot.id === "architect")?.tasks.length === 2, "另一个员工独立新建");
++  await page.locator('[data-sidebar-bot-row="engineer"]').click();
++  await open();
++  assert.equal(await list.locator("[data-conversation-row]").count(), 3);
++  await list.getByRole("textbox", { name: "搜索当前员工的会话" }).fill("新会话 1");
++  assert.equal(await list.locator("[data-conversation-row]").count(), 1);
++  await list.getByRole("textbox", { name: "搜索当前员工的会话" }).press("Enter");
++  await until(projected, state => employee(state)?.threadId === side, "搜索并继续旧会话");
++  await history().getByText(sideText, { exact: true }).waitFor();
++  assert.equal(await list.getByRole("textbox", { name: "搜索当前员工的会话" }).inputValue(), "新会话 1");
++  checks.push("会话列表只包含当前员工，支持搜索、当前项标记与列表内新建");
++
++  await page.reload(); await page.getByText("隔离预览", { exact: true }).waitFor();
++  await page.getByRole("tab", { name: "员工", exact: true }).click();
++  await page.locator('[data-sidebar-bot-row="engineer"]').click();
++  await page.getByText(sideText, { exact: true }).waitFor();
++  assert.equal(employee(await projected()).threadId, side);
++  checks.push("重载界面后，会话列表、选中会话与历史消息从宿主恢复");
++
++  for (const [appearance, suffix] of [["浅色", "light"], ["深色", "dark"]]) {
++    await page.getByRole("button", { name: "应用设置", exact: true }).click();
++    await page.getByRole("radio", { name: appearance, exact: true }).click(); await page.keyboard.press("Escape");
++    await page.screenshot({ path: join(output, `employee-conversation-${suffix}.png`), animations: "disabled" });
++    await open();
++    const measured = await workspace.evaluate(element => {
++      const box = element.getBoundingClientRect();
++      const sidebar = element.querySelector("aside").getBoundingClientRect();
++      const records = element.querySelector("[data-conversation-history]").getBoundingClientRect();
++      return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: innerWidth, height: innerHeight,
++        sidebar: { left: sidebar.left, right: sidebar.right, width: sidebar.width },
++        records: { left: records.left, right: records.right, width: records.width },
++        count: element.querySelectorAll("[data-conversation-row]").length,
++        current: element.querySelector('[data-conversation-row][aria-current="page"]')?.getAttribute("data-conversation-row") };
++    });
++    assert.ok(measured.left >= 0 && measured.right <= measured.width && measured.top >= 0 && measured.bottom <= measured.height);
++    assert.ok(measured.right - measured.left >= measured.width - 100, "会话页应使用窗口的主要宽度");
++    assert.ok(measured.sidebar.right <= measured.records.left && measured.records.width >= 450, "会话列表在左，完整记录在右");
++    assert.equal(measured.count, 3); assert.equal(measured.current, side);
++    geometry.push({ appearance, ...measured });
++    await page.screenshot({ path: join(output, `employee-conversations-${suffix}.png`), animations: "disabled" });
++    await list.getByRole("textbox", { name: "搜索当前员工的会话" }).press("Escape");
++    assert.equal(await picker().evaluate(element => document.activeElement === element), true);
++  }
++  await page.setViewportSize({ width: 800, height: 640 });
++  await open(); await select(main);
++  await history().getByText(continuation, { exact: true }).waitFor();
++  const narrow = await workspace.boundingBox(); assert.ok(narrow && narrow.x >= 0 && narrow.y >= 0 && narrow.x + narrow.width <= 800 && narrow.y + narrow.height <= 640);
++  const narrowList = await list.boundingBox(), narrowHistory = await history().boundingBox();
++  assert.ok(narrowList && narrowHistory && narrowList.x + narrowList.width <= narrowHistory.x && narrowHistory.width >= 450);
++  await page.screenshot({ path: join(output, "employee-conversations-narrow.png"), animations: "disabled" });
++  await close();
++  assert.equal(await page.locator('[data-sidebar-bot-row="engineer"]').isVisible(), true);
++  await history().getByText(continuation, { exact: true }).waitFor();
++  checks.push("浅色、深色与窄窗口均为完整双栏；返回员工保留当前记录，Escape 返回会话按钮焦点");
++
++  const final = employee(await projected());
++  await writeFile(join(output, "conversations.json"), JSON.stringify({ fixture: true, usedRealModel: false, checks, geometry,
++    selected: final.threadId, tasks: final.tasks.map(task => ({ threadId: task.threadId, title: task.title })) }, null, 2) + "\n");
++  return checks;
++}

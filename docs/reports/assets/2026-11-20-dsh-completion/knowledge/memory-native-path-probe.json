@@ -1,0 +1,14 @@
+{
+  "command": [
+    "env",
+    "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer",
+    "swift",
+    "-e",
+    "import Foundation\nlet fm = FileManager.default\nlet home = fm.temporaryDirectory.appendingPathComponent(\"dravion-memory-path-\" + UUID().uuidString)\ntry fm.createDirectory(at: home.appendingPathComponent(\".codex/memories\"), withIntermediateDirectories: true)\ndefer { try? fm.removeItem(at: home) }\nlet canonical = home.resolvingSymlinksInPath().standardizedFileURL\nlet root = canonical.appendingPathComponent(\".codex\").resolvingSymlinksInPath().standardizedFileURL\ntry \"fixture\".write(to: root.appendingPathComponent(\"memories/MEMORY.md\"), atomically: true, encoding: .utf8)\nprint(\"home\", home.path, \"canonical\", canonical.path, \"root\", root.path)\nfor url in try fm.contentsOfDirectory(at: root.appendingPathComponent(\"memories\"), includingPropertiesForKeys: nil) { print(\"child\", url.path, \"canonical\", url.resolvingSymlinksInPath().standardizedFileURL.path) }\n"
+  ],
+  "cwd": "/Users/dragonfly/codeproject/Dravion",
+  "seconds": 0.269,
+  "hardTimeoutSeconds": 60,
+  "timedOut": false,
+  "exitCode": 0
+}

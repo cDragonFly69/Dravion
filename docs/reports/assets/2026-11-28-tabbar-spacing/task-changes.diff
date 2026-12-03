@@ -1,0 +1,1559 @@
+--- a/src/renderer/src/App.tsx
++++ b/src/renderer/src/App.tsx
+@@ -56,7 +56,7 @@
+     ? 'var(--workspace-tab-row-height)'
+     : WINDOW_CONTROLS_HEIGHT
+   const layoutStyle: React.CSSProperties & Record<`--${string}`, string> = {
+-    '--collapsed-sidebar-header-width': `${layout.collapsedSidebarHeaderWidth}px`,
++    '--left-titlebar-overhang': `${layout.leftTitlebarOverhang}px`,
+     ...(compactWorkspaceChrome && { '--app-header-height': windowControlsHeight })
+   }
+   const floatingWorkspace = useFloatingWorkspacePanel()
+--- a/src/renderer/src/assets/main.css
++++ b/src/renderer/src/assets/main.css
+@@ -247,11 +247,11 @@
+ }
+ 
+ :root {
+-  --workspace-tab-row-height: 40px;
++  --workspace-tab-row-height: 44px;
+   /* How far a split divider's invisible grab area reaches past its visible line. */
+   --divider-grab-reach: 7px;
+   --divider-hover-delay: 200ms;
+-  --app-header-height: 44px;
++  --app-header-height: 48px;
+   --app-font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+   --font-sans: var(--app-font-family);
+   --font-mono:
+@@ -1111,7 +1111,7 @@
+ @media (pointer: coarse) {
+   :root {
+     --workspace-tab-row-height: 48px;
+-    --app-header-height: 48px;
++    --app-header-height: 52px;
+   }
+   [data-orca-status-bar] :is(button, [role='button']) {
+     min-height: 44px;
+@@ -1575,8 +1575,8 @@
+ }
+ 
+ .titlebar {
+-  height: 36px;
+-  min-height: 36px;
++  height: var(--app-header-height);
++  min-height: var(--app-header-height);
+   display: flex;
+   flex-direction: row;
+   align-items: center;
+@@ -1587,22 +1587,34 @@
+   user-select: none;
+ }
+ 
+-/* Reserve the same 36px baseline (4px drag strip + 32px tabs) for macOS traffic lights and sidebar chrome. */
++/* The header includes the 4px window-drag strip above the workspace tabs. */
+ .titlebar-left {
+   height: var(--app-header-height);
+   min-height: var(--app-header-height);
+   display: flex;
+   flex-direction: row;
+   align-items: center;
+-  overflow: hidden;
++  overflow: visible;
+   flex-shrink: 0;
+   /* Why: in workspace view this strip sits directly above the worktree
+      sidebar — match its surface so the left column reads as one panel. */
+   background: var(--worktree-sidebar);
+-  /* Use inset shadow instead of border to preserve 36px content height and y=18 alignment with native traffic lights. */
++  /* Inset shadow leaves the full header height available for controls. */
+   box-shadow: inset 0 -1px 0 var(--border);
+   -webkit-app-region: drag;
+   user-select: none;
++}
++
++/* Controls can extend above the workspace without resizing the sidebar below them.
++   The measured overhang is reserved by the top-left tab group. */
++.titlebar-left:not(.titlebar-left-floating) {
++  contain: inline-size;
++  z-index: 10;
++}
++
++.titlebar-left > [data-titlebar-left-controls] {
++  background: inherit;
++  box-shadow: inherit;
+ }
+ 
+ /* Why: when the sidebar is collapsed this header floats over the tab strip,
+--- a/src/renderer/src/app-shell/chrome/TitlebarLeftControls.tsx
++++ b/src/renderer/src/app-shell/chrome/TitlebarLeftControls.tsx
+@@ -133,10 +133,11 @@
+   useTitlebarControlFocusHandoff(controlsRef)
+ 
+   return (
+-    // Measure the whole row for tab-strip spacing. w-max prevents the collapsed w-0 wrapper shrinking Windows text to one glyph.
++    // Measure the controls at their usable width, including any overhang beyond the sidebar.
+     <div
+       ref={onToggleCodeSidebar ? undefined : layout.titlebarLeftControlsRef}
+-      className={`flex h-full shrink-0 items-center${
++      data-titlebar-left-controls=""
++      className={`flex h-full min-w-max shrink-0 items-center${
+         onToggleCodeSidebar || layout.leftTitlebarChromeLayout.isFloating ? ' w-max' : ' w-full'
+       }`}
+     >
+@@ -223,7 +224,7 @@
+       <CodeModeToggle />
+       {!onToggleCodeSidebar && shouldShowWorktreeHistoryControls(layout.activeView) && (
+         // Collapsed headers shrink-wrap, so ml-auto alone cannot leave a history-button gutter.
+-        <div className="ml-auto mr-3 flex items-center pl-2">
++        <div className="ml-auto mr-3 flex items-center gap-1 pl-2">
+           <Tooltip>
+             <TooltipTrigger asChild>
+               <Button
+--- a/src/renderer/src/app-shell/chrome/use-app-chrome-layout.ts
++++ b/src/renderer/src/app-shell/chrome/use-app-chrome-layout.ts
+@@ -93,7 +93,7 @@
+   }, [sidebarOpen, rightSidebarOpen])
+ 
+   const titlebarLeftControlsRef = useRef<HTMLDivElement | null>(null)
+-  const [collapsedSidebarHeaderWidth, setCollapsedSidebarHeaderWidth] = useState(0)
++  const [leftTitlebarOverhang, setLeftTitlebarOverhang] = useState(0)
+   useLayoutEffect(() => {
+     const controls = titlebarLeftControlsRef.current
+     if (!controls) {
+@@ -101,7 +101,14 @@
+     }
+ 
+     const updateWidth = (): void => {
+-      setCollapsedSidebarHeaderWidth(controls.getBoundingClientRect().width)
++      // The sidebar resizes in the DOM before its saved width changes. Measure its live
++      // header, so tabs clear the controls during a drag as well as after mouseup.
++      const availableWidth = sidebarOpen
++        ? (controls.parentElement?.getBoundingClientRect().width ?? 0)
++        : appRailVisible
++          ? APP_RAIL_WIDTH
++          : 0
++      setLeftTitlebarOverhang(Math.max(0, controls.getBoundingClientRect().width - availableWidth))
+     }
+ 
+     updateWidth()
+@@ -109,13 +116,19 @@
+       updateWidth()
+     })
+     observer.observe(controls)
++    if (controls.parentElement) {
++      observer.observe(controls.parentElement)
++    }
+     return () => observer.disconnect()
+   }, [
+     isFullScreen,
+     settings?.showTitlebarAppName,
+     showSidebar,
+     leftTitlebarChromeLayout.isFloating,
+-    sidebarOpen
++    sidebarOpen,
++    appRailVisible,
++    activeView,
++    leftTitlebarChromeLayout.shouldMount
+   ])
+ 
+   return {
+@@ -123,10 +136,7 @@
+     activePendingCreationId,
+     activeTabCanExpand,
+     appRailVisible,
+-    // Tab strips start right of the rail, so they only reserve the header's overhang past it.
+-    collapsedSidebarHeaderWidth: appRailVisible
+-      ? Math.max(0, collapsedSidebarHeaderWidth - APP_RAIL_WIDTH)
+-      : collapsedSidebarHeaderWidth,
++    leftTitlebarOverhang,
+     creationLayoutActive,
+     hasActiveWorktree,
+     isFullScreen,
+--- a/src/renderer/src/app-shell/chrome/AppShellLeftColumn.tsx
++++ b/src/renderer/src/app-shell/chrome/AppShellLeftColumn.tsx
+@@ -54,7 +54,7 @@
+             : `titlebar-left${
+                 isFloating
+                   ? ' titlebar-left-floating absolute top-0 left-0 z-10 w-max border-r border-border'
+-                  : ''
++                  : ' relative'
+               }`
+         }
+         style={
+--- a/src/renderer/src/app-shell/AppWorkspaceShell.tsx
++++ b/src/renderer/src/app-shell/AppWorkspaceShell.tsx
+@@ -105,7 +105,7 @@
+ // A chat-bound creation shows the chat itself, usable before its worktree exists.
+ function PendingCreationSurface(props: {
+   creationId: string
+-  reserveCollapsedSidebarHeaderSpace: boolean
++  reserveLeftTitlebarSpace: boolean
+ }): React.JSX.Element {
+   const opensChat = useAppStore((s) => {
+     const entry = s.pendingWorktreeCreations[props.creationId]
+@@ -164,7 +164,7 @@
+       {activeView === 'terminal' && creationLayoutActive && activePendingCreationId ? (
+         <PendingCreationSurface
+           creationId={activePendingCreationId}
+-          reserveCollapsedSidebarHeaderSpace={layout.leftTitlebarChromeLayout.isFloating}
++          reserveLeftTitlebarSpace={layout.leftTitlebarChromeLayout.shouldMount}
+         />
+       ) : null}
+       {activeView === 'terminal' && !hasActiveWorktree && !creationLayoutActive ? (
+--- a/src/renderer/src/components/code-mode/CodeModeToggle.tsx
++++ b/src/renderer/src/components/code-mode/CodeModeToggle.tsx
+@@ -11,15 +11,15 @@
+   return (
+     <Button
+       variant="ghost"
+-      size="xs"
+-      className="mx-1 h-7 w-28"
++      size="sm"
++      className="mx-1 h-9 min-w-28 pointer-coarse:h-11"
+       style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+       data-code-mode-toggle=""
+       aria-pressed={visible}
+       disabled={openingFolder}
+       onClick={toggleCodeMode}
+     >
+-      <Icon className="size-3.5" />
++      <Icon className="size-4.5" />
+       {visible ? t('codeMode.collaboration', 'Dravion mode') : t('codeMode.title', 'Code mode')}
+     </Button>
+   )
+--- a/src/renderer/src/components/tab-group/TabGroupPanel.tsx
++++ b/src/renderer/src/components/tab-group/TabGroupPanel.tsx
+@@ -55,7 +55,7 @@
+   suppressRightBorder = false,
+   suppressBottomBorder = false,
+   reserveClosedExplorerToggleSpace,
+-  reserveCollapsedSidebarHeaderSpace,
++  reserveLeftTitlebarSpace,
+   isTabDragActive = false,
+   hoveredTabInsertion = null
+ }: {
+@@ -74,13 +74,12 @@
+   suppressRightBorder?: boolean
+   suppressBottomBorder?: boolean
+   reserveClosedExplorerToggleSpace: boolean
+-  reserveCollapsedSidebarHeaderSpace: boolean
++  reserveLeftTitlebarSpace: boolean
+   isTabDragActive?: boolean
+   hoveredTabInsertion?: HoveredTabInsertion | null
+ }): React.JSX.Element {
+   const t = useTranslate()
+   const rightSidebarOpen = useAppStore((state) => state.rightSidebarOpen)
+-  const sidebarOpen = useAppStore((state) => state.sidebarOpen)
+   const reserveRightTitlebarSpace = reserveClosedExplorerToggleSpace && !rightSidebarOpen
+   const model = useTabGroupWorkspaceModel({ groupId, worktreeId })
+   // A bot's page chrome sits in the top-right strip, the one that spacing flag marks, so splits show it once.
+@@ -292,13 +291,13 @@
+           data-worktree-id={worktreeId}
+         >
+           <div className="flex h-full items-stretch pr-1">
+-            {/* Why: Electron drag hit-test respects no-drag only on DOM descendants, not z-index siblings, so this no-drag spacer keeps the collapsed left-sidebar's floating toggle clickable. */}
+-            {reserveCollapsedSidebarHeaderSpace && !sidebarOpen ? (
++            {/* Keep tabs clear of the left controls even when an open sidebar is narrower than its header. */}
++            {reserveLeftTitlebarSpace ? (
+               <div
+                 className="shrink-0"
+                 style={
+                   {
+-                    width: 'var(--collapsed-sidebar-header-width)',
++                    width: 'var(--left-titlebar-overhang)',
+                     WebkitAppRegion: 'no-drag'
+                   } as React.CSSProperties
+                 }
+@@ -307,22 +306,22 @@
+             {/* Why: the tab-strip container excludes the reserved spacers, so width rules see only the room tabs and actions share. */}
+             <div className="@container/tab-strip group/tab-strip-row flex min-w-0 flex-1 items-stretch">
+               <div className="min-w-10 flex-1 h-full">{tabBar}</div>
+-              {/* Why: overflowing tabs eat all strip whitespace; keep a window-drag handle while the right sidebar header is closed. It goes first in narrow strips: 203 = 40 gap + 163 for the tab floor and every control, so controls never clip behind it.
+-                  A pinned bot Home beside other tabs adds a second 40px floor, so that moves up to 243. */}
++              {/* Keep window-drag space only after the tab floor and all controls fit (175px + 40px handle).
++                  A pinned bot Home beside other tabs adds a second 40px floor. */}
+               {reserveRightTitlebarSpace ? (
+-                <div className="workspace-tab-drag-handle w-10 min-w-0 @max-[203px]/tab-strip:hidden group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[243px]/tab-strip:hidden" />
++                <div className="workspace-tab-drag-handle w-10 min-w-0 @max-[215px]/tab-strip:hidden group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[255px]/tab-strip:hidden" />
+               ) : null}
+               <div
+                 className={actionChromeClassName}
+                 style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+               >
+                 {/* Why: drop an action whole (and from Tab order) once it can't fit beside the tab floor and "+", never leave a clipped focus target.
+-                    163 = 40 tab + 36 "+" + 8 padding + 47 widest collapsed quick-command trigger + 2 gap + 28 pane actions + 2 sub-pixel slack; 114 = 40 + 36 + 8 + 28 + 2.
+-                    A pinned bot Home beside other tabs adds a second 40px floor, so each threshold moves up 40 (203 and 154).
++                    175 = 40 tab + 44 "+" with margin + 8 padding + 47 quick-command trigger + 2 gap + 32 pane actions + 2 slack; 126 = 40 + 44 + 8 + 32 + 2.
++                    A pinned bot Home beside other tabs adds a second 40px floor, so each threshold moves up 40 (215 and 166).
+                     Narrow strips park it invisible at the pane's top-right edge instead of display:none, so the shortcut menu still has an anchor rect. */}
+                 <div
+                   ref={quickCommandsSlotRef}
+-                  className="contents @max-[163px]/tab-strip:invisible @max-[163px]/tab-strip:absolute @max-[163px]/tab-strip:end-0 @max-[163px]/tab-strip:top-0 @max-[163px]/tab-strip:block group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[203px]/tab-strip:invisible group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[203px]/tab-strip:absolute group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[203px]/tab-strip:end-0 group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[203px]/tab-strip:top-0 group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[203px]/tab-strip:block"
++                  className="contents @max-[175px]/tab-strip:invisible @max-[175px]/tab-strip:absolute @max-[175px]/tab-strip:end-0 @max-[175px]/tab-strip:top-0 @max-[175px]/tab-strip:block group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[215px]/tab-strip:invisible group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[215px]/tab-strip:absolute group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[215px]/tab-strip:end-0 group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[215px]/tab-strip:top-0 group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[215px]/tab-strip:block"
+                 >
+                   <TabBarQuickCommandsButton
+                     worktreeId={worktreeId}
+@@ -331,7 +330,7 @@
+                   />
+                 </div>
+                 {hasSplitGroups ? (
+-                  <div className="contents @max-[114px]/tab-strip:hidden group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[154px]/tab-strip:hidden">
++                  <div className="contents @max-[126px]/tab-strip:hidden group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[166px]/tab-strip:hidden">
+                     <TabGroupPaneActionsMenu
+                       isFocused={isFocused}
+                       onCloseGroup={commands.closeGroup}
+--- a/src/renderer/src/components/tab-group/TabGroupSplitNodeTree.tsx
++++ b/src/renderer/src/components/tab-group/TabGroupSplitNodeTree.tsx
+@@ -67,7 +67,7 @@
+         suppressRightBorder={suppressRightBorder}
+         suppressBottomBorder={suppressBottomBorder}
+         reserveClosedExplorerToggleSpace={touchesTopEdge && touchesRightEdge}
+-        reserveCollapsedSidebarHeaderSpace={touchesTopEdge && touchesLeftEdge}
++        reserveLeftTitlebarSpace={touchesTopEdge && touchesLeftEdge}
+         isTabDragActive={isTabDragActive}
+         hoveredTabInsertion={
+           hoveredTabInsertion?.groupId === node.groupId ? hoveredTabInsertion : null
+--- a/src/renderer/src/components/worktree-creation/WorktreeCreationTabStrip.tsx
++++ b/src/renderer/src/components/worktree-creation/WorktreeCreationTabStrip.tsx
+@@ -6,24 +6,24 @@
+ export default function WorktreeCreationTabStrip({
+   title,
+   isError,
+-  reserveCollapsedSidebarHeaderSpace,
++  reserveLeftTitlebarSpace,
+   onCancel
+ }: {
+   title: string
+   isError: boolean
+-  reserveCollapsedSidebarHeaderSpace: boolean
++  reserveLeftTitlebarSpace: boolean
+   onCancel: () => void
+ }): React.JSX.Element {
+   const t = useTranslate()
+   return (
+-    <div className="flex h-[36px] shrink-0 items-stretch border-b border-border bg-card">
+-      {reserveCollapsedSidebarHeaderSpace ? (
+-        // Reserve the real tab strip’s measured collapsed-sidebar width so title/cancel remain unobstructed.
++    <div className="flex h-(--app-header-height) shrink-0 items-stretch border-b border-border bg-card">
++      {reserveLeftTitlebarSpace ? (
++        // Use the same measured overhang as real tabs during creation handoff.
+         <div
+           className="shrink-0"
+           style={
+             {
+-              width: 'var(--collapsed-sidebar-header-width)',
++              width: 'var(--left-titlebar-overhang)',
+               WebkitAppRegion: 'no-drag'
+             } as React.CSSProperties
+           }
+--- a/src/renderer/src/components/worktree-creation/WorktreeCreationPanel.tsx
++++ b/src/renderer/src/components/worktree-creation/WorktreeCreationPanel.tsx
+@@ -15,10 +15,10 @@
+ /** Debounced in-frame creation placeholder: tab strip names the workspace while body shows status, enabling same-frame handoff without duplicating labels. */
+ export default function WorktreeCreationPanel({
+   creationId,
+-  reserveCollapsedSidebarHeaderSpace = false
++  reserveLeftTitlebarSpace = false
+ }: {
+   creationId: string
+-  reserveCollapsedSidebarHeaderSpace?: boolean
++  reserveLeftTitlebarSpace?: boolean
+ }): React.JSX.Element | null {
+   const t = useTranslate()
+   const entry = useAppStore((s) => s.pendingWorktreeCreations[creationId])
+@@ -42,7 +42,7 @@
+       <WorktreeCreationTabStrip
+         title={title}
+         isError={isError}
+-        reserveCollapsedSidebarHeaderSpace={reserveCollapsedSidebarHeaderSpace}
++        reserveLeftTitlebarSpace={reserveLeftTitlebarSpace}
+         onCancel={dismiss}
+       />
+ 
+--- a/src/renderer/src/components/worktree-creation/PendingNativeChatCreation.tsx
++++ b/src/renderer/src/components/worktree-creation/PendingNativeChatCreation.tsx
+@@ -56,10 +56,10 @@
+ /** A native chat's own pane while its worktree is created: the composer takes the first message now and the launch sends it. */
+ export default function PendingNativeChatCreation({
+   creationId,
+-  reserveCollapsedSidebarHeaderSpace = false
++  reserveLeftTitlebarSpace = false
+ }: {
+   creationId: string
+-  reserveCollapsedSidebarHeaderSpace?: boolean
++  reserveLeftTitlebarSpace?: boolean
+ }): React.JSX.Element | null {
+   const t = useTranslate()
+   const entry = useAppStore((s) => s.pendingWorktreeCreations[creationId])
+@@ -197,7 +197,7 @@
+       <WorktreeCreationTabStrip
+         title={entry.request.displayName || entry.request.name}
+         isError={isError}
+-        reserveCollapsedSidebarHeaderSpace={reserveCollapsedSidebarHeaderSpace}
++        reserveLeftTitlebarSpace={reserveLeftTitlebarSpace}
+         onCancel={dismiss}
+       />
+       <div
+--- a/src/renderer/src/components/tab-bar/terminal-tabs/SortableTab.tsx
++++ b/src/renderer/src/components/tab-bar/terminal-tabs/SortableTab.tsx
+@@ -24,7 +24,7 @@
+ import { useSortableTabContextMenu } from './use-sortable-tab-context-menu'
+ import { useSortableTabDrag } from './use-sortable-tab-drag'
+ import { useTranslate } from '@/i18n/use-translate'
+-import { TAB_LABEL_WIDTH_CLASSES } from '../strip/tab-width-rules'
++import { TAB_CONTENT_SPACING_CLASSES, TAB_LABEL_WIDTH_CLASSES } from '../strip/tab-width-rules'
+ import { useTabStripSlotProps } from '../strip/use-tab-strip-slot-props'
+ import { useTabStripPointerActivation } from '../strip/tab-strip-pointer-activation'
+ import { useTabContextMenuOpening } from '../strip/tab-context-menu-opening'
+@@ -210,7 +210,7 @@
+       aria-label={accessibleLabel}
+       {...attributes}
+       {...dragListeners}
+-      className={`${fork ? '@container/tab ' : ''}w-full group relative flex items-center h-full px-1.5 text-xs cursor-pointer select-none outline-none focus:outline-none focus-visible:outline-none ${getTabStripBorderClasses(hasTabsToRight, { includeTopBorder: includeTopTabBorder })} ${getDropIndicatorClasses(dropIndicator ?? null)} ${getTabRootStateClasses(isActive)}`}
++      className={`${fork ? '@container/tab ' : ''}w-full group relative flex items-center h-full ${TAB_CONTENT_SPACING_CLASSES} cursor-pointer select-none outline-none focus:outline-none focus-visible:outline-none ${getTabStripBorderClasses(hasTabsToRight, { includeTopBorder: includeTopTabBorder })} ${getDropIndicatorClasses(dropIndicator ?? null)} ${getTabRootStateClasses(isActive)}`}
+       onDoubleClick={(e) => {
+         if (isEditing) {
+           return
+@@ -291,7 +291,7 @@
+             />
+           ) : null}
+           <span
+-            className={`${TAB_LABEL_WIDTH_CLASSES} mr-1 ${isBotHome ? BOT_HOME_TAB_LABEL_CLASSES : ''}`}
++            className={`${TAB_LABEL_WIDTH_CLASSES} mr-2 ${isBotHome ? BOT_HOME_TAB_LABEL_CLASSES : ''}`}
+           >
+             {titleNode}
+           </span>
+--- a/src/renderer/src/components/tab-bar/terminal-tabs/TerminalTabLeadingIcon.tsx
++++ b/src/renderer/src/components/tab-bar/terminal-tabs/TerminalTabLeadingIcon.tsx
+@@ -41,7 +41,7 @@
+       data-agent-icon={agent}
+       aria-hidden
+     >
+-      <AgentIcon agent={agent} size={12} />
++      <AgentIcon agent={agent} size={18} />
+     </span>
+   )
+ }
+@@ -71,9 +71,9 @@
+           'auto.components.tab.bar.TerminalTabLeadingIcon.7ab2964bea',
+           'Unread agent completion'
+         )}
+-        className="mr-1 inline-flex shrink-0 items-center gap-1"
++        className="mr-2 inline-flex shrink-0 items-center gap-1.5"
+       >
+-        <FilledBellIcon className="size-3 text-amber-500 drop-shadow-sm" />
++        <FilledBellIcon className="size-4 text-amber-500 drop-shadow-sm" />
+         {identityIcon}
+       </span>
+     )
+@@ -86,7 +86,7 @@
+       <span
+         data-testid="tab-agent-activity-indicator"
+         data-agent-activity-status={activityStatus}
+-        className="mr-1 inline-flex shrink-0 items-center gap-1"
++        className="mr-2 inline-flex shrink-0 items-center gap-1.5"
+       >
+         {/* Why: the state glyph is self-describing and the tab title already has a tooltip; hover here stays quiet. */}
+         <AgentStateDot state={dotState} size="md" title={null} progress={progress} />
+@@ -97,22 +97,22 @@
+   }
+ 
+   if (identity) {
+-    return <span className="mr-1 inline-flex shrink-0">{identityIcon}</span>
++    return <span className="mr-2 inline-flex shrink-0">{identityIcon}</span>
+   }
+ 
+   if (agent) {
+     return (
+-      <TerminalTabAgentIdentityIcon agent={agent} isActive={isActive} className="mr-1 shrink-0" />
++      <TerminalTabAgentIdentityIcon agent={agent} isActive={isActive} className="mr-2 shrink-0" />
+     )
+   }
+ 
+   return (
+     <span
+-      className={`mr-1 inline-flex shrink-0 ${isActive ? '' : 'opacity-70'}`}
++      className={`mr-2 inline-flex shrink-0 ${isActive ? '' : 'opacity-70'}`}
+       data-shell-icon={shell ?? 'generic'}
+       aria-hidden
+     >
+-      <ShellIcon shell={shell} size={12} />
++      <ShellIcon shell={shell} size={18} />
+     </span>
+   )
+ }
+--- a/src/renderer/src/components/tab-bar/terminal-tabs/SortableTabCloseButton.tsx
++++ b/src/renderer/src/components/tab-bar/terminal-tabs/SortableTabCloseButton.tsx
+@@ -15,7 +15,7 @@
+   return (
+     <button
+       className={cn(
+-        'icon-control relative z-10 flex items-center justify-center w-4 h-4 rounded-sm shrink-0',
++        'icon-control relative z-10 flex size-8 items-center justify-center rounded-md shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+         isActive
+           ? 'text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:text-foreground focus-visible:bg-muted'
+           : 'text-transparent group-hover:text-muted-foreground hover:!text-foreground hover:!bg-muted focus-visible:!text-foreground focus-visible:!bg-muted'
+@@ -42,7 +42,7 @@
+         onClose()
+       }}
+     >
+-      <X className="w-3 h-3" />
++      <X className="size-4" />
+     </button>
+   )
+ }
+--- a/src/renderer/src/components/tab-bar/strip/tab-bar-surface.tsx
++++ b/src/renderer/src/components/tab-bar/strip/tab-bar-surface.tsx
+@@ -158,7 +158,7 @@
+             <Button
+               variant="ghost"
+               size="icon-xs"
+-              className="mx-0.5 my-auto h-6 w-5 @max-[260px]/tab-strip:hidden"
++              className="mx-0.5 my-auto @max-[260px]/tab-strip:hidden"
+               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+               aria-label={t('auto.components.tab.bar.TabBar.7a9b4af2af', 'Scroll tabs left')}
+               aria-disabled={!tabStripOverflowState.canScrollStart}
+@@ -169,7 +169,7 @@
+               onPointerEnter={tabStripDragScroll.onDragScrollStartEnter}
+               onPointerLeave={tabStripDragScroll.onDragScrollLeave}
+             >
+-              <ChevronLeft className="size-3.5" />
++              <ChevronLeft className="size-4" />
+             </Button>
+           </TooltipTrigger>
+           <TooltipContent side="bottom" sideOffset={6}>
+@@ -233,7 +233,7 @@
+             <Button
+               variant="ghost"
+               size="icon-xs"
+-              className="mx-0.5 my-auto h-6 w-5 @max-[260px]/tab-strip:hidden"
++              className="mx-0.5 my-auto @max-[260px]/tab-strip:hidden"
+               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+               aria-label={t('auto.components.tab.bar.TabBar.232e075b07', 'Scroll tabs right')}
+               aria-disabled={!tabStripOverflowState.canScrollEnd}
+@@ -242,7 +242,7 @@
+               onPointerEnter={tabStripDragScroll.onDragScrollEndEnter}
+               onPointerLeave={tabStripDragScroll.onDragScrollLeave}
+             >
+-              <ChevronRight className="size-3.5" />
++              <ChevronRight className="size-4" />
+             </Button>
+           </TooltipTrigger>
+           <TooltipContent side="bottom" sideOffset={6}>
+@@ -258,8 +258,10 @@
+       >
+         <DropdownMenuTrigger asChild>
+           {/* Why: "+" hides whole rather than clip, so Tab never lands on it (rendered-tab-strip.ts). */}
+-          <button
+-            className={`icon-control ml-2 my-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/50 hover:text-foreground ${newTabButtonHideClassName(
++          <Button
++            variant="ghost-inset"
++            size="icon-sm"
++            className={`ml-2 my-auto text-muted-foreground hover:text-foreground ${newTabButtonHideClassName(
+               strip
+             )}`}
+             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+@@ -267,8 +269,8 @@
+             aria-label={t('auto.components.tab.bar.TabBar.b1a132357f', 'New tab')}
+             data-contextual-tour-target="tab-create-menu"
+           >
+-            <Plus className="w-3.5 h-3.5" />
+-          </button>
++            <Plus className="size-4.5" />
++          </Button>
+         </DropdownMenuTrigger>
+         <NewTabMenuContent
+           align="start"
+--- a/src/renderer/src/components/tab-bar/strip/rendered-tab-strip.ts
++++ b/src/renderer/src/components/tab-bar/strip/rendered-tab-strip.ts
+@@ -47,17 +47,17 @@
+ }
+ 
+ /**
+- * Below 86px (40 tab floor + 36 "+" + 8 action padding + 2 sub-pixel slack) "+" would only clip; hide it whole so Tab
++ * Below 94px (40 tab floor + 44 "+" with margin + 8 action padding + 2 sub-pixel slack) "+" would only clip; hide it whole so Tab
+  * never lands on it. Empty groups keep it. A pinned Home beside other tabs adds a second 40px floor, so "+" hides below
+- * 126px there.
++ * 134px there. Touch targets add another 8px.
+  */
+ export function newTabButtonHideClassName(strip: RenderedTabStrip): string {
+   if (strip.orderedItems.length + strip.clientHostedBrowserRows.length === 0) {
+     return ''
+   }
+   return strip.pinnedCount > 0 && strip.stripHasTabs
+-    ? '@max-[126px]/tab-strip:hidden'
+-    : '@max-[86px]/tab-strip:hidden'
++    ? '@max-[134px]/tab-strip:hidden pointer-coarse:@max-[142px]/tab-strip:hidden'
++    : '@max-[94px]/tab-strip:hidden pointer-coarse:@max-[102px]/tab-strip:hidden'
+ }
+ 
+ /** Beside a pinned Home the scrolling strip gives way to its 40px floor before Home narrows at all. */
+--- a/src/renderer/src/components/tab-bar/strip/rendered-tab-strip.test.ts
++++ b/src/renderer/src/components/tab-bar/strip/rendered-tab-strip.test.ts
+@@ -69,12 +69,14 @@
+   })
+ 
+   it('hides "+" 40px earlier beside a pinned Home with other tabs', () => {
+-    expect(newTabButtonHideClassName(strip(['a'], []))).toBe('@max-[86px]/tab-strip:hidden')
++    expect(newTabButtonHideClassName(strip(['a'], []))).toBe(
++      '@max-[94px]/tab-strip:hidden pointer-coarse:@max-[102px]/tab-strip:hidden'
++    )
+     expect(newTabButtonHideClassName(strip(['home'], ['home']))).toBe(
+-      '@max-[86px]/tab-strip:hidden'
++      '@max-[94px]/tab-strip:hidden pointer-coarse:@max-[102px]/tab-strip:hidden'
+     )
+     expect(newTabButtonHideClassName(strip(['home', 'a'], ['home']))).toBe(
+-      '@max-[126px]/tab-strip:hidden'
++      '@max-[134px]/tab-strip:hidden pointer-coarse:@max-[142px]/tab-strip:hidden'
+     )
+   })
+ })
+--- a/src/renderer/src/components/tab-bar/TabBar.fixture.tsx
++++ b/src/renderer/src/components/tab-bar/TabBar.fixture.tsx
+@@ -48,7 +48,7 @@
+ 
+   return (
+     <DndContext>
+-      <div className="@container/tab-strip h-8 bg-card">
++      <div className="@container/tab-strip h-(--workspace-tab-row-height) bg-card">
+         <TabBar
+           tabs={tabs}
+           activeTabId={activeTabId}
+--- a/src/renderer/src/components/tab-bar/TabBarBotHome.fixture.tsx
++++ b/src/renderer/src/components/tab-bar/TabBarBotHome.fixture.tsx
+@@ -115,7 +115,10 @@
+   return (
+     <DndContext>
+       {paneHeader ? (
+-        <div data-fixture-pane-header="" className="flex h-8 items-stretch bg-card pr-1">
++        <div
++          data-fixture-pane-header=""
++          className="flex h-(--workspace-tab-row-height) items-stretch bg-card pr-1"
++        >
+           <div className="@container/tab-strip group/tab-strip-row flex min-w-0 flex-1 items-stretch">
+             <div className="h-full min-w-10 flex-1">{tabBar}</div>
+             <div className="w-10 min-w-0 @max-[203px]/tab-strip:hidden group-has-[[data-pinned-home-with-strip]]/tab-strip-row:@max-[243px]/tab-strip:hidden" />
+@@ -126,7 +129,7 @@
+           </div>
+         </div>
+       ) : (
+-        <div className="@container/tab-strip h-8 bg-card">{tabBar}</div>
++        <div className="@container/tab-strip h-(--workspace-tab-row-height) bg-card">{tabBar}</div>
+       )}
+     </DndContext>
+   )
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -3,6 +3,12 @@
+ <a id="r97"></a>
+ 
+ ## R97　保留 Orca 原生桌面，迁入指定工具能力
++
++<a id="r97-tabbar-spacing-20261128"></a>
++
++2026-11-28 用户反馈顶部模式切换、返回、Codex Chat 标签与新建按钮过于紧凑，要求参考本机 Muyu 优化。保留现有 Dravion 主题和标签交互，增加文字、图标与点击区域的留白；左侧控件按实际宽度为标签预留空间，侧栏拖动、收起及 Code 会话停靠均不得遮挡按钮。
++
++本轮源码、组件、隐藏完整应用及独立新版 App 验证已通过；包内确认 Code 工作台就绪、标签操作及模式往返正常。系统安装版未替换。参考参数、验证范围及交付状态见[报告](reports/2026-11-28-tabbar-spacing.md)与[完成记录](milestones/OT-desktop.md#tabbar-spacing-20261128)。
+ 
+ <a id="r97-tool-hub-image-api-20261128"></a>
+ 
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -469,6 +469,24 @@
+ 
+ 产品源码指纹在最终验证后与清单一致，真实 index SHA256 保持 `a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`。当前分支保留并行改动，未提交或推送；本轮未构建签名安装包、未替换安装版。[源码指纹](../reports/assets/2026-11-28-bot-settings-migration/source-changes.json) · [最终核对](../reports/assets/2026-11-28-bot-settings-migration/delivery-check.json)
+ 
++<a id="tabbar-spacing-20261128"></a>
++
++## 顶部标签栏间距完成记录（2026-11-28）
++
++对应 [R97 截图反馈](../requirements.md#r97-tabbar-spacing-20261128)，修复模式切换及导航按钮超过侧栏宽度后被裁切的问题。控件使用最小内容宽度，观察实际控件及侧栏父元素尺寸，顶部标签和创建占位共同读取 `--left-titlebar-overhang`；Code 会话停靠区将此值重置为 0。保留原标签选择、关闭、排序、菜单与拖动逻辑。[可读报告](../reports/2026-11-28-tabbar-spacing.md)
++
++顶部总高 48px、标签行 44px，文字 14px、图标 18px、左留白 12px；关闭点击区 32px，新建／导航／模式按钮 36px，触控为 44px。会话、终端、文件、浏览器与远程浏览器行共享排版尺度，窄分屏的新建和辅助按钮隐藏阈值同步更新。参考本机 Muyu 2.0.6 的安装包样式，仅登记参数及 SHA256，不复制私有实现或用户资料。[参考记录](../reports/assets/2026-11-28-tabbar-spacing/reference.json)
++
++目标测试 7 文件／44 项通过；`npm run verify -- --evidence-dir=docs/reports/assets/2026-11-28-tabbar-spacing/verification/migration` 在允许本机回环监听后通过四工程类型、导入边界和 245 文件／1,409 项测试，13 批均为 60 秒硬超时。沙箱内第一次 `listen EPERM` 保留记录。定向格式、lint、前端类型、生产构建与 Web 资源投影通过。[目标测试](../reports/assets/2026-11-28-tabbar-spacing/verification/target-tests.txt) · [迁移原始结果](../reports/assets/2026-11-28-tabbar-spacing/verification/migration/result.json) · [最终构建](../reports/assets/2026-11-28-tabbar-spacing/verification/build-complete.result.json)
++
++组件验收生成 28 张深浅色截图，验证展开／收起／旧侧栏／实时缩窄、多标签滚动、键盘新建及菜单 Esc。隐藏完整 App 检查新建、关闭非当前标签、当前会话保留、重载、820px 窄窗、Code 编辑器真实加载与模式往返；无页面异常，无真实模型请求，进程退出且隔离目录删除。测试过程中的环境装配和清理断言错误已修正，日志保留。[组件结果](../reports/assets/2026-11-28-tabbar-spacing/fixture-result.json) · [完整应用结果](../reports/assets/2026-11-28-tabbar-spacing/electron-result.json)
++
++独立新版 App 构建于 `.dravion/tabbar-spacing/package/mac-arm64/Dravion.app`，版本 `1.4.214-local.20261128.tabbar-spacing`。54.059 秒完成构建并通过真实 PTY 自检；静态检查确认 Dravion 名称、原 D 图标、arm64 架构、本机 ad-hoc 签名，1,339 个 renderer 资源、468 个 main 文件、1 个 preload 和 3 个许可文件均与最终构建一致。[构建回执](../reports/assets/2026-11-28-tabbar-spacing/verification/package-build.result.json) · [静态检查](../reports/assets/2026-11-28-tabbar-spacing/package-result.json)
++
++新包隐藏验收 14.698 秒通过，确认 Code 刷新按钮可用后截图，标签菜单、关闭非当前标签、侧栏、窄窗、重载和 Code／Dravion 往返均正常；页面异常为空，真实模型请求数为 0。测试 App、观察到的子进程与临时资料已清理；未公证分发，也未替换系统安装版。[包内结果](../reports/assets/2026-11-28-tabbar-spacing/packaged-result.json) · [包内 Code 截图](../reports/assets/2026-11-28-tabbar-spacing/packaged-code-dock.png)
++
++包内 ASAR SHA256 为 `d2baa0d91b6a0f375256003726ebe1c1aa1e0a578c1022179a3a7555c60b36f6`，图标 SHA256 为 `80b0e4c3af2983f47f3a82b2beb90b3aa96bb3f53c19e39f5127c4e537b25166`。源码与文档的本轮前后指纹及补丁独立记录，未混入仓库已有迁移改动。[修改清单](../reports/assets/2026-11-28-tabbar-spacing/source-changes.json) · [本轮补丁](../reports/assets/2026-11-28-tabbar-spacing/task-changes.diff)
++
+ ## 当日早期研究记录
+ 
+ 下列记录属于范围收敛前的研究，保留原证据与时间，不再构成当前 OT 的实施任务。旧界面截图和独立预览不能代替当前 Orca 原生窗口验收。
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,4 +1,14 @@
+ # 源码来源登记
++
++<a id="tabbar-spacing-20261128"></a>
++
++## 2026-11-28 顶部标签栏间距
++
++继续复用仓内已登记 Orca MIT 的 `TitlebarLeftControls`、`useAppChromeLayout`、`TabGroupPanel`、各类 Tab、Button 与 ResizeObserver。改动为统一标签排版、按控件实际宽度预留顶部空间，以及同步窄分屏阈值；保留原操作与会话状态，不导入新 UI 系统。
++
++视觉参考为用户指定的本机 `/Applications/Muyu.app` 2.0.6，ASAR SHA256 为 `d712c17dcc527ae01557957d998305a22323d2b304aa36184a67256775fcfc8d`。只读检查已安装样式中的 36px 顶栏、80px macOS 留白及功能分区；Dravion 因新增模式切换和用户的大点击区要求采用 48px 顶栏、44px 标签行、14px 文字及 18px 图标。未复制私有源码／素材，也未读取账号和会话。[参数与资源摘要](reports/assets/2026-11-28-tabbar-spacing/reference.json)
++
++本轮验证复用仓内组件 fixture、Playwright、隐藏 Electron 和 Code 工作台验收夹具。测试仅操作隔离项目、合成账号和临时 HOME，未发送在线模型请求。结果及边界见[报告](reports/2026-11-28-tabbar-spacing.md)与 [OT 完成记录](milestones/OT-desktop.md#tabbar-spacing-20261128)。
+ 
+ <a id="tool-hub-image-api-20261128"></a>
+ 
+--- a/src/renderer/src/components/tab-bar/browser-tabs/BrowserTab.tsx
++++ b/src/renderer/src/components/tab-bar/browser-tabs/BrowserTab.tsx
+@@ -24,7 +24,7 @@
+ import { preventMiddleButtonDefault } from '../strip/middle-button-default-guard'
+ import '@/i18n/i18n'
+ import { useTranslate } from '@/i18n/use-translate'
+-import { TAB_LABEL_WIDTH_CLASSES } from '../strip/tab-width-rules'
++import { TAB_CONTENT_SPACING_CLASSES, TAB_LABEL_WIDTH_CLASSES } from '../strip/tab-width-rules'
+ import { useTabStripSlotProps } from '../strip/use-tab-strip-slot-props'
+ import { TabWorkspaceLayoutMenuSection } from '../pane-actions/TabWorkspaceLayoutMenuSection'
+ import { useTabStripPointerActivation } from '../strip/tab-strip-pointer-activation'
+@@ -135,7 +135,7 @@
+       data-pinned={isPinned ? 'true' : 'false'}
+       {...attributes}
+       {...listeners}
+-      className={`w-full group relative flex items-center h-full px-1.5 text-xs cursor-pointer select-none outline-none focus:outline-none focus-visible:outline-none ${getTabStripBorderClasses(hasTabsToRight, { includeTopBorder: includeTopTabBorder })} ${getDropIndicatorClasses(dropIndicator ?? null)} ${getTabRootStateClasses(isActive)}`}
++      className={`w-full group relative flex items-center h-full ${TAB_CONTENT_SPACING_CLASSES} cursor-pointer select-none outline-none focus:outline-none focus-visible:outline-none ${getTabStripBorderClasses(hasTabsToRight, { includeTopBorder: includeTopTabBorder })} ${getDropIndicatorClasses(dropIndicator ?? null)} ${getTabRootStateClasses(isActive)}`}
+       onPointerDown={(e) => {
+         onTabPointerDown(
+           e,
+@@ -163,23 +163,23 @@
+       {/* Keep browser identity distinct on inactive tabs too; muted icons look disabled. */}
+       {agentDriving ? (
+         // Why: the dimmed favicon keeps the site recognizable under the agent's arrow.
+-        <span role="img" aria-label={agentDrivingLabel} className="relative mr-1 size-3 shrink-0">
++        <span role="img" aria-label={agentDrivingLabel} className="relative mr-2 size-4.5 shrink-0">
+           <BrowserFavicon
+             faviconUrl={tab.faviconUrl}
+-            className="size-3 opacity-30"
++            className="size-4.5 opacity-30"
+             fallbackClassName="text-blue-500"
+           />
+-          <AgentCursorGlyph className="pointer-events-none absolute inset-0 size-3" />
++          <AgentCursorGlyph className="pointer-events-none absolute inset-0 size-4.5" />
+         </span>
+       ) : (
+         <BrowserFavicon
+           faviconUrl={tab.faviconUrl}
+           loading={tab.loading && !tab.loadError && !isBlankBrowserUrl(tab.url)}
+-          className="size-3 mr-1"
++          className="size-4.5 mr-2"
+           fallbackClassName="text-blue-500"
+         />
+       )}
+-      <span className={`${TAB_LABEL_WIDTH_CLASSES} mr-1`}>{tabLabel}</span>
++      <span className={`${TAB_LABEL_WIDTH_CLASSES} mr-2`}>{tabLabel}</span>
+       {showAudioControl && (
+         // Why: unlike close, stays visible on inactive tabs; finding the playing tab is the point.
+         <button
+--- a/src/renderer/src/components/tab-bar/browser-tabs/ClientHostedBrowserTab.tsx
++++ b/src/renderer/src/components/tab-bar/browser-tabs/ClientHostedBrowserTab.tsx
+@@ -12,7 +12,7 @@
+   getClientHostedBrowserRowLabel
+ } from './client-hosted-browser-row-label'
+ import { preventMiddleButtonDefault } from '../strip/middle-button-default-guard'
+-import { TAB_LABEL_WIDTH_CLASSES } from '../strip/tab-width-rules'
++import { TAB_CONTENT_SPACING_CLASSES, TAB_LABEL_WIDTH_CLASSES } from '../strip/tab-width-rules'
+ import { useTabStripSlotProps } from '../strip/use-tab-strip-slot-props'
+ 
+ /** Paired-client pages have no unified tab: expose presence and close without persisted ordering, pinning or drag actions. */
+@@ -48,7 +48,7 @@
+       >
+         <div
+           data-client-hosted-browser-row-id={row.browserPageId}
+-          className={`w-full group relative flex h-full cursor-pointer select-none items-center px-1.5 text-xs outline-none focus:outline-none focus-visible:outline-none ${getTabStripBorderClasses(hasTabsToRight, { includeTopBorder: includeTopTabBorder })} ${getTabRootStateClasses(isActive)}`}
++          className={`w-full group relative flex h-full cursor-pointer select-none items-center ${TAB_CONTENT_SPACING_CLASSES} outline-none focus:outline-none focus-visible:outline-none ${getTabStripBorderClasses(hasTabsToRight, { includeTopBorder: includeTopTabBorder })} ${getTabRootStateClasses(isActive)}`}
+           onPointerDown={onActivate}
+           onMouseDown={(event) => {
+             if (event.button === 1) {
+@@ -66,10 +66,10 @@
+         >
+           {isActive && <span className={ACTIVE_TAB_INDICATOR_CLASSES} aria-hidden />}
+           <PageIcon
+-            className={`mr-1 size-3 shrink-0 ${loading ? 'motion-safe:animate-spin' : ''} ${row.hostAbsent ? 'text-muted-foreground' : 'text-blue-500'}`}
++            className={`mr-2 size-4.5 shrink-0 ${loading ? 'motion-safe:animate-spin' : ''} ${row.hostAbsent ? 'text-muted-foreground' : 'text-blue-500'}`}
+             aria-hidden
+           />
+-          <span className={`${TAB_LABEL_WIDTH_CLASSES} mr-1`}>{label}</span>
++          <span className={`${TAB_LABEL_WIDTH_CLASSES} mr-2`}>{label}</span>
+           <button
+             type="button"
+             aria-label={t('browser.clientHosted.hostRowClose', 'Close hosted page')}
+--- a/src/renderer/src/components/tab-bar/editor-tabs/EditorFileTab.tsx
++++ b/src/renderer/src/components/tab-bar/editor-tabs/EditorFileTab.tsx
+@@ -30,7 +30,7 @@
+ import { EditorFileTabContextMenu } from './EditorFileTabContextMenu'
+ import { getEditorFileTabModeIcon } from './editor-file-tab-mode-icon'
+ import { useTranslate } from '@/i18n/use-translate'
+-import { TAB_LABEL_WIDTH_CLASSES } from '../strip/tab-width-rules'
++import { TAB_CONTENT_SPACING_CLASSES, TAB_LABEL_WIDTH_CLASSES } from '../strip/tab-width-rules'
+ import { useTabStripSlotProps } from '../strip/use-tab-strip-slot-props'
+ import { EditorFileTabCloseButton } from './EditorFileTabCloseButton'
+ import { useTabStripPointerActivation } from '../strip/tab-strip-pointer-activation'
+@@ -228,7 +228,7 @@
+       data-pinned={isPinned ? 'true' : 'false'}
+       {...attributes}
+       {...dragListeners}
+-      className={`w-full group relative flex items-center h-full px-1.5 text-xs cursor-pointer select-none outline-none focus:outline-none focus-visible:outline-none ${getTabStripBorderClasses(hasTabsToRight, { includeTopBorder: includeTopTabBorder })} ${getDropIndicatorClasses(dropIndicator ?? null)} ${getTabRootStateClasses(isActive)}`}
++      className={`w-full group relative flex items-center h-full ${TAB_CONTENT_SPACING_CLASSES} cursor-pointer select-none outline-none focus:outline-none focus-visible:outline-none ${getTabStripBorderClasses(hasTabsToRight, { includeTopBorder: includeTopTabBorder })} ${getDropIndicatorClasses(dropIndicator ?? null)} ${getTabRootStateClasses(isActive)}`}
+       style={tabStatusVariables}
+       onPointerDown={(e) => {
+         onPointerDown(
+@@ -261,16 +261,16 @@
+       {isActive && <span className={ACTIVE_TAB_INDICATOR_CLASSES} aria-hidden />}
+       {isConflictReview ? (
+         <ShieldAlert
+-          className={`w-3 h-3 mr-1 shrink-0 ${isActive ? 'text-orange-400' : 'text-orange-400/70'}`}
++          className={`size-4.5 mr-2 shrink-0 ${isActive ? 'text-orange-400' : 'text-orange-400/70'}`}
+         />
+       ) : isMarkdownPreviewTab ? (
+         <Eye
+-          className={`w-3.5 h-3.5 mr-1.5 shrink-0 ${isActive ? 'text-foreground' : 'text-muted-foreground'}`}
++          className={`size-4.5 mr-2 shrink-0 ${isActive ? 'text-foreground' : 'text-muted-foreground'}`}
+         />
+       ) : (
+-        tabIcon(`w-3 h-3 mr-1 shrink-0 ${isActive ? 'text-foreground' : 'text-muted-foreground'}`)
++        tabIcon(`size-4.5 mr-2 shrink-0 ${isActive ? 'text-foreground' : 'text-muted-foreground'}`)
+       )}
+-      <span className="mr-1 flex min-w-0 flex-1 items-baseline gap-1">
++      <span className="mr-2 flex min-w-0 flex-1 items-baseline gap-1">
+         {isRenaming ? (
+           <Input
+             ref={setRenameInputElement}
+--- a/src/renderer/src/components/tab-bar/strip/tab-width-rules.ts
++++ b/src/renderer/src/components/tab-bar/strip/tab-width-rules.ts
+@@ -6,3 +6,6 @@
+   'w-max max-w-[300px] min-w-[144px] flex-initial [&>*]:max-w-[300px]'
+ 
+ export const TAB_LABEL_WIDTH_CLASSES = 'tab-label min-w-0 flex-1 truncate'
++
++// Every tab kind leaves room for a readable title and the same close-button target.
++export const TAB_CONTENT_SPACING_CLASSES = 'pl-3 pr-1.5 text-sm'
+--- a/src/renderer/src/components/code-mode/CodeConversationPanel.tsx
++++ b/src/renderer/src/components/code-mode/CodeConversationPanel.tsx
+@@ -89,6 +89,8 @@
+         ref={target}
+         className="relative flex min-h-0 flex-1 flex-col"
+         data-code-conversation-target=""
++        // Docked tabs have their own header, outside the main window's left controls.
++        style={{ '--left-titlebar-overhang': '0px' } as React.CSSProperties}
+       >
+         {!active ? (
+           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-sm text-muted-foreground">
+--- /dev/null
++++ b/src/renderer/src/app-shell/chrome/TitlebarSpacing.fixture.tsx
+@@ -0,0 +1,111 @@
++import { DndContext } from '@dnd-kit/core'
++import type { CSSProperties } from 'react'
++import { defineFixture } from '../../component-fixtures/component-fixture'
++import { getDefaultSettings } from '../../../../shared/orca-profiles/constants'
++import type { Tab } from '../../../../shared/workspace-layout/tab-groups/tab-types'
++import { ConfirmationDialogProvider } from '../../components/dismiss/confirmation/confirmation-dialog'
++import TabGroupPanel from '../../components/tab-group/TabGroupPanel'
++import { APP_RAIL_WIDTH } from '../../components/app-rail/app-rail-layout'
++import { AppShellLeftColumn } from './AppShellLeftColumn'
++import { TitlebarLeftControls } from './TitlebarLeftControls'
++import { useAppChromeLayout } from './use-app-chrome-layout'
++
++const WORKSPACE = 'titlebar-spacing-workspace'
++const GROUP = 'titlebar-spacing-group'
++
++function HeaderFixture(): React.JSX.Element {
++  const layout = useAppChromeLayout()
++  return (
++    <ConfirmationDialogProvider>
++      <DndContext>
++        <div
++          className="relative flex h-36 overflow-hidden bg-background"
++          style={
++            { '--left-titlebar-overhang': `${layout.leftTitlebarOverhang}px` } as CSSProperties
++          }
++        >
++          <AppShellLeftColumn
++            layout={layout}
++            titlebarLeftControls={<TitlebarLeftControls layout={layout} />}
++            rail={<div style={{ width: APP_RAIL_WIDTH }} />}
++            list={
++              <div
++                data-fixture-sidebar=""
++                className="border-r border-border bg-worktree-sidebar"
++                style={{ width: layout.sidebarOpen ? layout.sidebarWidth : 0 }}
++              />
++            }
++          />
++          <div className="flex min-w-0 flex-1 flex-col">
++            <div className="h-1 shrink-0 bg-tab-bar" />
++            <TabGroupPanel
++              groupId={GROUP}
++              worktreeId={WORKSPACE}
++              isVisible
++              isFocused
++              hasSplitGroups={false}
++              touchesRightEdge
++              touchesLeftEdge
++              reserveClosedExplorerToggleSpace={false}
++              reserveLeftTitlebarSpace
++            />
++          </div>
++        </div>
++      </DndContext>
++    </ConfirmationDialogProvider>
++  )
++}
++
++function fixture({
++  width = 1000,
++  sidebarWidth = 280,
++  sidebarOpen = true,
++  rail = true,
++  count = 1
++} = {}) {
++  const tabs: Tab[] = Array.from({ length: count }, (_, index) => ({
++    id: `chat-${index}`,
++    entityId: `session-${index}`,
++    worktreeId: WORKSPACE,
++    groupId: GROUP,
++    contentType: 'agent-session',
++    agentSessionAgent: 'codex',
++    label: index === 0 ? 'Codex Chat' : `Review a long project conversation ${index}`,
++    customLabel: null,
++    color: null,
++    sortOrder: index,
++    createdAt: index
++  }))
++  return defineFixture({
++    width,
++    store: {
++      settings: { ...getDefaultSettings('/fixture-home'), experimentalAppRail: rail },
++      activeView: 'terminal',
++      activeWorktreeId: WORKSPACE,
++      workspaceSessionReady: true,
++      sidebarWidth,
++      sidebarOpen,
++      rightSidebarOpen: false,
++      unifiedTabsByWorktree: { [WORKSPACE]: tabs },
++      groupsByWorktree: {
++        [WORKSPACE]: [
++          {
++            id: GROUP,
++            worktreeId: WORKSPACE,
++            activeTabId: 'chat-0',
++            tabOrder: tabs.map((t) => t.id)
++          }
++        ]
++      },
++      activeGroupIdByWorktree: { [WORKSPACE]: GROUP }
++    },
++    render: () => <HeaderFixture />
++  })
++}
++
++export const sidebar = fixture()
++export const narrowSidebar = fixture({ sidebarWidth: 220 })
++export const collapsed = fixture({ sidebarOpen: false })
++export const legacy = fixture({ sidebarWidth: 220, rail: false })
++export const legacyCollapsed = fixture({ sidebarOpen: false, rail: false })
++export const narrowWindow = fixture({ width: 720, sidebarWidth: 220, count: 8 })
+--- /dev/null
++++ b/docs/reports/2026-11-28-tabbar-spacing.md
+@@ -0,0 +1,62 @@
++# 顶部标签栏间距与可点击性修复
++
++截图中返回按钮被挤到边界的问题已修复。顶部按实际控件宽度为标签让位，会话、文件和浏览器标签统一放大文字与图标，Code 模式使用同一个切换入口。
++
++## 改了什么
++
++原来模式切换和放大后的导航按钮超过了侧栏宽度，父容器仍裁切内容；标签还沿用 12px 字体与 6px 左边距。现在测量左侧控件和侧栏的实时宽度，溢出的部分仅占用顶部空间，不挤宽侧栏。
++
++顶部总高为 48px，标签行由 40px 增至 44px，文字为 14px，前置图标为 18px，左边距为 12px。关闭按钮增至 32px 点击区，新建与模式切换按钮为 36px；触控下限为 44px。父行同步增高，Code 右侧会话不继承主窗口的左侧留白。
++
++参考来自本机 Muyu 2.0.6 的只读样式检查，借鉴顶部功能分区与间距。Muyu 自身采用更紧凑的 36px 顶栏；本轮结合用户要求采用更大的点击区域，没有复制私有实现或读取其账户和会话。[参考参数](assets/2026-11-28-tabbar-spacing/reference.json)
++
++## 效果
++
++下面是使用真实组件生成的浅色预览；完整应用截图来自独立新版 App 的隔离测试项目，没有发送模型消息。
++
++![顶部标签栏组件预览](assets/2026-11-28-tabbar-spacing/header-light-sidebar.png)
++
++![新版 App 的浅色界面](assets/2026-11-28-tabbar-spacing/packaged-light.png)
++
++[窄窗口深色界面](assets/2026-11-28-tabbar-spacing/packaged-dark-narrow.png)与 [Code 会话栏](assets/2026-11-28-tabbar-spacing/packaged-code-dock.png)可单独查看。
++
++[新版 Dravion.app](../../.dravion/tabbar-spacing/package/mac-arm64/Dravion.app) 已构建，版本为 `1.4.214-local.20261128.tabbar-spacing`，适用于本机 Apple Silicon。系统安装版未被替换；App 构建产物会随构建目录清理，本报告的截图、脚本与结果保留在仓库内。
++
++## 验证结果
++
++组件验收覆盖明暗主题、长标题、多标签溢出、Bot 标签，以及新旧侧栏的展开、收起和实时缩窄。完整应用验证新建菜单、关闭非当前标签、保持当前会话、重载和模式往返，并等待 Code 编辑器实际加载。
++
++| 检查                               | 结果                                                             |
++| ---------------------------------- | ---------------------------------------------------------------- |
++| 顶部栏相关测试                     | 7 个文件，44 项通过                                              |
++| `npm run verify`                   | 类型、导入边界及 245 个文件的 1,409 项测试通过；每批硬超时 60 秒 |
++| 组件验收                           | 28 张截图，按钮尺寸、遮挡及键盘新建菜单检查通过                  |
++| 隐藏完整应用                       | 通过，零页面异常，零真实模型请求                                 |
++| 定向格式、lint、前端类型、生产构建 | 通过                                                             |
++| 独立 App 静态检查                  | 名称、原图标、arm64、本机签名及 1,339 个 renderer 资源一致性通过 |
++| 独立 App 隐藏验收                  | 通过，Code 工作台就绪、模式往返和标签操作正常，零页面异常        |
++
++证据分别见[单测](assets/2026-11-28-tabbar-spacing/verification/target-tests.txt)、[迁移验证](assets/2026-11-28-tabbar-spacing/verification/migration/result.json)、[组件结果](assets/2026-11-28-tabbar-spacing/fixture-result.json)、[源码构建应用结果](assets/2026-11-28-tabbar-spacing/electron-result.json)、[包内容检查](assets/2026-11-28-tabbar-spacing/package-result.json)和[包内交互结果](assets/2026-11-28-tabbar-spacing/packaged-result.json)。Code 完整就绪以最后一项为准；截图中编辑器已加载，刷新按钮可用。
++
++浏览器、Vite、隐藏 App 及观察到的 Code 子进程均已清理，隔离资料已删除。新包通过本机 ad-hoc 签名检查，未进行分发公证。
++
++初次迁移测试受沙箱回环端口权限阻止，允许本机监听后原命令通过。验收脚本早期的 Provider、语言匹配、模块格式、退出句柄及测试 Code 运行时配置问题均已修正，失败日志保留。未修改产品行为来绕过失败。
++
++本轮不证明 Windows／Linux 实机、远程设备及真实模型服务可用；也未把迁移专项验证当作所有整仓门禁全绿。现有系统安装版未被替换。
++
++## 如何复核
++
++下面的命令使用本机仓库中已安装的 Node／pnpm 工具链和依赖，组件检查需要已安装 Chrome，界面验收需要允许本机回环监听及隐藏 Electron。脚本与截图都保存在报告目录内；界面脚本结束时自行关闭测试进程。
++
++```sh
++cd /Users/dragonfly/codeproject/Dravion
++export PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH"
++export ORCA_PNPM_GLOBAL_VIRTUAL_STORE=0
++export PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false
++export ORCA_BACKGROUND_LAUNCH=1
++npm run verify
++node docs/reports/assets/2026-11-28-tabbar-spacing/verify-fixtures.mjs
++node_modules/.bin/tsx docs/reports/assets/2026-11-28-tabbar-spacing/verify-app.ts .dravion/tabbar-spacing/package/mac-arm64/Dravion.app
++```
++
++工作保留在已有分支，没有提交或推送。对应 [R97](../requirements.md#r97-tabbar-spacing-20261128)及 [OT 完成记录](../milestones/OT-desktop.md#tabbar-spacing-20261128)，源码差异见[本轮补丁](assets/2026-11-28-tabbar-spacing/task-changes.diff)，文件指纹见[修改清单](assets/2026-11-28-tabbar-spacing/source-changes.json)。
+--- /dev/null
++++ b/docs/reports/assets/2026-11-28-tabbar-spacing/inspect-reference.mjs
+@@ -0,0 +1,58 @@
++import assert from 'node:assert/strict'
++import { createHash } from 'node:crypto'
++import { readFileSync, writeFileSync } from 'node:fs'
++import { execFileSync } from 'node:child_process'
++import * as asar from '@electron/asar'
++
++const application = '/Applications/Muyu.app'
++const archive = `${application}/Contents/Resources/app.asar`
++const hash = (data) => createHash('sha256').update(data).digest('hex')
++const read = (file) => asar.extractFile(archive, file)
++const stylesheet = 'out/renderer/assets/client-Te-lvDJf.css'
++const chrome = 'out/renderer/assets/App-v7OwHBof.js'
++const tabs = 'out/renderer/assets/WorkspacePaneOverlayLayers-u1R7A_HW.js'
++const css = read(stylesheet).toString()
++const tabSource = read(tabs).toString()
++assert.ok(css.includes('.titlebar-left{') && css.includes('height:36px'))
++assert.ok(css.includes('.titlebar-traffic-light-pad{width:calc(80px'))
++assert.ok(tabSource.includes('h-full px-1.5 text-xs'))
++const result = {
++  reference: {
++    product: 'Muyu',
++    version: execFileSync(
++      '/usr/libexec/PlistBuddy',
++      ['-c', 'Print :CFBundleShortVersionString', `${application}/Contents/Info.plist`],
++      { encoding: 'utf8' }
++    ).trim(),
++    archiveSHA256: hash(readFileSync(archive)),
++    resources: [stylesheet, chrome, tabs].map((file) => ({ file, sha256: hash(read(file)) }))
++  },
++  observed: {
++    inspection: 'Read-only installed package style inspection; no live reference screenshot',
++    headerHeight: 36,
++    macTrafficLightGutter: 80,
++    tabHorizontalPadding: 6,
++    tabFontSize: 12,
++    titlebarIconTrailingMargin: 8,
++    layout: 'Window controls, navigation, scrolling tabs and new-tab action have distinct regions.'
++  },
++  adaptation: {
++    headerHeight: 48,
++    tabRowHeight: 44,
++    tabFontSize: 14,
++    tabLeadingIcon: 18,
++    tabLeadingPadding: 12,
++    iconLabelGap: 8,
++    closeTarget: 32,
++    createTarget: 36,
++    touchTarget: 44,
++    reason:
++      'Keep the reference region separation while honoring the user’s larger click-target requirement and Dravion’s additional Code-mode control.'
++  },
++  privateImplementationCopied: false,
++  accountsOrMessagesRead: false,
++  sourceReuse:
++    'Existing Orca TabBar, TitlebarLeftControls, Button, ResizeObserver and fixture host in this repository'
++}
++writeFileSync(new URL('reference.json', import.meta.url), `${JSON.stringify(result, null, 2)}\n`)
++console.log(JSON.stringify(result))
+--- /dev/null
++++ b/docs/reports/assets/2026-11-28-tabbar-spacing/run-check.py
+@@ -0,0 +1,7 @@
++from pathlib import Path
++import runpy
++
++evidence = Path(__file__).resolve().parent
++runner = runpy.run_path(str(evidence.parent / '2026-11-28-bots-workbuddy/verify-command.py'))
++runner['main'].__globals__['EVIDENCE'] = evidence / 'verification'
++raise SystemExit(runner['main']())
+--- /dev/null
++++ b/docs/reports/assets/2026-11-28-tabbar-spacing/verify-app.ts
+@@ -0,0 +1,244 @@
++import assert from 'node:assert/strict'
++import { randomUUID } from 'node:crypto'
++import type { ChildProcess } from 'node:child_process'
++import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
++import path from 'node:path'
++import { _electron, expect, type ElectronApplication } from '@stablyai/playwright-test'
++import { createCodeThemeFixture } from '../2026-11-28-code-themes-conversations/code-theme-fixture'
++import { createOwnedProcessTracker } from '../2026-11-28-code-themes-conversations/code-theme-processes'
++import { createCodeThemeRuntime } from '../2026-11-28-code-themes-conversations/code-theme-runtime'
++import { assertElectronResolvedIsolatedHome } from '../../../../tests/e2e/desktop/electron-fixtures/electron-home-isolation'
++import {
++  getOrcaElectronLaunchArgs,
++  getElectronIsolatedKeychainArgs
++} from '../../../../tests/e2e/desktop/electron-fixtures/electron-launch-args'
++import { closeElectronAppForE2E } from '../../../../tests/e2e/desktop/electron-fixtures/electron-process-shutdown'
++import {
++  createStructuredAgentSessionOperationId,
++  structuredAgentSessionCreateFingerprint
++} from '../../../../src/shared/agent-session/lifecycle/operations/structured-agent-session-mutation'
++
++const root = process.cwd()
++const build = path.resolve(process.argv[2] ?? 'out')
++const evidence = path.join(root, 'docs/reports/assets/2026-11-28-tabbar-spacing')
++const keepAlive = setInterval(() => {}, 1000)
++async function main() {
++  const temporary = mkdtempSync('/private/tmp/dravion-code-theme-tabbar-')
++  const fixture = createCodeThemeFixture(root, build, temporary)
++  const tracker = createOwnedProcessTracker(temporary)
++  const seedPath = path.join(fixture.profile, 'orca-data.json')
++  const seed = JSON.parse(readFileSync(seedPath, 'utf8'))
++  seed.settings.theme = 'light'
++  seed.ui.sidebarWidth = 280
++  writeFileSync(seedPath, JSON.stringify(seed))
++  const prefix = fixture.packaged ? 'packaged-' : 'electron-'
++  const record: Record<string, unknown> & { checks: unknown[]; errors: string[] } = {
++    passed: false,
++    checks: [],
++    errors: [],
++    realModelRequests: 0,
++    build
++  }
++  let app: ElectronApplication | undefined
++  let processHandle: ChildProcess | undefined
++  try {
++    app = await _electron.launch({
++      ...(fixture.packaged ? { executablePath: path.join(build, 'Contents/MacOS/Dravion') } : {}),
++      args: [
++        ...(fixture.packaged
++          ? [...getElectronIsolatedKeychainArgs(), '-ApplePersistenceIgnoreState', 'YES']
++          : getOrcaElectronLaunchArgs(path.join(fixture.application, 'out/main/index.js'), false)),
++        `--user-data-dir=${fixture.profile}`
++      ],
++      env: {
++        ...fixture.env,
++        ORCA_BACKGROUND_LAUNCH: '1',
++        ORCA_E2E_HEADLESS: '1',
++        NODE_ENV: 'development'
++      },
++      timeout: 45000
++    })
++    processHandle = app.process()
++    tracker.observe()
++    assertElectronResolvedIsolatedHome(
++      await app.evaluate(({ app }) => app.getPath('home')),
++      fixture.isolation
++    )
++    record.identity = await app.evaluate(({ app }) => ({
++      name: app.getName(),
++      version: app.getVersion(),
++      packaged: app.isPackaged
++    }))
++    await app.evaluate('globalThis.__name = (value) => value')
++    const page = await app.firstWindow({ timeout: 30000 })
++    page.setDefaultTimeout(15000)
++    page.on('pageerror', (error) => record.errors.push(error.message))
++    await page.setViewportSize({ width: 1440, height: 900 })
++    await expect(page.getByRole('heading', { name: 'Dravion', exact: true })).toBeVisible()
++    const runtime = await createCodeThemeRuntime(page, temporary, evidence)
++    async function createChat() {
++      const sessionId = randomUUID()
++      const created = await runtime.rpc<{ ok: boolean }>('agentSession.create', {
++        worktree: runtime.workspace,
++        agent: 'codex',
++        envelope: {
++          sessionId,
++          expectedRuntimeFence: null,
++          clientOperationId: createStructuredAgentSessionOperationId(randomUUID),
++          payloadFingerprint: structuredAgentSessionCreateFingerprint({
++            sessionId,
++            worktree: runtime.workspace,
++            agent: 'codex'
++          })
++        }
++      })
++      assert.ok(created.ok)
++      await expect
++        .poll(async () => (await runtime.tabs()).some((tab) => tab.sessionId === sessionId))
++        .toBe(true)
++      return (await runtime.tabs()).find((tab) => tab.sessionId === sessionId)!
++    }
++    const first = await createChat()
++    await runtime.activate(first)
++    async function header(name: string) {
++      const controls = page.locator('[data-titlebar-left-controls]:visible').first()
++      const strip = page.locator('[data-tab-strip-scroller]:visible').first()
++      const a = await controls.boundingBox()
++      const b = await strip.boundingBox()
++      assert.ok(a && b && b.x >= a.x + a.width - 1, `${name}: header overlaps tabs`)
++      const buttons = await controls.locator('button').evaluateAll((nodes) =>
++        nodes.map((button) => {
++          const rect = button.getBoundingClientRect()
++          const point = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
++          return {
++            text: button.getAttribute('aria-label') ?? button.textContent,
++            width: rect.width,
++            height: rect.height,
++            disabled: button.disabled,
++            reachable: point === button || button.contains(point)
++          }
++        })
++      )
++      assert.ok(
++        buttons.every(
++          (button) =>
++            button.width >= 36 && button.height >= 36 && (button.disabled || button.reachable)
++        ),
++        JSON.stringify(buttons)
++      )
++      await page.evaluate(() => document.fonts.ready)
++      await page.mouse.move(1100, 700)
++      await page.screenshot({
++        path: path.join(evidence, `${prefix}${name}.png`),
++        animations: 'disabled'
++      })
++      await page.screenshot({
++        path: path.join(evidence, `${prefix}${name}-header.png`),
++        clip: { x: 0, y: 0, width: Math.min(page.viewportSize()!.width, 1000), height: 78 },
++        animations: 'disabled'
++      })
++      record.checks.push({ name, controls: a, tabs: b, buttons })
++    }
++    await header('light')
++    const plus = page.locator('[data-contextual-tour-target="tab-create-menu"]:visible').first()
++    await plus.click()
++    await expect(page.getByRole('menu')).toBeVisible()
++    await page.keyboard.press('Escape')
++    const second = await createChat()
++    await runtime.activate(first)
++    const inactive = page.locator(`[data-tab-id="${second.id}"]`)
++    await inactive.hover()
++    await inactive.locator('[data-tab-close-button]').click()
++    await expect(inactive).toHaveCount(0)
++    await expect(page.locator(`[data-tab-id="${first.id}"]`)).toHaveAttribute('data-active', 'true')
++    record.checks.push({ name: 'new menu opens; close inactive tab preserves active conversation' })
++    await page.getByRole('button', { name: '切换侧边栏', exact: true }).first().click()
++    await header('collapsed')
++    await page.getByRole('button', { name: '切换侧边栏', exact: true }).first().click()
++    await page.evaluate(async () => {
++      await window.api.ui.set({ sidebarWidth: 220 })
++      await window.api.settings.set({ theme: 'dark' })
++    })
++    await page.reload()
++    await expect(page.locator(`[data-tab-id="${first.id}"]`)).toBeVisible()
++    await page.setViewportSize({ width: 820, height: 720 })
++    await header('dark-narrow')
++    await page.setViewportSize({ width: 1440, height: 900 })
++    await page.locator('[data-code-mode-toggle]:visible').click()
++    await expect(page.locator('[data-code-mode]')).toBeVisible()
++    await expect(
++      page.frameLocator('[data-code-mode] iframe').locator('.monaco-workbench')
++    ).toBeVisible({ timeout: 45000 })
++    await expect(
++      page.locator('[data-code-mode]').getByRole('button', { name: '刷新', exact: true })
++    ).toBeEnabled({ timeout: 45000 })
++    const dock = page.locator('[data-code-conversations]')
++    const dockTabs = dock.locator('[data-tab-strip-scroller]').first()
++    await expect(dockTabs).toBeVisible({ timeout: 45000 })
++    const dockRect = await dock.boundingBox()
++    const dockTabRect = await dockTabs.boundingBox()
++    assert.ok(
++      dockRect && dockTabRect && dockTabRect.x - dockRect.x <= 4,
++      'Code dock must not inherit main header spacing'
++    )
++    await dock.locator('[data-contextual-tour-target="tab-create-menu"]').click()
++    await expect(page.getByRole('menu')).toBeVisible()
++    await page.keyboard.press('Escape')
++    await page.screenshot({
++      path: path.join(evidence, `${prefix}code-dock.png`),
++      animations: 'disabled'
++    })
++    await page.locator('[data-code-mode-toggle]:visible').click()
++    await expect(page.locator('[data-collaboration-mode]')).not.toHaveAttribute(
++      'aria-hidden',
++      'true'
++    )
++    await header('returned')
++    record.checks.push({ name: 'Code/Dravion mode round trip; dock spacing and new-tab menu' })
++    record.hidden = await app.evaluate(({ BrowserWindow }) =>
++      BrowserWindow.getAllWindows().every((window) => !window.isVisible())
++    )
++    assert.equal(record.hidden, true)
++    assert.deepEqual(record.errors, [])
++    record.passed = true
++  } catch (error) {
++    record.failure = String(error)
++    console.error(error)
++    writeFileSync(
++      path.join(evidence, `${prefix}result.json`),
++      `${JSON.stringify(record, null, 2)}\n`
++    )
++    if (app) {
++      const windows = app.windows()
++      if (windows[0]) {
++        await windows[0].screenshot({
++          path: path.join(evidence, `${prefix}failure.png`),
++          animations: 'disabled'
++        })
++      }
++    }
++    throw error
++  } finally {
++    if (app) {
++      await closeElectronAppForE2E(app, { cleanupDaemonsForUserDataDir: fixture.profile })
++    }
++    record.processCleanup = await tracker.cleanup(fixture.profile)
++    record.processClosed = processHandle
++      ? processHandle.exitCode !== null || processHandle.signalCode !== null
++      : true
++    rmSync(temporary, { recursive: true, force: true })
++    record.temporaryRemoved = true
++    writeFileSync(
++      path.join(evidence, `${prefix}result.json`),
++      `${JSON.stringify(record, null, 2)}\n`
++    )
++    console.log(JSON.stringify(record))
++  }
++}
++
++main()
++  .catch((error) => {
++    console.error(error)
++    process.exitCode = 1
++  })
++  .finally(() => clearInterval(keepAlive))
+--- /dev/null
++++ b/docs/reports/assets/2026-11-28-tabbar-spacing/verify-fixtures.mjs
+@@ -0,0 +1,156 @@
++import assert from 'node:assert/strict'
++import { writeFile } from 'node:fs/promises'
++import { createRequire } from 'node:module'
++import path from 'node:path'
++import { pathToFileURL } from 'node:url'
++
++const root = process.cwd()
++const evidence = path.join(root, 'docs/reports/assets/2026-11-28-tabbar-spacing')
++const require = createRequire(path.join(root, 'package.json'))
++const { chromium } = require('playwright-core')
++const { createServer } = await import(pathToFileURL(require.resolve('vite')).href)
++const result = { passed: false, checks: [], screenshots: [], errors: [] }
++const server = await createServer({
++  configFile: path.join(root, 'config/vite.fixtures.config.ts'),
++  server: { host: '127.0.0.1', port: 0, hmr: false },
++  logLevel: 'error'
++})
++let browser
++try {
++  await server.listen()
++  browser = await chromium.launch({ channel: 'chrome', headless: true })
++  const page = await browser.newPage({ viewport: { width: 1400, height: 800 } })
++  page.setDefaultTimeout(15000)
++  page.on('pageerror', (error) => result.errors.push(error.message))
++  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/fixtures.html?worker=1`)
++  async function render(id, theme = 'light') {
++    await page.waitForFunction(() => Boolean(window.__orcaComponentFixtureHost))
++    await page.evaluate(
++      ([id, theme]) => window.__orcaComponentFixtureHost.render(id, theme),
++      [id, theme]
++    )
++    await page.waitForFunction(() =>
++      ['ready', 'error'].includes(document.documentElement.dataset.fixtureState)
++    )
++    assert.equal(await page.evaluate(() => document.documentElement.dataset.fixtureState), 'ready')
++    await page.evaluate(() => document.fonts.ready)
++  }
++  async function shot(name) {
++    await page
++      .locator('#component-fixture-frame')
++      .screenshot({ path: path.join(evidence, `${name}.png`), animations: 'disabled' })
++    result.screenshots.push(`${name}.png`)
++  }
++  async function checkHeader(name) {
++    const metrics = await page.evaluate(() => {
++      const controls = document.querySelector('[data-titlebar-left-controls]')
++      const tab = document.querySelector('[data-testid="sortable-tab"]')
++      const row = document.querySelector('[data-tab-group-strip-id]')
++      const rect = (node) => {
++        const r = node.getBoundingClientRect()
++        return {
++          x: r.x,
++          y: r.y,
++          right: r.right,
++          bottom: r.bottom,
++          width: r.width,
++          height: r.height
++        }
++      }
++      return {
++        controls: rect(controls),
++        tab: rect(tab),
++        row: rect(row),
++        buttons: [...controls.querySelectorAll('button')].map((button) => ({
++          label: button.getAttribute('aria-label') ?? button.textContent,
++          ...rect(button)
++        })),
++        font: getComputedStyle(tab).fontSize,
++        icon: rect(tab.querySelector('[data-agent-icon]'))
++      }
++    })
++    assert.ok(
++      metrics.controls.right <= metrics.tab.x + 1,
++      `${name}: controls overlap first tab ${JSON.stringify(metrics)}`
++    )
++    assert.ok(metrics.row.height >= 44)
++    assert.equal(metrics.font, '14px')
++    assert.ok(metrics.icon.width >= 18)
++    for (const button of metrics.buttons) {
++      assert.ok(button.width >= 36 && button.height >= 36, `${name}: small ${button.label}`)
++      assert.ok(button.right <= metrics.controls.right + 1, `${name}: clipped ${button.label}`)
++    }
++    const plus = page.locator('[data-contextual-tour-target="tab-create-menu"]')
++    assert.ok((await plus.boundingBox()).width >= 36)
++    await plus.click()
++    await page.getByRole('menu').waitFor()
++    await page.keyboard.press('Escape')
++    result.checks.push({ name, ...metrics })
++  }
++  for (const theme of ['light', 'dark']) {
++    for (const name of [
++      'sidebar',
++      'narrowSidebar',
++      'collapsed',
++      'legacy',
++      'legacyCollapsed',
++      'narrowWindow'
++    ]) {
++      await render(`app-shell/chrome/TitlebarSpacing:${name}`, theme)
++      await page.locator('[data-testid="sortable-tab"]').first().waitFor()
++      await checkHeader(`${theme}-${name}`)
++      await shot(`header-${theme}-${name}`)
++      if (name === 'narrowSidebar') {
++        // Resize the real column without updating Zustand, as an in-progress sidebar drag does.
++        await page.locator('[data-fixture-sidebar]').evaluate((node) => {
++          node.style.width = '180px'
++        })
++        await page.waitForFunction(() => {
++          const control = document
++            .querySelector('[data-titlebar-left-controls]')
++            .getBoundingClientRect()
++          const tab = document.querySelector('[data-testid="sortable-tab"]').getBoundingClientRect()
++          return tab.x >= control.right - 1
++        })
++        await checkHeader(`${theme}-live-resize`)
++      }
++    }
++    for (const name of ['single', 'long', 'narrow', 'overflowing', 'mixedTypes']) {
++      await render(`tab-bar/TabBar:${name}`, theme)
++      await shot(`tabs-${theme}-${name}`)
++    }
++    await render('tab-bar/TabBar:overflowing', theme)
++    const right = page.getByRole('button', { name: /Scroll tabs right|向右滚动标签页/ })
++    await right.click()
++    await page.waitForFunction(
++      () => document.querySelector('[data-tab-strip-scroller]').scrollLeft > 0
++    )
++    const plus = page.locator('[data-contextual-tour-target="tab-create-menu"]')
++    await plus.focus()
++    await page.keyboard.press('Enter')
++    await page.getByRole('menu').waitFor()
++    await page.keyboard.press('Escape')
++    result.checks.push({ name: `${theme}-overflow-scroll-keyboard-new-tab` })
++    for (const name of ['homeOnly', 'homeOverflowing', 'homeNarrowSplit']) {
++      await render(`tab-bar/TabBarBotHome:${name}`, theme)
++      await shot(`bot-tabs-${theme}-${name}`)
++    }
++  }
++  assert.deepEqual(result.errors, [])
++  result.passed = true
++} catch (error) {
++  result.failure = String(error)
++  throw error
++} finally {
++  if (browser) {
++    await browser.close()
++  }
++  await server.close()
++  result.browserClosed = true
++  result.serverClosed = true
++  await writeFile(
++    path.join(evidence, 'fixture-result.json'),
++    `${JSON.stringify(result, null, 2)}\n`
++  )
++  console.log(JSON.stringify(result))
++}
+--- /dev/null
++++ b/docs/reports/assets/2026-11-28-tabbar-spacing/verify-package.py
+@@ -0,0 +1,55 @@
++"""Verify a locally built app's identity, signature, icon and current renderer resources."""
++import hashlib
++import json
++from pathlib import Path
++import plistlib
++import subprocess
++import sys
++
++root = Path.cwd()
++evidence = Path(__file__).resolve().parent
++app = Path(sys.argv[1]).resolve()
++contents = app / 'Contents'
++resources = contents / 'Resources'
++record = {'appPath': str(app), 'passed': False, 'localOnly': True}
++
++
++def digest(file):
++    return hashlib.sha256(file.read_bytes()).hexdigest()
++
++
++def run(command):
++    return subprocess.run(command, check=True, capture_output=True, text=True, timeout=60).stdout.strip()
++
++
++try:
++    info = plistlib.loads((contents / 'Info.plist').read_bytes())
++    record['name'] = info.get('CFBundleDisplayName', info['CFBundleName'])
++    record['version'] = info['CFBundleShortVersionString']
++    assert record['name'] == 'Dravion'
++    assert record['version'] == '1.4.214-local.20261128.tabbar-spacing'
++    icon = resources / info['CFBundleIconFile']
++    if not icon.is_file():
++        icon = icon.with_suffix('.icns')
++    record['iconSha256'] = digest(icon)
++    assert record['iconSha256'] == digest(root / 'resources/build/icon.icns')
++    run(['codesign', '--verify', '--deep', '--strict', str(app)])
++    record['signatureVerified'] = True
++    record['architecture'] = run(['lipo', '-archs', str(contents / 'MacOS/Dravion')])
++    assert record['architecture'] == 'arm64'
++    count = 0
++    for file in (root / 'out/renderer').rglob('*'):
++        if file.is_file() and file.suffix in {'.js', '.css', '.html'}:
++            copied = resources / 'app.asar.unpacked/out/renderer' / file.relative_to(root / 'out/renderer')
++            assert digest(file) == digest(copied), f'Stale renderer: {file.name}'
++            count += 1
++    assert count > 0
++    record['rendererAssetsMatchBuild'] = count
++    checker = evidence.parent / '2026-11-28-tool-hub-image-api/verify-package-content.mjs'
++    record['packagedContent'] = json.loads(run(['node', str(checker), str(app)]))
++    record['appAsarSha256'] = digest(resources / 'app.asar')
++    record['passed'] = True
++finally:
++    (evidence / 'package-result.json').write_text(json.dumps(record, indent=2) + '\n')
++
++print(json.dumps(record))

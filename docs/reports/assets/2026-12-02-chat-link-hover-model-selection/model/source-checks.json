@@ -1,0 +1,94 @@
+{
+  "date": "2026-12-02",
+  "scope": "Targeted model selection sources, their TypeScript imports, four test files and ten format/lint targets",
+  "tools": {
+    "node": "v24.22.3",
+    "pnpm": "12.18.0"
+  },
+  "temporaryTypecheckProjects": {
+    "node": {
+      "extends": "${REPO}/config/tsconfig.node.json",
+      "compilerOptions": {
+        "noEmit": true,
+        "incremental": false,
+        "composite": false,
+        "types": [
+          "node",
+          "electron",
+          "electron-vite/node"
+        ],
+        "typeRoots": [
+          "${REPO}/node_modules/@types",
+          "${REPO}/node_modules"
+        ]
+      },
+      "include": [
+        "${REPO}/src/main/cc-switch/cc-switch-session-policy.ts",
+        "${REPO}/src/main/native-chat/agent-session-wire/options/structured-agent-session-options-read.ts",
+        "${REPO}/src/main/runtime/agent-session/records/agent-session-record-rows.ts",
+        "${REPO}/src/main/runtime/agent-session/records/agent-session-legacy-model-picks.ts",
+        "${REPO}/src/main/runtime/agent-session/records/agent-session-legacy-model-picks.test.ts",
+        "${REPO}/src/types/**/*.d.ts"
+      ]
+    },
+    "web": {
+      "extends": "${REPO}/config/tsconfig.web.json",
+      "compilerOptions": {
+        "noEmit": true,
+        "incremental": false,
+        "composite": false,
+        "types": [
+          "node",
+          "electron",
+          "electron-vite/node"
+        ],
+        "typeRoots": [
+          "${REPO}/node_modules/@types",
+          "${REPO}/node_modules"
+        ]
+      },
+      "include": [
+        "${REPO}/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx",
+        "${REPO}/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-model-effort.ts",
+        "${REPO}/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-create-message.ts",
+        "${REPO}/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-create-call.ts",
+        "${REPO}/src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-held-model.test.ts",
+        "${REPO}/src/renderer/src/env.d.ts",
+        "${REPO}/src/preload/api-types.ts",
+        "${REPO}/src/types/**/*.d.ts"
+      ]
+    }
+  },
+  "commands": [
+    {
+      "check": "tests",
+      "command": "env TAVRO_BACKGROUND_LAUNCH=1 PATH=\"$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH\" /usr/bin/timeout 60 pnpm test src/main/runtime/agent-session/records/agent-session-legacy-model-picks.test.ts src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-held-model.test.ts src/main/cc-switch/cc-switch-session-change.test.ts src/main/native-chat/agent-session-wire/options/structured-agent-session-options-read.test.ts --maxWorkers=2",
+      "exitCode": 0,
+      "stdout": "$ node config/scripts/workspace-package-build/build-workspace-packages.mjs && node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=node && node config/scripts/test-runtime/execution-policy/run-vitest.mjs run --config config/vitest.config.ts src/main/runtime/agent-session/records/agent-session-legacy-model-picks.test.ts src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-held-model.test.ts src/main/cc-switch/cc-switch-session-change.test.ts src/main/native-chat/agent-session-wire/options/structured-agent-session-options-read.test.ts --maxWorkers=2\n\n RUN  v5.1.0 /Users/dragonfly/codeproject/Dravion\n\n\n Test Files  4 passed (4)\n      Tests  20 passed (20)\n   Start at  14:38:58\n   Duration  13.61s (tests 50%, transform 33%, import 16%)"
+    },
+    {
+      "check": "node",
+      "command": "env TAVRO_BACKGROUND_LAUNCH=1 PATH=\"$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH\" node node_modules/typescript/bin/tsc -p /private/tmp/tavro-20261202-subscription-node.json",
+      "exitCode": 0,
+      "stdout": ""
+    },
+    {
+      "check": "web",
+      "command": "env TAVRO_BACKGROUND_LAUNCH=1 PATH=\"$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH\" node node_modules/typescript/bin/tsc -p /private/tmp/tavro-20261202-subscription-web.json",
+      "exitCode": 0,
+      "stdout": ""
+    },
+    {
+      "check": "format",
+      "command": "env TAVRO_BACKGROUND_LAUNCH=1 PATH=\"$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH\" pnpm exec oxfmt --check src/main/cc-switch/cc-switch-session-policy.ts src/main/native-chat/agent-session-wire/options/structured-agent-session-options-read.ts src/main/runtime/agent-session/records/agent-session-record-rows.ts src/main/runtime/agent-session/records/agent-session-legacy-model-picks.ts src/main/runtime/agent-session/records/agent-session-legacy-model-picks.test.ts src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx src/renderer/src/components/native-chat/session/options/controls/use-native-chat-model-effort.ts src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-create-message.ts src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-create-call.ts src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-held-model.test.ts",
+      "exitCode": 0,
+      "stdout": "Checking formatting...\n\nAll matched files use the correct format.\nFinished in 21ms on 10 files using 14 threads."
+    },
+    {
+      "check": "lint",
+      "command": "env TAVRO_BACKGROUND_LAUNCH=1 PATH=\"$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH\" pnpm exec oxlint src/main/cc-switch/cc-switch-session-policy.ts src/main/native-chat/agent-session-wire/options/structured-agent-session-options-read.ts src/main/runtime/agent-session/records/agent-session-record-rows.ts src/main/runtime/agent-session/records/agent-session-legacy-model-picks.ts src/main/runtime/agent-session/records/agent-session-legacy-model-picks.test.ts src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx src/renderer/src/components/native-chat/session/options/controls/use-native-chat-model-effort.ts src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-create-message.ts src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-create-call.ts src/renderer/src/lib/agent-session/launch/structured-agent-session-launch-held-model.test.ts",
+      "exitCode": 0,
+      "stdout": ""
+    }
+  ]
+}

@@ -1,0 +1,789 @@
+--- a/src/renderer/src/components/native-chat/prompts/NativeChatQuestionCard.tsx
++++ b/src/renderer/src/components/native-chat/prompts/NativeChatQuestionCard.tsx
+@@ -19,7 +19,7 @@
+   useReportNativeChatQuestionDraft,
+   foldNativeChatQuestionOnEscape,
+   confirmNativeChatQuestionOnCardEnter,
+-  NativeChatQuestionCardFooter,
++  NativeChatQuestionCardActions,
+   recommendedSelectionsForPrompt,
+   type NativeChatQuestionCardProps
+ } from './NativeChatQuestionCardParts'
+@@ -94,7 +94,9 @@
+   const showsPreviews = askQuestionShowsPreviews(q)
+   const answerPlaceholder =
+     freeTextInput?.placeholder ??
+-    t('components.native-chat.question.otherPlaceholder', 'Type your answer')
++    (q.options.length > 0
++      ? t('components.native-chat.question.customReplyPlaceholder', 'Or write your own reply')
++      : t('components.native-chat.question.otherPlaceholder', 'Type your answer'))
+   const acceptsEmpty = (qi: number): boolean =>
+     askAcceptsEmptyAnswer(prompt.questions[qi], freeTextInputs?.[qi])
+   const typedText = (qi: number, oth = otherText): string =>
+@@ -149,9 +151,6 @@
+   // A caller that needs every answer sends Submit to the open step instead of skipping it.
+   const canSkipSteps = !nothingToSend && !requiresEveryAnswer && !waitsForAnswer
+   const skipAndSubmit = confirmLabel === 'submit' && !currentAnswered && total > 1 && canSkipSteps
+-  const outlinedConfirm =
+-    skipAndSubmit || nothingToSend || (requiresEveryAnswer && !currentAnswered)
+-  const currentTypedAnswerChosen = typedAnswerChosen(index)
+ 
+   const submitAll = (sel: number[][], oth: string[]): void => {
+     if (latchRef.current || blockedRef.current) {
+@@ -280,8 +279,26 @@
+         submitAll(recommendedAll, otherText)
+       }
+     : undefined
+-  const currentPickedOptions = pickedOptions(index)
+-  const hasSupplementaryNote = currentPickedOptions.length > 0 && typedText(index).length > 0
++  const actions = (
++    <NativeChatQuestionCardActions
++      hasSupplementaryNote={pickedOptions(index).length > 0 && typedText(index).length > 0}
++      optionCount={q.options.length}
++      isSubmitting={isSubmitting}
++      confirmLabel={CONFIRM_LABEL[
++        confirmLabel === 'skip' ? (isLast ? 'submit' : 'next') : confirmLabel
++      ]()}
++      disabled={blocked || !currentAnswered || nothingToSend || confirmBlocked}
++      skipLabel={
++        !currentAnswered && canSkipSteps
++          ? skipAndSubmit
++            ? t('components.native-chat.question.skipAndSubmit', 'Skip and submit')
++            : CONFIRM_LABEL.skip()
++          : undefined
++      }
++      skipDisabled={blocked || confirmBlocked}
++      onConfirm={() => confirm()}
++    />
++  )
+ 
+   return (
+     <div
+@@ -305,7 +322,7 @@
+           ref={surfaceRef}
+           data-native-chat-dock-clip
+           className={cn(
+-            'native-chat-question-card-surface relative z-[1] flex min-h-0 flex-col overflow-hidden rounded-xl border border-question-card-border bg-chat-canvas bg-[linear-gradient(var(--color-chat-composer-surface),var(--color-chat-composer-surface))] shadow-sm',
++            'native-chat-question-card-surface relative z-[1] flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-chat-canvas shadow-xs',
+             look?.surfaceClassName
+           )}
+         >
+@@ -327,18 +344,16 @@
+           {look?.header}
+           <div
+             data-native-chat-dock-unsqueezed
+-            // Short of room (fit level card), the question, options and typed answer scroll as one body,
+-            // still tall enough for the question's first line and option 1, and faded while more lies below.
++            // Keep the question and first option visible when the dock needs a scrolling body.
+             className="native-chat-question-card-body scrollbar-sleek flex min-h-0 shrink flex-col [[data-native-chat-dock-fit~=card]_&]:min-h-[calc(var(--spacing)*26)] [[data-native-chat-dock-fit~=card]_&]:overflow-y-auto"
+           >
+             <div
+               // The fit keeps two lines of the question (or all of a shorter one) in view.
+               data-native-chat-dock-floor-lines={2}
+               className={cn(
+-                // The card's heading, one step above its body text and scaling with it; it fades while more lies below.
+-                'native-chat-question-card-question min-h-[1lh] shrink overflow-y-auto px-3.5 text-[length:calc(var(--text-sm)*15/13)] leading-snug font-semibold text-foreground scrollbar-sleek',
++                'native-chat-question-card-question min-h-[1lh] shrink overflow-y-auto px-3 text-sm leading-snug text-foreground scrollbar-sleek',
+                 // Capped at whole lines plus its own top padding, so a long question never shows a cut line.
+-                'max-h-[calc(4lh+var(--spacing)*3)] pt-3 [[data-native-chat-dock-fit~=card]_&]:max-h-[calc(2lh+var(--spacing)*3)]',
++                'max-h-[calc(4lh+var(--spacing)*1)] pt-1 [[data-native-chat-dock-fit~=card]_&]:max-h-[calc(2lh+var(--spacing)*1)]',
+                 // In a scrolling body the question keeps two lines (scrolling for the rest), so option 1 starts in view.
+                 '[[data-native-chat-dock-fit~=card]_&]:shrink-0'
+               )}
+@@ -363,11 +378,11 @@
+                 // The fit keeps option 1 whole before it lets the options shrink further.
+                 data-native-chat-dock-floor-first-item
+                 className={cn(
+-                  'native-chat-question-card-options min-h-[calc(var(--spacing)*12)] shrink-[100] overflow-y-auto px-3.5 pt-2.5 pb-1 scrollbar-sleek',
++                  'native-chat-question-card-options min-h-[calc(var(--spacing)*10)] shrink-[100] overflow-y-auto px-1.5 pt-2 pb-0.5 scrollbar-sleek',
+                   '[[data-native-chat-dock-fit~=card]_&]:min-h-0 [[data-native-chat-dock-fit~=card]_&]:shrink-0 [[data-native-chat-dock-fit~=card]_&]:overflow-visible'
+                 )}
+               >
+-                <div data-native-chat-dock-content className="flex flex-col gap-1.5">
++                <div data-native-chat-dock-content className="flex flex-col gap-0.5">
+                   {q.options.map((opt, i) => (
+                     <NativeChatQuestionOption
+                       key={`${i}:${opt.label}`}
+@@ -384,16 +399,20 @@
+                 </div>
+               </div>
+             ) : null}
++          </div>
++          <div
++            data-native-chat-dock-pinned
++            className="native-chat-question-card-footer @container flex shrink-0 flex-col px-1.5 pt-1 pb-1.5"
++          >
+             {questionAllowsOther ? (
+               <NativeChatQuestionAnswerField
+                 multiline={freeTextInput?.multiline === true}
+                 value={otherText[index] ?? ''}
+-                chosen={currentTypedAnswerChosen}
+-                supplementary={currentPickedOptions.length > 0 && q.options.length > 0}
++                chosen={typedAnswerChosen(index)}
+                 disabled={isSubmitting}
+                 takesFocus={q.options.length === 0}
+                 placeholder={
+-                  currentPickedOptions.length > 0 && !freeTextInput?.placeholder
++                  pickedOptions(index).length > 0 && !freeTextInput?.placeholder
+                     ? t(
+                         'components.native-chat.question.notePlaceholder',
+                         'Optional: add a note to your selected option…'
+@@ -401,6 +420,7 @@
+                     : answerPlaceholder
+                 }
+                 inputRef={answerInputRef}
++                actions={actions}
+                 onChange={(value) => setOther(index, value)}
+                 onPointerChoose={() => {
+                   autoAdvance.cancel()
+@@ -410,28 +430,10 @@
+                 }}
+                 onEnter={() => confirm(true)}
+               />
+-            ) : null}
++            ) : (
++              <div className="flex justify-end px-1.5 py-1">{actions}</div>
++            )}
+           </div>
+-          <NativeChatQuestionCardFooter
+-            canGoBack={index > 0}
+-            isSubmitting={isSubmitting}
+-            hasSupplementaryNote={hasSupplementaryNote}
+-            optionCount={q.options.length}
+-            confirmLabel={
+-              isSubmitting
+-                ? t('components.native-chat.question.sending', 'Sending…')
+-                : skipAndSubmit
+-                  ? t('components.native-chat.question.skipAndSubmit', 'Skip and submit')
+-                  : CONFIRM_LABEL[confirmLabel]()
+-            }
+-            answered={confirmLabel !== 'skip' && !outlinedConfirm}
+-            enterHint={
+-              currentAnswered && !isSubmitting && !q.multiSelect && !freeTextInput?.multiline
+-            }
+-            disabled={blocked || nothingToSend || confirmBlocked}
+-            onBack={() => goTo(index - 1)}
+-            onConfirm={() => confirm()}
+-          />
+         </div>
+       </div>
+     </div>
+--- a/src/renderer/src/components/native-chat/prompts/NativeChatQuestionCardParts.tsx
++++ b/src/renderer/src/components/native-chat/prompts/NativeChatQuestionCardParts.tsx
+@@ -126,35 +126,20 @@
+   return true
+ }
+ 
+-export function NativeChatQuestionCardFooter(props: {
+-  canGoBack: boolean
+-  isSubmitting: boolean
++export function NativeChatQuestionCardActions(props: {
+   hasSupplementaryNote: boolean
+   optionCount: number
+   confirmLabel: string
+-  answered: boolean
+-  enterHint: boolean
++  isSubmitting: boolean
+   disabled: boolean
+-  onBack: () => void
++  skipLabel?: string
++  skipDisabled: boolean
+   onConfirm: () => void
+ }): React.JSX.Element {
+   const t = useTranslate()
+   return (
+-    <div
+-      data-native-chat-dock-pinned
+-      className="native-chat-question-card-footer relative mt-2.5 flex shrink-0 items-center gap-2 border-t border-border/55 bg-muted/25 px-3.5 py-2.5"
+-    >
+-      {props.canGoBack ? (
+-        <button
+-          type="button"
+-          disabled={props.isSubmitting}
+-          onClick={props.onBack}
+-          className="inline-flex h-8 shrink-0 items-center rounded-lg px-3 text-[length:calc(var(--chat-ui-size,var(--text-sm))*13/14)] font-semibold text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/45 disabled:opacity-50"
+-        >
+-          {t('components.native-chat.question.back', 'Back')}
+-        </button>
+-      ) : null}
+-      <span className="hidden min-w-0 flex-1 truncate text-2xs text-muted-foreground sm:block">
++    <div className="flex shrink-0 items-center gap-1">
++      <span className="sr-only">
+         {props.hasSupplementaryNote
+           ? t('components.native-chat.question.noteAttached', 'Selected option + note')
+           : props.optionCount > 0
+@@ -165,11 +150,22 @@
+               )
+             : null}
+       </span>
+-      <span className="flex-1 sm:hidden" />
++      {props.skipLabel ? (
++        <button
++          type="button"
++          disabled={props.skipDisabled}
++          onClick={props.onConfirm}
++          className="inline-flex h-7 shrink-0 items-center justify-center rounded-full px-2 text-xs whitespace-nowrap text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50 pointer-coarse:min-h-11"
++        >
++          {props.skipLabel}
++        </button>
++      ) : null}
+       <NativeChatQuestionConfirmButton
+-        label={props.confirmLabel}
+-        answered={props.answered}
+-        enterHint={props.enterHint}
++        label={
++          props.isSubmitting
++            ? t('components.native-chat.question.sending', 'Sending…')
++            : props.confirmLabel
++        }
+         disabled={props.disabled}
+         onConfirm={props.onConfirm}
+       />
+--- a/src/renderer/src/components/native-chat/prompts/NativeChatQuestionCardHeader.tsx
++++ b/src/renderer/src/components/native-chat/prompts/NativeChatQuestionCardHeader.tsx
+@@ -1,4 +1,4 @@
+-import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react'
++import { Check, ChevronLeft, ChevronRight, CircleHelp, X } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+ import { cn } from '@/lib/class-names'
+ import { useTranslate, type Translate } from '@/i18n/use-translate'
+@@ -59,7 +59,7 @@
+     <div
+       data-native-chat-dock-pinned
+       // Its icon buttons take the options' focus outline, not the shared ring.
+-      className="flex min-h-9 shrink-0 items-center gap-1.5 border-b border-border/60 bg-muted/40 py-1.5 pr-1.5 pl-3.5 text-xs font-semibold text-foreground [&_button:focus-visible]:ring-0 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-foreground/45 [&_button:focus-visible]:outline-solid"
++      className="flex min-h-9 shrink-0 items-center gap-1.5 px-3 py-1.5 text-xs text-muted-foreground [&_button:focus-visible]:ring-0 [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-ring [&_button:focus-visible]:outline-solid"
+     >
+       {total > 1 ? (
+         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none">
+@@ -117,11 +117,8 @@
+           </span>
+         </div>
+       ) : (
+-        <div className="flex min-w-0 flex-1 items-center gap-2">
+-          <span className="relative flex size-2 shrink-0" aria-hidden>
+-            <span className="absolute inset-0 rounded-full bg-agent-question/70 motion-safe:animate-ping" />
+-            <span className="relative size-2 rounded-full bg-agent-question" />
+-          </span>
++        <div className="flex min-w-0 flex-1 items-center gap-1.5">
++          <CircleHelp aria-hidden className="size-3.5 shrink-0" />
+           <span className="min-w-0 truncate">
+             {t('components.native-chat.question.title', 'Question')}
+           </span>
+--- a/src/renderer/src/components/native-chat/prompts/NativeChatQuestionAnswerField.tsx
++++ b/src/renderer/src/components/native-chat/prompts/NativeChatQuestionAnswerField.tsx
+@@ -1,8 +1,9 @@
+ import { ImeTextarea } from '@/lib/text-input/ime/ime-text-field'
+-import type { RefObject } from 'react'
+-import { Check, Pencil } from 'lucide-react'
+-import { useTranslate } from '@/i18n/use-translate'
++import { useRef, type ReactNode, type RefObject } from 'react'
++import { Pencil } from 'lucide-react'
+ import { cn } from '@/lib/class-names'
++import { NativeChatDictationButton } from '../composer/controls/NativeChatDictationButton'
++import { useNativeChatDictation } from '../composer/editor/use-native-chat-dictation'
+ 
+ const LINE_BREAKS = /[\r\n\u2028\u2029]/g
+ 
+@@ -10,60 +11,47 @@
+   multiline,
+   value,
+   chosen,
+-  supplementary = false,
+   disabled,
+   takesFocus,
+   placeholder,
+   inputRef,
++  actions,
+   onChange,
+   onPointerChoose,
+   onEnter
+ }: {
+   multiline: boolean
+   value: string
+-  /** The typed text is included in the answer: the marker turns into the picked check. */
++  /** The typed text is included in the answer. */
+   chosen: boolean
+-  /** True when an option is already picked and this field adds a supplementary note. */
+-  supplementary?: boolean
+   disabled: boolean
+   /** The card has no options, so opening it focuses this field. */
+   takesFocus: boolean
+   placeholder: string
+   inputRef?: RefObject<HTMLTextAreaElement | null>
++  actions?: ReactNode
+   onChange: (value: string) => void
+   onPointerChoose: () => void
+   onEnter: () => void
+ }): React.JSX.Element {
+-  const t = useTranslate()
++  const localInputRef = useRef<HTMLTextAreaElement>(null)
++  const fieldRef = inputRef ?? localInputRef
++  const dictation = useNativeChatDictation(fieldRef, disabled)
+   return (
+     <div
+       className={cn(
+-        'mx-3.5 mt-2 flex shrink-0 gap-2 rounded-lg border border-question-option-border/80 bg-background/50 px-3 outline-offset-2 outline-foreground/45 transition-colors focus-within:border-foreground/35 has-[textarea:focus-visible]:outline-[1.5px] has-[textarea:focus-visible]:outline-solid',
+-        multiline ? 'items-start py-1.5' : 'items-center py-2.5'
++        'grid min-h-10 min-w-0 shrink-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 rounded-xl border border-border bg-background px-2 py-1 [--ring:var(--chat-link)] transition-colors focus-within:border-ring @sm:grid-cols-[auto_minmax(0,1fr)_auto]',
++        multiline ? 'items-start' : 'items-center'
+       )}
+     >
+-      {supplementary ? (
+-        <span
+-          aria-hidden
+-          className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs font-medium text-muted-foreground"
+-        >
+-          {t('components.native-chat.question.noteLabel', 'Note')}
+-        </span>
+-      ) : (
+-        <span
+-          aria-hidden
+-          className={cn(
+-            'flex size-5 shrink-0 items-center justify-center rounded-md',
+-            chosen ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'
+-          )}
+-        >
+-          {chosen ? <Check className="size-3" strokeWidth={3} /> : <Pencil className="size-3.5" />}
+-        </span>
+-      )}
++      <Pencil
++        aria-hidden
++        className={cn('size-3.5 shrink-0 text-muted-foreground', multiline && 'mt-1.5')}
++      />
+       {/* Deliver free text verbatim as a tool result; composer slash commands and autocomplete do not apply. */}
+       {multiline ? (
+         <ImeTextarea
+-          ref={inputRef}
++          ref={fieldRef}
+           data-native-chat-answer-field
+           data-native-chat-dock-content
+           data-native-chat-prompt-card-focus-target={takesFocus || undefined}
+@@ -72,11 +60,11 @@
+           onChange={(e) => onChange(e.target.value)}
+           onClick={onPointerChoose}
+           placeholder={placeholder}
+-          className="scrollbar-sleek max-h-[12lh] min-h-16 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent [field-sizing:content] text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-default disabled:opacity-50"
++          className="scrollbar-sleek max-h-[12lh] min-h-16 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent p-0 [field-sizing:content] text-sm text-foreground shadow-none outline-none focus-visible:ring-0 placeholder:text-muted-foreground disabled:cursor-default disabled:opacity-50"
+         />
+       ) : (
+         <ImeTextarea
+-          ref={inputRef}
++          ref={fieldRef}
+           rows={1}
+           data-native-chat-answer-field
+           data-native-chat-dock-content
+@@ -107,11 +95,28 @@
+           }}
+           placeholder={placeholder}
+           className={cn(
+-            'scrollbar-sleek max-h-[6lh] min-h-[1lh] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-sm outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:cursor-default disabled:opacity-50',
++            'scrollbar-sleek max-h-[6lh] min-h-[1lh] min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent p-0 text-sm shadow-none outline-none focus-visible:ring-0 [field-sizing:content] placeholder:text-muted-foreground disabled:cursor-default disabled:opacity-50',
+             chosen || !value ? 'text-foreground' : 'text-muted-foreground'
+           )}
+         />
+       )}
++      <div
++        className={cn(
++          'col-span-2 flex shrink-0 items-center justify-self-end gap-1 text-muted-foreground @sm:col-span-1',
++          multiline ? 'self-end' : 'self-center'
++        )}
++      >
++        <NativeChatDictationButton
++          compact
++          disabled={dictation.dictationDisabled}
++          isDictating={dictation.isDictating}
++          isHoldMode={dictation.isDictationHoldMode}
++          onToggle={dictation.toggleDictation}
++          onHoldStart={dictation.startHoldDictation}
++          onHoldEnd={dictation.stopHoldDictation}
++        />
++        {actions}
++      </div>
+     </div>
+   )
+ }
+--- a/src/renderer/src/components/native-chat/prompts/NativeChatQuestionOption.tsx
++++ b/src/renderer/src/components/native-chat/prompts/NativeChatQuestionOption.tsx
+@@ -1,5 +1,5 @@
+ import { useState } from 'react'
+-import { Check } from 'lucide-react'
++import { ArrowRight, Check } from 'lucide-react'
+ import { cn } from '@/lib/class-names'
+ import { useTranslate } from '@/i18n/use-translate'
+ import { nativeChatQuestionOptionLabel } from '../../../../../shared/native-chat/input/questions/native-chat-question-option-label'
+@@ -35,15 +35,10 @@
+   const { shown, recommended } = nativeChatQuestionOptionLabel(label)
+   const showPreview = Boolean(preview && (selected || previewExpanded))
+   return (
+-    // The tile wraps the row and its preview, so the preview reads as part of the picked option.
+-    // One root whether or not the preview shows, so selecting never remounts the focused row.
+-    // Focus is an outline outside the tile and picked is a ring inside it, so a focused row never reads as picked.
+     <div
+       className={cn(
+-        'rounded-lg border outline-offset-2 outline-foreground/45 transition-colors has-[>div>button[aria-pressed]:focus-visible]:outline-2 has-[>div>button[aria-pressed]:focus-visible]:outline-solid',
+-        selected
+-          ? 'border-foreground/35 bg-accent/80 text-accent-foreground shadow-2xs'
+-          : 'border-question-option-border/80 bg-background/45 text-foreground hover:border-border hover:bg-accent/45'
++        'group rounded-md text-foreground outline-offset-2 outline-ring transition-colors has-[>div>button[aria-pressed]:focus-visible]:outline-2 has-[>div>button[aria-pressed]:focus-visible]:outline-solid',
++        selected ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60'
+       )}
+     >
+       <div className="flex items-start gap-1">
+@@ -69,20 +64,18 @@
+             }
+           }}
+           aria-pressed={selected}
+-          className="flex min-w-0 flex-1 items-start gap-2.5 rounded-lg px-3 py-2 text-left focus-visible:outline-none disabled:pointer-events-none"
++          className="flex min-h-8 min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-none disabled:pointer-events-none"
+         >
+           <span
+             className={cn(
+-              'mt-px flex size-5 shrink-0 items-center justify-center rounded-md text-xs font-semibold tabular-nums transition-colors',
+-              selected
+-                ? 'bg-primary text-primary-foreground'
+-                : 'border border-question-option-border bg-card text-muted-foreground'
++              'mt-0.5 flex size-4.5 shrink-0 items-center justify-center rounded-sm text-xs tabular-nums transition-colors',
++              selected ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
+             )}
+           >
+             {selected ? <Check className="size-3" strokeWidth={3} /> : badge}
+           </span>
+           <span className="min-w-0 flex-1">
+-            <span className="block break-words text-sm leading-snug font-medium">
++            <span className="block break-words text-sm leading-snug">
+               {recommended ? <span className="sr-only">{label}</span> : null}
+               <span aria-hidden={recommended || undefined}>{shown}</span>
+               {recommended ? (
+@@ -96,11 +89,20 @@
+               ) : null}
+             </span>
+             {description ? (
+-              <span className="mt-0.5 block whitespace-pre-wrap break-words text-[length:calc(var(--text-sm)*13/14)] leading-snug text-muted-foreground">
++              <span className="mt-0.5 block whitespace-pre-wrap break-words text-xs leading-normal text-muted-foreground">
+                 {description}
+               </span>
+             ) : null}
+           </span>
++          <ArrowRight
++            aria-hidden
++            className={cn(
++              'mt-0.5 ml-auto size-4 shrink-0 text-muted-foreground transition-opacity',
++              selected
++                ? 'opacity-100'
++                : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
++            )}
++          />
+         </button>
+         {preview && !selected ? (
+           <button
+@@ -110,7 +112,7 @@
+               event.stopPropagation()
+               setPreviewExpanded((open) => !open)
+             }}
+-            className="mt-2 mr-2 shrink-0 rounded-md px-1.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:pointer-events-none"
++            className="mt-1.5 mr-2 shrink-0 rounded-md px-1.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:pointer-events-none"
+           >
+             {previewExpanded
+               ? t('components.native-chat.question.hidePreview', 'Hide')
+@@ -122,7 +124,7 @@
+       {showPreview ? (
+         <pre
+           ref={revealPreview}
+-          className="-mt-1 mr-3 mb-2.5 ml-[calc(var(--spacing)*10.5)] max-h-56 overflow-auto whitespace-pre rounded-md border border-border/60 bg-chat-code-surface px-2.5 py-2 font-mono text-chat-code leading-snug text-chat-foreground scrollbar-sleek"
++          className="mr-2 mb-2 ml-8.5 max-h-56 overflow-auto whitespace-pre rounded-md border border-border/60 bg-chat-code-surface px-2.5 py-2 font-mono text-chat-code leading-snug text-chat-foreground scrollbar-sleek"
+         >
+           {preview}
+         </pre>
+--- a/src/renderer/src/components/native-chat/prompts/NativeChatQuestionConfirmButton.tsx
++++ b/src/renderer/src/components/native-chat/prompts/NativeChatQuestionConfirmButton.tsx
+@@ -1,4 +1,3 @@
+-import { cn } from '@/lib/class-names'
+ import { translate } from '@/i18n/i18n'
+ 
+ export const CONFIRM_LABEL = {
+@@ -7,18 +6,12 @@
+   skip: () => translate('components.native-chat.question.skip', 'Skip')
+ } as const
+ 
+-/** Outlined Skip (or Skip and submit) until there is an answer, then a filled Submit/Next. */
+ export function NativeChatQuestionConfirmButton({
+   label,
+-  answered,
+-  enterHint,
+   disabled,
+   onConfirm
+ }: {
+   label: string
+-  answered: boolean
+-  /** Only where Enter confirms: it adds a line in a multiline answer and toggles a multi-select row. */
+-  enterHint: boolean
+   disabled: boolean
+   onConfirm: () => void
+ }): React.JSX.Element {
+@@ -27,20 +20,9 @@
+       type="button"
+       disabled={disabled}
+       onClick={onConfirm}
+-      className={cn(
+-        // min-w fits 'Submit ↵', so the answer field keeps its width when Skip turns into Submit.
+-        'inline-flex h-8 min-w-23 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border px-3.5 text-[length:calc(var(--chat-ui-size,var(--text-sm))*13/14)] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground/45 disabled:cursor-default disabled:opacity-50',
+-        answered
+-          ? 'border-primary bg-primary text-primary-foreground hover:bg-primary/90'
+-          : 'border-question-option-border text-foreground hover:bg-foreground/5'
+-      )}
++      className="inline-flex h-7 min-w-12 shrink-0 items-center justify-center rounded-full bg-primary px-2.5 text-xs font-medium whitespace-nowrap text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-35 pointer-coarse:min-h-11"
+     >
+       {label}
+-      {enterHint ? (
+-        <span aria-hidden className="ml-1.5 text-2xs font-medium opacity-70">
+-          ↵
+-        </span>
+-      ) : null}
+     </button>
+   )
+ }
+--- a/src/renderer/src/components/native-chat/composer/controls/NativeChatDictationButton.tsx
++++ b/src/renderer/src/components/native-chat/composer/controls/NativeChatDictationButton.tsx
+@@ -8,6 +8,7 @@
+   disabled,
+   isDictating,
+   isHoldMode,
++  compact = false,
+   onToggle,
+   onHoldStart,
+   onHoldEnd
+@@ -15,6 +16,7 @@
+   disabled: boolean
+   isDictating: boolean
+   isHoldMode: boolean
++  compact?: boolean
+   onToggle: () => void
+   onHoldStart: () => void
+   onHoldEnd: () => void
+@@ -30,7 +32,7 @@
+         <Button
+           type="button"
+           variant={isDictating ? 'secondary' : 'ghost'}
+-          size="icon"
++          size={compact ? 'icon-xs' : 'icon'}
+           aria-label={label}
+           disabled={disabled}
+           onClick={isHoldMode ? undefined : onToggle}
+--- a/src/shared/native-chat/input/questions/structured-agent-question-card.ts
++++ b/src/shared/native-chat/input/questions/structured-agent-question-card.ts
+@@ -50,14 +50,20 @@
+       selection?.other === undefined
+         ? undefined
+         : askTypedText(selection.other, question.freeTextInput)
++    const selected = (selection?.indices ?? []).flatMap((optionIndex) => {
++      const option = question.options[optionIndex]
++      return option ? [option] : []
++    })
++    // Single-choice transports accept one answer, so carry its choice and note as free text.
++    const combined =
++      !question.multiSelect && question.freeTextQuestionId && selected.length === 1 && other
++        ? `${selected[0]!.label}\n\n${other}`
++        : undefined
+     return {
+       questionId: question.id,
+-      optionIds: (selection?.indices ?? []).flatMap((optionIndex) => {
+-        const id = question.options[optionIndex]?.id
+-        return id ? [id] : []
+-      }),
++      optionIds: combined ? [] : selected.map((option) => option.id),
+       ...(other !== undefined && (other.length > 0 || question.freeTextInput?.allowEmpty)
+-        ? { other }
++        ? { other: combined ?? other }
+         : {})
+     }
+   })
+--- a/src/renderer/src/components/native-chat/prompts/NativeChatQuestionCardReference.fixture.tsx
++++ b/src/renderer/src/components/native-chat/prompts/NativeChatQuestionCardReference.fixture.tsx
+@@ -0,0 +1,120 @@
++import { useState } from 'react'
++import { defineFixture } from '../../../component-fixtures/component-fixture'
++import { getDefaultSettings } from '../../../../../shared/tavro-profiles/constants'
++import type { AskAnswerSelection } from '../../../../../shared/native-chat/input/questions/native-chat-ask-answer'
++import { nativeChatAppearanceStyle } from '../appearance/native-chat-appearance-style'
++import { NativeChatQuestionCard } from './NativeChatQuestionCard'
++
++const question = '卡顿主要发生在哪一步？我正在检查提交后的处理链路，也会验证输入时的反馈。'
++const options = [
++  { label: '点击提交后等几秒才继续' },
++  { label: '输入文字或点选方案时就卡顿' },
++  { label: '两种情况都有' }
++]
++
++function ReferenceQuestion({
++  multiSelect = false,
++  required,
++  allowOther = true,
++  steps = false
++}: {
++  multiSelect?: boolean
++  required?: true
++  allowOther?: boolean
++  steps?: boolean
++}) {
++  const [answer, setAnswer] = useState<AskAnswerSelection[] | null>(null)
++  const [cancelled, setCancelled] = useState(false)
++  return (
++    <div
++      data-native-chat-root="true"
++      className="native-chat-appearance bg-chat-canvas p-4"
++      style={nativeChatAppearanceStyle({})}
++    >
++      <NativeChatQuestionCard
++        prompt={{
++          questions: [
++            { question, multiSelect, required, options },
++            ...(steps
++              ? [
++                  {
++                    question: '补充说明发生卡顿时的操作。',
++                    multiSelect: false,
++                    required,
++                    options: []
++                  }
++                ]
++              : [])
++          ]
++        }}
++        allowOther={allowOther}
++        onAnswer={setAnswer}
++        onCancel={() => setCancelled(true)}
++        shouldFocus
++      />
++      <output hidden data-fixture-answer>
++        {answer && JSON.stringify(answer)}
++      </output>
++      <output hidden data-fixture-cancelled>
++        {String(cancelled)}
++      </output>
++    </div>
++  )
++}
++
++const settings = getDefaultSettings('/fixture')
++const store = { settings: { ...settings, uiLanguage: 'zh' as const } }
++
++export const reference = defineFixture({
++  width: 840,
++  store,
++  render: () => <ReferenceQuestion />,
++  interact: (frame) => frame.querySelector<HTMLTextAreaElement>('textarea')?.focus()
++})
++
++export const narrow = defineFixture({
++  width: 360,
++  store,
++  render: () => <ReferenceQuestion />
++})
++
++export const multiSelect = defineFixture({
++  width: 840,
++  store,
++  render: () => <ReferenceQuestion multiSelect />
++})
++
++export const required = defineFixture({
++  width: 840,
++  store,
++  render: () => <ReferenceQuestion required />
++})
++
++export const choicesOnly = defineFixture({
++  width: 840,
++  store,
++  render: () => <ReferenceQuestion multiSelect allowOther={false} />
++})
++
++export const steps = defineFixture({
++  width: 840,
++  store,
++  render: () => <ReferenceQuestion steps />
++})
++
++export const requiredSteps = defineFixture({
++  width: 840,
++  store,
++  render: () => <ReferenceQuestion required steps />
++})
++
++export const dictation = defineFixture({
++  width: 840,
++  store: {
++    settings: {
++      ...store.settings,
++      voice: { ...settings.voice!, enabled: true }
++    }
++  },
++  render: () => <ReferenceQuestion />
++})
+--- a/src/shared/native-chat/input/questions/structured-agent-question-card.test.ts
++++ b/src/shared/native-chat/input/questions/structured-agent-question-card.test.ts
+@@ -0,0 +1,30 @@
++import { expect, it } from 'vitest'
++import {
++  isValidAgentSessionQuestionAnswers,
++  legacyAgentSessionQuestionAnswers,
++  legacyAgentSessionSelectedOptionId
++} from '../../../agent-session/requests/prompts/agent-session-question-answer'
++import { structuredQuestionAnswers } from './structured-agent-question-card'
++
++it('preserves a single choice and its note through current and legacy answer validation', () => {
++  const question = {
++    id: 'q1',
++    question: '卡顿出现在哪一步？',
++    multiSelect: false,
++    options: [
++      { id: 'submit', label: '提交后' },
++      { id: 'typing', label: '输入时' }
++    ],
++    freeTextQuestionId: 'q1'
++  }
++  const answers = structuredQuestionAnswers([question], [{ indices: [0], other: '约等三秒' }])!
++  expect(answers).toEqual([{ questionId: 'q1', optionIds: [], other: '提交后\n\n约等三秒' }])
++  expect(isValidAgentSessionQuestionAnswers([question], answers)).toBe(true)
++  const encoded = legacyAgentSessionSelectedOptionId({}, answers)!
++  expect(legacyAgentSessionQuestionAnswers(question, encoded)).toEqual(answers)
++  expect(
++    isValidAgentSessionQuestionAnswers([{ ...question, freeTextQuestionId: undefined }], answers)
++  ).toBe(false)
++  const twoChoices = structuredQuestionAnswers([question], [{ indices: [0, 1], other: '补充' }])!
++  expect(isValidAgentSessionQuestionAnswers([question], twoChoices)).toBe(false)
++})
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -22648,6 +22648,7 @@
+       "question": {
+         "step": "Step {{value0}}",
+         "otherPlaceholder": "Type your answer",
++        "customReplyPlaceholder": "Or write your own reply",
+         "cancel": "Cancel",
+         "send": "Submit",
+         "next": "Next",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -21364,8 +21364,9 @@
+       "question": {
+         "step": "步骤 {{value0}}",
+         "otherPlaceholder": "输入你的回答",
++        "customReplyPlaceholder": "或自行撰写回复",
+         "cancel": "取消",
+-        "send": "提交",
++        "send": "发送",
+         "next": "下一步",
+         "skip": "跳过",
+         "sending": "正在发送…",
+--- a/src/renderer/src/i18n/locales/zh-Hant.json
++++ b/src/renderer/src/i18n/locales/zh-Hant.json
+@@ -21420,6 +21420,7 @@
+       "question": {
+         "step": "步驟 {{value0}}",
+         "otherPlaceholder": "輸入你的回答",
++        "customReplyPlaceholder": "或自行撰寫回覆",
+         "cancel": "取消",
+         "send": "送出",
+         "next": "下一步",

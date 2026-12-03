@@ -1,0 +1,217 @@
+--- a/platforms/desktop/Sources/Relay/RelayNavigation.swift
++++ b/platforms/desktop/Sources/Relay/RelayNavigation.swift
+@@ -9,7 +9,7 @@
+         VStack(spacing: 4) {
+             DravionMark(size: 24).padding(.top, 16).padding(.bottom, 4)
+             ScrollView(.vertical) {
+-                VStack(spacing: 2) {
++                VStack(spacing: 6) {
+                     ForEach(RelayNav.primary, id: \.self) { item in
+                         railButton(item, title: item == .page(.assistant) ? model.assistantName : item.title)
+                     }
+@@ -19,27 +19,21 @@
+                                 Button(item.title) { model.go(item) }
+                             }
+                         } label: {
+-                            VStack(spacing: 2) {
+-                                Image(systemName: "ellipsis").font(.system(size: 18, weight: .medium))
+-                                railLabel("更多")
+-                            }
+-                            .frame(width: 36, height: 44)
+-                            .background(RelayNav.more.contains(model.nav) ? RelayStyle.sidebarSelection : .clear,
+-                                        in: RoundedRectangle(cornerRadius: 9))
+-                            .accessibilityElement(children: .combine)
++                            Image(systemName: "ellipsis").font(.system(size: 18, weight: .medium))
++                                .frame(width: 36, height: 36)
++                                .modifier(RelayNavigationHoverSurface(selected: RelayNav.more.contains(model.nav)))
++                                .accessibilityElement(children: .combine)
+                         }.menuStyle(.button).buttonStyle(RelayPressStyle()).menuIndicator(.hidden).fixedSize()
+                             .modifier(RelayNavigationTooltip(title: "更多"))
+                             .accessibilityLabel("更多").accessibilityHint(RelayNav.more.map(\.title).joined(separator: "、"))
+                             .accessibilityIdentifier("nav-more")
+                     }
+                 }.frame(maxWidth: .infinity)
+-            }.scrollIndicators(.never)
++            }.scrollIndicators(.never).scrollClipDisabled()
+             railButton(.page(.settings), title: "设置")
+             Button { model.present("personal", width: 940) { RelayPersonalPanel(model: model) } } label: {
+-                VStack(spacing: 2) {
+-                    DravionIcon(name: "desktop", size: 19)
+-                    railLabel("本机")
+-                }.frame(width: 36, height: 44)
++                DravionIcon(name: "desktop", size: 19).frame(width: 36, height: 36)
++                    .modifier(RelayNavigationHoverSurface())
+             }.buttonStyle(RelayPressStyle())
+                 .modifier(RelayNavigationTooltip(title: "本机工作空间"))
+                 .accessibilityHint("技能、记忆库与归档任务")
+@@ -53,27 +47,19 @@
+     private func railButton(_ item: RelayNav, title: String) -> some View {
+         let selected = model.nav == item
+         return Button { model.go(item) } label: {
+-            VStack(spacing: 2) {
+-                DravionIcon(name: item.icon, duotone: selected, size: 19)
+-                railLabel(item == .page(.github) ? "开源榜" : item == .page(.assistant) && title == "Bot" ? "助手" : title)
+-            }
+-            .frame(width: 36, height: 44)
+-            .background(selected ? RelayStyle.sidebarSelection : .clear, in: RoundedRectangle(cornerRadius: 9))
++            DravionIcon(name: item.icon, duotone: selected, size: 19).frame(width: 36, height: 36)
++                .modifier(RelayNavigationHoverSurface(selected: selected))
++        }.buttonStyle(RelayPressStyle())
++            .modifier(RelayNavigationTooltip(title: title))
+             .overlay(alignment: .leading) {
+                 if selected { RoundedRectangle(cornerRadius: 1).fill(Color.primary).frame(width: 2, height: 16).offset(x: -7) }
+             }
+-            .contentShape(RoundedRectangle(cornerRadius: 9))
+-        }.buttonStyle(RelayPressStyle())
+-            .modifier(RelayNavigationTooltip(title: title))
+             .accessibilityLabel(title)
+             .accessibilityHint(item == .page(.applications) ? "安装、检查版本与升级客户端" : "")
+             .accessibilityAddTraits(selected ? .isSelected : [])
+             .accessibilityIdentifier("nav-\(item == .page(.assistant) ? "assistant" : item.icon)")
+     }
+ 
+-    private func railLabel(_ title: String) -> some View {
+-        Text(title).font(.system(size: 9, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
+-    }
+ }
+ 
+ /// Legacy fixtures can still render a page without the application chrome.
+--- a/platforms/desktop/Sources/Relay/RelayNavigationTooltip.swift
++++ b/platforms/desktop/Sources/Relay/RelayNavigationTooltip.swift
+@@ -4,7 +4,7 @@
+ struct RelayNavigationTooltip: ViewModifier {
+     let title: String
+     @Environment(\.isEnabled) private var enabled
+-    @State private var hovering = false
++    @State private var hintArmed = false
+     @State private var visible = false
+     private var motion = RelayInteractionMotion()
+     static let delay: Duration = .milliseconds(350)
+@@ -13,16 +13,16 @@
+         content
+             .modifier(RelayNavigationTooltipPlacement(title: title, visible: visible))
+             .onHover { inside in
+-                hovering = inside && enabled && motion.windowActive
+-                if !hovering { visible = false }
++                hintArmed = inside && enabled && motion.windowActive
++                if !hintArmed { visible = false }
+             }
+-            .task(id: hovering) {
+-                guard hovering else { return }
++            .task(id: hintArmed) {
++                guard hintArmed else { return }
+                 do { try await Task.sleep(for: Self.delay) }
+                 catch is CancellationError { return }
+                 catch { assertionFailure("Unexpected tooltip delay failure: \(error)"); return }
+-                guard !Task.isCancelled, hovering else { return }
+-                withAnimation(motion.feedback) { visible = true }
++                guard !Task.isCancelled, hintArmed else { return }
++                visible = true
+             }
+             .simultaneousGesture(TapGesture().onEnded { dismiss() })
+             .onChange(of: motion.windowActive) { _, active in if !active { dismiss() } }
+@@ -32,8 +32,31 @@
+     }
+ 
+     private func dismiss() {
+-        hovering = false
++        hintArmed = false
+         visible = false
++    }
++}
++
++/// Keep pointer feedback inside the label; changing the Menu control's environment interrupts tracking.
++struct RelayNavigationHoverSurface: ViewModifier {
++    var selected = false
++    var previewHovered = false
++    @Environment(\.isEnabled) private var enabled
++    @State private var pointerInside = false
++    private var motion = RelayInteractionMotion()
++    private static let hoverScale: CGFloat = 1.06
++
++    func body(content: Content) -> some View {
++        let highlighted = (pointerInside || previewHovered) && enabled && motion.windowActive
++        content
++            .scaleEffect(highlighted && motion.animated ? Self.hoverScale : 1)
++            .background(selected ? RelayStyle.sidebarSelection : highlighted ? Color.primary.opacity(0.05) : .clear,
++                        in: RoundedRectangle(cornerRadius: 9))
++            .contentShape(RoundedRectangle(cornerRadius: 9))
++            .animation(motion.feedback, value: highlighted)
++            .onHover { pointerInside = $0 }
++            .onChange(of: motion.windowActive) { _, active in if !active { pointerInside = false } }
++            .onChange(of: enabled) { _, active in if !active { pointerInside = false } }
+     }
+ }
+ 
+@@ -42,6 +65,8 @@
+     let title: String
+     let visible: Bool
+     static let gap: CGFloat = 12
++    private static let entryOffset: CGFloat = -4
++    private var motion = RelayInteractionMotion()
+ 
+     func body(content: Content) -> some View {
+         content.overlay(alignment: .trailing) {
+@@ -49,11 +74,11 @@
+                 RelayNavigationTooltipLabel(title: title)
+                     .frame(width: 0, alignment: .leading)
+                     .offset(x: Self.gap)
+-                    .transition(.opacity)
++                    .transition(motion.animated ? .opacity.combined(with: .offset(x: Self.entryOffset)) : .opacity)
+                     .allowsHitTesting(false)
+                     .accessibilityHidden(true)
+             }
+-        }
++        }.animation(motion.feedback, value: visible)
+     }
+ }
+ 
+--- a/platforms/desktop/Sources/Relay/RelayFixtureRenderer.swift
++++ b/platforms/desktop/Sources/Relay/RelayFixtureRenderer.swift
+@@ -848,25 +848,31 @@
+         }
+     }
+ 
+-    /// Render the production attachment beside a 52pt rail; hover timing remains a live-window check.
++    /// Pin production hover/tooltip states; these snapshots do not synthesize mouse movement or prove timing.
+     private static func renderNavigationTooltips(to destination: String) throws {
+         for dark in [false, true] {
+             let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
+             NSApp.appearance = appearance
+-            let view = HStack(spacing: 0) {
+-                VStack(spacing: 12) {
+-                    ForEach([("user-circle", "员工"), ("package", "应用"), ("desktop", "本机工作空间")], id: \.0) { icon, title in
+-                        DravionIcon(name: icon, size: 19)
+-                            .frame(width: 36, height: 36)
+-                            .modifier(RelayNavigationTooltipPlacement(title: title, visible: true))
+-                    }
+-                }.frame(width: 52).frame(maxHeight: .infinity)
+-                    .background(RelayStyle.sunken).zIndex(1)
+-                Divider().opacity(0.6)
+-                RelayStyle.canvas
+-            }.background(RelayStyle.canvas).environment(\.colorScheme, dark ? .dark : .light)
+-            try snapshot(view, size: .init(width: 260, height: 180), appearance: appearance,
+-                         to: URL(fileURLWithPath: destination).appendingPathComponent("\(dark ? "dark" : "light")-tooltip-labels.png"))
++            for (state, hovering, reduced) in [("resting", false, false), ("hover", true, false), ("reduced", true, true)] {
++                let view = HStack(spacing: 0) {
++                    ScrollView(.vertical) {
++                        VStack(spacing: 6) {
++                            ForEach([("user-circle", "员工"), ("package", "应用"), ("desktop", "本机工作空间")], id: \.0) { icon, title in
++                                DravionIcon(name: icon, size: 19)
++                                    .frame(width: 36, height: 36)
++                                    .modifier(RelayNavigationHoverSurface(previewHovered: hovering))
++                                    .modifier(RelayNavigationTooltipPlacement(title: title, visible: hovering))
++                            }
++                        }.frame(maxWidth: .infinity).padding(.top, 18)
++                    }.scrollIndicators(.never).scrollClipDisabled().frame(width: 52)
++                        .background(RelayStyle.sunken).zIndex(1)
++                    Divider().opacity(0.6)
++                    RelayStyle.canvas
++                }.background(RelayStyle.canvas).environment(\.colorScheme, dark ? .dark : .light)
++                    .environment(\.controlActiveState, .key).environment(\.relayReducedEffectsPreview, reduced)
++                try snapshot(view, size: .init(width: 260, height: 180), appearance: appearance,
++                             to: URL(fileURLWithPath: destination).appendingPathComponent("\(dark ? "dark" : "light")-navigation-\(state).png"))
++            }
+         }
+     }
+ 

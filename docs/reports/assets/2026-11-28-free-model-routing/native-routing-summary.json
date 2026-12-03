@@ -1,0 +1,74 @@
+{
+  "passed": true,
+  "realModelRequests": 0,
+  "requests": [
+    {
+      "provider": "a",
+      "path": "/a/v1/responses",
+      "model": "unlisted-model-a",
+      "authorizationMatches": true,
+      "containsPriorReply": false,
+      "inputItems": 4
+    },
+    {
+      "provider": "b",
+      "path": "/b/v1/responses",
+      "model": "claude-custom-model",
+      "authorizationMatches": true,
+      "containsPriorReply": true,
+      "inputItems": 7
+    },
+    {
+      "provider": "a",
+      "path": "/a/v1/responses",
+      "model": "vendor/return-model",
+      "authorizationMatches": true,
+      "containsPriorReply": true,
+      "inputItems": 10
+    },
+    {
+      "provider": "a",
+      "path": "/a/v1/responses",
+      "model": "unsupported-model",
+      "authorizationMatches": true,
+      "containsPriorReply": true,
+      "inputItems": 13
+    },
+    {
+      "provider": "a",
+      "path": "/a/v1/responses",
+      "model": "timeout-model",
+      "authorizationMatches": true,
+      "containsPriorReply": true,
+      "inputItems": 15
+    }
+  ],
+  "checks": [
+    "Production continuation used a/unlisted-model-a with preserved context",
+    "Production continuation used b/claude-custom-model with preserved context",
+    "Production continuation used a/vendor/return-model with preserved context",
+    {
+      "model": "unsupported-model",
+      "status": "failed",
+      "error": {
+        "message": "Synthetic model not found",
+        "codexErrorInfo": "modelNotFound",
+        "additionalDetails": null,
+        "misalignment": null
+      }
+    },
+    {
+      "model": "timeout-model",
+      "status": "failed",
+      "error": {
+        "message": "stream disconnected before completion: idle timeout waiting for SSE",
+        "codexErrorInfo": "other",
+        "additionalDetails": null,
+        "misalignment": null
+      }
+    }
+  ],
+  "boundary": "Installed Codex CLI and production openCodexThread; loopback HTTP/SSE only, synthetic credentials, isolated HOME.",
+  "version": "codex-cli 0.172.0",
+  "cleanedUp": true
+}

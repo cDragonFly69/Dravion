@@ -1,0 +1,1760 @@
+--- a/src/renderer/src/components/ui/effort-slider.tsx
++++ b/src/renderer/src/components/ui/effort-slider.tsx
+@@ -2,24 +2,22 @@
+ import { CircleHelp } from 'lucide-react'
+ import * as SliderPrimitive from 'radix-ui/slider'
+ import { cn } from '@/lib/class-names'
++import { useEffortSliderMotion } from './use-effort-slider-motion'
+ import styles from './effort-slider.module.css'
+ 
+ type EffortSliderLevel = { value: string; label: string; shortLabel?: string }
+ type EffortSliderCopy = { faster: string; smarter: string; help: string; note: string }
+ type EffortSliderStyle = CSSProperties & Partial<Record<`--effort-${string}`, string | number>>
+-
+ const THUMB_WIDTH = 16
+-const WIDE_THUMB_WIDTH = 48
++const TRACK_PAD = THUMB_WIDTH / 2
+ const defaultCopy: EffortSliderCopy = {
+   faster: 'Faster',
+   smarter: 'Smarter',
+   help: 'About effort',
+   note: 'Higher effort gives the model more time to reason before answering.'
+ }
+-
+-function stopOffset(index: number, max: number, thumbWidth = THUMB_WIDTH): string {
+-  const trackPad = thumbWidth / 2
+-  return `calc(${trackPad}px + (100% - ${thumbWidth}px) * ${index / max})`
++function stopOffset(index: number, max: number): string {
++  return `calc(${TRACK_PAD}px + (100% - ${THUMB_WIDTH}px) * ${index / max})`
+ }
+ 
+ function LevelName({
+@@ -71,33 +69,6 @@
+   )
+ }
+ 
+-const SPARK_COUNT = 44
+-const sparks = Array.from({ length: SPARK_COUNT }, (_, index) => {
+-  const phase = (index * 0.618034) % 1
+-  const angle = index < 34 ? Math.PI + (phase - 0.5) * 1.3 : phase * Math.PI * 2
+-  const distance = 36 + ((index * 23) % 120)
+-  const style: EffortSliderStyle = {
+-    '--effort-spark-x': `${Math.cos(angle) * distance}px`,
+-    '--effort-spark-y': `${Math.sin(angle) * distance * 0.6}px`,
+-    '--effort-spark-life': `${450 + ((index * 79) % 700)}ms`
+-  }
+-  return { index, style }
+-})
+-
+-function EffortArrival() {
+-  return (
+-    <span className={styles.arrival}>
+-      <span className={styles.flash} />
+-      <span className={styles.ring} />
+-      <span className={styles.ring} />
+-      <span className={styles.ring} />
+-      {sparks.map(({ index, style }) => (
+-        <span key={index} className={styles.spark} style={style} />
+-      ))}
+-    </span>
+-  )
+-}
+-
+ export function EffortSlider({
+   levels,
+   value,
+@@ -114,188 +85,71 @@
+   disabled?: boolean
+   disabledReason?: string
+   copy?: EffortSliderCopy
+-  layout?: 'card' | 'wide'
++  layout?: 'card' | 'embedded'
+   onValueChange: (value: string) => void
+ }) {
+   const [preview, setPreview] = useState<number | null>(null)
+   const [noteOpen, setNoteOpen] = useState(false)
+   const dragging = useRef(false)
++  const cancelled = useRef(false)
+   const thumb = useRef<HTMLSpanElement>(null)
++  const track = useRef<HTMLSpanElement>(null)
++  const canvas = useRef<HTMLCanvasElement>(null)
++  const effects = useRef<HTMLCanvasElement>(null)
++  const knob = useRef<HTMLSpanElement>(null)
+   const noteId = useId()
++  const reasonId = useId()
+   const confirmed = levels.findIndex((level) => level.value === value)
+-  const wide = layout === 'wide'
+-  const thumbWidth = wide ? WIDE_THUMB_WIDTH : THUMB_WIDTH
+-  const trackPad = thumbWidth / 2
+   const locked = disabled || levels.length < 2
++  if (locked && preview !== null) {
++    setPreview(null)
++  }
+   const active = locked ? confirmed : (preview ?? confirmed)
+-  const meterFilled =
+-    active >= 0 && levels.length > 0 ? Math.ceil(((active + 1) / levels.length) * 4) : 0
+   const current = levels[active]
+   const lit = current?.value === 'ultracode'
+-  const [ultracode, setUltracode] = useState({ lit, arrived: false })
+-  if (ultracode.lit !== lit) {
+-    setUltracode({ lit, arrived: lit && !locked })
+-  }
+   const captionIndex = levels.findIndex((level) => level.value === 'default')
+-  const ultracodeIndex = levels.findIndex((level) => level.value === 'ultracode')
+-  // Radix needs a distinct value for an unlisted selection so the first real stop can commit.
++  // An unlisted value must still allow committing the first real stop.
+   const min = confirmed === -1 && !locked ? -1 : 0
+   const max = Math.max(1, levels.length - 1)
+   const extended = min < 0
+-  const trackStart = extended
+-    ? `calc(${trackPad}px - (100% - ${thumbWidth}px) / ${max})`
+-    : `${trackPad}px`
+-  const surfaceStart = extended ? `calc(100% / ${max + 1} - ${trackPad}px)` : `-${trackPad}px`
+   const shownValue = current?.label ?? value ?? '—'
+-  const arrival = ultracode.arrived && !locked
+-  const trackStyle: EffortSliderStyle = {
+-    left: surfaceStart,
+-    right: -trackPad,
+-    '--effort-ultra-stop': stopOffset(Math.max(0, ultracodeIndex), max, thumbWidth)
+-  }
++  const motion = useEffortSliderMotion({
++    track,
++    canvas,
++    effects,
++    knob,
++    index: active,
++    max,
++    ultracode: lit,
++    disabled: locked
++  })
+ 
+   function clearPreview(): void {
+     dragging.current = false
+     setPreview(null)
+-  }
+-
++    motion.end()
++  }
+   function commit(index: number): void {
+     clearPreview()
+-    if (!locked && levels[index] && index !== confirmed) {
++    if (!cancelled.current && !locked && levels[index] && index !== confirmed) {
+       onValueChange(levels[index].value)
+     }
+   }
+-
+-  function renderSliderControl(): React.JSX.Element {
+-    return (
+-      <div
+-        className={cn('relative min-w-0', wide ? 'h-12' : 'h-5.5 pointer-coarse:h-11')}
+-        dir="ltr"
+-      >
+-        <SliderPrimitive.Root
+-          data-slot="slider"
+-          className="group/effort-track pointer-events-none absolute inset-y-0 flex items-center select-none"
+-          style={{ left: trackStart, right: trackPad }}
+-          min={min}
+-          max={max}
+-          value={[Math.max(min, active)]}
+-          disabled={locked}
+-          onValueChange={([next]) => {
+-            if (dragging.current && !locked) {
+-              setPreview(next === confirmed ? null : next)
+-            }
+-          }}
+-          onValueCommit={([next]) => commit(next)}
+-          onKeyDown={(event) => {
+-            if (!locked && event.key === 'Home' && extended) {
+-              event.preventDefault()
+-              commit(0)
+-            }
+-          }}
+-          onPointerDown={(event) => {
+-            if (locked || !event.isPrimary || event.button !== 0) {
+-              event.preventDefault()
+-              return
+-            }
+-            dragging.current = true
+-            thumb.current?.focus({ preventScroll: true })
+-          }}
+-          onPointerCancel={clearPreview}
+-          onLostPointerCapture={clearPreview}
+-        >
+-          <SliderPrimitive.Track
+-            aria-hidden="true"
+-            data-slot="slider-track"
+-            data-ultracode={lit || undefined}
+-            data-dragging={(preview !== null && !locked) || undefined}
+-            className={cn(
+-              styles.track,
+-              wide ? 'h-11 rounded-full' : 'h-5.5 rounded-lg',
+-              'pointer-events-auto absolute top-1/2 -translate-y-1/2 touch-none cursor-pointer bg-muted group-data-[disabled]/effort-track:pointer-events-none group-has-[[role=slider]:focus-visible]/effort-track:ring-2 group-has-[[role=slider]:focus-visible]/effort-track:ring-ring group-has-[[role=slider]:focus-visible]/effort-track:ring-offset-2',
+-              wide
+-                ? 'group-has-[[role=slider]:focus-visible]/effort-track:ring-offset-popover'
+-                : 'group-has-[[role=slider]:focus-visible]/effort-track:ring-offset-card'
+-            )}
+-            style={trackStyle}
+-          >
+-            <span className={styles.trail} />
+-            {levels.map((level, index) => (
+-              <span
+-                key={level.value}
+-                data-effort-level={level.value}
+-                data-default={index === captionIndex || undefined}
+-                title={level.label}
+-                className={styles.stop}
+-                style={{ left: stopOffset(index, max, thumbWidth) }}
+-              />
+-            ))}
+-            {current && (
+-              <span className={styles.knob} style={{ left: stopOffset(active, max, thumbWidth) }}>
+-                {arrival && <EffortArrival />}
+-                <span className={styles.knobSurface} />
+-              </span>
+-            )}
+-            {levels.length === 0 && disabledReason && (
+-              <span className="absolute inset-x-2 top-1/2 -translate-y-1/2 truncate text-center text-2xs text-muted-foreground">
+-                {disabledReason}
+-              </span>
+-            )}
+-          </SliderPrimitive.Track>
+-          <SliderPrimitive.Thumb
+-            ref={thumb}
+-            data-slot="slider-thumb"
+-            aria-label={label}
+-            aria-valuetext={locked && disabledReason ? disabledReason : shownValue}
+-            aria-disabled={locked || undefined}
+-            className="pointer-events-none block size-1 opacity-0"
+-          />
+-        </SliderPrimitive.Root>
+-      </div>
+-    )
+-  }
+-
+-  const caption =
+-    captionIndex === -1 ? null : (
+-      <span
+-        className="absolute -translate-x-1/2 truncate"
+-        style={{
+-          left: `clamp(2.5rem, ${stopOffset(captionIndex, max, thumbWidth)}, calc(100% - 2.5rem))`
+-        }}
+-      >
+-        {levels[captionIndex].shortLabel ?? levels[captionIndex].label}
+-      </span>
+-    )
+ 
+   return (
+     <div
+       data-slot="effort-slider"
+       data-layout={layout}
+       data-disabled={locked || undefined}
+-      data-arrival={arrival || undefined}
+       className={cn(
+         styles.root,
+-        wide
+-          ? 'flex min-w-0 flex-col gap-3 text-sm leading-normal text-popover-foreground sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-5 sm:gap-y-3'
+-          : 'grid w-[248px] max-w-full min-w-0 gap-2.5 rounded-xl border border-border bg-card px-3 pt-3 pb-2.5 text-[13px] leading-[1.3] text-card-foreground shadow-xs'
+-      )}
+-      title={locked ? disabledReason : undefined}
++        'grid max-w-full min-w-0 gap-2.5 text-sm leading-normal',
++        layout === 'card'
++          ? 'w-62 rounded-xl border border-border bg-card px-3 pt-3 pb-2.5 text-card-foreground shadow-xs'
++          : 'w-full text-popover-foreground'
++      )}
+     >
+-      <div
+-        className={cn(
+-          'flex min-h-5.5 min-w-0 items-center gap-1.5',
+-          wide && 'w-full shrink-0 gap-2 sm:w-64 lg:w-[23rem]'
+-        )}
+-      >
+-        {wide ? (
+-          <span className={styles.meter} aria-hidden="true">
+-            {[0, 1, 2, 3].map((step) => (
+-              <span
+-                key={step}
+-                className={cn(styles.meterBar, step < meterFilled && styles.meterBarActive)}
+-              />
+-            ))}
+-          </span>
+-        ) : null}
++      <div className="flex min-h-5.5 min-w-0 items-center gap-1.5">
+         <span className="shrink-0 text-muted-foreground">{label}</span>
+         <LevelName index={active} text={shownValue} ultracode={lit} />
+         <button
+@@ -305,10 +159,7 @@
+           aria-controls={noteId}
+           disabled={locked}
+           onClick={() => setNoteOpen((open) => !open)}
+-          className={cn(
+-            'grid size-5.5 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none aria-expanded:bg-accent pointer-coarse:size-11',
+-            wide ? 'ml-0' : 'ml-auto'
+-          )}
++          className="ml-auto grid size-5.5 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none aria-expanded:bg-accent pointer-coarse:size-11"
+         >
+           <CircleHelp aria-hidden="true" className="size-3.5" strokeWidth={1.3} />
+         </button>
+@@ -316,36 +167,130 @@
+       <p
+         id={noteId}
+         hidden={!noteOpen}
+-        className={cn(
+-          '-mt-1 text-xs leading-[1.45] text-muted-foreground',
+-          wide && 'sm:basis-full'
+-        )}
++        className="-mt-1 text-xs leading-normal text-muted-foreground"
+       >
+         {copy.note}
+       </p>
+-      <div className={cn('min-w-0', wide && 'flex min-w-0 flex-1 flex-col gap-1.5')}>
+-        {wide ? null : (
+-          <div
++      <div aria-hidden="true" className="flex justify-between text-xs text-muted-foreground">
++        <span>{copy.faster}</span>
++        <span>{copy.smarter}</span>
++      </div>
++      <div className="pointer-coarse:h-11 relative h-5.5 min-w-0" dir="ltr">
++        <SliderPrimitive.Root
++          data-slot="slider"
++          className="group/effort-track pointer-events-none absolute inset-y-0 flex items-center select-none"
++          style={{
++            left: extended
++              ? `calc(${TRACK_PAD}px - (100% - ${THUMB_WIDTH}px) / ${max})`
++              : TRACK_PAD,
++            right: TRACK_PAD
++          }}
++          min={min}
++          max={max}
++          value={[Math.max(min, active)]}
++          disabled={locked}
++          onValueChange={([next]) => {
++            if (dragging.current && !locked) {
++              setPreview(next === confirmed ? null : next)
++            }
++          }}
++          onValueCommit={([next]) => commit(next)}
++          onKeyDown={(event) => {
++            if (!dragging.current) {
++              cancelled.current = false
++            }
++            if (!locked && event.key === 'Home' && extended) {
++              event.preventDefault()
++              commit(0)
++            }
++            if (dragging.current && event.key === 'Escape') {
++              event.preventDefault()
++              event.stopPropagation()
++              cancelled.current = true
++              clearPreview()
++            }
++          }}
++          onPointerDown={(event) => {
++            if (locked || !event.isPrimary || event.button !== 0) {
++              event.preventDefault()
++              return
++            }
++            dragging.current = true
++            cancelled.current = false
++            thumb.current?.focus({ preventScroll: true })
++            motion.move(event.clientX, true)
++          }}
++          onPointerMove={(event) => {
++            if (dragging.current && !locked) {
++              motion.move(event.clientX, false)
++            }
++          }}
++          onPointerCancel={() => {
++            cancelled.current = true
++            clearPreview()
++          }}
++          onLostPointerCapture={clearPreview}
++        >
++          <SliderPrimitive.Track
++            ref={track}
+             aria-hidden="true"
+-            className="mb-2 flex justify-between text-xs text-muted-foreground"
++            data-slot="slider-track"
++            data-ultracode={lit || undefined}
++            data-dragging={(preview !== null && !locked) || undefined}
++            className={cn(
++              styles.track,
++              'pointer-events-auto absolute top-1/2 h-5.5 -translate-y-1/2 touch-none cursor-pointer rounded-lg bg-muted group-data-[disabled]/effort-track:pointer-events-none group-has-[[role=slider]:focus-visible]/effort-track:ring-2 group-has-[[role=slider]:focus-visible]/effort-track:ring-ring group-has-[[role=slider]:focus-visible]/effort-track:ring-offset-2 group-has-[[role=slider]:focus-visible]/effort-track:ring-offset-popover'
++            )}
++            style={{
++              left: extended ? `calc(100% / ${max + 1} - ${TRACK_PAD}px)` : -TRACK_PAD,
++              right: -TRACK_PAD
++            }}
+           >
+-            <span>{copy.faster}</span>
+-            <span>{copy.smarter}</span>
+-          </div>
+-        )}
+-        {renderSliderControl()}
+-        {wide ? (
+-          <div aria-hidden="true" className="relative h-4 text-2xs text-muted-foreground">
+-            <span className="absolute left-0 truncate">{copy.faster}</span>
+-            {caption}
+-            <span className="absolute right-0 truncate">{copy.smarter}</span>
+-          </div>
+-        ) : captionIndex !== -1 ? (
+-          <div aria-hidden="true" className="relative h-3.75 text-2xs text-muted-foreground">
+-            {caption}
+-          </div>
+-        ) : null}
++            <canvas
++              ref={canvas}
++              className="pointer-events-none absolute inset-0 size-full rounded-lg"
++            />
++            {levels.map((level, index) => (
++              <span
++                key={level.value}
++                data-effort-level={level.value}
++                data-default={index === captionIndex || undefined}
++                title={level.label}
++                className={styles.stop}
++                style={{ left: stopOffset(index, max) }}
++              />
++            ))}
++            <canvas ref={effects} className={styles.effects} />
++            <span ref={knob} hidden={!current} className={styles.knob}>
++              <span className={styles.knobSurface} />
++            </span>
++          </SliderPrimitive.Track>
++          <SliderPrimitive.Thumb
++            ref={thumb}
++            data-slot="slider-thumb"
++            aria-label={label}
++            aria-valuetext={shownValue}
++            aria-disabled={locked || undefined}
++            aria-describedby={locked && disabledReason ? reasonId : undefined}
++            className="pointer-events-none block size-1 opacity-0"
++          />
++        </SliderPrimitive.Root>
+       </div>
++      {captionIndex !== -1 && (
++        <div aria-hidden="true" className="relative h-4 text-2xs text-muted-foreground">
++          <span
++            className="absolute -translate-x-1/2 truncate"
++            style={{ left: `clamp(2.5rem, ${stopOffset(captionIndex, max)}, calc(100% - 2.5rem))` }}
++          >
++            {levels[captionIndex].shortLabel ?? levels[captionIndex].label}
++          </span>
++        </div>
++      )}
++      {locked && disabledReason && (
++        <p id={reasonId} className="text-2xs text-muted-foreground">
++          {disabledReason}
++        </p>
++      )}
+     </div>
+   )
+ }
+--- a/src/renderer/src/components/ui/effort-slider.module.css
++++ b/src/renderer/src/components/ui/effort-slider.module.css
+@@ -1,51 +1,9 @@
+ .root {
+-  --lumesec: #6219f3;
+-  --lumesec-foreground: #fafafa;
+-  --lumesec-glint: #c9bdff;
+-}
+-
+-:global(.dark) .root {
+-  --lumesec: #8654fb;
+-  --lumesec-glint: #fff;
++  -webkit-tap-highlight-color: transparent;
+ }
+ 
+ .root[data-disabled] {
+   opacity: 0.5;
+-}
+-
+-.meter {
+-  display: inline-flex;
+-  height: 16px;
+-  align-items: flex-end;
+-  gap: 2px;
+-  flex-shrink: 0;
+-  color: var(--lumesec);
+-}
+-
+-.meterBar {
+-  width: 3px;
+-  border-radius: 2px 2px 0 0;
+-  background: color-mix(in srgb, var(--lumesec) 24%, transparent);
+-}
+-
+-.meterBar:nth-child(1) {
+-  height: 5px;
+-}
+-
+-.meterBar:nth-child(2) {
+-  height: 8px;
+-}
+-
+-.meterBar:nth-child(3) {
+-  height: 11px;
+-}
+-
+-.meterBar:nth-child(4) {
+-  height: 15px;
+-}
+-
+-.meterBarActive {
+-  background: var(--lumesec);
+ }
+ 
+ .levelName {
+@@ -116,132 +74,34 @@
+   opacity: 0.45;
+ }
+ 
+-.trail {
++.effects {
++  pointer-events: none;
+   position: absolute;
+-  inset-block: 0;
+-  right: calc(100% - var(--effort-ultra-stop) + 8px);
+-  width: min(calc(var(--effort-ultra-stop) - 8px), 75%);
+-  pointer-events: none;
+-  overflow: hidden;
+-  border-radius: inherit;
+-  opacity: 0;
+-  clip-path: inset(0 0 0 100%);
+-  background: linear-gradient(
+-    to left,
+-    color-mix(in srgb, var(--lumesec) 26%, transparent),
+-    transparent
+-  );
+-  transition:
+-    clip-path 350ms ease-in,
+-    opacity 350ms ease-in;
+-}
+-
+-.trail::before,
+-.trail::after {
+-  content: '';
+-  position: absolute;
+-  inset: 2px;
+-  --effort-dot: radial-gradient(circle at center, #000 0.7px, transparent 1px);
+-  mask: var(--effort-dot) center / 3.5px 3.5px;
+-}
+-
+-.trail::before {
+-  background: linear-gradient(
+-    to left,
+-    var(--lumesec),
+-    color-mix(in srgb, var(--lumesec) 72%, transparent),
+-    transparent
+-  );
+-}
+-
+-.trail::after {
+-  background: linear-gradient(
+-    to left,
+-    transparent 10%,
+-    var(--lumesec-glint) 25%,
+-    transparent 40%,
+-    var(--lumesec-glint) 60%,
+-    transparent 80%
+-  );
+-  background-size: 240% 100%;
+-  opacity: 0;
+-}
+-
+-.track[data-ultracode] .trail {
+-  opacity: 1;
+-  clip-path: inset(0 0 0 0);
+-  transition-duration: 600ms;
+-  transition-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
+-}
+-
+-.track[data-ultracode] .trail::after {
+-  opacity: 0.8;
+-  animation: effort-slider-pulse 2700ms linear infinite;
++  top: -40px;
++  left: -32px;
++  z-index: 1;
++  width: calc(100% + 64px);
++  height: calc(100% + 80px);
+ }
+ 
+ .knob {
+   position: absolute;
+-  z-index: 1;
++  left: 0;
+   inset-block: 0;
++  z-index: 2;
+   width: 16px;
+-  transform: translateX(-50%);
+   pointer-events: none;
+-  transition: left 230ms cubic-bezier(0.2, 1.5, 0.4, 1);
+-}
+-
+-.track[data-dragging] .knob {
+-  transition-duration: 120ms;
+-}
+-
+-.knobSurface,
+-.arrival,
+-.ring {
+-  position: absolute;
+-  inset: 0;
++  will-change: transform;
+ }
+ 
+ .knobSurface {
++  position: absolute;
++  inset: 0;
+   border-radius: 6px;
+   background: var(--lumesec-foreground);
+-  box-shadow:
+-    0 1px 2px rgb(0 0 0 / 28%),
+-    0 0 0 0.5px rgb(0 0 0 / 18%);
+-  transition:
+-    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+-    box-shadow 400ms ease;
+-}
+-
+-.root[data-layout='wide'] .track {
+-  border: 1px solid color-mix(in srgb, var(--lumesec) 58%, var(--border));
+-  background: linear-gradient(
+-    95deg,
+-    color-mix(in srgb, var(--lumesec) 9%, var(--muted)),
+-    color-mix(in srgb, var(--lumesec) 24%, var(--muted))
+-  );
+-}
+-
+-.root[data-layout='wide'] .stop::before {
+-  width: 5px;
+-  height: 5px;
+-  border-radius: 50%;
+-  background: var(--lumesec);
+-}
+-
+-.root[data-layout='wide'] .stop[data-default]::before {
+-  width: 7px;
+-  height: 7px;
+-  background: var(--lumesec);
+-}
+-
+-.root[data-layout='wide'] .knob {
+-  width: 48px;
+-}
+-
+-.root[data-layout='wide'] .knobSurface {
+-  border: 3px solid var(--lumesec);
+-  border-radius: 50%;
+-  background: var(--popover);
+-  box-shadow: 0 2px 8px color-mix(in srgb, var(--lumesec) 25%, transparent);
++  box-shadow: var(--shadow-xs);
++  outline: 1px solid var(--border);
++  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+ }
+ 
+ .track[data-dragging] .knobSurface {
+@@ -249,73 +109,9 @@
+ }
+ 
+ .track[data-ultracode] .knobSurface {
+-  box-shadow:
+-    0 1px 2px rgb(0 0 0 / 28%),
+-    0 0 0 1px color-mix(in srgb, var(--lumesec) 55%, transparent),
+-    0 0 14px 2px color-mix(in srgb, var(--lumesec) 50%, transparent);
++  outline-color: var(--lumesec);
++  box-shadow: 0 0 14px 2px color-mix(in srgb, var(--lumesec) 50%, transparent);
+   animation: effort-slider-glow 2600ms ease-in-out infinite;
+-}
+-
+-.root[data-arrival] .knobSurface {
+-  animation:
+-    effort-slider-pop 550ms cubic-bezier(0.2, 1.5, 0.4, 1),
+-    effort-slider-glow 2600ms 550ms ease-in-out infinite;
+-}
+-
+-.root[data-arrival] .word[data-ultracode] {
+-  animation:
+-    effort-slider-name-pop 560ms cubic-bezier(0.2, 0.8, 0.2, 1),
+-    effort-slider-shimmer 2600ms 560ms cubic-bezier(0.45, 0, 0.25, 1) infinite;
+-}
+-
+-.flash,
+-.ring,
+-.spark {
+-  position: absolute;
+-  opacity: 0;
+-}
+-
+-.flash {
+-  inset: -21px -24px;
+-  border-radius: 50%;
+-  background: radial-gradient(
+-    circle,
+-    var(--lumesec-glint) 0%,
+-    color-mix(in srgb, var(--lumesec) 70%, transparent) 30%,
+-    transparent 68%
+-  );
+-  animation: effort-slider-flash 550ms 140ms cubic-bezier(0.1, 0.8, 0.3, 1);
+-}
+-
+-.ring {
+-  border: 2px solid var(--lumesec);
+-  border-radius: 7px;
+-  animation: effort-slider-ring 750ms 140ms cubic-bezier(0.1, 0.75, 0.3, 1);
+-}
+-
+-.ring:nth-child(2) {
+-  animation-delay: 220ms;
+-  animation-duration: 900ms;
+-}
+-
+-.ring:nth-child(3) {
+-  animation-delay: 320ms;
+-  animation-duration: 1050ms;
+-}
+-
+-.spark {
+-  top: 50%;
+-  left: 50%;
+-  width: 1.5px;
+-  height: 1.5px;
+-  background: var(--lumesec);
+-  animation: effort-slider-spark var(--effort-spark-life) 140ms ease-out;
+-}
+-
+-.spark:nth-child(4n) {
+-  width: 2.5px;
+-  height: 2.5px;
+-  background: var(--lumesec-glint);
+ }
+ 
+ @keyframes effort-slider-roll-in {
+@@ -356,15 +152,6 @@
+   }
+ }
+ 
+-@keyframes effort-slider-pulse {
+-  from {
+-    background-position: 130% 0;
+-  }
+-  to {
+-    background-position: -130% 0;
+-  }
+-}
+-
+ @keyframes effort-slider-glow {
+   50% {
+     box-shadow:
+@@ -374,71 +161,7 @@
+   }
+ }
+ 
+-@keyframes effort-slider-pop {
+-  from {
+-    transform: scale(0.82);
+-  }
+-  40% {
+-    transform: scale(1.28, 1.16);
+-  }
+-  to {
+-    transform: scale(1);
+-  }
+-}
+-
+-@keyframes effort-slider-name-pop {
+-  from {
+-    opacity: 0;
+-    transform: scale(0.75);
+-    filter: blur(3px);
+-  }
+-  45% {
+-    opacity: 1;
+-    transform: scale(1.16);
+-    filter: brightness(1.7);
+-  }
+-  to {
+-    opacity: 1;
+-    transform: scale(1);
+-    filter: brightness(1);
+-  }
+-}
+-
+-@keyframes effort-slider-flash {
+-  from {
+-    opacity: 1;
+-    transform: scale(0.3);
+-  }
+-  to {
+-    opacity: 0;
+-    transform: scale(1.9);
+-  }
+-}
+-
+-@keyframes effort-slider-ring {
+-  from {
+-    opacity: 1;
+-    transform: scale(1);
+-  }
+-  to {
+-    opacity: 0;
+-    transform: scale(4.2, 2.8);
+-  }
+-}
+-
+-@keyframes effort-slider-spark {
+-  from {
+-    opacity: 1;
+-    transform: translate(0, 0);
+-  }
+-  to {
+-    opacity: 0;
+-    transform: translate(var(--effort-spark-x), var(--effort-spark-y));
+-  }
+-}
+-
+-.root[data-disabled] :is(.word, .knobSurface),
+-.root[data-disabled] .trail::after {
++.root[data-disabled] :is(.word, .knobSurface) {
+   animation: none;
+ }
+ 
+@@ -454,7 +177,6 @@
+   .wordPrevious {
+     display: none;
+   }
+-
+   .root *,
+   .root *::before,
+   .root *::after {
+--- /dev/null
++++ b/src/renderer/src/components/ui/effort-slider-trail.ts
+@@ -0,0 +1,303 @@
++// Drawing adapted from the user-supplied EffortSlider; provenance is recorded in docs/source-provenance.md.
++type RGB = readonly [number, number, number]
++const TAU = Math.PI * 2
++const THUMB_WIDTH = 16
++const DOT_PITCH = 3.5
++const DOT_SIZE = 1.5
++const TRAIL_LENGTH = 0.75
++export const FX_X = 32
++export const FX_Y = 40
++export const clamp = (value: number, min: number, max: number) =>
++  Math.min(max, Math.max(min, value))
++const easeOutCubic = (value: number) => 1 - (1 - clamp(value, 0, 1)) ** 3
++const hash = (seed: number) => {
++  const value = Math.sin(seed * 127.1) * 43758.5453
++  return value - Math.floor(value)
++}
++const smoothstep = (from: number, to: number, value: number) => {
++  const t = clamp((value - from) / (to - from), 0, 1)
++  return t * t * (3 - 2 * t)
++}
++const mixRgb = (a: RGB, b: RGB, t: number): RGB => [
++  a[0] + (b[0] - a[0]) * t,
++  a[1] + (b[1] - a[1]) * t,
++  a[2] + (b[2] - a[2]) * t
++]
++const rgba = (color: RGB, alpha: number) => `rgba(${color.join(',')},${alpha})`
++export type CanvasSurface = {
++  context: CanvasRenderingContext2D
++  width: number
++  height: number
++}
++type Dot = {
++  x: number
++  y: number
++  /** Random threshold: the dot shows where the trail's density exceeds it. */
++  density: number
++  /** Offsets the reveal so the growing front looks organic. */
++  jitter: number
++  /** Twinkle phase and speed. */
++  phase: number
++  speed: number
++}
++
++export type TrackLayout = {
++  width: number
++  height: number
++  dots: Dot[]
++}
++
++type TrailSpark = {
++  x: number
++  y: number
++  vx: number
++  vy: number
++  age: number
++  life: number
++  size: number
++  /** How far toward the glint this spark is tinted. */
++  mix: number
++}
++
++export type TrailColors = {
++  dot: RGB
++  accent: RGB
++  glint: RGB
++}
++
++export type TrailMotion = {
++  ultra: number
++  growing: boolean
++  burstStart: number
++  sparks: TrailSpark[]
++  fxDirty: boolean
++}
++
++export function readTrailColors(element: HTMLElement): TrailColors {
++  const computed = getComputedStyle(element)
++  const canvas = document.createElement('canvas')
++  canvas.width = canvas.height = 1
++  const context = canvas.getContext('2d', { willReadFrequently: true })
++  if (!context) {
++    throw new Error('EffortSlider requires a 2D canvas context')
++  }
++  const read = (token: string): RGB => {
++    context.clearRect(0, 0, 1, 1)
++    context.fillStyle = computed.getPropertyValue(token).trim()
++    context.fillRect(0, 0, 1, 1)
++    const [r, g, b] = context.getImageData(0, 0, 1, 1).data
++    return [r, g, b]
++  }
++  return {
++    accent: read('--lumesec'),
++    glint: read('--lumesec-glint'),
++    dot: mixRgb(read('--muted-foreground'), read('--card'), 1 / 3)
++  }
++}
++
++export function buildLattice(width: number, height: number) {
++  const columns = Math.floor((width - 4) / DOT_PITCH)
++  const rows = Math.floor((height - 4) / DOT_PITCH)
++  const left = (width - (columns - 1) * DOT_PITCH) / 2
++  const top = (height - (rows - 1) * DOT_PITCH) / 2
++  const dots: Dot[] = []
++  for (let column = 0; column < columns; column++) {
++    for (let row = 0; row < rows; row++) {
++      const seed = column * 31 + row * 7 + 1
++      dots.push({
++        x: left + column * DOT_PITCH,
++        y: top + row * DOT_PITCH,
++        density: hash(seed),
++        jitter: hash(seed + 1.13),
++        phase: hash(seed + 0.37) * TAU,
++        speed: 2 + hash(seed + 0.71) * 5
++      })
++    }
++  }
++  return dots
++}
++
++/** Pixel sparks for the arrival burst: most shoot left along the trail, some spray all around. */
++export function arrivalSparks(x: number, y: number): TrailSpark[] {
++  return Array.from({ length: 110 }, (_, i) => {
++    const alongTrail = i < 78
++    const angle = alongTrail ? Math.PI + (Math.random() - 0.5) * 1.3 : Math.random() * TAU
++    const speed = alongTrail ? 160 + Math.random() * 520 : 70 + Math.random() * 230
++    return {
++      x: x + (Math.random() - 0.5) * 6,
++      y: y + (Math.random() - 0.5) * 14,
++      vx: Math.cos(angle) * speed,
++      vy: Math.sin(angle) * speed * (alongTrail ? 0.75 : 1),
++      age: 0,
++      life: 0.45 + Math.random() * 0.75,
++      size: Math.random() < 0.25 ? 2.5 : 1.5,
++      mix: Math.random()
++    }
++  })
++}
++
++/** The Ultracode trail on the track's dot lattice. Every other level leaves the track plain. */
++export function drawTrail(
++  context: CanvasRenderingContext2D,
++  track: TrackLayout,
++  colors: TrailColors,
++  state: TrailMotion,
++  thumbX: number,
++  now: number,
++  reduced: boolean
++) {
++  const { width, height } = track
++  if (!width) {
++    return
++  }
++  context.clearRect(0, 0, width, height)
++  if (state.ultra <= 0) {
++    return
++  }
++  const growth = state.growing ? easeOutCubic(state.ultra) : state.ultra // shoots out, then settles
++  const { dot, accent, glint } = colors
++  const t = now / 1000
++  const start = thumbX - THUMB_WIDTH / 2 // the trail starts at the thumb's left edge
++  const length = width * TRAIL_LENGTH // and reaches three quarters of the track
++
++  // soft violet bloom behind the trail, strongest at the thumb
++  const bloom = context.createLinearGradient(start, 0, start - length, 0)
++  bloom.addColorStop(0, rgba(accent, 0.26 * smoothstep(0, 0.35, growth)))
++  bloom.addColorStop(1, rgba(accent, 0))
++  context.fillStyle = bloom
++  context.fillRect(Math.max(0, start - length), 0, Math.min(length, start), height)
++
++  // light pulses, travelling right to left (0 = thumb, 1 = end of trail)
++  const pulses = reduced ? [] : [(t * 0.48) % 1.3, (t * 0.48 + 0.62) % 1.3]
++  const pulseStrength = reduced ? 0 : smoothstep(0.55, 1, growth)
++  const flashWindow = state.growing && !reduced ? 1 - smoothstep(0.9, 1, growth) : 0
++  const since = now - state.burstStart
++  const burstGlow = state.burstStart > 0 && since < 1500 && !reduced ? Math.exp(-since / 280) : 0
++
++  for (const d of track.dots) {
++    const n = (start - d.x) / length
++    if (n < 0 || n > 1) {
++      continue
++    }
++
++    // procedural reveal: near dots first, with jitter so the front looks organic
++    const threshold = n * 0.82 + d.jitter * 0.18
++    const appear = clamp((growth - threshold) / 0.07, 0, 1)
++    if (appear <= 0) {
++      continue
++    }
++
++    let pulse = 0
++    for (const p of pulses) {
++      const distance = n - p
++      pulse += Math.exp(-(distance * distance) / (2 * 0.045 * 0.045))
++    }
++    pulse = Math.min(1, pulse) * pulseStrength * (1 - n * 0.35)
++
++    const density = 0.9 - 0.8 * n ** 0.85 + pulse * 0.25 + burstGlow * 0.75
++    if (d.density > density) {
++      continue
++    }
++
++    let alpha = 0.95 - 0.68 * n
++    let tint = 1 - smoothstep(0.2, 1, n) * 0.85
++    let white = 0
++
++    if (flashWindow > 0) {
++      const flash = Math.exp(-(growth - threshold) / 0.05) * flashWindow
++      alpha += flash * 0.5
++      white += flash * 0.7
++    }
++    if (!reduced) {
++      alpha *= 0.66 + 0.34 * Math.sin(t * d.speed + d.phase)
++    }
++    alpha += pulse * 0.6 + burstGlow * 0.7
++    white += pulse * 0.55 + burstGlow * 0.55
++    alpha *= appear * (1 - smoothstep(0.82, 1, n) * 0.6)
++
++    alpha = clamp(alpha, 0, 1)
++    if (alpha < 0.02) {
++      continue
++    }
++    tint = clamp(tint, 0, 1)
++    white = clamp(white, 0, 1)
++    // lattice grey toward the accent along the trail, then toward the glint where it flashes (inlined: hot loop)
++    const red = (dot[0] + (accent[0] - dot[0]) * tint) * (1 - white) + glint[0] * white
++    const green = (dot[1] + (accent[1] - dot[1]) * tint) * (1 - white) + glint[1] * white
++    const blue = (dot[2] + (accent[2] - dot[2]) * tint) * (1 - white) + glint[2] * white
++    context.globalAlpha = alpha
++    context.fillStyle = `rgb(${red | 0},${green | 0},${blue | 0})`
++    context.fillRect(d.x - DOT_SIZE / 2, d.y - DOT_SIZE / 2, DOT_SIZE, DOT_SIZE)
++  }
++  context.globalAlpha = 1
++}
++
++/** The arrival shock streak and sparks, on the canvas that extends past the track. Returns whether anything is alive. */
++export function drawEffects(
++  surface: CanvasSurface,
++  track: TrackLayout,
++  colors: TrailColors,
++  state: TrailMotion,
++  thumbX: number,
++  now: number,
++  delta: number
++) {
++  const { context, width, height } = surface
++  const since = now - state.burstStart
++  const shock = state.burstStart > 0 && since < 420
++  if (!state.sparks.length && !shock) {
++    if (state.fxDirty) {
++      context.clearRect(0, 0, width, height)
++      state.fxDirty = false
++    }
++    return false
++  }
++  state.fxDirty = true
++  const { accent, glint } = colors
++  context.clearRect(0, 0, width, height)
++  const cx = thumbX + FX_X
++  const cy = track.height / 2 + FX_Y
++
++  // shock streak: a light beam fired left along the track
++  if (shock) {
++    const k = since / 420
++    const reach = easeOutCubic(k * 1.6) * track.width * 0.9
++    const alpha = 0.55 * (1 - k)
++    const beam = context.createLinearGradient(cx, 0, cx - reach, 0)
++    beam.addColorStop(0, rgba(glint, alpha))
++    beam.addColorStop(0.25, rgba(accent, alpha * 0.8))
++    beam.addColorStop(1, rgba(accent, 0))
++    context.fillStyle = beam
++    const thickness = 3 + 8 * (1 - k)
++    context.fillRect(cx - reach, cy - thickness / 2, reach, thickness)
++  }
++
++  const drag = Math.exp(-delta * 3.4)
++  const alive: TrailSpark[] = []
++  for (const spark of state.sparks) {
++    spark.age += delta
++    if (spark.age >= spark.life) {
++      continue
++    }
++    spark.vx *= drag
++    spark.vy *= drag
++    spark.x += spark.vx * delta
++    spark.y += spark.vy * delta
++    const life = 1 - spark.age / spark.life
++    const hot = Math.max(0, 1 - spark.age / 0.12)
++    const color = mixRgb(accent, glint, Math.min(1, spark.mix * 0.6 + hot))
++    context.globalAlpha = life ** 1.3
++    context.fillStyle = `rgb(${color[0] | 0},${color[1] | 0},${color[2] | 0})`
++    // snap to the pixel lattice feel: square sparks
++    context.fillRect(
++      Math.round(spark.x * 2) / 2,
++      Math.round(spark.y * 2) / 2,
++      spark.size,
++      spark.size
++    )
++    alive.push(spark)
++  }
++  context.globalAlpha = 1
++  state.sparks = alive
++  return alive.length > 0 || shock
++}
+--- /dev/null
++++ b/src/renderer/src/components/ui/use-effort-slider-motion.ts
+@@ -0,0 +1,277 @@
++import { useLayoutEffect, useRef, type RefObject } from 'react'
++import { usePrefersReducedMotion } from '@/hooks/theme/usePrefersReducedMotion'
++import {
++  arrivalSparks,
++  buildLattice,
++  clamp,
++  drawEffects,
++  drawTrail,
++  FX_X,
++  FX_Y,
++  readTrailColors,
++  type TrailMotion
++} from './effort-slider-trail'
++
++const THUMB_HALF = 8
++const RESPONSE = 0.19
++const DAMPING = 0.86
++const GROW_SECONDS = 0.6
++const RETRACT_SECONDS = 0.35
++
++type Controller = {
++  move: (clientX: number, first: boolean) => void
++  end: () => void
++  update: (index: number, max: number, ultra: boolean, disabled: boolean, reduced: boolean) => void
++}
++
++export function useEffortSliderMotion({
++  track,
++  canvas,
++  effects,
++  knob,
++  index,
++  max,
++  ultracode,
++  disabled
++}: {
++  track: RefObject<HTMLSpanElement | null>
++  canvas: RefObject<HTMLCanvasElement | null>
++  effects: RefObject<HTMLCanvasElement | null>
++  knob: RefObject<HTMLSpanElement | null>
++  index: number
++  max: number
++  ultracode: boolean
++  disabled: boolean
++}) {
++  const reduced = usePrefersReducedMotion()
++  const controller = useRef<Controller | null>(null)
++
++  useLayoutEffect(() => {
++    const trackNode = track.current
++    const canvasNode = canvas.current
++    const effectsNode = effects.current
++    const knobNode = knob.current
++    if (!trackNode || !canvasNode || !effectsNode || !knobNode) {
++      return
++    }
++    const context = canvasNode.getContext('2d')
++    const effectsContext = effectsNode.getContext('2d')
++    if (!context || !effectsContext) {
++      throw new Error('EffortSlider requires 2D canvas contexts')
++    }
++
++    let layout = { width: 0, height: 0, dots: buildLattice(0, 0) }
++    let colors = readTrailColors(trackNode)
++    let position = 0
++    let target = 0
++    let velocity = 0
++    let committed = 0
++    let dragging = false
++    let glide = false
++    let ultra = false
++    let landed = false
++    let locked = false
++    let reduce = false
++    let initialized = false
++    let visible = true
++    let frame = 0
++    let previous = 0
++    const trail: TrailMotion = {
++      ultra: 0,
++      growing: false,
++      burstStart: -1,
++      sparks: [],
++      fxDirty: false
++    }
++
++    function kick() {
++      if (!frame && visible && !document.hidden) {
++        frame = requestAnimationFrame(step)
++      }
++    }
++
++    function step(now: number) {
++      frame = 0
++      const delta = previous ? Math.min((now - previous) / 1000, 0.032) : 1 / 60
++      previous = now
++      if (!dragging || glide) {
++        if (reduce || locked) {
++          position = target
++          velocity = 0
++        } else {
++          const count = Math.ceil(delta * 120)
++          const dt = delta / count
++          const stiffness = ((2 * Math.PI) / RESPONSE) ** 2
++          for (let i = 0; i < count; i++) {
++            velocity +=
++              (stiffness * (target - position) - 2 * Math.sqrt(stiffness) * DAMPING * velocity) * dt
++            position += velocity * dt
++          }
++        }
++      }
++      const settled = Math.abs(position - target) < 0.0001 && Math.abs(velocity) < 0.001
++      if (settled) {
++        position = target
++        velocity = 0
++      }
++      const x = THUMB_HALF + clamp(position, 0, 1) * Math.max(0, layout.width - THUMB_HALF * 2)
++      knobNode!.style.transform = `translate3d(${x - THUMB_HALF}px,0,0)`
++      if (!ultra) {
++        landed = false
++      }
++      if (ultra && !landed && Math.abs(position - target) < 0.02) {
++        landed = true
++        if (!reduce && !locked) {
++          trail.burstStart = now
++          trail.sparks = arrivalSparks(x + FX_X, layout.height / 2 + FX_Y)
++        }
++      }
++      const goal = ultra && landed ? 1 : 0
++      trail.growing = ultra
++      trail.ultra =
++        reduce || locked
++          ? goal
++          : clamp(trail.ultra + (goal ? delta / GROW_SECONDS : -delta / RETRACT_SECONDS), 0, 1)
++      drawTrail(context!, layout, colors, trail, x, now, reduce || locked)
++      const bursting = drawEffects(
++        {
++          context: effectsContext!,
++          width: layout.width + FX_X * 2,
++          height: layout.height + FX_Y * 2
++        },
++        layout,
++        colors,
++        trail,
++        x,
++        now,
++        delta
++      )
++      if (
++        (!settled || trail.ultra !== goal || bursting || (trail.ultra > 0 && !reduce && !locked)) &&
++        visible &&
++        !document.hidden
++      ) {
++        kick()
++      } else {
++        previous = 0
++      }
++    }
++
++    function measure() {
++      const { width, height } = trackNode!.getBoundingClientRect()
++      const scale = window.devicePixelRatio || 1
++      layout = { width, height, dots: buildLattice(width, height) }
++      for (const [node, ctx, w, h] of [
++        [canvasNode!, context!, width, height],
++        [effectsNode!, effectsContext!, width + FX_X * 2, height + FX_Y * 2]
++      ] as const) {
++        node.width = Math.round(w * scale)
++        node.height = Math.round(h * scale)
++        ctx.setTransform(scale, 0, 0, scale, 0, 0)
++      }
++      colors = readTrailColors(trackNode!)
++      kick()
++    }
++
++    controller.current = {
++      move(clientX, first) {
++        if (locked) {
++          return
++        }
++        const rect = trackNode!.getBoundingClientRect()
++        if (rect.width <= THUMB_HALF * 2) {
++          return
++        }
++        const next = clamp((clientX - rect.left - THUMB_HALF) / (rect.width - THUMB_HALF * 2), 0, 1)
++        dragging = true
++        glide = first && !reduce
++        target = next
++        if (!glide) {
++          position = next
++          velocity = 0
++        }
++        kick()
++      },
++      end() {
++        dragging = false
++        glide = false
++        target = committed
++        kick()
++      },
++      update(nextIndex, last, nextUltra, nextLocked, nextReduced) {
++        committed = Math.max(0, nextIndex) / last
++        locked = nextLocked
++        reduce = nextReduced
++        ultra = nextUltra
++        if (locked) {
++          dragging = false
++        }
++        if (!dragging) {
++          target = committed
++        }
++        if (!initialized) {
++          position = target
++          trail.ultra = ultra ? 1 : 0
++          landed = ultra
++          initialized = true
++        }
++        if (reduce || locked) {
++          trail.sparks = []
++          trail.burstStart = -1
++        }
++        kick()
++      }
++    }
++    const resize = new ResizeObserver(measure)
++    resize.observe(trackNode)
++    const theme = new MutationObserver(measure)
++    for (
++      let parent: HTMLElement | null = trackNode.parentElement;
++      parent;
++      parent = parent.parentElement
++    ) {
++      theme.observe(parent, { attributes: true, attributeFilter: ['class', 'style'] })
++    }
++    const intersection = new IntersectionObserver(([entry]) => {
++      visible = entry.isIntersecting
++      if (visible) {
++        kick()
++      } else {
++        cancelAnimationFrame(frame)
++        frame = 0
++        previous = 0
++      }
++    })
++    intersection.observe(trackNode)
++    const onVisibility = () => {
++      if (document.hidden) {
++        cancelAnimationFrame(frame)
++        frame = 0
++        previous = 0
++      } else {
++        kick()
++      }
++    }
++    document.addEventListener('visibilitychange', onVisibility)
++    window.addEventListener('resize', measure)
++    measure()
++    return () => {
++      controller.current = null
++      cancelAnimationFrame(frame)
++      resize.disconnect()
++      theme.disconnect()
++      intersection.disconnect()
++      document.removeEventListener('visibilitychange', onVisibility)
++      window.removeEventListener('resize', measure)
++    }
++  }, [track, canvas, effects, knob])
++
++  useLayoutEffect(() => {
++    controller.current?.update(index, max, ultracode, disabled, reduced)
++  }, [index, max, ultracode, disabled, reduced])
++
++  return {
++    move: (clientX: number, first: boolean) => controller.current?.move(clientX, first),
++    end: () => controller.current?.end()
++  }
++}
+--- /dev/null
++++ b/src/renderer/src/components/ui/effort-slider.fixture.tsx
+@@ -0,0 +1,91 @@
++import { useEffect, useState } from 'react'
++import { defineFixture } from '@/component-fixtures/component-fixture'
++import { Button } from './button'
++import { EffortSlider } from './effort-slider'
++
++const levels = [
++  { value: 'low', label: 'Low' },
++  { value: 'medium', label: 'Medium' },
++  { value: 'default', label: 'Default', shortLabel: 'Recommended' },
++  { value: 'high', label: 'High' },
++  { value: 'xhigh', label: 'Extra' },
++  { value: 'max', label: 'Max' },
++  { value: 'ultracode', label: 'Ultracode' }
++]
++
++function EffortFixture({
++  initial = 'medium',
++  reject = false,
++  disabled = false,
++  delay = false,
++  empty = false
++}: {
++  initial?: string
++  reject?: boolean
++  disabled?: boolean
++  delay?: boolean
++  empty?: boolean
++}) {
++  const [value, setValue] = useState(initial)
++  const [pending, setPending] = useState<string | null>(null)
++  const [writes, setWrites] = useState<string[]>([])
++  const [locked, setLocked] = useState(disabled)
++  useEffect(() => {
++    if (!pending) {
++      return
++    }
++    const timer = setTimeout(() => {
++      setValue(pending)
++      setPending(null)
++    }, 200)
++    return () => clearTimeout(timer)
++  }, [pending])
++  return (
++    <div className="flex flex-col items-center gap-4 p-6">
++      <EffortSlider
++        levels={empty ? [] : levels}
++        value={value}
++        label="Thinking"
++        disabled={locked || pending !== null}
++        disabledReason={empty ? 'No adjustable level' : locked ? 'Read only' : undefined}
++        onValueChange={(next) => {
++          setWrites((previous) => [...previous, next])
++          if (reject) {
++            return
++          }
++          if (delay) {
++            setPending(next)
++          } else {
++            setValue(next)
++          }
++        }}
++      />
++      <div className="flex gap-2">
++        <Button variant="outline" size="sm" onClick={() => setValue('low')}>
++          External Low
++        </Button>
++        <Button variant="outline" size="sm" onClick={() => setLocked((previous) => !previous)}>
++          Toggle lock
++        </Button>
++      </div>
++      <output
++        data-fixture-state={JSON.stringify({ value, writes, pending, locked })}
++        className="sr-only"
++      />
++    </div>
++  )
++}
++
++export const interactive = defineFixture({ width: 400, render: () => <EffortFixture /> })
++export const ultracode = defineFixture({
++  ...interactive,
++  render: () => <EffortFixture initial="ultracode" />
++})
++export const rejected = defineFixture({ ...interactive, render: () => <EffortFixture reject /> })
++export const delayed = defineFixture({ ...interactive, render: () => <EffortFixture delay /> })
++export const disabled = defineFixture({ ...interactive, render: () => <EffortFixture disabled /> })
++export const unlisted = defineFixture({
++  ...interactive,
++  render: () => <EffortFixture initial="custom-level" />
++})
++export const empty = defineFixture({ ...interactive, render: () => <EffortFixture empty /> })
+--- a/src/renderer/src/components/ui/model-picker-thinking.tsx
++++ /dev/null
+@@ -1,86 +0,0 @@
+-import { useId } from 'react'
+-import { cn } from '@/lib/class-names'
+-import { RadioGroup, RadioGroupItemSlot } from '@/components/ui/radio-group'
+-
+-type ThinkingLevel = { value: string; label: string; shortLabel?: string }
+-
+-export function ModelPickerThinking({
+-  levels,
+-  value,
+-  label,
+-  disabled,
+-  disabledReason,
+-  onValueChange
+-}: {
+-  levels: readonly ThinkingLevel[]
+-  value: string | undefined
+-  label: string
+-  disabled: boolean
+-  disabledReason?: string | null
+-  onValueChange: (value: string) => void
+-}) {
+-  const labelId = useId()
+-  const reasonId = useId()
+-  const active = levels.findIndex((level) => level.value === value)
+-  const filled = value === 'none' || value === 'off' ? 0 : active + 1
+-  return (
+-    <div data-slot="model-picker-thinking" className="flex min-w-0 flex-wrap items-center gap-2">
+-      <span className="flex shrink-0 items-center gap-2">
+-        <span aria-hidden className="flex h-4 items-end gap-0.5">
+-          {(levels.length ? levels : [null, null, null, null]).map((level, index) => (
+-            <span
+-              key={level?.value ?? index}
+-              style={{ height: `${5 + (index * 10) / Math.max(1, (levels.length || 4) - 1)}px` }}
+-              className={cn('w-0.75 rounded-full', index < filled ? 'bg-foreground' : 'bg-border')}
+-            />
+-          ))}
+-        </span>
+-        <span id={labelId} className="font-mono text-2xs text-muted-foreground">
+-          {label}
+-        </span>
+-      </span>
+-      {levels.length > 0 ? (
+-        <RadioGroup
+-          layout="segmented"
+-          aria-labelledby={labelId}
+-          aria-describedby={disabled && disabledReason ? reasonId : undefined}
+-          value={active === -1 ? '' : value}
+-          disabled={disabled}
+-          orientation="horizontal"
+-          onValueChange={onValueChange}
+-          className={cn('min-w-0 flex-[1_1_11rem]', levels.length > 4 && 'basis-full')}
+-          style={{ gridTemplateColumns: `repeat(${levels.length}, minmax(0, 1fr))` }}
+-        >
+-          {active !== -1 && (
+-            <span
+-              aria-hidden
+-              style={{
+-                width: `calc((100% - 0.5rem) / ${levels.length})`,
+-                transform: `translateX(${active * 100}%)`
+-              }}
+-              className="pointer-events-none absolute inset-y-1 left-1 rounded-full bg-popover ring-1 ring-border/70 ring-inset transition-transform duration-200 ease-out motion-reduce:transition-none"
+-            />
+-          )}
+-          {levels.map((level) => (
+-            <RadioGroupItemSlot key={level.value} value={level.value}>
+-              <button
+-                type="button"
+-                aria-label={level.label}
+-                title={level.label}
+-                data-effort-level={level.value}
+-                className="relative min-w-0 cursor-pointer touch-manipulation rounded-full px-0.5 py-1.5 text-center text-2xs leading-none font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=checked]:text-foreground disabled:cursor-not-allowed sm:px-1.5 pointer-coarse:min-h-11"
+-              >
+-                <span className="block truncate">{level.shortLabel ?? level.label}</span>
+-              </button>
+-            </RadioGroupItemSlot>
+-          ))}
+-        </RadioGroup>
+-      ) : null}
+-      {disabled && disabledReason ? (
+-        <p id={reasonId} className="w-full text-2xs text-muted-foreground">
+-          {disabledReason}
+-        </p>
+-      ) : null}
+-    </div>
+-  )
+-}
+--- a/src/renderer/src/components/ui/radio-group.tsx
++++ b/src/renderer/src/components/ui/radio-group.tsx
+@@ -12,9 +12,7 @@
+       // Why: an auto column widens to a row's nowrap text; grid-cols-1 lets rows truncate.
+       rows: 'grid grid-cols-1 gap-0.5',
+       cards: 'grid gap-3 md:grid-cols-2',
+-      inline: 'flex flex-wrap items-center gap-2.5',
+-      segmented:
+-        'relative grid gap-0 rounded-full bg-muted/60 p-1 ring-1 ring-border/60 ring-inset data-disabled:opacity-50'
++      inline: 'flex flex-wrap items-center gap-2.5'
+     }
+   },
+   defaultVariants: { layout: 'default' }
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx
+@@ -1,6 +1,5 @@
+ import { useTranslate } from '@/i18n/use-translate'
+ import { EffortSlider } from '@/components/ui/effort-slider'
+-import { ModelPickerThinking } from '@/components/ui/model-picker-thinking'
+ import { cn } from '@/lib/class-names'
+ import type {
+   SessionOptionDescriptor,
+@@ -46,7 +45,7 @@
+     value: choice.value,
+     label: nativeChatSessionChoiceLabel(choice, say, 'effort'),
+     shortLabel:
+-      !props.compact && choice.value === 'default'
++      choice.value === 'default'
+         ? t('modelRoute.recommendedEffort', 'Recommended')
+         : choices.length > 5
+           ? nativeChatSessionChoiceShortLabel(choice, say, 'effort')
+@@ -61,33 +60,22 @@
+     <div className={cn('w-full min-w-0', props.compact && 'px-3 py-2')}>
+       <div className="space-y-2 px-1">
+         <div data-option-id="effort">
+-          {props.compact ? (
+-            <ModelPickerThinking
+-              levels={levels}
+-              value={current}
+-              label={t('components.native-chat.composer.thinking', 'Thinking')}
+-              disabled={disabled}
+-              disabledReason={disabledReason}
+-              onValueChange={onValueChange}
+-            />
+-          ) : (
+-            <EffortSlider
+-              key={JSON.stringify(choices.map((choice) => choice.value))}
+-              levels={levels}
+-              value={current}
+-              disabled={disabled}
+-              disabledReason={disabledReason}
+-              label={t('components.native-chat.composer.thinking', 'Thinking')}
+-              layout="card"
+-              copy={{
+-                faster: t('modelRoute.effortFaster', 'Faster'),
+-                smarter: t('modelRoute.effortSmarter', 'Smarter'),
+-                help: t('modelRoute.effortHelp', 'About thinking levels'),
+-                note: t('modelRoute.effortHelpNote', 'Higher thinking levels can take longer.')
+-              }}
+-              onValueChange={onValueChange}
+-            />
+-          )}
++          <EffortSlider
++            key={JSON.stringify(choices.map((choice) => choice.value))}
++            levels={levels}
++            value={current}
++            disabled={disabled}
++            disabledReason={disabledReason}
++            label={t('components.native-chat.composer.thinking', 'Thinking')}
++            layout={props.compact ? 'embedded' : 'card'}
++            copy={{
++              faster: t('modelRoute.effortFaster', 'Faster'),
++              smarter: t('modelRoute.effortSmarter', 'Smarter'),
++              help: t('modelRoute.effortHelp', 'About thinking levels'),
++              note: t('modelRoute.effortHelpNote', 'Higher thinking levels can take longer.')
++            }}
++            onValueChange={onValueChange}
++          />
+         </div>
+         {props.error ? (
+           <p role="alert" className="text-xs text-destructive">
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -3,6 +3,14 @@
+ <a id="r97"></a>
+ 
+ ## R97　保留 Tavro 桌面基线，迁入指定工具能力
++
++<a id="r97-effort-slider-component-20261201"></a>
++
++### 2026-12-01 接入用户提供的 EffortSlider
++
++用户继续提供 EffortSlider React 源码，沿用已确认的普通聊天与 Code 共用菜单范围，将思考等级改为滑杆。保留附件中的文字滚动、弹簧吸附、Ultracode 像素尾迹和减少动态效果支持，档位及保存继续由当前模型声明决定；不将演示的六档或额外执行权限写入模型能力。
++
++指针拖动即时预览，松手提交，取消拖动不保存；键盘、忙碌、不可调节、未知当前值和父层拒绝均须保持真实状态。保留上一轮品牌栏、搜索、来源路由和紧凑弹层。实现与证据见[报告](reports/2026-12-01-effort-slider-component.md)。
+ 
+ <a id="r97-model-picker-component-20261201"></a>
+ 
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,4 +1,12 @@
+ # 源码来源登记
++
++## 2026-12-01 用户提供的 EffortSlider 组件
++
++来源为本聊天附件 `1fd11b26-6916-4b5f-ba9b-a2509fb4839f/已粘贴的文本.txt`，完整原件保存在[用户组件](reports/assets/2026-12-01-effort-slider-component/user-component.txt)。用户授权本项目集成；附件没有独立许可证声明，不声明为新第三方 MIT 库。
++
++先检索本机 `~/codeproject/` 与 GitHub，复用当前 EffortSlider、Radix Slider、主题和 `usePrefersReducedMotion`。公开检索没有取得可用源码，候选注册地址因 DNS 失败未能核验，因此没有导入远端源码或新增依赖。像素格、光脉冲和粒子绘制取自用户原稿，放入 `src/renderer/src/components/ui/effort-slider-trail.ts`；缺失的 canvas／动画工具按现有 React、ResizeObserver 和 requestAnimationFrame 生命周期接入 `use-effort-slider-motion.ts`，没有建立通用工具目录。
++
++保留真实档位和保存接口，移除固定英德文本、演示型号及 Ultracode 自动多智能体文案。用现有翻译、动态档位与 Radix 键盘替代；只在真实值为 `ultracode` 时显示该效果。颜色从旧组件局部变量迁到 `main.css` 的浅深主题与 Tailwind 绑定；其余无引用的示例色不引入。交付边界与复核见[报告](reports/2026-12-01-effort-slider-component.md)。
+ 
+ ## 2026-12-01 用户提供的紧凑 ModelPicker 组件
+ 
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -1,4 +1,16 @@
+ # OT　Orca 原生桌面与指定能力迁入
++
++<a id="effort-slider-component-20261201"></a>
++
++## 2026-12-01 思考强度滑杆组件集成
++
++对应 [R97 EffortSlider](../requirements.md#r97-effort-slider-component-20261201)。普通聊天与 Code 共用的等级入口改用同一 EffortSlider；保留当前模型目录、默认档、来源路由与保存权威。文字滚动、弹簧跟手及 Ultracode 像素绘制适配用户源码；原分段组件和无调用的宽滑杆样式删除，颜色进入全局浅深主题变量。
++
++无头生产组件夹具通过 15 组检查，覆盖点击、键盘、拖动松手单次提交、Escape 取消、父层拒绝恢复、200ms 保存延迟、禁用、未知当前档、空档位、动态减少动画、320/375/663/1440px 菜单及 300px 短窗口。像素尾迹在两种主题下均实际绘制 3,630 个非透明像素；拖动时滑块中心与指针偏差小于 1 CSS 像素。浏览器异常和失败资源为 0，独立 Chrome 与 Vite 已在 finally 关闭。
++
++这批证据只证明组件和共用入口，不证明完整 Electron、在线模型或安装包。命令、截图、增量门禁和构建结果见[交付报告](../reports/2026-12-01-effort-slider-component.md)、[浏览器回执](../reports/assets/2026-12-01-effort-slider-component/verification.json)和[复核脚本](../reports/assets/2026-12-01-effort-slider-component/verify-slider.mjs)。
++
++最终前端类型检查通过，Electron Vite 资源构建 24.272 秒通过，preload 校验成功。增量门禁 31 项通过 22、失败 9；本轮格式、lint、代码质量与设计系统、CSS 作用域、文件长度及导入边界通过，余下均为前轮已有的更新器类型、迁移 ratchet、本地化和 React compiler 问题。两轮门禁均移除临时 Git 索引，真实 index SHA256 保持 `a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`。[门禁回执](../reports/assets/2026-12-01-effort-slider-component/scoped-gate-result.json) · [构建](../reports/assets/2026-12-01-effort-slider-component/verification/production-build.result.json) · [前端类型](../reports/assets/2026-12-01-effort-slider-component/verification/renderer-types.result.json)
+ 
+ <a id="model-picker-component-20261201"></a>
+ 
+--- a/src/renderer/src/assets/main.css
++++ b/src/renderer/src/assets/main.css
+@@ -98,6 +98,9 @@
+   --color-border: var(--border);
+   --color-input: var(--input);
+   --color-ring: var(--ring);
++  --color-lumesec: var(--lumesec);
++  --color-lumesec-foreground: var(--lumesec-foreground);
++  --color-lumesec-glint: var(--lumesec-glint);
+   --color-editor-surface: var(--editor-surface);
+   --color-floating-surface: var(--floating-surface);
+   --color-dialog-surface: var(--dialog-surface);
+@@ -322,6 +325,9 @@
+   --ring: #a1a1a1;
+   --terminal-pane-locate: var(--color-blue-600);
+   --ai-action-accent: var(--color-violet-500);
++  --lumesec: #6219f3;
++  --lumesec-foreground: #fafafa;
++  --lumesec-glint: #c9bdff;
+   --model-image-capability: var(--color-teal-500);
+   /* Use one question hue across surfaces, distinct from working-yellow. */
+   --agent-question: var(--color-orange-600);
+@@ -482,6 +488,9 @@
+   --ring: #737373;
+   --terminal-pane-locate: var(--color-blue-400);
+   --ai-action-accent: var(--color-violet-400);
++  --lumesec: #8654fb;
++  --lumesec-foreground: #fafafa;
++  --lumesec-glint: #fff;
+   --model-image-capability: var(--color-teal-400);
+   --agent-question: var(--color-orange-500);
+   --agent-question-text: var(--color-orange-300);

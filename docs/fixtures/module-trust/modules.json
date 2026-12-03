@@ -1,0 +1,214 @@
+{
+  "schema_version": 1,
+  "purpose": "QR3-AC6：Swift 与 TypeScript 对同一个模块得到相同的规范化内容与指纹。规范串由本文件的 canonical 字段给定，两侧实现只能去匹配它，不能各自定义规则。",
+  "canonical_rules": [
+    "对象键顺序固定为 id, version, execution, permissions, parameters, steps, needsProject；version 一律写成字符串。",
+    "permissions 是集合：去重后按 UTF-8 码位升序排列。",
+    "parameters 按 key 升序排列（参数顺序不影响执行语义）。",
+    "steps 保持声明顺序，绝不排序。",
+    "command 与 action 为空时输出 null，不能省略字段。",
+    "字符串只转义 \"、\\\\、\\n、\\r、\\t 与 U+0000–U+001F 的其余控制字符（\\u00xx，小写十六进制）；其他字符原样输出为 UTF-8，转义斜杠。",
+    "规范串不含任何空白；指纹是 sha256(规范串的 UTF-8 字节)，写成 sha256:<hex>。"
+  ],
+  "cases": [
+    {
+      "id": "multibyte",
+      "note": "中文与 emoji 必须按 UTF-8 字节计算，不能按字符数或转义后的长度。",
+      "module": {
+        "id": "check-before-commit",
+        "version": 1,
+        "execution": "trusted-worker",
+        "permissions": [
+          "directory:project",
+          "command"
+        ],
+        "parameters": [
+          {
+            "key": "testCommand",
+            "label": "测试命令（npm test）🚀",
+            "defaultValue": "npm test -- --runInBand",
+            "required": false
+          }
+        ],
+        "steps": [
+          {
+            "title": "拉取",
+            "command": "git fetch --prune dir-name",
+            "action": null,
+            "directory": "project",
+            "timeoutSeconds": 600,
+            "continueOnError": false
+          }
+        ],
+        "needsProject": true
+      },
+      "canonical": "{\"id\":\"check-before-commit\",\"version\":\"1\",\"execution\":\"trusted-worker\",\"permissions\":[\"command\",\"directory:project\"],\"parameters\":[{\"key\":\"testCommand\",\"label\":\"测试命令（npm test）🚀\",\"defaultValue\":\"npm test -- --runInBand\",\"required\":false}],\"steps\":[{\"title\":\"拉取\",\"command\":\"git fetch --prune dir-name\",\"action\":null,\"directory\":\"project\",\"timeoutSeconds\":600,\"continueOnError\":false}],\"needsProject\":true}",
+      "fingerprint": "sha256:e4fd9491eb0567f08e911ba6244849817f7e73ce8b406bcf91c6d6a08164d55d"
+    },
+    {
+      "id": "key-order",
+      "note": "输入对象的键顺序不同，规范串必须完全一致。",
+      "module": {
+        "needsProject": false,
+        "steps": [
+          {
+            "title": "汇总",
+            "command": null,
+            "action": "usage-report",
+            "directory": "home",
+            "timeoutSeconds": 30,
+            "continueOnError": false
+          }
+        ],
+        "permissions": [
+          "host:action:usage-report",
+          "directory:home"
+        ],
+        "parameters": [],
+        "execution": "declarative",
+        "version": 3,
+        "id": "daily-usage"
+      },
+      "canonical": "{\"id\":\"daily-usage\",\"version\":\"3\",\"execution\":\"declarative\",\"permissions\":[\"directory:home\",\"host:action:usage-report\"],\"parameters\":[],\"steps\":[{\"title\":\"汇总\",\"command\":null,\"action\":\"usage-report\",\"directory\":\"home\",\"timeoutSeconds\":30,\"continueOnError\":false}],\"needsProject\":false}",
+      "fingerprint": "sha256:7300fa7edcfdfecae4438576965d61c6cf24081e57fa64407e8d05fd7f22a8d7"
+    },
+    {
+      "id": "permission-set",
+      "note": "权限是集合：重复项去掉、顺序固定。",
+      "module": {
+        "id": "audit-log",
+        "version": 2,
+        "execution": "trusted-worker",
+        "permissions": [
+          "directory:project",
+          "command",
+          "directory:project",
+          "command",
+          "directory:home"
+        ],
+        "parameters": [],
+        "steps": [
+          {
+            "title": "看日志",
+            "command": "git log -1",
+            "action": null,
+            "directory": "project",
+            "timeoutSeconds": 600,
+            "continueOnError": false
+          }
+        ],
+        "needsProject": true
+      },
+      "canonical": "{\"id\":\"audit-log\",\"version\":\"2\",\"execution\":\"trusted-worker\",\"permissions\":[\"command\",\"directory:home\",\"directory:project\"],\"parameters\":[],\"steps\":[{\"title\":\"看日志\",\"command\":\"git log -1\",\"action\":null,\"directory\":\"project\",\"timeoutSeconds\":600,\"continueOnError\":false}],\"needsProject\":true}",
+      "fingerprint": "sha256:11c23a68bcedd82e36bdce49946dd50fad4135b2df090f1167803220027df399"
+    },
+    {
+      "id": "ordered-steps",
+      "note": "步骤是有序内容：必须先装清单、再跑测试，不能被排序规则打乱。",
+      "module": {
+        "id": "install-then-test",
+        "version": 1,
+        "execution": "trusted-worker",
+        "permissions": [
+          "command",
+          "directory:project"
+        ],
+        "parameters": [],
+        "steps": [
+          {
+            "title": "第 2 步：跑测试",
+            "command": "npm test",
+            "action": null,
+            "directory": "project",
+            "timeoutSeconds": 1800,
+            "continueOnError": false
+          },
+          {
+            "title": "第 1 步：装依赖",
+            "command": "npm ci",
+            "action": null,
+            "directory": "project",
+            "timeoutSeconds": 600,
+            "continueOnError": false
+          }
+        ],
+        "needsProject": true
+      },
+      "canonical": "{\"id\":\"install-then-test\",\"version\":\"1\",\"execution\":\"trusted-worker\",\"permissions\":[\"command\",\"directory:project\"],\"parameters\":[],\"steps\":[{\"title\":\"第 2 步：跑测试\",\"command\":\"npm test\",\"action\":null,\"directory\":\"project\",\"timeoutSeconds\":1800,\"continueOnError\":false},{\"title\":\"第 1 步：装依赖\",\"command\":\"npm ci\",\"action\":null,\"directory\":\"project\",\"timeoutSeconds\":600,\"continueOnError\":false}],\"needsProject\":true}",
+      "fingerprint": "sha256:7f5ee29333f57223ce7b4c3065d3790232a778461e56f81ab4eed9e32f295001"
+    },
+    {
+      "id": "escaping",
+      "note": "引号、反斜杠、换行与制表符按固定规则转义。",
+      "module": {
+        "id": "quote-check",
+        "version": 1,
+        "execution": "trusted-worker",
+        "permissions": [
+          "command",
+          "directory:home"
+        ],
+        "parameters": [
+          {
+            "key": "pattern",
+            "label": "匹配 \"草稿\" 的行",
+            "defaultValue": "a\\b",
+            "required": true
+          }
+        ],
+        "steps": [
+          {
+            "title": "查找",
+            "command": "grep -n \"TODO\" notes.md\nprintf 'ok\\t1'",
+            "action": null,
+            "directory": "home",
+            "timeoutSeconds": 600,
+            "continueOnError": true
+          }
+        ],
+        "needsProject": false
+      },
+      "canonical": "{\"id\":\"quote-check\",\"version\":\"1\",\"execution\":\"trusted-worker\",\"permissions\":[\"command\",\"directory:home\"],\"parameters\":[{\"key\":\"pattern\",\"label\":\"匹配 \\\"草稿\\\" 的行\",\"defaultValue\":\"a\\\\b\",\"required\":true}],\"steps\":[{\"title\":\"查找\",\"command\":\"grep -n \\\"TODO\\\" notes.md\\nprintf 'ok\\\\t1'\",\"action\":null,\"directory\":\"home\",\"timeoutSeconds\":600,\"continueOnError\":true}],\"needsProject\":false}",
+      "fingerprint": "sha256:553b6116a9dc7f1a5e4b343310ed0d227a8048dd95d031783b743e6086bb92e3"
+    },
+    {
+      "id": "nulls",
+      "note": "没有命令也没有动作时两个字段都是 null，不能省略。",
+      "module": {
+        "id": "placeholder",
+        "version": 1,
+        "execution": "declarative",
+        "permissions": [],
+        "parameters": [],
+        "steps": [
+          {
+            "title": "占位",
+            "command": null,
+            "action": null,
+            "directory": "project",
+            "timeoutSeconds": 600,
+            "continueOnError": false
+          }
+        ],
+        "needsProject": false
+      },
+      "canonical": "{\"id\":\"placeholder\",\"version\":\"1\",\"execution\":\"declarative\",\"permissions\":[],\"parameters\":[],\"steps\":[{\"title\":\"占位\",\"command\":null,\"action\":null,\"directory\":\"project\",\"timeoutSeconds\":600,\"continueOnError\":false}],\"needsProject\":false}",
+      "fingerprint": "sha256:699d4db83f67e68df0ccf1d25599efb1466ed8f04e1bb80626630054f10d568e"
+    },
+    {
+      "id": "empty",
+      "note": "空集合也要输出为 []，不能省略字段。",
+      "module": {
+        "id": "noop",
+        "version": 1,
+        "execution": "declarative",
+        "permissions": [],
+        "parameters": [],
+        "steps": [],
+        "needsProject": false
+      },
+      "canonical": "{\"id\":\"noop\",\"version\":\"1\",\"execution\":\"declarative\",\"permissions\":[],\"parameters\":[],\"steps\":[],\"needsProject\":false}",
+      "fingerprint": "sha256:bad7911f31aedbe393a1d9469671149d46ac10ff8accb9e4749e6a219392406f"
+    }
+  ]
+}

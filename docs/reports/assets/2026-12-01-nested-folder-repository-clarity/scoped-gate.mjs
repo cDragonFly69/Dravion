@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+
+const root = process.cwd()
+const evidence = import.meta.dirname
+const files = JSON.parse(readFileSync(path.join(evidence, 'source-files.json'), 'utf8'))
+const temporary = mkdtempSync('/private/tmp/tavro-nested-project-gate-')
+const gitDir = path.join(temporary, 'gate.git')
+const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
+const originalIndex = hash(readFileSync(path.join(root, '.git/index')))
+const record = { files, realIndexSha256: originalIndex, passed: false }
+
+try {
+  execFileSync('git', ['init', '--bare', '--initial-branch=verification', gitDir], {
+    stdio: 'pipe'
+  })
+  const env = {
+    ...process.env,
+    GIT_DIR: gitDir,
+    GIT_INDEX_FILE: path.join(gitDir, 'index'),
+    GIT_WORK_TREE: root,
+    GIT_AUTHOR_NAME: 'Verification',
+    GIT_AUTHOR_EMAIL: 'verification@localhost',
+    GIT_COMMITTER_NAME: 'Verification',
+    GIT_COMMITTER_EMAIL: 'verification@localhost',
+    PATH: `${path.join(root, '.dravion/orca-toolchain/node_modules/.bin')}:${process.env.PATH}`
+  }
+  const git = (args, input) =>
+    execFileSync('git', args, {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+      input,
+      maxBuffer: 64 * 1024 * 1024
+    }).trim()
+  mkdirSync(path.join(gitDir, 'info'), { recursive: true })
+  writeFileSync(path.join(gitDir, 'info/exclude'), '')
+  git([
+    'add',
+    '-A',
+    '--',
+    ...[
+      'src',
+      'config',
+      'tests',
+      'native',
+      'cloud',
+      'mobile',
+      'scripts',
+      'resources',
+      '.github',
+      '.gitignore',
+      '.oxlintrc.json',
+      '.oxfmtrc.json',
+      'package.json',
+      'pnpm-lock.yaml',
+      'pnpm-workspace.yaml',
+      'tsconfig.json',
+      'electron.vite.config.ts',
+      'docs/requirements.md',
+      'docs/decisions.md',
+      'docs/milestones/OT-desktop.md',
+      'docs/source-provenance.md'
+    ].filter((file) => existsSync(path.join(root, file)))
+  ])
+  git(['update-index', '--force-remove', '--', ...files])
+  const base = git(
+    ['commit-tree', git(['write-tree'])],
+    'Verification baseline before nested-folder repository clarity\n'
+  )
+  git(['update-ref', 'HEAD', base])
+  git(['add', '--', ...files])
+  const changed = git(['diff', '--name-only', base]).split('\n').filter(Boolean).sort()
+  assert.deepEqual(changed, [...files].sort())
+  record.base = base
+  writeFileSync(path.join(gitDir, 'info/exclude'), '*\n')
+
+  const result = spawnSync(
+    'timeout',
+    ['900', 'pnpm', 'check:changed', '--force', `--base=${base}`, '--timeout=900'],
+    {
+      cwd: root,
+      env,
+      encoding: 'utf8',
+      maxBuffer: 24 * 1024 * 1024,
+      timeout: 920_000
+    }
+  )
+  writeFileSync(
+    path.join(evidence, 'scoped-gate-output.txt'),
+    `${result.stdout ?? ''}${result.stderr ?? ''}`
+  )
+  record.exitCode = result.status
+  record.error = result.error?.message
+  record.passed = result.status === 0
+  process.exitCode = result.status ?? 1
+} finally {
+  record.realIndexUnchanged = hash(readFileSync(path.join(root, '.git/index'))) === originalIndex
+  rmSync(temporary, { recursive: true, force: true })
+  record.temporaryRemoved = !existsSync(temporary)
+  writeFileSync(
+    path.join(evidence, 'scoped-gate-result.json'),
+    `${JSON.stringify(record, null, 2)}\n`
+  )
+  assert.equal(record.realIndexUnchanged, true)
+  console.log(JSON.stringify(record))
+}

@@ -1,0 +1,105 @@
+
+ RUN  v5.0.5 /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+
+ ❯ test/data-roundtrip.integration.test.ts (1 test | 1 failed) 8284ms
+   × restores real native identities, messages, projects, tasks, knowledge, files and session links 8283ms
+ ❯ test/dsh-runtime.integration.test.ts (3 tests | 3 failed) 20212ms
+   ❯ real desktop authority and source DSH (3)
+     × sends through the frontend HTTP contract, calls a Swift MCP lease and resumes one session after restart 4621ms
+     × confirms a real stop, preserves the session and ignores an old cancellation 15289ms
+     × keeps a model authentication failure visible without repeating the request 300ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/data-roundtrip.integration.test.ts > restores real native identities, messages, projects, tasks, knowledge, files and session links
+AssertionError: expected { activeSeconds: +0, …(27) } to deeply equal { activeSeconds: +0, …(27) }
+
+- Expected
++ Received
+
+@@ -39,11 +39,12 @@
+    "newSessionAttempts": {},
+    "output": "",
+    "outputTokens": 0,
+    "pause": {
+      "automatic": false,
+-     "message": "在页面底部写下你想完成什么，发送后开始规划。",
++     "message": "在页面底部写下你想完成什么，发送后开始规划。
++ 应用已重启，请手动恢复。",
+      "reason": "awaitingGoal",
+    },
+    "phase": "planning",
+    "project": {
+      "expectedBranch": "",
+
+ ❯ test/data-roundtrip.integration.test.ts:61:63
+     59|     expect(after.state.roles).toEqual(before.state.roles);
+     60|     expect(after.state.projects).toEqual(before.state.projects);
+     61|     expect(after.state.runs.find(item => item.id === run.id)).toEqual(…
+       |                                                               ^
+     62|     expect(after.assignments).toEqual(before.assignments);
+     63|     expect(after.messages).toEqual(before.messages);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  test/dsh-runtime.integration.test.ts > real desktop authority and source DSH > sends through the frontend HTTP contract, calls a Swift MCP lease and resumes one session after restart
+AssertionError: {"assistant:personal":[{"assignmentIDs":["asg-DED15BDA-0BE7-4C21-ACB3-0C0A6E43E7F7"],"authorID":"user","authorKind":"user","channelID":"assistant:personal","createdAt":"2026-11-15T06:02:40Z","id":"msg-05B21BEA-2359-4DCA-9FAF-3E4E69300577","previousMessage":null,"receiptIDs":[],"seq":1,"text":"DSH_DESKTOP_FIRST 请求本轮能力目录。"},{"assignmentIDs":["asg-DED15BDA-0BE7-4C21-ACB3-0C0A6E43E7F7"],"authorID":"pi-bot","authorKind":"system","channelID":"assistant:personal","createdAt":"2026-11-15T06:02:40Z","id":"msg-fc063207-525","previousMessage":{"authorID":"user","authorKind":"user","id":"msg-05B21BEA-2359-4DCA-9FAF-3E4E69300577"},"primaryReplyID":"msg-fc063207-525","progress":{"activity":{"advancedAt":"2026-11-15T06:02:40Z","completedIDs":[],"failures":0,"fingerprints":[],"reconnects":0,"repeatedResults":0,"scopeID":"7bce3327434ee7b309a4babad3bf05362379fbff21be694fc21562d6c26b53f6","stepID":"f97216e6cea94d1fffde23f52954c6ea655c102999554dc36aa66f16a4ae9d13","toolCalls":[]},"attemptID":"asg-DED15BDA-0BE7-4C21-ACB3-0C0A6E43E7F7.o1.a1","correctionUsed":false,"endedAt":"2026-11-15T06:02:40Z","omitted":0,"root":"/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-dsh-desktop-GVwWBX/workspace","startedAt":"2026-11-15T06:02:40Z","steps":[{"date":"2026-11-15T06:02:40Z","detail":"已开始处理这次请求","id":"DE0BA871-9ABB-494B-B481-3E9912491197","kind":"status","text":"已开始处理这次请求","truncated":false},{"date":"2026-11-15T06:02:40Z","detail":"INVALID_PARAMS: The request contains unsupported parameters.","id":"8FFF86A9-09C3-4670-9130-BDB03C875462","kind":"error","text":"INVALID_PARAMS: The request contains unsupported parameters.","truncated":false},{"date":"2026-11-15T06:02:40Z","detail":"执行失败：INVALID_PARAMS: The request contains unsupported parameters.","id":"89D07407-B50E-4B11-87DC-175F71326A3B","kind":"error","text":"执行失败：INVALID_PARAMS: The request contains unsupported parameters.","truncated":false}],"updatedAt":"2026-11-15T06:02:40Z"},"receiptIDs":[],"seq":2,"text":"这次调用失败：INVALID_PARAMS: The request contains unsupported parameters.","usage":{"callID":"asg-DED15BDA-0BE7-4C21-ACB3-0C0A6E43E7F7.o1.a1","endedAt":"2026-11-15T06:02:40Z","provider":"隔离 DSH","requestedModel":"fixture-model","startedAt":"2026-11-15T06:02:40Z","status":"failed"}}],"ch-e78ede2f":[],"dm:architect":[],"dm:buddy-engineer":[],"dm:deepseek-engineer":[],"dm:engineer":[],"dm:reviewer":[],"dm:tester":[]}: expected 'failed' to be 'completed' // Object.is equality
+
+Expected: "completed"
+Received: "failed"
+
+ ❯ test/dsh-runtime.integration.test.ts:88:83
+     86|     expect(duplicate.message.id).toBe(first.message.id);
+     87|     const firstState = await f.finished(1);
+     88|     expect(firstState.assignments[0]?.state, JSON.stringify(firstState…
+       |                                                                                   ^
+     89|     const messages = firstState.messages["assistant:personal"]!;
+     90|     expect(messages.some(item => item.text.includes("DSH_DESKTOP_REPLY…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  test/dsh-runtime.integration.test.ts > real desktop authority and source DSH > confirms a real stop, preserves the session and ignores an old cancellation
+AssertionError: {"assignments":[{"assistantProjectID":"dsh-fixture-project","attemptID":"asg-573B5EFB-7903-4521-8FD2-159A880EEBBE.o1.a1","attempts":1,"callState":"idle","channelID":"assistant:personal","checkpointIDs":[],"createdAt":"2026-11-15T06:02:40Z","executionProject":{"expectedBranch":"","id":"dsh-fixture-project","name":"隔离工作区","path":"/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-dsh-desktop-0rIZCb/workspace","testCommand":"","testTimeoutSeconds":30},"id":"asg-573B5EFB-7903-4521-8FD2-159A880EEBBE","instruction":"等待，直到收到停止。","ownerID":"pi-bot","ownerRevision":1,"personalAssistant":true,"requestMessageID":"msg-015BA180-5F98-4CFE-BCFF-15DE3F273949","result":{"businessResult":{"evidenceRefs":[],"state":"not_reported"},"completionPolicy":"turn","execution":"failed","receipt":"none","verification":"not_requested"},"state":"failed","taskChatSequence":1,"threadID":"assistant|personal|pi-bot","updatedAt":"2026-11-15T06:02:40Z"}],"messages":{"assistant:personal":[{"assignmentIDs":["asg-573B5EFB-7903-4521-8FD2-159A880EEBBE"],"authorID":"user","authorKind":"user","channelID":"assistant:personal","createdAt":"2026-11-15T06:02:40Z","id":"msg-015BA180-5F98-4CFE-BCFF-15DE3F273949","previousMessage":null,"receiptIDs":[],"seq":1,"text":"等待，直到收到停止。"},{"assignmentIDs":["asg-573B5EFB-7903-4521-8FD2-159A880EEBBE"],"authorID":"pi-bot","authorKind":"system","channelID":"assistant:personal","createdAt":"2026-11-15T06:02:40Z","id":"msg-5110bd17-25f","previousMessage":{"authorID":"user","authorKind":"user","id":"msg-015BA180-5F98-4CFE-BCFF-15DE3F273949"},"primaryReplyID":"msg-5110bd17-25f","progress":{"activity":{"advancedAt":"2026-11-15T06:02:40Z","completedIDs":[],"failures":0,"fingerprints":[],"reconnects":0,"repeatedResults":0,"scopeID":"fcdb5e097f6eb1f984693999be4287ed3000548c5a154e3a4ade7d8b3d76aba3","stepID":"c5995145e8a087c38cc40fbce9d2131483441127bb823f8c11a4436e98b58875","toolCalls":[]},"attemptID":"asg-573B5EFB-7903-4521-8FD2-159A880EEBBE.o1.a1","correctionUsed":false,"endedAt":"2026-11-15T06:02:40Z","omitted":0,"root":"/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-dsh-desktop-0rIZCb/workspace","startedAt":"2026-11-15T06:02:40Z","steps":[{"date":"2026-11-15T06:02:40Z","detail":"已开始处理这次请求","id":"511D839A-631B-499F-A0E8-3D2BD912B35F","kind":"status","text":"已开始处理这次请求","truncated":false},{"date":"2026-11-15T06:02:40Z","detail":"INVALID_PARAMS: The request contains unsupported parameters.","id":"F67F2CC2-6CAF-46E0-ADBE-856E897171A8","kind":"error","text":"INVALID_PARAMS: The request contains unsupported parameters.","truncated":false},{"date":"2026-11-15T06:02:40Z","detail":"执行失败：INVALID_PARAMS: The request contains unsupported parameters.","id":"A7665289-DFAC-4557-A8CE-71822D520415","kind":"error","text":"执行失败：INVALID_PARAMS: The request contains unsupported parameters.","truncated":false}],"updatedAt":"2026-11-15T06:02:40Z"},"receiptIDs":[],"seq":2,"text":"这次调用失败：INVALID_PARAMS: The request contains unsupported parameters.","usage":{"callID":"asg-573B5EFB-7903-4521-8FD2-159A880EEBBE.o1.a1","endedAt":"2026-11-15T06:02:40Z","provider":"隔离 DSH","requestedModel":"fixture-model","startedAt":"2026-11-15T06:02:40Z","status":"failed"}}],"ch-8bd9333d":[],"dm:architect":[],"dm:buddy-engineer":[],"dm:deepseek-engineer":[],"dm:engineer":[],"dm:reviewer":[],"dm:tester":[]}}: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ eventually test/dsh-runtime.integration.test.ts:28:67
+     26|   const diagnostic = value && typeof value === "object" && "assignment…
+     27|     ? { assignments: value.assignments, messages: (value as unknown as…
+     28|   expect(ready(value), JSON.stringify(diagnostic).slice(0, 8000)).toBe…
+       |                                                                   ^
+     29|   return value;
+     30| }
+ ❯ test/dsh-runtime.integration.test.ts:117:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  test/dsh-runtime.integration.test.ts > real desktop authority and source DSH > keeps a model authentication failure visible without repeating the request
+AssertionError: {"assistant:personal":[{"assignmentIDs":["asg-CA5CD4A1-DA40-4D51-B2C4-C77E2AAE9AA3"],"authorID":"user","authorKind":"user","channelID":"assistant:personal","createdAt":"2026-11-15T06:02:55Z","id":"msg-CBE35AA4-8352-4489-92FB-E0B4C4D427C9","previousMessage":null,"receiptIDs":[],"seq":1,"text":"验证模型错误。"},{"assignmentIDs":["asg-CA5CD4A1-DA40-4D51-B2C4-C77E2AAE9AA3"],"authorID":"pi-bot","authorKind":"system","channelID":"assistant:personal","createdAt":"2026-11-15T06:02:55Z","id":"msg-59369359-b54","previousMessage":{"authorID":"user","authorKind":"user","id":"msg-CBE35AA4-8352-4489-92FB-E0B4C4D427C9"},"primaryReplyID":"msg-59369359-b54","progress":{"activity":{"advancedAt":"2026-11-15T06:02:55Z","completedIDs":[],"failures":0,"fingerprints":[],"reconnects":0,"repeatedResults":0,"scopeID":"bb04904f552a9bbf30c16d0453437fda9e2093c55090888fb53413d755487ba3","stepID":"64160d1d8c535ba888828302c948d0c84c7a7485465cb97dbe6ea186b7a93393","toolCalls":[]},"attemptID":"asg-CA5CD4A1-DA40-4D51-B2C4-C77E2AAE9AA3.o1.a1","correctionUsed":false,"endedAt":"2026-11-15T06:02:55Z","omitted":0,"root":"/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-dsh-desktop-uzkjUT/workspace","startedAt":"2026-11-15T06:02:55Z","steps":[{"date":"2026-11-15T06:02:55Z","detail":"已开始处理这次请求","id":"440BEABB-5784-4A08-BEAA-463FB53B02EF","kind":"status","text":"已开始处理这次请求","truncated":false},{"date":"2026-11-15T06:02:55Z","detail":"INVALID_PARAMS: The request contains unsupported parameters.","id":"F1AF014E-8C0B-4B7A-9BC7-55A8457FE7DC","kind":"error","text":"INVALID_PARAMS: The request contains unsupported parameters.","truncated":false},{"date":"2026-11-15T06:02:55Z","detail":"执行失败：INVALID_PARAMS: The request contains unsupported parameters.","id":"1FCEE9D0-9AA8-41F0-B021-E104D3142B69","kind":"error","text":"执行失败：INVALID_PARAMS: The request contains unsupported parameters.","truncated":false}],"updatedAt":"2026-11-15T06:02:55Z"},"receiptIDs":[],"seq":2,"text":"这次调用失败：INVALID_PARAMS: The request contains unsupported parameters.","usage":{"callID":"asg-CA5CD4A1-DA40-4D51-B2C4-C77E2AAE9AA3.o1.a1","endedAt":"2026-11-15T06:02:55Z","provider":"隔离 DSH","requestedModel":"fixture-model","startedAt":"2026-11-15T06:02:55Z","status":"failed"}}],"ch-2a024701":[],"dm:architect":[],"dm:buddy-engineer":[],"dm:deepseek-engineer":[],"dm:engineer":[],"dm:reviewer":[],"dm:tester":[]}: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ test/dsh-runtime.integration.test.ts:138:63
+    136|     const failed = await f.finished(1);
+    137|     expect(failed.assignments[0]?.state).toBe("failed");
+    138|     expect(f.model.requests, JSON.stringify(failed.messages)).toHaveLe…
+       |                                                               ^
+    139|     const messages = failed.messages["assistant:personal"]!;
+    140|     expect(JSON.stringify(messages)).toMatch(/401|AUTH|auth/i);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+
+ Test Files  2 failed (2)
+      Tests  4 failed (4)
+   Start at  14:02:35
+   Duration  20.39s (tests 100%)
+

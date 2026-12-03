@@ -1,0 +1,184 @@
+--- a/vitest.config.ts
++++ b/vitest.config.ts
+@@ -1,5 +1,5 @@
+ import { defineConfig } from 'vitest/config'
+-import { resolve } from 'node:path'
++import { fileURLToPath } from 'node:url'
+ 
+ export default defineConfig({
+   define: {
+@@ -25,7 +25,7 @@
+   },
+   resolve: {
+     alias: {
+-      '@': resolve(__dirname, 'src')
++      '@': fileURLToPath(new URL('./src', import.meta.url))
+     }
+   }
+ })
+--- a/config/index.ts
++++ b/config/index.ts
+@@ -58,7 +58,7 @@
+     alias: {
+       '@': resolve(__dirname, '..', 'src')
+     },
+-    plugins: [resolve(__dirname, 'weappWebviewTemplates.ts'), resolve(__dirname, 'weappPackageStyles.ts'), resolve(__dirname, 'weappDialogPackage.ts'), resolve(__dirname, 'weappInlineSvg.ts')],
++    plugins: [resolve(__dirname, 'localConfigValidation.ts'), resolve(__dirname, 'weappWebviewTemplates.ts'), resolve(__dirname, 'weappPackageStyles.ts'), resolve(__dirname, 'weappDialogPackage.ts'), resolve(__dirname, 'weappInlineSvg.ts')],
+     defineConstants: {
+       'process.env.TARO_APP_API_BASE_URL': JSON.stringify(apiBase),
+       'process.env.TARO_APP_NETWORK_DIAGNOSTICS': JSON.stringify(process.env.TARO_APP_NETWORK_DIAGNOSTICS === '0' ? '0' : '1'),
+--- a/package.json
++++ b/package.json
+@@ -10,7 +10,9 @@
+     "prebuild:native": "node scripts/sync-currency-catalog.mjs --check && node scripts/sync-exercise-catalog.mjs --check",
+     "build:weapp": "vitest run src/wxssCompatibility.test.ts src/weappWxsOptimization.test.ts && taro build --type weapp && node scripts/optimize-weapp-wxs.mjs && node scripts/check-weapp-wxml.mjs && node scripts/optimize-weapp-images.mjs && node scripts/check-weapp-styles.mjs && node scripts/check-weapp-theme-assets.mjs && node scripts/check-weapp-size.mjs",
+     "dev:weapp": "taro build --type weapp --watch",
++    "build:weapp:local": "TARO_CONFIG_SCHEMA=local npm run build:weapp",
+     "build:h5": "taro build --type h5",
++    "build:h5:local": "TARO_CONFIG_SCHEMA=local npm run build:h5",
+     "build:h5:cdn": "TARO_CDN_BUILD=1 taro build --type h5 && node scripts/compress-h5-assets.mjs",
+     "dev:h5": "taro build --type h5 --watch",
+     "build:native": "TARO_NATIVE_BUILD=1 taro build --type h5",
+--- /dev/null
++++ b/config/localConfigValidation.ts
+@@ -0,0 +1,36 @@
++import type { IPluginContext } from '@tarojs/service'
++import { validateConfig, type ValidateResult } from '@tarojs/plugin-doctor/js-binding'
++
++type ValidationDependencies = {
++  mode: string | undefined
++  validate: (config: string, remoteSchemaUrl: string, useRemoteSchema: boolean) => Promise<ValidateResult>
++  report: (message: string) => void
++}
++
++export function registerLocalConfigValidation(ctx: IPluginContext, { mode, validate, report }: ValidationDependencies) {
++  ctx.onReady(async () => {
++    if (mode !== undefined && mode !== 'remote' && mode !== 'local') {
++      throw new Error('TARO_CONFIG_SCHEMA 只支持 local 或 remote；未设置时使用 Taro 默认校验。')
++    }
++    if (mode !== 'local' || ctx.runOpts?._?.[0] !== 'build' || ctx.runOpts.isHelp) return
++
++    report('使用 Taro 内置本地配置规范校验，远程规范未获取')
++    // Match Taro doctor's function serialization while retaining its bundled schema.
++    const config = JSON.stringify(ctx.initialConfig, (_key, value) => typeof value === 'function' ? '__function__' : value)
++    const result = await validate(config, '', false)
++    for (const message of result.messages) report(message.content)
++    if (result.isValid !== true) throw new Error('Taro 本地配置校验失败，构建已停止。')
++
++    // onReady is awaited before build. Only a successful equivalent check may
++    // suppress the upstream validator that always requests a remote schema.
++    ctx.runOpts.options.noCheck = true
++  })
++}
++
++export default function localConfigValidation(ctx: IPluginContext) {
++  registerLocalConfigValidation(ctx, {
++    mode: process.env.TARO_CONFIG_SCHEMA,
++    validate: validateConfig,
++    report: message => console.log(message)
++  })
++}
+--- /dev/null
++++ b/src/runtime/localConfigValidation.test.ts
+@@ -0,0 +1,78 @@
++import type { IPluginContext } from '@tarojs/service'
++import type { ValidateResult } from '@tarojs/plugin-doctor/js-binding'
++import { describe, expect, it, vi } from 'vitest'
++import { registerLocalConfigValidation } from '../../config/localConfigValidation'
++
++function setup(mode: string | undefined, noCheck: boolean | undefined, command = 'build', isHelp = false) {
++  const onReady = vi.fn()
++  const ctx = {
++    onReady,
++    runOpts: { _: [command], options: { noCheck }, isHelp },
++    initialConfig: { projectName: 'synthetic', sourceRoot: 'src', outputRoot: 'dist', framework: 'react', transform: () => 'value' }
++  }
++  const validate = vi.fn<(_config: string, _url: string, _remote: boolean) => Promise<ValidateResult>>()
++  const report = vi.fn()
++  registerLocalConfigValidation(ctx as unknown as IPluginContext, { mode, validate, report })
++  return { ctx, validate, report, run: onReady.mock.calls[0][0] as () => Promise<void> }
++}
++
++describe('explicit local Taro configuration validation', () => {
++  it.each([undefined, 'remote'])('leaves the upstream check untouched for mode %s', async mode => {
++    for (const noCheck of [false, true, undefined]) {
++      const { ctx, validate, report, run } = setup(mode, noCheck)
++      const before = { ...ctx.runOpts.options }
++      await run()
++      expect(validate).not.toHaveBeenCalled()
++      expect(report).not.toHaveBeenCalled()
++      expect(ctx.runOpts.options).toEqual(before)
++    }
++  })
++
++  it.each([['doctor', false], ['build', true]] as const)('does not run for command %s with help %s', async (command, isHelp) => {
++    const { ctx, validate, run } = setup('local', false, command, isHelp)
++    await run()
++    expect(validate).not.toHaveBeenCalled()
++    expect(ctx.runOpts.options.noCheck).toBe(false)
++  })
++
++  it('waits for a successful local check before suppressing the duplicate remote check', async () => {
++    const { ctx, validate, report, run } = setup('local', false)
++    let resolveValidation!: (result: ValidateResult) => void
++    validate.mockImplementation(() => new Promise(resolve => { resolveValidation = resolve }))
++    const pending = run()
++    expect(ctx.runOpts.options.noCheck).toBe(false)
++    expect(validate).toHaveBeenCalledWith(JSON.stringify({
++      projectName: 'synthetic', sourceRoot: 'src', outputRoot: 'dist', framework: 'react', transform: '__function__'
++    }), '', false)
++    resolveValidation({ isValid: true, messages: [{ kind: 2, content: '项目配置正确！' }] })
++    await pending
++    expect(ctx.runOpts.options.noCheck).toBe(true)
++    expect(report).toHaveBeenCalledWith('使用 Taro 内置本地配置规范校验，远程规范未获取')
++    expect(report).toHaveBeenCalledWith('项目配置正确！')
++  })
++
++  it.each([false, true, undefined])('blocks invalid configuration and preserves noCheck=%s', async noCheck => {
++    const { ctx, validate, report, run } = setup('local', noCheck)
++    const before = { ...ctx.runOpts.options }
++    validate.mockResolvedValue({ isValid: false, messages: [{ kind: 1, content: '缺少 projectName' }] })
++    await expect(run()).rejects.toThrow('本地配置校验失败')
++    expect(ctx.runOpts.options).toEqual(before)
++    expect(report).toHaveBeenCalledWith('缺少 projectName')
++  })
++
++  it.each([false, true, undefined])('propagates validator failures and preserves noCheck=%s', async noCheck => {
++    const { ctx, validate, run } = setup('local', noCheck)
++    const before = { ...ctx.runOpts.options }
++    const error = new Error('synthetic native failure')
++    validate.mockRejectedValue(error)
++    await expect(run()).rejects.toBe(error)
++    expect(ctx.runOpts.options).toEqual(before)
++  })
++
++  it.each(['', 'offline', 'LOCAL'])('rejects unsupported mode %j without bypassing validation', async mode => {
++    const { ctx, validate, run } = setup(mode, false)
++    await expect(run()).rejects.toThrow('TARO_CONFIG_SCHEMA 只支持 local 或 remote')
++    expect(validate).not.toHaveBeenCalled()
++    expect(ctx.runOpts.options.noCheck).toBe(false)
++  })
++})
+--- /dev/null
++++ b/docs/build-validation.md
+@@ -0,0 +1,20 @@
++# 沙箱中的本地构建校验
++
++默认构建继续使用 Taro 的配置校验。macOS 受限沙箱中，Taro 4.2.0 使用的 doctor 0.0.13 在获取远程规范时可能触发 `system-configuration-0.5.1` 的空对象 panic；需要离线构建时显式选择以下入口。
++
++```sh
++npm run build:weapp:local
++npm run build:h5:local
++```
++
++这两个入口分别复用原有微信和 H5 构建命令，设置 `TARO_CONFIG_SCHEMA=local`。插件用 doctor 自带的本地规范校验 Taro 实际加载的配置，打印“使用 Taro 内置本地配置规范校验，远程规范未获取”；校验失败或异常会阻止构建。只有校验成功后才跳过上游重复的远程规范检查，微信产物检查和其它构建步骤仍照常执行。
++
++本地规范与已安装 doctor 版本绑定，不能据此宣称最新远程规范已通过。取消环境变量或设置 `TARO_CONFIG_SCHEMA=remote` 即恢复默认行为；其它值会报错。普通 `taro doctor` 命令仍使用其上游行为。不要添加裸 `--no-check` 来绕过配置校验。
++
++配置适配与 ESM 路径的针对性验证命令如下，不需要触发完整构建。
++
++```sh
++node node_modules/vitest/vitest.mjs run src/runtime/localConfigValidation.test.ts src/services/currency.test.ts --no-cache
++node node_modules/vitest/vitest.mjs run src/runtime/localConfigValidation.test.ts src/services/currency.test.ts --configLoader runner --no-cache
++npm run typecheck
++```

@@ -1,0 +1,13 @@
+{
+  "command": [
+    "node",
+    "--input-type=module",
+    "-e",
+    "import { build } from \"esbuild\"; import { mkdtemp, rm } from \"node:fs/promises\"; import { tmpdir } from \"node:os\"; import { join } from \"node:path\"; import { pathToFileURL } from \"node:url\"; const root = await mkdtemp(join(tmpdir(), \"dravion-duty-build-\")); try { const output = join(root, \"duty.mjs\"); await build({ entryPoints: [\"apps/desktop-client/host/workspace-duty.ts\"], bundle: true, platform: \"node\", format: \"esm\", outfile: output }); const module = await import(pathToFileURL(output).href); if (typeof module.WorkspaceDuty !== \"function\") throw new Error(\"missing API\"); const next = module.nextDutyHeartbeat(module.parseDutyHeartbeat(\"FREQ=DAILY\"), new Date(\"2026-11-20T00:00:00Z\"), \"UTC\").toISOString(); if (next !== \"2026-11-20T09:00:00.000Z\") throw new Error(\"schedule mismatch\"); console.log(\"Duty bundle and exported API smoke passed; no model/native call.\"); } finally { await rm(root, { recursive: true, force: true }); }"
+  ],
+  "cwd": "/Users/dragonfly/codeproject/Dravion",
+  "seconds": 0.139,
+  "hardTimeoutSeconds": 60,
+  "timedOut": false,
+  "exitCode": 0
+}

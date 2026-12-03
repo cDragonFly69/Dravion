@@ -1,0 +1,170 @@
+export type CcSwitchApp = 'claude' | 'codex'
+import { subscriptionAccountId } from './cc-switch-subscriptions'
+
+export type CcSwitchModel = {
+  id: string
+  label: string
+  reasoningLevels: string[]
+  /** An explicit empty list from the source, rather than missing capability metadata. */
+  reasoningUnavailable?: true
+  /** A level list explicitly configured for this model in the provider's model catalog. */
+  reasoningConfigured?: true
+  /** Explicitly configured in CC Switch, including a mapping to an otherwise built-in model. */
+  configured?: true
+  catalogSource?: {
+    kind: 'official-public'
+    url: string
+    fetchedAt: number
+  }
+}
+
+export type CcSwitchProvider = {
+  id: string
+  name: string
+  current: boolean
+  authentication?: 'api' | 'official'
+  subscription?: true
+  models: CcSwitchModel[]
+  unavailableReason?: string
+  /** The CLI sends Responses even when this source was configured for Chat Completions. */
+  cliProtocolNotice?: true
+}
+
+export type CcSwitchRoute = {
+  app: CcSwitchApp
+  providerId: string
+  model: string
+  effort?: string
+}
+
+export type CcSwitchRouteBinding = {
+  route: CcSwitchRoute
+  endpointIdentity: string
+  source?: 'official'
+}
+
+export type CcSwitchSelection = {
+  route: CcSwitchRoute | null
+  modelPicked?: true
+  canChange: boolean
+  /** Model and reasoning level on the bound source can update while work is active. */
+  canChangeOptions?: boolean
+  reason?: string
+  reasonCode?: 'busy'
+  /** Identity for the same account home used by this chat's model catalog; no credentials. */
+  nativeAccount?: CcSwitchNativeAccount
+}
+
+export type CcSwitchNativeAccount = {
+  kind: 'account' | 'api-key' | 'signed-out' | 'unknown'
+  email?: string
+  displayName?: string
+  source: 'running' | 'next-turn'
+}
+
+export type CcSwitchApi = {
+  list(app: CcSwitchApp): Promise<CcSwitchProvider[]>
+  models(input: CcSwitchModelCatalogRequest): Promise<CcSwitchModel[]>
+  officialModels(input: CcSwitchOfficialModelCatalogRequest): Promise<CcSwitchOfficialCatalog>
+  accounts(app: CcSwitchApp): Promise<CcSwitchProvider[]>
+  selection(sessionId: string): Promise<CcSwitchSelection>
+  select(input: {
+    sessionId: string
+    route: CcSwitchRoute | null
+    nativeModel?: string
+    modelPicked?: true
+  }): Promise<CcSwitchSelection>
+}
+
+export type CcSwitchModelCatalogRequest = {
+  app: CcSwitchApp
+  providerId: string
+  refresh?: boolean
+}
+
+export type CcSwitchOfficialModelCatalogRequest = {
+  app: CcSwitchApp
+  brand?: string
+  refresh?: boolean
+  cachedOnly?: boolean
+}
+
+export type CcSwitchCatalogError = 'unavailable' | 'network' | 'invalid' | 'storage'
+
+export type CcSwitchOfficialCatalog = {
+  models: CcSwitchModel[]
+  error: CcSwitchCatalogError | null
+  nextCheckAt: number
+}
+
+export function isCcSwitchApp(value: unknown): value is CcSwitchApp {
+  return value === 'claude' || value === 'codex'
+}
+
+export function isCcSwitchProviderId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    (/^ccs-[a-f0-9]{64}$/.test(value) || subscriptionAccountId(value) !== undefined)
+  )
+}
+
+export function isCcSwitchModelId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 512 &&
+    value.trim() === value &&
+    !value.includes('://') &&
+    !/\p{Cc}/u.test(value)
+  )
+}
+
+export function isCcSwitchEffort(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9_-]{1,32}$/i.test(value) && value !== 'default'
+}
+
+export function isCcSwitchRoute(value: unknown): value is CcSwitchRoute {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  return (
+    'app' in value &&
+    isCcSwitchApp(value.app) &&
+    'providerId' in value &&
+    isCcSwitchProviderId(value.providerId) &&
+    'model' in value &&
+    isCcSwitchModelId(value.model) &&
+    (!('effort' in value) || value.effort === undefined || isCcSwitchEffort(value.effort)) &&
+    Object.keys(value).every((key) => ['app', 'providerId', 'model', 'effort'].includes(key))
+  )
+}
+
+export function isCcSwitchRouteBinding(
+  value: unknown,
+  provider?: string
+): value is CcSwitchRouteBinding {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+  return (
+    'route' in value &&
+    isCcSwitchRoute(value.route) &&
+    (provider === undefined || value.route.app === provider) &&
+    'endpointIdentity' in value &&
+    typeof value.endpointIdentity === 'string' &&
+    /^[a-f0-9]{64}$/.test(value.endpointIdentity) &&
+    (!('source' in value) || value.source === 'official') &&
+    Object.keys(value).every((key) => ['route', 'endpointIdentity', 'source'].includes(key))
+  )
+}
+
+export function isCcSwitchSessionRoute(
+  binding: unknown,
+  reset: unknown,
+  provider: string
+): boolean {
+  return (
+    (binding === undefined || isCcSwitchRouteBinding(binding, provider)) &&
+    (reset === undefined || (reset === true && binding === undefined))
+  )
+}

@@ -1,0 +1,1015 @@
+*** Begin Patch
+*** Update File: apps/desktop-client/electron/main.ts
+@@
+ import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, screen, session, shell, clipboard } from "electron";
+ import { NetworkService } from "./network-service";
++import { AppUpdateService } from "./app-update";
++import { installedAppMetadata } from "./installed-app";
+ import { systemNetworkProxy } from "./network-electron";
+ import { contextMenuTemplate } from "./context-menu";
+ import { requestDesktopCommand } from "./desktop-command";
+@@
+ let systemRuntime: NativeRuntime | undefined;
+ let service: Awaited<ReturnType<typeof startHostServer>> | undefined;
+ let network: NetworkService | undefined;
++let appUpdates: AppUpdateService | undefined;
++let stopAppUpdateEvents: (() => void) | undefined;
+ let quitting = false;
+ let nativeCapabilities = { dictation: false, onDevice: false };
+ let navigationReady = false;
+@@
+   network = new NetworkService({ settingsPath: join(root, "network-settings.json"), systemProxy: systemNetworkProxy(systemSession),
+     discoverClaudeProxy: fixture ? undefined : () => detectLocalProxy(), executorEnvironmentAvailable: process.platform === "darwin" });
+   await network.start();
++  appUpdates = new AppUpdateService({
++    ...installedAppMetadata({ currentVersion: app.getVersion(), packaged: app.isPackaged, platform: process.platform, architecture: process.arch }, process.resourcesPath),
++    feedURL: fixture ? undefined : process.env.DRAVION_UPDATE_FEED_URL, fetch: network.fetch, openExternal,
++  });
+   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+   const minimum = windowMinimum(area);
+   window = new BrowserWindow({ ...initialWindowBounds(area), minWidth: minimum.width, minHeight: minimum.height, title: "Dravion", backgroundColor: "#f7f6f4", show: false,
+     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 17, y: 19 } } : { frame: false }),
+-    webPreferences: { preload: join(__dirname, "preload.cjs"), sandbox: true, nodeIntegration: false, contextIsolation: true, webSecurity: true } });
++    webPreferences: { preload: join(__dirname, "preload.cjs"), sandbox: true, nodeIntegration: false, contextIsolation: true, webSecurity: true,
++      additionalArguments: [`--dravion-app-version=${encodeURIComponent(app.getVersion())}`] } });
++  stopAppUpdateEvents = appUpdates.subscribe(state => {
++    if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("dravion:app-update-state", state);
++  });
+   trace("window-created", windowState());
+   window.on("moved", fitMainWindow);
+   window.on("resized", fitMainWindow);
+@@
+   await window.webContents.session.setProxy({ mode: "fixed_servers", proxyRules: network.endpoint("app"), proxyBypassRules: "localhost;127.0.0.1;[::1]" });
+   await session.fromPartition("persist:dravion-browser").setProxy({ mode: "fixed_servers", proxyRules: network.endpoint("browser"), proxyBypassRules: "<-loopback>" });
+   ipcMain.handle("dravion:network-snapshot", event => { trusted(event); return network!.snapshot(); });
++  ipcMain.handle("dravion:app-update-state", event => { trusted(event); return appUpdates!.snapshot(); });
++  ipcMain.handle("dravion:app-update-check", event => { trusted(event); return appUpdates!.check(); });
++  ipcMain.handle("dravion:app-update-open-release", event => { trusted(event); return appUpdates!.openRelease(); });
+   ipcMain.handle("dravion:network-settings", event => { trusted(event); return network!.settingsSnapshot(); });
+   ipcMain.handle("dravion:network-settings-save", (event, value: unknown) => { trusted(event); return network!.saveSettings(value); });
+   window.webContents.session.webRequest.onBeforeSendHeaders({ urls: [`${devURL ?? service.origin}/*`] }, (details, callback) => {
+@@
+     ]));
+     await openWindow();
+   }).catch(async error => {
++    stopAppUpdateEvents?.(); appUpdates?.close();
+     await network?.close();
+     trace("startup-failed", windowState());
+     const message = error instanceof Error ? error.message : String(error);
+@@
+ for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => app.quit());
+ app.on("before-quit", event => {
+   if (quitting || (!runtime && !network)) return;
+-  event.preventDefault(); quitting = true; browser?.close();
++  event.preventDefault(); quitting = true; browser?.close(); stopAppUpdateEvents?.(); appUpdates?.close();
+   void Promise.resolve(runtime?.close()).then(() => service?.close()).then(() => network?.close()).then(() => app.quit()).catch(error => {
+     quitting = false; dialog.showErrorBox("宿主尚未结束", String(error));
+   });
+*** Update File: apps/desktop-client/electron/preload.cjs
+@@
+ const { contextBridge, ipcRenderer } = require("electron");
++const versionArgument = process.argv.findLast(value => value.startsWith("--dravion-app-version="));
++if (!versionArgument) throw new Error("主进程未提供应用版本。");
++const appVersion = decodeURIComponent(versionArgument.slice("--dravion-app-version=".length));
+ const subscribe = (channel, callback) => {
+   const listener = (_event, value) => callback(value);
+   ipcRenderer.on(channel, listener);
+@@
+ };
+ contextBridge.exposeInMainWorld("ogb", {
+   platform: process.platform,
+-  app: { version: "0.1.0", ownPage: true },
++  app: { version: appVersion, ownPage: true },
+   getCapabilities: () => ipcRenderer.invoke("dravion:capabilities"),
+   onCapabilitiesChanged: callback => subscribe("dravion:capabilities-changed", callback),
+   desktopAnalytics: { enabled: () => false, set: async () => false },
+@@
+   },
+ });
+ contextBridge.exposeInMainWorld("dravionDesktop", {
++  appUpdate: {
++    state: () => ipcRenderer.invoke("dravion:app-update-state"),
++    check: () => ipcRenderer.invoke("dravion:app-update-check"),
++    openRelease: () => ipcRenderer.invoke("dravion:app-update-open-release"),
++    onState: callback => subscribe("dravion:app-update-state", callback),
++  },
+   networkSnapshot: () => ipcRenderer.invoke("dravion:network-snapshot"),
+   networkSettings: () => ipcRenderer.invoke("dravion:network-settings"),
+   saveNetworkSettings: value => ipcRenderer.invoke("dravion:network-settings-save", value),
+*** Update File: apps/desktop-client/renderer/desktop-api.ts
+@@
+ declare global {
+   interface Window {
+     dravionDesktop?: {
++      appUpdate?: import("../shared/app-update").AppUpdateBridge;
+       networkSnapshot?(): Promise<unknown>;
+       networkSettings?(): Promise<unknown>;
+       saveNetworkSettings?(value: { settings: import("../shared/network").NetworkSettings; revision: number }): Promise<unknown>;
+*** Update File: apps/desktop-client/renderer/DravionSettingsPages.tsx
+@@
+ export { NetworkSettingsPage } from "./network-settings";
+ export { ConnectedAppsPanel } from "./connected-apps";
+ export { LocalPluginsPanel } from "./local-plugins";
++export { DravionAppUpdateRow, DravionAppVersionRow } from "./app-update";
+ 
+ function SnapshotContent({ children }: { children: (snapshot: NativeSnapshot) => ReactNode }) {
+   const { snapshot, error, refresh } = useDesktopSnapshot();
+*** Update File: apps/desktop-client/renderer/EmployeeConversations.tsx
+@@
+ import { formatUpdatedAt, orderedThreadList, threadRecency, threadUpdatedLabel, useRelativeNow } from "@/components/SidebarThreadRow";
+ import { localizedTaskTitle } from "@/lib/task-title";
+ import { imeComposing } from "@/lib/send-key";
+-import { button } from "./controls";
+ import "./employee-conversations.css";
+ 
+ type ConversationWorkspace = {
+@@
+ 
+ export function EmployeeConversations() {
+   const workspace = useContext(WorkspaceContext);
+-  if (!workspace || workspace.bot.id === "assistant") return null;
++  if (!workspace) return null;
+   const { bot, open, creating, create, toggle, trigger } = workspace;
+-  return <>
+-    {!open && <button type="button" className="dv-conversation-trigger" aria-label="新建会话" title="为当前员工新建会话"
++  return <div className="dv-conversation-controls">
++    <button type="button" className="dv-conversation-trigger" aria-label="新建会话" title={`为${bot.name}新建会话`}
+       disabled={creating} aria-busy={creating} onClick={create}>
+       <Plus size={15} aria-hidden="true" /><span>{creating ? "正在创建…" : "新建会话"}</span>
+-    </button>}
+-    <button ref={trigger} type="button" className="dv-conversation-trigger" aria-label="会话" title={`查看${bot.name}的所有会话`}
++    </button>
++    <button ref={trigger} type="button" className="dv-conversation-trigger" aria-label="历史会话" title={`查看${bot.name}的所有会话`}
+       aria-expanded={open} aria-controls={open ? "dv-conversations-list" : undefined} onClick={toggle}>
+-      <MessageSquare size={15} aria-hidden="true" /><span>会话</span><span className="dv-conversation-count">{bot.tasks?.length ?? 0}</span>
++      <MessageSquare size={15} aria-hidden="true" /><span>历史会话</span><span className="dv-conversation-count">{bot.tasks?.length ?? 0}</span>
+     </button>
+-  </>;
++  </div>;
+ }
+ 
+ function ConversationList({ workspace }: { workspace: ConversationWorkspace }) {
+-  const { bot, creating, error, create, choose, close } = workspace;
++  const { bot, error, choose, close } = workspace;
+   const list = useRef<HTMLElement>(null);
+   const [query, setQuery] = useState("");
+   const now = useRelativeNow();
+   const tasks = orderedThreadList(bot.tasks ?? []);
+   const visible = filterTasks(tasks, query);
+ 
+-  return <aside ref={list} className="dv-conversations-sidebar" aria-label="当前员工的会话列表"
++  return <aside ref={list} className="dv-conversations-sidebar" aria-label="当前 Bot 的会话列表"
+     onKeyDown={event => {
+       if (event.key === "Escape" && !imeComposing(event.nativeEvent)) { event.preventDefault(); event.stopPropagation(); close(); }
+     }}>
+     <header className="dv-conversations-header">
+       <button type="button" className="dv-conversations-back" aria-label="关闭会话列表" onClick={close}>
+-        <ArrowLeft size={16} aria-hidden="true" /><span>返回员工</span>
++        <ArrowLeft size={16} aria-hidden="true" /><span>返回聊天</span>
+       </button>
+       <h2>会话<span>{tasks.length}</span></h2>
+       <p title={bot.name}>{bot.name}</p>
+     </header>
+-    <div className="dv-conversations-create"><button type="button" className={button} aria-label="新建会话" disabled={creating} aria-busy={creating} onClick={create}>
+-      <Plus size={15} aria-hidden="true" />{creating ? "正在创建…" : "新建会话"}
+-    </button></div>
+     <div className="dv-conversations-search">
+       <Search size={16} aria-hidden="true" />
+-      <input autoFocus aria-label="搜索当前员工的会话" placeholder="搜索会话" value={query} onChange={event => setQuery(event.target.value)}
++      <input autoFocus aria-label="搜索当前 Bot 的会话" placeholder="搜索会话" value={query} onChange={event => setQuery(event.target.value)}
+         onKeyDown={event => {
+           if (imeComposing(event.nativeEvent)) return;
+           if (event.key === "Enter" && visible[0]) { event.preventDefault(); choose(visible[0].threadId); }
+@@
+         }} />
+     </div>
+     {error && <p role="alert" className="dv-error dv-conversations-error">{error}</p>}
+-    <ul id="dv-conversations-list" className="dv-conversations-list" aria-label="当前员工的会话">
++    <ul id="dv-conversations-list" className="dv-conversations-list" aria-label="当前 Bot 的会话">
+       {visible.map(task => {
+         const active = task.threadId === bot.threadId;
+         const updated = threadRecency(task);
+*** Update File: apps/desktop-client/renderer/employee-conversations.css
+@@
+ .dv-conversation-workspace { display:flex; flex:1; min-width:0; min-height:0; background:var(--color-app); }
+ .dv-conversation-history { display:flex; flex:1; min-width:0; min-height:0; }
++.dv-conversation-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+ #root:has([data-dv-conversations="open"]) aside[data-sidebar] { display:none; }
+ .dv-conversation-trigger { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:30px; padding:0 9px; border:1px solid color-mix(in srgb,var(--color-hairline) 55%,transparent); border-radius:999px; color:var(--color-ink-secondary); font-size:12px; white-space:nowrap; cursor:pointer; -webkit-app-region:no-drag; }
+ .dv-conversation-trigger:hover,.dv-conversation-trigger[aria-expanded=true] { background:var(--color-raised); color:var(--color-ink); }
+@@
+ .dv-conversations-header h2 { display:flex; align-items:baseline; gap:9px; margin:0; font-size:21px; font-weight:600; }
+ .dv-conversations-header h2 span { color:var(--color-ink-secondary); font-size:12px; font-weight:400; font-variant-numeric:tabular-nums; }
+ .dv-conversations-header p { margin:7px 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--color-ink-secondary); }
+-.dv-conversations-create { flex-shrink:0; padding:0 16px 12px; }
+-.dv-conversations-create button { width:100%; justify-content:center; min-height:36px; }
+ .dv-conversations-search { display:flex; flex-shrink:0; align-items:center; gap:8px; margin:0 16px 14px; padding:9px 10px; border:1px solid var(--color-hairline); border-radius:9px; color:var(--color-ink-secondary); background:var(--color-app); }
+ .dv-conversations-search:focus-within { border-color:var(--color-ink-secondary); }
+ .dv-conversations-search input { min-width:0; width:100%; outline:none; background:transparent; color:var(--color-ink); font:inherit; }
+@@
+ .dv-conversations-empty { padding:30px 12px; text-align:center; color:var(--color-ink-secondary); font-size:13px; line-height:1.7; }
+ .dv-conversations-error { margin:0 16px 12px; }
+ @media(max-width:1050px) { .dv-conversations-sidebar { flex-basis:230px; } }
+-@media(max-width:700px) { .dv-conversations-sidebar { flex-basis:190px; } .dv-conversations-header { padding-inline:14px; } .dv-conversations-create { padding-inline:10px; } .dv-conversations-search { margin-inline:10px; } }
++@media(max-width:700px) { .dv-conversations-sidebar { flex-basis:190px; } .dv-conversations-header { padding-inline:14px; } .dv-conversations-search { margin-inline:10px; } }
+*** Update File: apps/desktop-client/renderer/chat-tools.tsx
+@@
+ import { closeRightPanel } from "./right-panel-state";
+ import { isolationChoices, setTaskIsolation } from "../shared/task-isolation";
+ import { longTaskSelection, setLongTask, type LongTaskMode } from "../shared/long-task";
+-import { EmployeeConversations } from "./EmployeeConversations";
+ import { EmployeeActivity } from "./EmployeeActivity";
+ import { EmployeeHandoff } from "./EmployeeHandoff";
+ import { EmployeeAccountQuota } from "./EmployeeAccountQuota";
+ import { useDesktopSnapshot } from "./api";
+ import "./desktop-api";
+-export { EmployeeConversationWorkspace } from "./EmployeeConversations";
++export { EmployeeConversations, EmployeeConversationWorkspace } from "./EmployeeConversations";
+ export { ProjectTeamControls } from "./ProjectTeamControls";
+ export { ProjectWorkspaceControl } from "./project-workspace";
+ export { ComposerWorkspaceToolbar } from "./composer-workspace";
+@@
+   const { snapshot } = useDesktopSnapshot();
+   const employee = state.bots.find(candidate => candidate.threadId === threadID);
+   return <div className="dv-panel-conversation-tools" data-employee-workbench={employee ? "" : undefined}>
+-    <EmployeeConversations />
+     {employee && <><EmployeeActivity key={employee.id} employeeID={employee.id} compact />
+       {snapshot && <EmployeeAccountQuota snapshot={snapshot} employeeID={employee.id} />}
+       <EmployeeHandoff key={`${employee.id}:${threadID}`} botID={employee.id} threadID={threadID} /></>}
+*** Update File: apps/desktop-client/renderer/employee-conversations.test.tsx
+@@
+   { threadId: "side-2", title: "界面讨论", createdAt: 300, lastThreadOrderAt: 300, updatedAt: 300 },
+ ] });
+ const other = employee("designer", { tasks: [{ threadId: "designer-side", title: "其他员工的私聊", createdAt: 500, busy: true }] });
++const assistant = employee("assistant", { name: "总助手", tasks: [{ threadId: "assistant-history", title: "总助手的历史会话", createdAt: 600 }] });
+ let root: Root, container: HTMLDivElement, currentState: AppState;
+ let select: (id: string) => void;
+ const actions: Action[] = [];
+ const refresh = async () => {};
+ 
+ function Harness() {
+-  const [state, setState] = useState<AppState>({ ...initialState, selectedId: bot.id, activeView: "chat", bots: [bot, other] });
++  const [state, setState] = useState<AppState>({ ...initialState, selectedId: bot.id, activeView: "chat", bots: [bot, other, assistant] });
+   currentState = state;
+   select = id => setState(previous => ({ ...previous, selectedId: id }));
+   const dispatch = (action: Action) => { actions.push(action); setState(previous => reducer(previous, action)); };
+@@
+ afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+ 
+ describe("employee conversations", () => {
++  it("makes history and creation available for the assistant, with a single fixed creation control", async () => {
++    await act(async () => select(assistant.id));
++    await click(button("历史会话"));
++    expect(rows().map(row => row.dataset.conversationRow)).toEqual(["assistant-history"]);
++    expect(container.querySelectorAll('[aria-label="新建会话"]')).toHaveLength(1);
++    await click(button("新建会话"));
++    expect(actions[0]).toMatchObject({ type: "newTask", botId: "assistant" });
++    expect(container.textContent).not.toContain("其他员工的私聊");
++  });
+   it("opens only this employee's conversations in recent order with the current one marked", async () => {
+     expect(panel()).toBeNull();
+     expect(button("新建会话").disabled).toBe(false);
+-    await click(button("会话"));
++    await click(button("历史会话"));
+     expect(rows().map(row => row.dataset.conversationRow)).toEqual(["dm:engineer", "side-2", "side-1"]);
+     expect(rows()[0]?.getAttribute("aria-current")).toBe("page");
+     expect(container.textContent).not.toContain("其他员工的私聊");
+@@
+ 
+   it("keeps the list open after selecting a conversation and preserves the original chat surface", async () => {
+     const draft = container.querySelector("textarea");
+-    button("会话").focus();
+-    await click(button("会话")); await search("登录");
++    button("历史会话").focus();
++    await click(button("历史会话")); await search("登录");
+     expect(rows()).toHaveLength(1);
+     await act(async () => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+     expect(actions).toEqual([{ type: "switchTask", botId: bot.id, threadId: "side-1" }]);
+@@
+     expect(currentState.bots[0]?.tasks).toHaveLength(3);
+     await click(button("关闭会话列表"));
+     expect(panel()).toBeNull();
+-    expect(document.activeElement).toBe(button("会话"));
++    expect(document.activeElement).toBe(button("历史会话"));
+     expect(container.querySelector("textarea")).toBe(draft);
+     expect(draft?.value).toBe("保留原草稿");
+   });
+ 
+   it("keeps IME confirmation separate from choosing a search result and shows an empty search", async () => {
+-    await click(button("会话")); await search("登录");
++    await click(button("历史会话")); await search("登录");
+     await act(async () => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true })));
+     expect(actions).toEqual([]); expect(panel()).not.toBeNull();
+     await search("未找到"); expect(rows()).toHaveLength(0);
+@@
+   });
+ 
+   it("reopening the current conversation leaves the list and history in place", async () => {
+-    await click(button("会话")); await click(rows()[0]!);
++    await click(button("历史会话")); await click(rows()[0]!);
+     expect(actions).toEqual([]); expect(panel()).not.toBeNull();
+     expect(currentState.bots[0]).toEqual(bot);
+   });
+@@
+   });
+ 
+   it("dismisses stale content when the selected employee changes", async () => {
+-    await click(button("会话")); await search("登录");
++    await click(button("历史会话")); await search("登录");
+     await act(async () => select(other.id));
+     expect(panel()).toBeNull();
+-    await click(button("会话"));
++    await click(button("历史会话"));
+     expect(input().value).toBe(""); expect(rows().map(row => row.dataset.conversationRow)).toEqual(["designer-side"]);
+   });
+ 
+   it("closes the list with Escape and returns focus to its trigger", async () => {
+-    await click(button("会话"));
++    await click(button("历史会话"));
+     await act(async () => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+-    expect(panel()).toBeNull(); expect(document.activeElement).toBe(button("会话"));
++    expect(panel()).toBeNull(); expect(document.activeElement).toBe(button("历史会话"));
+   });
+ });
+*** Update File: apps/desktop-client/renderer/DravionSettings.vitest.config.ts
+@@
+       "apps/desktop-client/renderer/translation-settings.test.tsx",
+       "apps/desktop-client/renderer/network.test.tsx",
+       "apps/desktop-client/renderer/appearance.test.tsx",
++      "apps/desktop-client/renderer/app-update.test.tsx",
++      "apps/desktop-client/renderer/employee-conversations.test.tsx",
+     ],
+     environment: "happy-dom",
+     testTimeout: 10_000,
+*** Update File: apps/desktop-client/vite.config.ts
+@@
+ import { resolve } from "node:path";
+ import { mkdirSync, writeFileSync } from "node:fs";
+ import { buildTerminal } from "./scripts/build-terminal.mjs";
++import packageMetadata from "./package.json";
+ 
+ const root = fileURLToPath(new URL(".", import.meta.url));
+ const vendor = resolve(root, "../../third_party/openmausbot-ui");
+@@
+   publicDir: resolve(vendor, "public"),
+   resolve: { alias: { "@": resolve(vendor, "src"), "@dravion/desktop-extension": resolve(root, "renderer/DravionExtension.tsx"), "@dravion/assistant-details": resolve(root, "renderer/DravionAssistantDetails.tsx"), "@dravion/employee-details": resolve(root, "renderer/DravionEmployeeDetails.tsx"), "@dravion/brand-avatar": resolve(root, "renderer/BrandAvatar.tsx"),
+     "@dravion/chat-tools": resolve(root, "renderer/chat-tools.tsx"), "@dravion/interaction-effects": resolve(root, "renderer/interaction-effects.tsx"), "@dravion/project-mark": resolve(root, "renderer/ProjectMark.tsx"), "@dravion/model-sources": resolve(root, "renderer/SourceModelMenu.tsx"), "@dravion/terminal-emulator": resolve(root, ".build/terminal-emulator.mjs") }, dedupe: ["react", "react-dom"] },
+-  define: { __APP_VERSION__: JSON.stringify("0.1.0-dravion") },
++  define: { __APP_VERSION__: JSON.stringify(packageMetadata.version) },
+   server: { host: "127.0.0.1", port: 5186, strictPort: true, fs: { allow: [resolve(root, "../..") ] },
+     proxy: { "/api": { target: "http://127.0.0.1:21860", changeOrigin: true } } },
+   build: { outDir: "dist/renderer", emptyOutDir: true, chunkSizeWarningLimit: 1600 },
+*** Update File: third_party/openmausbot-ui/src/components/ChatView.tsx
+@@
+ // Modified by Dravion, 2026-11-21: one session sidebar entry and model controls in the composer; see DRAVION-PATCHES.md.
+ import { createContext, memo, use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode } from "react";
+-import { EffortRepairNotice, EmployeeConversationWorkspace, MessageNavigation, PublicProgressRow, TurnChangesCard, latestTurnChangeMessage } from "@dravion/chat-tools";
++import { EffortRepairNotice, EmployeeConversations, EmployeeConversationWorkspace, MessageNavigation, PublicProgressRow, TurnChangesCard, latestTurnChangeMessage } from "@dravion/chat-tools";
+ import { useAdvancedMode } from "@/lib/interface-mode";
+ import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
+ import { ThreadLinkContext } from "@/components/ThreadLinkMenu";
+@@
+           data-chathead-controls
+           className={cn("flex shrink-0 items-center gap-2", !phone && "@max-[30rem]/chathead:ml-auto @max-[30rem]/chathead:flex-wrap @max-[30rem]/chathead:justify-end @min-[30rem]/chathead:col-start-3 @min-[30rem]/chathead:justify-self-end")}
+         >
++          <EmployeeConversations />
+           {!simpleHead && (bot.busy || bot.waitingForTeammates) && (
+             <button
+               onClick={() => dispatch({ type: "interrupt", botId: bot.id, threadId: bot.threadId })}
+*** Update File: third_party/openmausbot-ui/src/components/SettingsSimplePages.tsx
+@@
+ import { useEffect, useState, type ReactNode } from "react";
+ import { pageIsThisComputer } from "@/lib/companion-bridge";
+-import type { AppSettingsSection } from "@/state/store";
++import { useStore, type AppSettingsSection } from "@/state/store";
+ import { t } from "@/lib/i18n";
+-import { LICENSE_URL, appVersion, openExternalLink, platformLabel } from "@/lib/app-links";
+-import { productName } from "../lib/brand";
+-import { aboutVersionLines } from "./AboutDialog";
+-import { useOtherServerName } from "@/lib/other-server";
++import { LICENSE_URL, openExternalLink } from "@/lib/app-links";
+ import { AnalyticsRow } from "./AnalyticsRow";
+ import { UpdatesConsentRow } from "./UpdatesConsent";
+ import { OpenAtLoginRow } from "./OpenAtLoginRow";
+@@
+ import { WindowFrameRow } from "./WindowFrameRow";
+ import { ProfileSummaryRow } from "./ProfileSettings";
+ import { NotificationRows } from "./NotificationSettingsRows";
+-import { useServerUpdateItem } from "./SidebarProfileMenu";
+-import { BrowserProfilesRow, ColorUserBubblesRow, FollowUpRow, LanguageRow, NewBotEffortRow, PinnedCirclesRow, ReplayTourRow, RunCardRow, SendKeyRow, ShowThreadsRow, ToolCallsRow, UniversalPinsRow, UpdatesRow } from "./AppSettingsRows";
++import { BrowserProfilesRow, ColorUserBubblesRow, FollowUpRow, LanguageRow, NewBotEffortRow, PinnedCirclesRow, ReplayTourRow, RunCardRow, SendKeyRow, ShowThreadsRow, ToolCallsRow, UniversalPinsRow } from "./AppSettingsRows";
+ import { ChatWidthRow, FontRow, SidebarToolsLayoutRow } from "./AppearanceSelectRows";
+ import { RoomTurnTimeoutSettings } from "./RoomTurnTimeoutSettings";
+ import { McpCallTimeoutSettings } from "./McpCallTimeoutSettings";
+@@
+ import { PinnedPanelsSettings } from "./PinnedPanelsSettings";
+ import { AdminOnly } from "./AdminOnly";
+ import { DefaultBotSettings } from "./NewBotDialog";
++import { DravionAppUpdateRow, DravionAppVersionRow } from "../../../../apps/desktop-client/renderer/DravionSettingsPages";
+ 
+ export type SimpleDisclosureId = "ai-more" | "ai-keys" | "computer-elsewhere" | "billing-limits" | "general-display" | "general-panels"
+   | "account-engines" | "account-models" | "account-cloud" | "runtime-limits" | "data-storage" | AppSettingsSection;
+@@
+   </>;
+ }
+ 
+-const versionTitle = () => `${productName()} ${appVersion()}`;
+-
+-function ServerUpdatesRow() {
+-  const entry = useServerUpdateItem(true);
+-  if (!entry) return null;
+-  const status = entry.phase === "idle" ? undefined : [entry.label, entry.item.subtitle].filter(Boolean).join(" ");
+-  const action = entry.phase === "available" ? t("settings.simple.updates.seeRelease")
+-    : entry.phase === "reload" ? t("settings.simple.updates.reload")
+-      : entry.phase === "checking" ? t("common.checking") : t("settings.updates.check");
+-  return <SettingRow title={versionTitle()} subtitle={status}><button type="button" className="ui-button" disabled={entry.item.disabled} onClick={entry.item.onSelect}>{action}</button></SettingRow>;
+-}
+-
+ export function SimpleUpdatesPage({ remoteActive }: { remoteActive: boolean }) {
+-  return <SettingsGroup block="updates"><SettingsRows>
+-    {window.ogb?.updater ? <UpdatesRow title={versionTitle()} /> : <ServerUpdatesRow />}
+-    <UpdatesConsentRow />{!remoteActive && <ReplayTourRow />}<DiagnosticsRow simple />
+-  </SettingsRows></SettingsGroup>;
++  return <>
++    <SettingsGroup label="应用更新" block="updates"><SettingsRows><DravionAppUpdateRow /></SettingsRows></SettingsGroup>
++    <SettingsGroup label="维护与诊断"><SettingsRows><UpdatesConsentRow />{!remoteActive && <ReplayTourRow />}<DiagnosticsRow simple /></SettingsRows></SettingsGroup>
++  </>;
+ }
+ 
+ export function SettingsHelpContent({ onOpenShortcuts }: { onOpenShortcuts: () => void }) {
+-  const server = useOtherServerName(true);
+-  const versions = aboutVersionLines({ app: window.ogb?.app, bundle: appVersion(), platform: platformLabel(window.ogb?.platform), server });
++  const { dispatch } = useStore();
+   return <SettingsGroup label="帮助与关于" block="help"><SettingsRows>
+-    <SettingRow title={productName()} subtitle={versions.join(" · ")}><span /></SettingRow>
++    <DravionAppVersionRow />
+     <div className="dv-settings-help px-4 py-3">
++      <button type="button" className="text-accent hover:underline" onClick={() => dispatch({ type: "toggleAppSettings", open: true, section: "updates" })}>应用更新</button>
+       <button type="button" className="text-accent hover:underline" onClick={onOpenShortcuts}>{t("sidebar.menu.shortcuts")}</button>
+       <button type="button" className="text-accent hover:underline" onClick={() => void openExternalLink(LICENSE_URL)}>上游开源许可</button>
+     </div>
+*** Update File: third_party/openmausbot-ui/src/components/SettingsModal.tsx
+@@
+   { id: "botAccess", label: "团队访问权限", keywords: ["access", "share", "sharing", "who can", "view", "chat", "edit", "permissions", "team"] },
+   { id: "activity", label: "审计记录", keywords: ["activity", "audit", "log", "history", "approvals", "decisions", "admin"] },
+   { id: "workspaces", label: "托管安装", keywords: ["clients", "tenants", "fleet", "workspaces", "installation"] },
+-  { id: "updates", label: "数据与维护", keywords: ["updates", "update", "version", "release", "newsletter", "引导", "tour", "diagnostics", "诊断", "logs", "support", "存储", "storage", "清理", "cleanup", "retention", "attachments"] },
++  { id: "updates", label: "数据与维护", keywords: ["应用更新", "检查更新", "升级", "构建", "版本", "updates", "update", "version", "release", "newsletter", "引导", "tour", "diagnostics", "诊断", "logs", "support", "存储", "storage", "清理", "cleanup", "retention", "attachments"] },
+   { id: "backups", label: "备份与恢复", keywords: ["export", "import", "restore", "backup", "recovery"] },
+   { id: "import", label: "导入", keywords: ["import", "cursor", "claude code", "codex", "gemini", "skills", "mcp", "tools"] },
+   { id: "experimental", label: "实验功能", keywords: ["experimental", "early", "preview", "learn", "skill", "authoring"] },
+*** Update File: apps/desktop-client/scripts/smoke-employee-conversations.mjs
+@@
+ import assert from "node:assert/strict";
+ import { writeFile } from "node:fs/promises";
+ import { join } from "node:path";
++import { openAccountMenu } from "./account-navigation.mjs";
+ 
+ export async function smokeEmployeeConversations({ page, snapshot, until, output }) {
+   const initial = await snapshot();
+@@
+   const composer = () => page.locator('[data-tour="composer"]').first().locator("textarea");
+   const name = employee(await projected()).name;
+   const workspace = page.getByRole("region", { name: `${name}的会话`, exact: true });
+-  const list = page.getByRole("complementary", { name: "当前员工的会话列表", exact: true });
++  const list = page.getByRole("complementary", { name: "当前 Bot 的会话列表", exact: true });
+   const history = () => page.locator("[data-conversation-history]");
+-  const picker = () => page.getByRole("button", { name: "会话", exact: true });
++  const picker = () => page.getByRole("button", { name: "历史会话", exact: true });
+   const open = async () => {
+     if (await picker().getAttribute("aria-expanded") !== "true") await picker().click();
+     await workspace.waitFor();
+@@
+   await history().getByText(continuation, { exact: true }).waitFor();
+   checks.push("左侧列表保持展开；右侧查看同一会话的多轮历史并直接续聊，各会话分别恢复草稿");
+ 
+-  await list.getByRole("button", { name: "新建会话", exact: true }).click();
++  await page.locator('[data-chathead-controls]').getByRole("button", { name: "新建会话", exact: true }).click();
+   const third = employee(await until(projected, state => employee(state)?.tasks.length === 3 && employee(state)?.threadId !== main, "从会话列表新建"));
+   assert.notEqual(third.threadId, side);
+   assert.equal(await list.isVisible(), true);
+@@
+   await page.locator('[data-sidebar-bot-row="engineer"]').click();
+   await open();
+   assert.equal(await list.locator("[data-conversation-row]").count(), 3);
+-  await list.getByRole("textbox", { name: "搜索当前员工的会话" }).fill("新会话 1");
++  await list.getByRole("textbox", { name: "搜索当前 Bot 的会话" }).fill("新会话 1");
+   assert.equal(await list.locator("[data-conversation-row]").count(), 1);
+-  await list.getByRole("textbox", { name: "搜索当前员工的会话" }).press("Enter");
++  await list.getByRole("textbox", { name: "搜索当前 Bot 的会话" }).press("Enter");
+   await until(projected, state => employee(state)?.threadId === side, "搜索并继续旧会话");
+   await history().getByText(sideText, { exact: true }).waitFor();
+-  assert.equal(await list.getByRole("textbox", { name: "搜索当前员工的会话" }).inputValue(), "新会话 1");
+-  checks.push("会话列表只包含当前员工，支持搜索、当前项标记与列表内新建");
++  assert.equal(await list.getByRole("textbox", { name: "搜索当前 Bot 的会话" }).inputValue(), "新会话 1");
++  checks.push("会话列表只包含当前员工，支持搜索、当前项标记与头部新建");
+ 
+   await page.reload(); await page.getByText("隔离预览", { exact: true }).waitFor();
+   await page.getByRole("tab", { name: "员工", exact: true }).click();
+@@
+   checks.push("重载界面后，会话列表、选中会话与历史消息从宿主恢复");
+ 
+   for (const [appearance, suffix] of [["浅色", "light"], ["深色", "dark"]]) {
+-    await page.getByRole("button", { name: "应用设置", exact: true }).click();
++    await openAccountMenu(page);
++    await page.getByRole("menuitem", { name: "设置", exact: true }).click();
+     await page.getByRole("radio", { name: appearance, exact: true }).click(); await page.keyboard.press("Escape");
+     await page.screenshot({ path: join(output, `employee-conversation-${suffix}.png`), animations: "disabled" });
+     await open();
+@@
+     assert.equal(measured.count, 3); assert.equal(measured.current, side);
+     geometry.push({ appearance, ...measured });
+     await page.screenshot({ path: join(output, `employee-conversations-${suffix}.png`), animations: "disabled" });
+-    await list.getByRole("textbox", { name: "搜索当前员工的会话" }).press("Escape");
++    await list.getByRole("textbox", { name: "搜索当前 Bot 的会话" }).press("Escape");
+     assert.equal(await picker().evaluate(element => document.activeElement === element), true);
+   }
+   await page.setViewportSize({ width: 800, height: 640 });
+@@
+   await close();
+   assert.equal(await page.locator('[data-sidebar-bot-row="engineer"]').isVisible(), true);
+   await history().getByText(continuation, { exact: true }).waitFor();
+-  checks.push("浅色、深色与窄窗口均为完整双栏；返回员工保留当前记录，Escape 返回会话按钮焦点");
++  checks.push("浅色、深色与窄窗口均为完整双栏；返回聊天保留当前记录，Escape 返回历史会话按钮焦点");
+ 
+   const final = employee(await projected());
++  await page.locator('[data-sidebar-bot-row="assistant"]').click();
++  const assistantBefore = (await projected()).bots.find(bot => bot.id === "assistant");
++  assert.ok(assistantBefore);
++  await picker().click();
++  await list.waitFor();
++  assert.deepEqual((await list.locator("[data-conversation-row]").evaluateAll(rows => rows.map(row => row.dataset.conversationRow))).sort(),
++    (assistantBefore.tasks ?? []).map(task => task.threadId).sort());
++  assert.equal(await page.locator('[data-chathead-controls]').getByRole("button", { name: "新建会话", exact: true }).count(), 1);
++  await page.locator('[data-chathead-controls]').getByRole("button", { name: "新建会话", exact: true }).click();
++  const assistantAfter = (await until(projected, state => {
++    const bot = state.bots.find(bot => bot.id === "assistant");
++    return bot?.tasks.length === (assistantBefore.tasks?.length ?? 0) + 1 && bot.threadId !== assistantBefore.threadId;
++  }, "总助手新建独立会话")).bots.find(bot => bot.id === "assistant");
++  assert.equal(assistantAfter.messages.length, 0);
++  assert.equal((await projected()).bots.find(bot => bot.id === "engineer").tasks.length, final.tasks.length);
++  await page.screenshot({ path: join(output, "assistant-conversations.png"), animations: "disabled" });
++  await list.getByRole("button", { name: "关闭会话列表", exact: true }).click();
++  await page.locator('[data-sidebar-bot-row="engineer"]').click();
++  checks.push("总助手头部也支持历史与新建会话，其会话列表不混入员工记录");
+   if (initial.authority === "workspace") {
+     const raw = await snapshot();
+     const mainWork = raw.assignments.filter(work => work.channelID === main);
+*** Update File: apps/desktop-client/scripts/smoke-settings-consolidation.mjs
+@@
+   await menu.getByRole("menuitem", { name: "设置", exact: true }).click();
+   await dialog.waitFor();
+   await assertOneContainer();
++  await go("updates");
++  const appUpdate = dialog.locator('[data-settings-block="updates"]');
++  await appUpdate.getByText("尚未配置更新源。", { exact: true }).waitFor();
++  assert.equal(await appUpdate.getByRole("button", { name: "检查更新", exact: true }).isDisabled(), true);
++  const updateState = await page.evaluate(() => window.dravionDesktop.appUpdate.state());
++  assert.equal(updateState.status, "unavailable");
++  assert.equal(updateState.canCheck, false);
++  assert.equal(await appUpdate.getByText(`Dravion ${updateState.currentVersion}`, { exact: true }).isVisible(), true);
++  assert.equal(await appUpdate.getByText("当前已是最新版本。", { exact: true }).count(), 0);
++  await page.screenshot({ path: join(output, "settings-application-update.png"), animations: "disabled" });
++  await go("general");
+   await dialog.getByRole("radio", { name: "浅色", exact: true }).click();
+   await page.screenshot({ path: join(output, "settings-general-light.png"), animations: "disabled" });
+   await go("usage");
+@@
+   assert.deepEqual(final.state.connections, initial.state.connections);
+   await writeFile(join(output, "settings-consolidation.json"), JSON.stringify({ categories, oldLinks, geometry,
+     accountBindingsUnchanged: true, noModelRequests: true, draftsPreserved: true, networkSaved: true,
+-    networkValidationFailureVisible: true, nativeWorkspaceDialogRemoved: true }, null, 2) + "\n");
++    networkValidationFailureVisible: true, nativeWorkspaceDialogRemoved: true, appUpdate: updateState }, null, 2) + "\n");
+   return ["one settings container with seven categories", "three account menu actions", "retained account and plugin forms without nested dialogs",
+     "translation API editor retained", "network validation failure keeps draft and save persists", "eight legacy settings links map to one container and preserve the open reference panel",
+     "employees and knowledge are main views with return path", "chat drafts survive settings and work views", "account bindings and model request count unchanged",
+-    "light/dark and compact/mobile layout", "keyboard escape and focus restoration"];
++    "light/dark and compact/mobile layout", "keyboard escape and focus restoration", "application update uses installed version and explicitly reports missing source"];
+ }
+*** Update File: third_party/openmausbot-ui/src/components/SettingsModal.simple.test.ts
+@@
+   AppearancePage: () => "NATIVE:appearance", DravionDesktopWidgetsSettings: () => "NATIVE:desktopWidgets",
+   DravionSchedulingSettings: () => "NATIVE:scheduling", DravionDiscoverSettings: () => "NATIVE:discover",
+   TranslationSettingsPage: () => "NATIVE:translation", NetworkSettingsPage: () => "NATIVE:network",
++  DravionAppUpdateRow: () => "NATIVE:app-update", DravionAppVersionRow: () => "NATIVE:app-version",
+   ConnectedAppsPanel: ({ embedded }: { embedded: boolean }) => createElement("div", { "data-embedded-apps": embedded }, "NATIVE:apps"),
+   LocalPluginsPanel: ({ embedded }: { embedded: boolean }) => createElement("input", { "data-embedded-plugins": embedded, "aria-label": "插件草稿", defaultValue: "" }),
+   DravionAccountSettings: (props: unknown) => { fixture.accountProps.push(props); return "NATIVE:account"; },
+@@
+     await render("help");
+     const help = container.querySelector('[data-settings-block="help"]')!;
+     expect(help.textContent).toContain("上游开源许可");
++    expect(help.textContent).toContain("NATIVE:app-version");
++    const update = [...help.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "应用更新")!;
++    await act(async () => update.click());
++    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "updates" });
+     for (const label of ["使用文档", "更新记录", "GitHub"]) expect(help.textContent).not.toContain(label);
+     const shortcuts = [...help.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === t("sidebar.menu.shortcuts"))!;
+     expect(shortcuts).toBeDefined(); fixture.dispatch.mockClear();
+*** Add File: apps/desktop-client/shared/app-update.ts
++import { z } from "zod";
++
++export const DRAVION_APP_ID = "ai.dravion.desktop.universal";
++export const appUpdateStateSchema = z.object({
++  revision: z.number().int().nonnegative(),
++  status: z.enum(["idle", "checking", "upToDate", "available", "unavailable", "error"]),
++  currentVersion: z.string().min(1).max(80),
++  buildNumber: z.string().max(80).nullable(),
++  platform: z.string().min(1).max(32), architecture: z.string().min(1).max(32), packaged: z.boolean(),
++  canCheck: z.boolean(), message: z.string().max(2000),
++  checkedAt: z.string().datetime().nullable(),
++  latestVersion: z.string().max(80).nullable(), releaseNotes: z.string().max(8000).nullable(),
++}).strict();
++export type AppUpdateState = z.infer<typeof appUpdateStateSchema>;
++
++/** A configured HTTPS source publishes stable releases for this app; checking never downloads an application. */
++export const appUpdateFeedSchema = z.object({
++  appId: z.literal(DRAVION_APP_ID),
++  releases: z.array(z.object({
++    version: z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/),
++    platform: z.enum(["darwin", "win32"]), architecture: z.enum(["arm64", "x64"]),
++    releaseUrl: z.string().url().max(2048), notes: z.string().max(8000).optional(),
++  }).strict()).max(100),
++}).strict();
++
++export type AppUpdateBridge = {
++  state(): Promise<unknown>; check(): Promise<unknown>; openRelease(): Promise<void>;
++  onState(listener: (state: unknown) => void): () => void;
++};
+*** Add File: apps/desktop-client/electron/app-update.ts
++import { appUpdateFeedSchema, type AppUpdateState } from "../shared/app-update";
++
++const CHECK_TIMEOUT_MS = 15_000;
++const MAX_FEED_BYTES = 256 * 1024;
++type InstalledApp = Pick<AppUpdateState, "currentVersion" | "buildNumber" | "platform" | "architecture" | "packaged">;
++type Options = {
++  installed: InstalledApp; feedURL?: string; metadataError?: string;
++  fetch: typeof globalThis.fetch; openExternal: (url: string) => Promise<unknown>; now?: () => Date;
++};
++
++function httpsURL(raw: string): URL {
++  const url = new URL(raw);
++  if (url.protocol !== "https:" || url.username || url.password || url.hash) throw new Error("更新地址必须是无凭据的 HTTPS 地址。");
++  return url;
++}
++function versionParts(value: string): number[] {
++  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value)) throw new Error("更新检查只支持三段数字的正式版本号。");
++  const parts = value.split(".").map(Number);
++  if (!parts.every(Number.isSafeInteger)) throw new Error("更新版本号超出有效范围。");
++  return parts;
++}
++function compareVersion(a: string, b: string): number {
++  const left = versionParts(a), right = versionParts(b);
++  return left[0]! - right[0]! || left[1]! - right[1]! || left[2]! - right[2]!;
++}
++async function readFeed(response: Response): Promise<unknown> {
++  if (Number(response.headers.get("content-length")) > MAX_FEED_BYTES) {
++    await response.body?.cancel();
++    throw new Error("更新清单超过大小限制。");
++  }
++  if (!response.body) throw new Error("更新源返回了空内容。");
++  const reader = response.body.getReader(), chunks: Uint8Array[] = [];
++  let size = 0;
++  try {
++    for (;;) {
++      const next = await reader.read();
++      if (next.done) break;
++      size += next.value.byteLength;
++      if (size > MAX_FEED_BYTES) throw new Error("更新清单超过大小限制。");
++      chunks.push(next.value);
++    }
++  } finally { await reader.cancel(); }
++  try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
++  catch { throw new Error("更新源没有返回有效 JSON 清单。"); }
++}
++
++export class AppUpdateService {
++  private value: AppUpdateState;
++  private readonly listeners = new Set<(state: AppUpdateState) => void>();
++  private feed?: URL;
++  private releaseURL?: string;
++  private operation?: Promise<AppUpdateState>;
++  private abort?: AbortController;
++  private closed = false;
++
++  constructor(private readonly options: Options) {
++    let reason = options.metadataError ?? "";
++    if (!reason && !options.feedURL) reason = "尚未配置更新源。";
++    if (!reason && !options.installed.packaged) reason = "开发运行不支持检查应用更新。";
++    if (!reason) {
++      try { this.feed = httpsURL(options.feedURL!); versionParts(options.installed.currentVersion); }
++      catch (error) { reason = error instanceof Error ? error.message : "更新配置无效。"; }
++    }
++    this.value = { ...options.installed, revision: 0, status: reason ? "unavailable" : "idle", canCheck: !reason,
++      message: reason || "尚未检查更新。", checkedAt: null, latestVersion: null, releaseNotes: null };
++  }
++
++  snapshot(): AppUpdateState { return { ...this.value }; }
++  subscribe(listener: (state: AppUpdateState) => void): () => void {
++    this.listeners.add(listener); listener(this.snapshot());
++    return () => { this.listeners.delete(listener); };
++  }
++  check(): Promise<AppUpdateState> {
++    if (this.closed) return Promise.reject(new Error("应用更新服务已关闭。"));
++    if (this.operation) return this.operation;
++    if (!this.value.canCheck || !this.feed) return Promise.resolve(this.snapshot());
++    this.releaseURL = undefined;
++    this.publish({ status: "checking", message: "正在检查更新…", latestVersion: null, releaseNotes: null });
++    this.operation = this.runCheck().finally(() => { this.operation = undefined; });
++    return this.operation;
++  }
++  async openRelease(): Promise<void> {
++    if (this.closed || this.value.status !== "available" || !this.releaseURL) throw new Error("没有已确认可用的更新发布页。");
++    await this.options.openExternal(this.releaseURL);
++  }
++  close() { this.closed = true; this.abort?.abort(); this.listeners.clear(); }
++
++  private publish(patch: Partial<AppUpdateState>) {
++    if (this.closed) return;
++    this.value = { ...this.value, ...patch, revision: this.value.revision + 1 };
++    for (const listener of this.listeners) listener(this.snapshot());
++  }
++  private async runCheck(): Promise<AppUpdateState> {
++    const controller = new AbortController(); this.abort = controller;
++    const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
++    try {
++      const response = await this.options.fetch(this.feed!.href, { headers: { Accept: "application/json" },
++        redirect: "error", credentials: "omit", cache: "no-store", signal: controller.signal });
++      if (!response.ok) { await response.body?.cancel(); throw new Error(`更新源返回 HTTP ${response.status}。`); }
++      const result = appUpdateFeedSchema.safeParse(await readFeed(response));
++      if (!result.success) throw new Error("更新清单格式或应用身份不正确。");
++      const matching = result.data.releases.filter(release => release.platform === this.value.platform && release.architecture === this.value.architecture);
++      for (const release of matching) {
++        versionParts(release.version);
++        if (httpsURL(release.releaseUrl).origin !== this.feed!.origin) throw new Error("更新发布页与配置的更新源不属于同一站点。");
++      }
++      const latest = matching.toSorted((a, b) => compareVersion(b.version, a.version))[0];
++      if (!latest) {
++        this.publish({ status: "unavailable", message: "更新源尚未发布适用于此平台和架构的正式版本。" });
++        return this.snapshot();
++      }
++      const available = compareVersion(latest.version, this.value.currentVersion) > 0;
++      if (available) this.releaseURL = latest.releaseUrl;
++      this.publish({ status: available ? "available" : "upToDate", message: available ? `发现新版本 ${latest.version}。` : "当前已是最新版本。",
++        checkedAt: (this.options.now ?? (() => new Date()))().toISOString(), latestVersion: latest.version,
++        releaseNotes: available ? latest.notes ?? null : null });
++    } catch (error) {
++      this.publish({ status: "error", message: controller.signal.aborted ? "检查更新超时，请稍后重试。"
++        : error instanceof Error ? `检查更新失败：${error.message}` : "检查更新失败。" });
++    } finally { controller.abort(); clearTimeout(timer); if (this.abort === controller) this.abort = undefined; }
++    return this.snapshot();
++  }
++}
+*** Add File: apps/desktop-client/electron/installed-app.ts
++import { readFileSync } from "node:fs";
++import { join } from "node:path";
++import { z } from "zod";
++
++type Installed = { currentVersion: string; packaged: boolean; platform: string; architecture: string };
++const packageMetadata = z.object({ version: z.string(), buildNumber: z.string().regex(/^\d+(?:\.\d+){0,2}$/) });
++
++export function installedAppMetadata(installed: Installed, resourcesPath: string,
++  read: (path: string) => string = path => readFileSync(path, "utf8")) {
++  if (!installed.packaged || installed.platform !== "darwin") return { installed: { ...installed, buildNumber: null } };
++  try {
++    const metadata = packageMetadata.parse(JSON.parse(read(join(resourcesPath, "dravion/macos-package.json"))));
++    if (metadata.version !== installed.currentVersion) throw new Error("安装版本与构建元数据不一致。");
++    return { installed: { ...installed, buildNumber: metadata.buildNumber } };
++  } catch (error) {
++    const detail = error instanceof Error ? error.message : String(error);
++    console.error("应用构建元数据读取失败：", detail);
++    return { installed: { ...installed, buildNumber: null }, metadataError: "无法验证应用构建信息，暂时不能检查更新。" };
++  }
++}
+*** Add File: apps/desktop-client/renderer/app-update.tsx
++import { useEffect, useRef, useState } from "react";
++import { SettingRow } from "@/components/SettingsPrimitives";
++import { appUpdateStateSchema, type AppUpdateState } from "../shared/app-update";
++import "./desktop-api";
++
++function useAppUpdate() {
++  const bridge = window.dravionDesktop?.appUpdate;
++  const [state, setState] = useState<AppUpdateState | null>(null);
++  const [error, setError] = useState("");
++  const alive = useRef(false);
++  const revision = useRef(-1);
++  function fail(error: unknown) {
++    if (alive.current) setError(error instanceof Error ? error.message : String(error));
++  }
++  function receive(raw: unknown) {
++    if (!alive.current) return;
++    const parsed = appUpdateStateSchema.safeParse(raw);
++    if (!parsed.success) { fail("应用更新服务返回了无效状态。"); return; }
++    if (parsed.data.revision < revision.current) return;
++    revision.current = parsed.data.revision;
++    setState(parsed.data); setError("");
++  }
++  useEffect(() => {
++    alive.current = true; revision.current = -1;
++    if (!bridge) return () => { alive.current = false; };
++    const unsubscribe = bridge.onState(receive);
++    void bridge.state().then(receive, fail);
++    return () => { alive.current = false; unsubscribe(); };
++  }, [bridge]);
++  async function check() {
++    if (!bridge) return;
++    setError("");
++    try { receive(await bridge.check()); } catch (error) { fail(error); }
++  }
++  async function openRelease() {
++    if (!bridge) return;
++    setError("");
++    try { await bridge.openRelease(); } catch (error) { fail(error); }
++  }
++  return { state, error, check, openRelease, available: Boolean(bridge) };
++}
++
++function versionTitle(state: AppUpdateState | null) {
++  return state ? `Dravion ${state.currentVersion}` : "Dravion";
++}
++function buildLabel(state: AppUpdateState) {
++  return `${state.packaged ? "已安装应用" : "开发运行"} · 构建 ${state.buildNumber ?? "未提供"} · ${state.platform} ${state.architecture}`;
++}
++
++export function DravionAppUpdateRow() {
++  const { state, error, check, openRelease, available } = useAppUpdate();
++  return <SettingRow title={versionTitle(state)} subtitle={<>
++    {state && <p>{buildLabel(state)}</p>}
++    <p role={state?.status === "error" ? "alert" : "status"}>{state?.message ?? (available ? "正在读取应用版本…" : "当前页面无法连接桌面应用更新服务。")}</p>
++    {state?.checkedAt && <p>上次成功检查：{new Date(state.checkedAt).toLocaleString()}</p>}
++  </>} message={<>{error && <p role="alert">{error}</p>}{state?.releaseNotes && <p className="whitespace-pre-wrap">{state.releaseNotes}</p>}</>}>
++    <div className="flex flex-wrap items-center gap-2">
++      {state?.status === "available" && <button type="button" className="ui-button" onClick={() => void openRelease()}>查看更新</button>}
++      <button type="button" className="ui-button" disabled={!state?.canCheck || state.status === "checking"} onClick={() => void check()}>{state?.status === "checking" ? "正在检查…" : "检查更新"}</button>
++    </div>
++  </SettingRow>;
++}
++
++export function DravionAppVersionRow() {
++  const { state, error, available } = useAppUpdate();
++  return <SettingRow title={versionTitle(state)} subtitle={state ? buildLabel(state) : available ? "正在读取应用版本…" : "无法读取桌面应用版本。"}
++    message={error ? <p role="alert">{error}</p> : undefined}><span /></SettingRow>;
++}
+*** Add File: apps/desktop-client/test/app-update.test.ts
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { AppUpdateService } from "../electron/app-update";
++import { installedAppMetadata } from "../electron/installed-app";
++import { DRAVION_APP_ID } from "../shared/app-update";
++
++const installed = { currentVersion: "1.2.3", buildNumber: "42", platform: "darwin", architecture: "arm64", packaged: true };
++const release = { version: "1.3.0", platform: "darwin", architecture: "arm64", releaseUrl: "https://updates.example.test/releases/1.3.0", notes: "改进历史会话。" };
++const feed = (releases: unknown[] = [release]) => ({ appId: DRAVION_APP_ID, releases });
++const services: AppUpdateService[] = [];
++function setup(overrides: Partial<ConstructorParameters<typeof AppUpdateService>[0]> = {}) {
++  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(feed()));
++  const openExternal = vi.fn().mockResolvedValue(undefined);
++  const service = new AppUpdateService({ installed, feedURL: "https://updates.example.test/manifest.json", fetch, openExternal,
++    now: () => new Date("2026-11-24T01:00:00.000Z"), ...overrides });
++  services.push(service); return { service, fetch, openExternal };
++}
++afterEach(() => { services.forEach(service => service.close()); services.length = 0; vi.useRealTimers(); vi.restoreAllMocks(); });
++
++describe("desktop app updates", () => {
++  it("keeps missing, invalid and development sources unavailable without any request", async () => {
++    for (const overrides of [{ feedURL: undefined }, { feedURL: "http://updates.example.test/feed" }, { feedURL: "https://name:secret@example.test/feed" },
++      { installed: { ...installed, packaged: false } }, { installed: { ...installed, currentVersion: "1.2.3-beta" } }, { metadataError: "构建信息不一致" }]) {
++      const { service, fetch } = setup(overrides);
++      expect(service.snapshot().status).toBe("unavailable");
++      await service.check(); expect(fetch).not.toHaveBeenCalled();
++      await expect(service.openRelease()).rejects.toThrow("没有已确认");
++    }
++  });
++  it("checks the installed platform and architecture and opens only the verified release page", async () => {
++    const { service, fetch, openExternal } = setup();
++    expect(service.snapshot().status).toBe("idle");
++    fetch.mockResolvedValue(Response.json(feed([{ ...release, version: "99.0.0", platform: "win32" }, release])));
++    const result = await service.check();
++    expect(result).toMatchObject({ status: "available", currentVersion: "1.2.3", latestVersion: "1.3.0", checkedAt: "2026-11-24T01:00:00.000Z" });
++    expect(fetch.mock.calls[0]?.[1]).toMatchObject({ redirect: "error", credentials: "omit", cache: "no-store" });
++    await service.openRelease(); expect(openExternal).toHaveBeenCalledExactlyOnceWith(release.releaseUrl);
++  });
++  it("distinguishes current versions from unavailable platforms and checks again after either state", async () => {
++    const { service, fetch } = setup();
++    fetch.mockResolvedValueOnce(Response.json(feed([{ ...release, version: "1.2.3" }]))).mockResolvedValueOnce(Response.json(feed([{ ...release, architecture: "x64" }])));
++    expect((await service.check()).status).toBe("upToDate");
++    expect(await service.check()).toMatchObject({ status: "unavailable", canCheck: true });
++    expect(fetch).toHaveBeenCalledTimes(2);
++  });
++  it("rejects foreign app IDs, malformed versions, foreign release sites and oversized responses", async () => {
++    const invalid = [Response.json({ ...feed(), appId: "other-app" }), Response.json(feed([{ ...release, version: "01.3.0" }])),
++      Response.json(feed([{ ...release, releaseUrl: "https://untrusted.example.test/app" }])),
++      new Response("x".repeat(256 * 1024 + 1)), new Response("{}", { headers: { "content-length": String(256 * 1024 + 1) } }), new Response("bad json")];
++    for (const response of invalid) {
++      const { service, fetch, openExternal } = setup(); fetch.mockResolvedValue(response);
++      expect((await service.check()).status).toBe("error");
++      await expect(service.openRelease()).rejects.toThrow(); expect(openExternal).not.toHaveBeenCalled();
++    }
++  });
++  it("deduplicates in-flight checks, broadcasts revisions and clears stale release actions on failure", async () => {
++    const { service, fetch } = setup();
++    const states: number[] = []; const unsubscribe = service.subscribe(state => states.push(state.revision));
++    await service.check();
++    let reject!: (error: Error) => void;
++    fetch.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
++    const first = service.check(), second = service.check();
++    expect(first).toBe(second); expect(service.snapshot().status).toBe("checking");
++    await expect(service.openRelease()).rejects.toThrow();
++    reject(new Error("连接被拒绝"));
++    expect(await first).toMatchObject({ status: "error", latestVersion: null, releaseNotes: null, checkedAt: "2026-11-24T01:00:00.000Z" });
++    expect(states).toEqual([0, 1, 2, 3, 4]);
++    unsubscribe(); fetch.mockResolvedValue(Response.json(feed())); await service.check(); expect(states).toHaveLength(5);
++  });
++  it("releases bodies rejected by HTTP status or declared size", async () => {
++    for (const options of [{ status: 503 }, { headers: { "content-length": String(256 * 1024 + 1) } }]) {
++      const cancel = vi.fn();
++      const { service, fetch } = setup();
++      fetch.mockResolvedValue(new Response(new ReadableStream({ cancel }), options));
++      expect((await service.check()).status).toBe("error");
++      expect(cancel).toHaveBeenCalledTimes(1);
++    }
++  });
++  it("aborts a timed-out request and closes active checks without publishing after close", async () => {
++    vi.useFakeTimers();
++    const abortingFetch = vi.fn<typeof globalThis.fetch>().mockImplementation((_url, options) => new Promise((_resolve, reject) => {
++      options?.signal?.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
++    }));
++    const { service } = setup({ fetch: abortingFetch });
++    const first = service.check(); await vi.advanceTimersByTimeAsync(15_000);
++    expect(await first).toMatchObject({ status: "error", message: "检查更新超时，请稍后重试。" });
++    const listener = vi.fn(); service.subscribe(listener);
++    const next = service.check(); service.close(); const count = listener.mock.calls.length;
++    await next; expect(listener).toHaveBeenCalledTimes(count);
++    await expect(service.check()).rejects.toThrow("已关闭");
++  });
++});
++
++describe("installed application metadata", () => {
++  it("reads and verifies the packaged Mac build instead of substituting a version", () => {
++    const read = vi.fn().mockReturnValue(JSON.stringify({ version: "1.2.3", buildNumber: "2026112401" }));
++    expect(installedAppMetadata(installed, "/resources", read)).toEqual({ installed: { ...installed, buildNumber: "2026112401" } });
++    expect(read).toHaveBeenCalledWith("/resources/dravion/macos-package.json");
++  });
++  it("keeps missing and mismatched metadata explicit, and does not invent a Windows build", () => {
++    vi.spyOn(console, "error").mockImplementation(() => {});
++    for (const content of ["invalid", JSON.stringify({ version: "2.0.0", buildNumber: "7" })]) {
++      expect(installedAppMetadata(installed, "/resources", () => content)).toMatchObject({ metadataError: expect.any(String), installed: { buildNumber: null } });
++    }
++    const read = vi.fn();
++    expect(installedAppMetadata({ ...installed, platform: "win32" }, "/resources", read)).toMatchObject({ installed: { buildNumber: null } });
++    expect(read).not.toHaveBeenCalled();
++  });
++});
+*** Add File: apps/desktop-client/renderer/app-update.test.tsx
++import { act } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import { DravionAppUpdateRow } from "./app-update";
++import type { AppUpdateState } from "../shared/app-update";
++
++let root: Root, container: HTMLDivElement;
++const initial: AppUpdateState = { revision: 0, status: "idle", currentVersion: "1.2.3", buildNumber: "42", platform: "darwin", architecture: "arm64", packaged: true,
++  canCheck: true, message: "尚未检查更新。", checkedAt: null, latestVersion: null, releaseNotes: null };
++let listener: (state: unknown) => void;
++const unsubscribe = vi.fn();
++const state = vi.fn(), check = vi.fn(), openRelease = vi.fn();
++function render() { return act(async () => root.render(<DravionAppUpdateRow />)); }
++const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === text)!;
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  state.mockResolvedValue(initial); check.mockResolvedValue(initial); openRelease.mockResolvedValue(undefined);
++  window.dravionDesktop = { appUpdate: { state, check, openRelease, onState: (callback: (state: unknown) => void) => { listener = callback; return unsubscribe; } } } as unknown as Window["dravionDesktop"];
++  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
++});
++afterEach(async () => { await act(async () => root.unmount()); container.remove(); delete window.dravionDesktop; vi.clearAllMocks(); vi.unstubAllGlobals(); });
++
++it("renders the installed version and keeps never-checked state distinct from current", async () => {
++  await render(); expect(container.textContent).toContain("Dravion 1.2.3"); expect(container.textContent).toContain("构建 42");
++  expect(container.textContent).toContain("尚未检查更新"); expect(container.textContent).not.toContain("最新版本");
++  expect(button("检查更新").disabled).toBe(false);
++});
++it("shows missing update source explicitly and does not initiate a request", async () => {
++  state.mockResolvedValue({ ...initial, status: "unavailable", canCheck: false, message: "尚未配置更新源。" });
++  await render(); expect(button("检查更新").disabled).toBe(true); expect(container.textContent).toContain("尚未配置更新源");
++  expect(check).not.toHaveBeenCalled();
++});
++it("ignores a late initial state, disables checking and opens only through the bridge", async () => {
++  let resolve!: (state: unknown) => void; state.mockReturnValue(new Promise(done => { resolve = done; }));
++  await render(); await act(async () => listener({ ...initial, revision: 1, status: "checking", message: "正在检查更新…" }));
++  await act(async () => resolve(initial)); expect(button("正在检查…").disabled).toBe(true);
++  await act(async () => listener({ ...initial, revision: 2, status: "available", latestVersion: "1.3.0", message: "发现新版本 1.3.0。" }));
++  await act(async () => button("查看更新").click()); expect(openRelease).toHaveBeenCalledExactlyOnceWith();
++  openRelease.mockRejectedValue(new Error("系统无法打开发布页")); await act(async () => button("查看更新").click());
++  expect(container.querySelector('[role="alert"]')?.textContent).toContain("系统无法打开发布页");
++});
++it("surfaces bridge errors and releases the subscription on unmount", async () => {
++  await render(); check.mockRejectedValue(new Error("更新服务不可用")); await act(async () => button("检查更新").click());
++  expect(container.querySelector('[role="alert"]')?.textContent).toBe("更新服务不可用");
++  await act(async () => root.render(null)); expect(unsubscribe).toHaveBeenCalledTimes(1);
++});
++it("validates incoming states and keeps the unavailable bridge explicit", async () => {
++  state.mockResolvedValue({ status: "upToDate" }); await render();
++  expect(container.querySelector('[role="alert"]')?.textContent).toContain("无效状态");
++  await act(async () => root.render(null)); delete window.dravionDesktop; await render();
++  expect(container.textContent).toContain("无法连接桌面应用更新服务"); expect(button("检查更新").disabled).toBe(true);
++});
+*** End Patch

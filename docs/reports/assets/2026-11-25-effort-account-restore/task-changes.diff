@@ -1,0 +1,136 @@
+--- before/apps/desktop-client/renderer/ComposerModelControls.tsx
++++ after/apps/desktop-client/renderer/ComposerModelControls.tsx
+@@ -56,35 +56,30 @@
+   const unsupported = draft !== undefined && !levels.includes(draft);
+   const position = unsupported || draft === undefined ? 0 : levels.indexOf(draft) + 1;
+   const ratio = levels.length ? position / levels.length : 0;
+-  const disabled = loading || !!unavailable || !levels.length;
+   const commit = (value: string | undefined) => { if (!loading && !unavailable && value !== effort) onChange(value); };
+   return <section className="dv-effort-card" data-composer-effort-card>
+-      <header className="dv-effort-heading">
+-        <span className="dv-effort-title"><Zap size={14} strokeWidth={1.5} aria-hidden="true" />思考强度</span>
+-        <div className="dv-effort-value" data-effort-active={!unavailable && !unsupported && draft !== undefined || undefined}
+-          data-effort-max={!unavailable && draft !== undefined && draft === levels.at(-1) || undefined} aria-live="polite">{text(draft)}</div>
+-        <button type="button" aria-label="恢复默认思考等级" title="恢复默认思考等级" className="dv-effort-reset" disabled={loading || !!unavailable || draft === undefined}
+-          onClick={() => { setDraft(undefined); commit(undefined); }}><RotateCcw size={13} aria-hidden="true" /></button>
+-      </header>
+-      <div className="dv-effort-track" data-disabled={disabled || undefined}
+-        style={{ "--effort-position": ratio } as CSSProperties}>
++      <Zap size={14} strokeWidth={1.5} className="dv-effort-mark" aria-hidden="true" />
++      <div className="dv-effort-value" data-effort-active={!unavailable && !unsupported && draft !== undefined || undefined}
++        data-effort-max={!unavailable && draft !== undefined && draft === levels.at(-1) || undefined} aria-live="polite">{text(draft)}</div>
++      {children}
++      <button type="button" aria-label="恢复默认思考等级" title="恢复默认思考等级" className="dv-effort-reset" disabled={loading || !!unavailable || draft === undefined}
++        onClick={() => { setDraft(undefined); commit(undefined); }}><RotateCcw size={13} aria-hidden="true" /></button>
++      <div className="dv-effort-track" style={{ "--effort-fill": `calc(${ratio * 100}% + ${14 - 28 * ratio}px)` } as CSSProperties}>
+         <div className="dv-effort-ticks" aria-hidden="true">{[undefined, ...levels].map((level, index) => {
+           const fraction = levels.length ? index / levels.length : 0;
+-          return <i key={level ?? "default"} data-filled={!unsupported && index <= position || undefined}
+-            style={{ "--effort-position": fraction } as CSSProperties} />;
++          return <i key={level ?? "default"} data-filled={index <= position || undefined}
++            style={{ left: `calc(${fraction * 100}% + ${14 - 28 * fraction}px)` }} />;
+         })}</div>
+         <input type="range" min={0} max={levels.length} step={1} value={position} data-menu-initial
+-        aria-label="思考等级" aria-valuetext={unsupported ? `${text(draft)}（此模型未提供）` : text(draft)} disabled={disabled}
++        aria-label="思考等级" aria-valuetext={unsupported ? `${text(draft)}（此模型未提供）` : text(draft)} disabled={loading || !!unavailable || !levels.length}
+         className="dv-effort-slider" data-unsupported={unsupported || undefined}
+         onPointerDown={event => { dragging.current = true; event.currentTarget.setPointerCapture?.(event.pointerId); }}
+         onChange={event => { const next = levels[Number(event.currentTarget.value) - 1]; setDraft(next); if (!dragging.current) commit(next); }}
+         onPointerUp={event => { if (!dragging.current) return; dragging.current = false; commit(levels[Number(event.currentTarget.value) - 1]); }}
+         onPointerCancel={() => { dragging.current = false; setDraft(effort); }} />
+       </div>
+-      {levels.length > 0 && <div className="dv-effort-scale" aria-hidden="true"><span>默认</span><span>{label(levels[levels.length - 1]!)}</span></div>}
+       {(unavailable || unsupported || !levels.length) && <p className="dv-effort-note" role="status">{unavailable ?? (unsupported ? `此模型未提供 ${text(draft)} 等级，请重新选择。` : "此模型未提供可调节的思考等级。")}</p>}
+       {busy && <p className="dv-effort-note">从下一次调用生效</p>}
+-      <div className="dv-effort-details">{children}</div>
+   </section>;
+ }
+ 
+--- before/apps/desktop-client/renderer/SourceModelMenu.tsx
++++ after/apps/desktop-client/renderer/SourceModelMenu.tsx
+@@ -220,9 +220,9 @@
+           const { effort: _old, ...model } = draft; applySelection(effort === undefined ? model : { ...model, effort });
+         }}>
+         <button type="button" data-menu-row data-open-models className="dv-effort-model" aria-label="选择模型" title={draft.model}
+-          onClick={() => { browseDraft(); navigate("models"); }}><span className="dv-effort-detail-label">模型</span><span className="dv-effort-detail-value">{chosenModel ? sourceModelLabel(chosenModel) : draft.model || "客户端默认模型"}</span><ChevronRight size={12} aria-hidden="true" /></button>
++          onClick={() => { browseDraft(); navigate("models"); }}><span>{chosenModel ? sourceModelLabel(chosenModel) : draft.model || "客户端默认模型"}</span><ChevronRight size={12} aria-hidden="true" /></button>
+         <button type="button" data-menu-row data-open-providers className="dv-effort-provider" aria-label="选择供应商" title={chosenGroup?.label ?? draft.providerId ?? "来源未确认"}
+-          onClick={openProviders}><span className="dv-effort-detail-label">供应商</span><span className="dv-effort-detail-value">{chosenGroup?.label ?? draft.providerId ?? "选择供应商"}</span><ChevronRight size={12} aria-hidden="true" /></button>
++          onClick={openProviders}><span>{chosenGroup?.label ?? draft.providerId ?? "选择供应商"}</span><ChevronRight size={11} aria-hidden="true" /></button>
+       </ComposerEffortSlider> : <>
+         <header className="dv-model-settings-heading">
+           <button type="button" data-menu-row aria-label={view === "providers" && providerReturn === "models" ? "返回模型列表" : "返回模型设置"}
+--- before/apps/desktop-client/renderer/composer-model-controls.css
++++ after/apps/desktop-client/renderer/composer-model-controls.css
+@@ -13,39 +13,31 @@
+ .dv-context-fill { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+ .dv-effort-card {
+   --dv-effort-accent: #3684fc;
+-  --dv-effort-accent-text: light-dark(#1e63c8, #8bbaff);
+   --dv-effort-rest: var(--color-control);
+-  --dv-effort-thumb-size: 20px;
++  position: relative;
++  padding: 8px 8px 10px;
+   min-width: 0;
+-  padding: 8px 10px 6px;
+ }
+-.dv-effort-heading { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+-.dv-effort-title { display: flex; flex: 1; align-items: center; gap: 6px; white-space: nowrap; color: var(--color-ink-secondary); font-size: 12px; font-weight: 500; }
+-.dv-effort-value { min-width: 0; overflow-wrap: anywhere; padding: 2px 7px; border-radius: 6px; background: var(--color-control); color: var(--color-ink-secondary); font-size: 13px; line-height: 20px; font-weight: 600; }
+-.dv-effort-value[data-effort-active] { color: var(--dv-effort-accent-text); background: color-mix(in srgb, var(--dv-effort-accent) 11%, transparent); }
+-.dv-effort-reset { display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; margin-right: -4px; border: 0; border-radius: 7px; color: var(--color-ink-secondary); background: transparent; cursor: pointer; }
++.dv-effort-mark { position: absolute; left: 9px; top: 11px; color: var(--color-ink-tertiary); }
++.dv-effort-value { margin: 0 28px; text-align: center; color: var(--color-ink-secondary); font-size: 14px; line-height: 20px; font-weight: 500; }
++.dv-effort-value[data-effort-active] { color: var(--dv-effort-accent); }
++.dv-effort-model { display: flex; align-items: center; justify-content: center; gap: 1px; max-width: 85%; margin: 0 auto; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--color-ink-secondary); font-size: 12px; line-height: 17px; cursor: pointer; }
++.dv-effort-provider { display: flex; align-items: center; justify-content: center; gap: 2px; max-width: 90%; margin: 1px auto 0; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--color-ink-tertiary); font-size: 11px; line-height: 17px; cursor: pointer; }
++.dv-effort-model span, .dv-effort-provider span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
++.dv-effort-model svg, .dv-effort-provider svg { flex-shrink: 0; }
++.dv-effort-model:hover, .dv-effort-provider:hover { color: var(--color-ink); background: var(--color-control); }
++.dv-effort-reset { position: absolute; top: 5px; right: 5px; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 6px; color: var(--color-ink-tertiary); background: transparent; cursor: pointer; }
+ .dv-effort-reset:hover { color: var(--color-ink); background: var(--color-control); }
+-.dv-effort-track { position: relative; height: 32px; margin-top: 8px; }
+-.dv-effort-track::before { content: ""; position: absolute; inset: 14px calc(var(--dv-effort-thumb-size) / 2); border-radius: 2px; background: linear-gradient(to right, var(--dv-effort-accent) 0 calc(var(--effort-position) * 100%), var(--dv-effort-rest) calc(var(--effort-position) * 100%) 100%); }
+-.dv-effort-track[data-disabled] { opacity: .45; }
++.dv-effort-track { position: relative; height: 24px; margin-top: 12px; border-radius: 14px; background: linear-gradient(to right, var(--dv-effort-accent) 0 var(--effort-fill), var(--dv-effort-rest) var(--effort-fill) 100%); }
+ .dv-effort-ticks { position: absolute; inset: 0; pointer-events: none; }
+-.dv-effort-ticks i { position: absolute; top: 13px; left: calc(var(--dv-effort-thumb-size) / 2 + (100% - var(--dv-effort-thumb-size)) * var(--effort-position)); width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--color-ink-tertiary); }
+-.dv-effort-ticks i[data-filled] { background: var(--dv-effort-accent); }
+-.dv-effort-slider { position: relative; display: block; box-sizing: border-box; appearance: none; width: 100%; height: 32px; margin: 0; padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
+-.dv-effort-slider::-webkit-slider-runnable-track { height: 4px; background: transparent; }
+-.dv-effort-slider::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: var(--dv-effort-thumb-size); height: var(--dv-effort-thumb-size); margin-top: calc((4px - var(--dv-effort-thumb-size)) / 2); border: 1px solid var(--color-hairline); border-radius: 50%; background: #fff; box-shadow: 0 1px 4px #0003; }
+-.dv-effort-slider:enabled:hover::-webkit-slider-thumb, .dv-effort-slider:enabled:active::-webkit-slider-thumb { border-color: var(--dv-effort-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dv-effort-accent) 15%, transparent), 0 1px 4px #0003; }
+-.dv-effort-slider:focus-visible { outline: 2px solid var(--dv-effort-accent); outline-offset: 0; }
+-.dv-effort-slider:disabled { cursor: not-allowed; }
+-.dv-effort-slider[data-unsupported]::-webkit-slider-thumb { border: 2px dashed var(--color-ink-secondary); }
+-.dv-effort-scale { display: flex; justify-content: space-between; gap: 12px; margin-top: 2px; color: var(--color-ink-secondary); font-size: 11px; line-height: 16px; }
+-.dv-effort-note { margin: 8px 0 0; color: var(--color-ink-secondary); font-size: 11px; line-height: 16px; }
+-.dv-effort-details { display: grid; gap: 2px; margin-top: 12px; padding-top: 7px; border-top: 1px solid var(--color-edge); }
+-.dv-effort-details:empty { display: none; }
+-.dv-effort-model, .dv-effort-provider { display: flex; align-items: center; gap: 10px; width: calc(100% + 8px); min-height: 30px; margin-inline: -4px; padding: 4px; border: 0; border-radius: 7px; background: transparent; color: var(--color-ink-secondary); text-align: left; cursor: pointer; }
+-.dv-effort-detail-label { flex: 0 0 36px; font-size: 11px; line-height: 18px; }
+-.dv-effort-detail-value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--color-ink); font-size: 12px; line-height: 20px; }
+-.dv-effort-provider .dv-effort-detail-value { color: var(--color-ink-secondary); }
+-.dv-effort-model svg, .dv-effort-provider svg { flex-shrink: 0; }
++.dv-effort-ticks i { position: absolute; top: 10px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--color-ink-tertiary); opacity: .5; }
++.dv-effort-ticks i[data-filled] { background: #fff; }
++.dv-effort-slider { position: relative; top: -2px; appearance: none; width: 100%; height: 28px; margin: 0; padding: 0; border: 0; border-radius: 16px; background: transparent; cursor: pointer; }
++.dv-effort-slider::-webkit-slider-runnable-track { height: 24px; border-radius: 14px; background: transparent; }
++.dv-effort-slider::-webkit-slider-thumb { appearance: none; box-sizing: border-box; width: 28px; height: 28px; margin-top: -2px; border: 1px solid #dcdce3; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0000000d; }
++.dv-effort-slider:focus-visible { outline: 2px solid var(--dv-effort-accent); outline-offset: 4px; }
++.dv-effort-slider:disabled { cursor: not-allowed; opacity: .45; }
++.dv-effort-slider[data-unsupported]::-webkit-slider-thumb { border: 2px dashed #787887; }
++.dv-effort-note { margin: 8px 0 0; color: var(--color-ink-secondary); font-size: 11px; line-height: 16px; text-align: center; }
+ .dv-context-tooltip { z-index: 110; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid #ffffff20; border-radius: 10px; background: #242424; color: #f7f7f7; font-size: 12px; line-height: 18px; box-shadow: 0 3px 12px #0002; pointer-events: none; }
+ .dv-context-tooltip strong { font-weight: 500; }
+--- before/apps/desktop-client/scripts/smoke-composer-controls.mjs
++++ after/apps/desktop-client/scripts/smoke-composer-controls.mjs
+@@ -261,7 +261,7 @@
+       await level(firstLevels.indexOf("high") + 1);
+       await saved(item => item.ccSwitchProviderID === "first" && item.effort === "high", "多档位滑条保存 High");
+       await capture("model-settings-keyboard-" + appearance);
+-      await picker.locator(".dv-effort-title").click();
++      await picker.locator(".dv-effort-value").click();
+       await page.mouse.move(20, 20);
+       await measure(appearance, "settings"); await capture("model-settings-" + appearance);
+       await level(0); await saved(item => item.effort === "default", "多档位滑条恢复默认");

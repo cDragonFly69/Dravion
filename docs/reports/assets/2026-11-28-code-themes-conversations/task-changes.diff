@@ -1,0 +1,1143 @@
+diff --git a/resources/code-workbench-extension/extension.cjs b/resources/code-workbench-extension/extension.cjs
+index cb91574..91a292c 100644
+--- a/resources/code-workbench-extension/extension.cjs
++++ b/resources/code-workbench-extension/extension.cjs
+@@ -104,17 +104,18 @@ async function activate(context) {
+         }
+         return vscode.window.showTextDocument(vscode.Uri.file(filePath), { preview: false })
+       }
+-      case 'theme':
+-        if (typeof command.dark !== 'boolean') {
+-          throw new Error('Invalid theme.')
+-        }
+-        return vscode.workspace
+-          .getConfiguration('workbench')
+-          .update(
+-            'colorTheme',
+-            command.dark ? 'Default Dark Modern' : 'Default Light Modern',
+-            vscode.ConfigurationTarget.Global
+-          )
++      case 'selectTheme':
++        // Native selection waits for the user; acknowledge opening, not selection completion.
++        void vscode.commands
++          .executeCommand('workbench.action.selectTheme')
++          .then(undefined, (error) => {
++            const detail = error instanceof Error ? error.message : String(error)
++            output.appendLine(`Color theme picker failed: ${detail}`)
++            void vscode.window.showErrorMessage(`Could not open the color theme picker: ${detail}`)
++          })
++        return
++      case 'browseThemeExtensions':
++        return vscode.commands.executeCommand('workbench.extensions.search', 'category:themes')
+       case 'saveAll':
+         if (!(await vscode.workspace.saveAll(true))) {
+           throw new Error('Some files were not saved.')
+diff --git a/src/main/code-workbench/code-server-runtime.test.ts b/src/main/code-workbench/code-server-runtime.test.ts
+index 923b92d..9529607 100644
+--- a/src/main/code-workbench/code-server-runtime.test.ts
++++ b/src/main/code-workbench/code-server-runtime.test.ts
+@@ -58,16 +58,17 @@ async function fixture() {
+ }
+ 
+ describe('isolated Code runtime configuration', () => {
+-  it('reuses the same private profile on recovery and preserves user settings and backups', async () => {
++  it('reuses the same private profile and preserves the chosen theme, user settings and backups', async () => {
+     const { paths } = await fixture()
+     const first = await prepareCodeRuntime(paths, '/project', false)
+     const settings = join(first.userDataDirectory, 'User', 'settings.json')
+     const backup = join(first.userDataDirectory, 'draft-backup')
+-    await writeFile(settings, '{"editor.fontSize":18}')
++    const userSettings = '{"editor.fontSize":18,"workbench.colorTheme":"Solarized Light"}'
++    await writeFile(settings, userSettings)
+     await writeFile(backup, 'unsaved draft')
+     const recovered = await prepareCodeRuntime(paths, '/project', true)
+     expect(recovered.userDataDirectory).toBe(first.userDataDirectory)
+-    expect(await readFile(settings, 'utf8')).toBe('{"editor.fontSize":18}')
++    expect(await readFile(settings, 'utf8')).toBe(userSettings)
+     expect(await readFile(backup, 'utf8')).toBe('unsaved draft')
+     const other = await prepareCodeRuntime(paths, '/other-project', true)
+     expect(other.userDataDirectory).not.toBe(first.userDataDirectory)
+diff --git a/src/main/code-workbench/code-server-runtime.ts b/src/main/code-workbench/code-server-runtime.ts
+index c2fffcf..5f45cf9 100644
+--- a/src/main/code-workbench/code-server-runtime.ts
++++ b/src/main/code-workbench/code-server-runtime.ts
+@@ -100,6 +100,7 @@ export async function prepareCodeRuntime(
+           'telemetry.telemetryLevel': 'off',
+           'update.mode': 'none',
+           'workbench.startupEditor': 'none',
++          'workbench.secondarySideBar.defaultVisibility': 'hidden',
+           'window.title': `\${dirty}\${activeEditorShort}\${separator}\${rootName}\${separator}${productIdentity.name} Code`,
+           'terminal.integrated.enablePersistentSessions': false
+         },
+diff --git a/src/main/code-workbench/code-server-validation.test.ts b/src/main/code-workbench/code-server-validation.test.ts
+index f552427..6da3a04 100644
+--- a/src/main/code-workbench/code-server-validation.test.ts
++++ b/src/main/code-workbench/code-server-validation.test.ts
+@@ -98,4 +98,18 @@ describe('Code workspace authority', () => {
+       expect(isCodeWorkspaceNavigation(`${origin}/?${query}`, origin, '/project')).toBe(false)
+     }
+   })
++
++  it('allows fixed native theme actions without accepting arbitrary commands or theme writes', () => {
++    for (const kind of ['selectTheme', 'browseThemeExtensions']) {
++      expect(
++        parseCodeServerCommand({ kind, command: 'arbitrary.command', query: '@id:other' })
++      ).toEqual({ kind })
++    }
++    expect(() => parseCodeServerCommand({ kind: 'theme', dark: true })).toThrow(
++      'Invalid Code workspace command'
++    )
++    expect(() =>
++      parseCodeServerCommand({ kind: 'executeCommand', command: 'workbench.action.selectTheme' })
++    ).toThrow('Invalid Code workspace command')
++  })
+ })
+diff --git a/src/main/code-workbench/code-server-validation.ts b/src/main/code-workbench/code-server-validation.ts
+index 408ac7e..4aa781b 100644
+--- a/src/main/code-workbench/code-server-validation.ts
++++ b/src/main/code-workbench/code-server-validation.ts
+@@ -88,14 +88,11 @@ export function parseCodeServerCommand(value: unknown): CodeServerCommand {
+   switch (input.kind) {
+     case 'toggleSidebar':
+     case 'refresh':
++    case 'selectTheme':
++    case 'browseThemeExtensions':
+     case 'saveAll':
+     case 'assertClean':
+       return { kind: input.kind }
+-    case 'theme':
+-      if (typeof input.dark === 'boolean') {
+-        return { kind: 'theme', dark: input.dark }
+-      }
+-      break
+     case 'openFile':
+       assertWorkbenchRelativePath(input.path)
+       if (input.path && input.path.length <= 8_192) {
+diff --git a/src/renderer/src/components/code-mode/CodeConversationPanel.tsx b/src/renderer/src/components/code-mode/CodeConversationPanel.tsx
+new file mode 100644
+index 0000000..8322712
+--- /dev/null
++++ b/src/renderer/src/components/code-mode/CodeConversationPanel.tsx
+@@ -0,0 +1,123 @@
++import { useLayoutEffect, useRef } from 'react'
++import { MessageSquare, X } from 'lucide-react'
++import { toast } from 'sonner'
++import { useAppStore } from '@/store'
++import { useTranslate } from '@/i18n/use-translate'
++import { Button } from '@/components/ui/button'
++import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
++import { activateCodeWorkspace, useCodeMode, type CodeProjectSession } from './code-project-session'
++import { isCodeConversationWorkspaceActive } from './code-conversation-dock'
++import { codeConversationRestoreTabIds } from './code-conversation-ownership'
++
++export function CodeConversationPanel({
++  session
++}: {
++  session: CodeProjectSession
++}): React.JSX.Element {
++  const t = useTranslate()
++  const target = useRef<HTMLDivElement>(null)
++  const active = useAppStore((state) => isCodeConversationWorkspaceActive(state, session))
++  const ownerStatus = useAppStore((state) => {
++    const replacements = codeConversationRestoreTabIds(state, session)
++    return replacements === null
++      ? 'unavailable'
++      : replacements.length > 0
++        ? 'restorable'
++        : 'current'
++  })
++  const editorRatio = useCodeMode((state) => state.editorRatio)
++  const open = useCodeMode((state) => state.conversationsOpen)
++  useLayoutEffect(() => {
++    const element = target.current
++    if (!element) {
++      return
++    }
++    useCodeMode.setState({ conversationDock: { sessionId: session.id, element } })
++    return () => {
++      if (useCodeMode.getState().conversationDock?.element === element) {
++        useCodeMode.setState({ conversationDock: null })
++      }
++    }
++  }, [session.id])
++  const returnToProject = (): void => {
++    try {
++      activateCodeWorkspace(session)
++      const state = useAppStore.getState()
++      const replacements = codeConversationRestoreTabIds(state, session)
++      if (replacements === null) {
++        useCodeMode.setState({ visible: false })
++        return
++      }
++      const focusedGroup = state.activeGroupIdByWorktree[session.worktreeId]
++      for (const tabId of replacements) {
++        state.activateTab(tabId, { worktreeId: session.worktreeId, preservePreview: true })
++      }
++      if (replacements.length > 0 && focusedGroup) {
++        state.focusGroup(session.worktreeId, focusedGroup)
++      }
++    } catch (error) {
++      toast.error(error instanceof Error ? error.message : String(error))
++    }
++  }
++  return (
++    <aside
++      data-code-conversations=""
++      aria-label={t('codeMode.conversations', 'Agent conversations')}
++      className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-background"
++      style={{ flex: `${1 - editorRatio} 1 0%`, display: open ? undefined : 'none' }}
++    >
++      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
++        <MessageSquare className="size-4 shrink-0" />
++        <span className="flex-1 truncate text-sm font-medium">
++          {t('codeMode.conversations', 'Agent conversations')}
++        </span>
++        <Tooltip>
++          <TooltipTrigger asChild>
++            <Button
++              size="icon-sm"
++              variant="ghost"
++              aria-label={t('codeMode.hideConversations', 'Hide conversations')}
++              onClick={() => useCodeMode.setState({ conversationsOpen: false })}
++            >
++              <X className="size-4" />
++            </Button>
++          </TooltipTrigger>
++          <TooltipContent>{t('codeMode.hideConversations', 'Hide conversations')}</TooltipContent>
++        </Tooltip>
++      </div>
++      <div
++        ref={target}
++        className="relative flex min-h-0 flex-1 flex-col"
++        data-code-conversation-target=""
++      >
++        {!active ? (
++          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-sm text-muted-foreground">
++            <p>
++              {ownerStatus === 'current'
++                ? t(
++                    'codeMode.conversationProjectChanged',
++                    'The active conversation belongs to another workspace.'
++                  )
++                : t(
++                    'codeMode.conversationHostChanged',
++                    'A visible conversation belongs to another host. Choose conversations on the same host as this Code project.'
++                  )}
++            </p>
++            <Button
++              variant="outline"
++              onClick={
++                ownerStatus === 'unavailable'
++                  ? () => useCodeMode.setState({ visible: false })
++                  : returnToProject
++              }
++            >
++              {ownerStatus === 'unavailable'
++                ? t('codeMode.returnToConversations', 'Return to Dravion to choose conversations')
++                : t('codeMode.returnToProject', 'Show this project’s conversations')}
++            </Button>
++          </div>
++        ) : null}
++      </div>
++    </aside>
++  )
++}
+diff --git a/src/renderer/src/components/code-mode/CodeModeHost.tsx b/src/renderer/src/components/code-mode/CodeModeHost.tsx
+index 29ebc1b..c23aed3 100644
+--- a/src/renderer/src/components/code-mode/CodeModeHost.tsx
++++ b/src/renderer/src/components/code-mode/CodeModeHost.tsx
+@@ -1,5 +1,12 @@
+-import { useEffect, useRef, type RefObject } from 'react'
+-import { FileCode2, FolderOpen, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react'
++import { useEffect, useRef, useState, type RefObject } from 'react'
++import {
++  FileCode2,
++  FolderOpen,
++  GitBranch,
++  LoaderCircle,
++  MessageSquare,
++  RefreshCw
++} from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+ import { useTranslate } from '@/i18n/use-translate'
+ import { TitlebarLeftControls } from '@/app-shell/chrome/TitlebarLeftControls'
+@@ -11,6 +18,9 @@ import { branchRefLabel } from '../../../../shared/git/refs/branch-ref-label'
+ import { postToWorkbench, useCodeWorkbenchBridge } from './use-code-workbench-bridge'
+ import { useCodeServerBridge } from './use-code-server-bridge'
+ import { useCodeProjectGuards } from './use-code-project-guards'
++import { CodeThemeControls } from './CodeThemeControls'
++import { CodeConversationPanel } from './CodeConversationPanel'
++import { ResizeHandle } from '@/components/pane-resize/PaneSplitResizeHandle'
+ import {
+   codeServerFrameName,
+   type CodeServerCommand
+@@ -47,6 +57,9 @@ function CodeProjectFrame({
+   const openingFolder = useCodeMode((state) => state.openingFolder)
+   const switchingProject = useCodeMode((state) => state.switchingProject)
+   const phase = useCodeMode((state) => state.phase)
++  const conversationsOpen = useCodeMode((state) => state.conversationsOpen)
++  const editorRatio = useCodeMode((state) => state.editorRatio)
++  const [resizing, setResizing] = useState(false)
+   const confirmRecovery = useCodeProjectGuards(session, url, recover)
+   const branch = useAppStore(
+     (state) => selectKnownWorktreeById(state, session.worktreeId, session.executionHostId)?.branch
+@@ -136,6 +149,18 @@ function CodeProjectFrame({
+               </span>
+             </Button>
+           ) : null}
++          {session.executionHostId === 'local' ? (
++            <CodeThemeControls ready={ready} command={command} />
++          ) : null}
++          <Button
++            variant="ghost"
++            size="sm"
++            aria-pressed={conversationsOpen}
++            onClick={() => useCodeMode.setState({ conversationsOpen: !conversationsOpen })}
++          >
++            <MessageSquare className="size-4" />
++            {t('codeMode.conversations', 'Agent conversations')}
++          </Button>
+           <Button
+             variant="ghost"
+             size="xs"
+@@ -183,27 +208,45 @@ function CodeProjectFrame({
+           ) : null}
+         </div>
+       ) : null}
+-      <div className="relative min-h-0 flex-1" inert={switchingProject}>
+-        {url ? (
+-          <iframe
+-            ref={frame}
+-            name={codeServerFrameName(session.id)}
+-            title={t('codeMode.frameTitle', 'Dravion Code workbench')}
+-            className="h-full w-full border-0"
+-            src={url}
+-            allow="clipboard-read; clipboard-write"
+-            sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals"
++      <div className="relative flex min-h-0 flex-1 overflow-hidden" inert={switchingProject}>
++        <div
++          className="relative min-h-0 min-w-0"
++          style={{
++            flex: conversationsOpen ? `${editorRatio} 1 0%` : '1 1 0%',
++            pointerEvents: resizing ? 'none' : undefined
++          }}
++        >
++          {url ? (
++            <iframe
++              ref={frame}
++              name={codeServerFrameName(session.id)}
++              title={t('codeMode.frameTitle', 'Dravion Code workbench')}
++              className="h-full w-full border-0"
++              src={url}
++              allow="clipboard-read; clipboard-write"
++              sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals"
++            />
++          ) : null}
++          {switchingProject || (!ready && !error) ? (
++            <div
++              role="status"
++              className="absolute inset-0 flex items-center justify-center gap-2 bg-background text-sm text-muted-foreground"
++            >
++              <LoaderCircle className="size-4 animate-spin" />
++              {t('codeMode.opening', 'Opening {{project}}…', { project: session.name })}
++            </div>
++          ) : null}
++        </div>
++        {conversationsOpen ? (
++          <ResizeHandle
++            direction="horizontal"
++            thin
++            onResizeStart={() => setResizing(true)}
++            onResizeEnd={() => setResizing(false)}
++            onRatioChange={(ratio) => useCodeMode.setState({ editorRatio: ratio })}
+           />
+         ) : null}
+-        {switchingProject || (!ready && !error) ? (
+-          <div
+-            role="status"
+-            className="absolute inset-0 flex items-center justify-center gap-2 bg-background text-sm text-muted-foreground"
+-          >
+-            <LoaderCircle className="size-4 animate-spin" />
+-            {t('codeMode.opening', 'Opening {{project}}…', { project: session.name })}
+-          </div>
+-        ) : null}
++        <CodeConversationPanel session={session} />
+       </div>
+     </section>
+   )
+@@ -230,15 +273,16 @@ function RemoteCodeProjectFrame(props: {
+       frame={frame}
+       url={`./code-workbench/index.html#session=${encodeURIComponent(props.session.id)}`}
+       command={(value) => {
+-        if (value.kind === 'saveAll' || value.kind === 'assertClean') {
++        if (
++          value.kind === 'saveAll' ||
++          value.kind === 'assertClean' ||
++          value.kind === 'selectTheme' ||
++          value.kind === 'browseThemeExtensions'
++        ) {
+           return
+         }
+         const message =
+-          value.kind === 'openFile'
+-            ? { type: value.kind, path: value.path }
+-            : value.kind === 'theme'
+-              ? { type: value.kind, dark: value.dark }
+-              : { type: value.kind }
++          value.kind === 'openFile' ? { type: value.kind, path: value.path } : { type: value.kind }
+         postToWorkbench(frame.current, props.session.id, message)
+       }}
+     />
+diff --git a/src/renderer/src/components/code-mode/CodeThemeControls.tsx b/src/renderer/src/components/code-mode/CodeThemeControls.tsx
+new file mode 100644
+index 0000000..c3e4472
+--- /dev/null
++++ b/src/renderer/src/components/code-mode/CodeThemeControls.tsx
+@@ -0,0 +1,65 @@
++import { useRef } from 'react'
++import { Blocks, ChevronDown, Palette } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import {
++  DropdownMenu,
++  DropdownMenuContent,
++  DropdownMenuItem,
++  DropdownMenuTrigger
++} from '@/components/ui/dropdown-menu'
++import { useTranslate } from '@/i18n/use-translate'
++import type { CodeServerCommand } from '../../../../shared/code-workbench/code-server-api'
++
++export function CodeThemeControls({
++  ready,
++  command
++}: {
++  ready: boolean
++  command: (command: CodeServerCommand) => void
++}): React.JSX.Element {
++  const t = useTranslate()
++  const pendingCommand = useRef<CodeServerCommand | null>(null)
++
++  return (
++    <DropdownMenu>
++      <DropdownMenuTrigger asChild>
++        <Button variant="titlebar" size="toolbar" disabled={!ready} data-code-theme-controls="">
++          <Palette className="size-4" />
++          {t('codeMode.theme', 'Theme')}
++          <ChevronDown className="size-3.5" />
++        </Button>
++      </DropdownMenuTrigger>
++      <DropdownMenuContent
++        align="end"
++        onCloseAutoFocus={(event) => {
++          const next = pendingCommand.current
++          pendingCommand.current = null
++          if (next && ready) {
++            // Close the host menu before the native workbench takes keyboard focus.
++            event.preventDefault()
++            command(next)
++          }
++        }}
++      >
++        <DropdownMenuItem
++          disabled={!ready}
++          onSelect={() => {
++            pendingCommand.current = { kind: 'selectTheme' }
++          }}
++        >
++          <Palette className="size-4" />
++          {t('codeMode.chooseTheme', 'Choose color theme…')}
++        </DropdownMenuItem>
++        <DropdownMenuItem
++          disabled={!ready}
++          onSelect={() => {
++            pendingCommand.current = { kind: 'browseThemeExtensions' }
++          }}
++        >
++          <Blocks className="size-4" />
++          {t('codeMode.browseThemeExtensions', 'Browse theme extensions…')}
++        </DropdownMenuItem>
++      </DropdownMenuContent>
++    </DropdownMenu>
++  )
++}
+diff --git a/src/renderer/src/components/code-mode/code-conversation-dock.ts b/src/renderer/src/components/code-mode/code-conversation-dock.ts
+new file mode 100644
+index 0000000..e79159a
+--- /dev/null
++++ b/src/renderer/src/components/code-mode/code-conversation-dock.ts
+@@ -0,0 +1,24 @@
++import { useAppStore } from '@/store'
++import { useCodeMode } from './code-project-session'
++import { isCodeConversationWorkspaceActive } from './code-conversation-ownership'
++
++export { isCodeConversationWorkspaceActive } from './code-conversation-ownership'
++
++export function useCodeConversationDock(): {
++  target: HTMLDivElement | null
++  visible: boolean
++} {
++  const session = useCodeMode((state) => state.session)
++  const dock = useCodeMode((state) => state.conversationDock)
++  const visible = useCodeMode(
++    (state) => state.visible && state.conversationsOpen && !state.switchingProject
++  )
++  const active = useAppStore((state) =>
++    session ? isCodeConversationWorkspaceActive(state, session) : false
++  )
++  const shown = visible && active
++  return {
++    target: shown && session?.id === dock?.sessionId ? (dock?.element ?? null) : null,
++    visible: shown
++  }
++}
+diff --git a/src/renderer/src/components/code-mode/code-conversation-ownership.test.ts b/src/renderer/src/components/code-mode/code-conversation-ownership.test.ts
+new file mode 100644
+index 0000000..929d9d9
+--- /dev/null
++++ b/src/renderer/src/components/code-mode/code-conversation-ownership.test.ts
+@@ -0,0 +1,106 @@
++import { expect, it } from 'vitest'
++import { useAppStore } from '@/store'
++import type { AppState } from '@/store/types'
++import { makeStructuredChatTab, makeTabGroup } from '@/store/slices/tabs/tab-group.test-fixture'
++import { tabActivationPatch } from '@/store/slices/tabs/tabs-focus-actions'
++import { makeWorktree } from '@/store/slices/worktrees/worktree.test-fixture'
++import {
++  codeConversationRestoreTabIds,
++  isCodeConversationWorkspaceActive
++} from './code-conversation-ownership'
++
++it('requires every split conversation to belong to Code and restores only existing matching tabs', () => {
++  const worktreeId = 'repo::/workspace/app'
++  const session = { worktreeId, executionHostId: 'local' as const }
++  const localLeft = makeStructuredChatTab({
++    id: 'local-left',
++    entityId: 'local-left-session',
++    worktreeId,
++    groupId: 'left',
++    executionHostId: 'local'
++  })
++  const remoteRight = makeStructuredChatTab({
++    id: 'remote-right',
++    entityId: 'remote-right-session',
++    worktreeId,
++    groupId: 'right',
++    executionHostId: 'runtime:remote'
++  })
++  const localRight = makeStructuredChatTab({
++    id: 'local-right',
++    entityId: 'local-right-session',
++    worktreeId,
++    groupId: 'right',
++    executionHostId: 'local'
++  })
++  const state: AppState = {
++    ...useAppStore.getInitialState(),
++    activeView: 'terminal',
++    activeWorktreeId: worktreeId,
++    activeWorkspaceExecutionHostId: 'local',
++    worktreesByRepo: {
++      repo: [
++        makeWorktree({ id: worktreeId, repoId: 'repo', path: '/workspace/app', hostId: 'local' }),
++        makeWorktree({
++          id: worktreeId,
++          repoId: 'repo',
++          path: '/workspace/app',
++          hostId: 'runtime:remote'
++        })
++      ]
++    },
++    unifiedTabsByWorktree: { [worktreeId]: [localLeft, remoteRight, localRight] },
++    groupsByWorktree: {
++      [worktreeId]: [
++        makeTabGroup({
++          id: 'left',
++          worktreeId,
++          activeTabId: 'local-left',
++          tabOrder: ['local-left']
++        }),
++        makeTabGroup({
++          id: 'right',
++          worktreeId,
++          activeTabId: 'remote-right',
++          tabOrder: ['remote-right', 'local-right']
++        })
++      ]
++    },
++    activeGroupIdByWorktree: { [worktreeId]: 'left' },
++    layoutByWorktree: {
++      [worktreeId]: {
++        type: 'split',
++        direction: 'horizontal',
++        first: { type: 'leaf', groupId: 'left' },
++        second: { type: 'leaf', groupId: 'right' }
++      }
++    }
++  }
++
++  expect(isCodeConversationWorkspaceActive(state, session)).toBe(false)
++  expect(codeConversationRestoreTabIds(state, session)).toEqual(['local-right'])
++
++  const restored = {
++    ...state,
++    ...tabActivationPatch(state, localRight, worktreeId, { preservePreview: true }, false)
++  }
++  expect(isCodeConversationWorkspaceActive(restored, session)).toBe(true)
++  expect(codeConversationRestoreTabIds(restored, session)).toEqual([])
++  expect(restored.unifiedTabsByWorktree[worktreeId].map((tab) => tab.entityId)).toEqual([
++    'local-left-session',
++    'remote-right-session',
++    'local-right-session'
++  ])
++  expect(restored.unifiedTabsByWorktree[worktreeId][1]).toBe(remoteRight)
++
++  const withoutReplacement = {
++    ...state,
++    unifiedTabsByWorktree: { [worktreeId]: [localLeft, remoteRight] }
++  }
++  expect(isCodeConversationWorkspaceActive(withoutReplacement, session)).toBe(false)
++  expect(codeConversationRestoreTabIds(withoutReplacement, session)).toBeNull()
++
++  const beforeGroupsInitialize = { ...state, groupsByWorktree: {}, layoutByWorktree: {} }
++  expect(isCodeConversationWorkspaceActive(beforeGroupsInitialize, session)).toBe(false)
++  expect(codeConversationRestoreTabIds(beforeGroupsInitialize, session)).toBeNull()
++})
+diff --git a/src/renderer/src/components/code-mode/code-conversation-ownership.ts b/src/renderer/src/components/code-mode/code-conversation-ownership.ts
+new file mode 100644
+index 0000000..a220dd8
+--- /dev/null
++++ b/src/renderer/src/components/code-mode/code-conversation-ownership.ts
+@@ -0,0 +1,82 @@
++import type { AppState } from '@/store/types'
++import type { Tab } from '../../../../shared/workspace-layout/tab-groups/tab-types'
++import { isStructuredTab } from '../../../../shared/agent-session/view/structured-agent-session-tab'
++import { workspaceTabById } from '@/lib/agent-session/tab-identity/structured-chat-tab-index'
++import { structuredAgentSessionOwnerForTab } from '@/runtime/native-chat/session-ownership/structured-agent-session-owner'
++import { selectKnownWorktreeById } from '@/store/workspaces/selection/known-worktree-selection'
++import {
++  findAmbiguousWorktreeIds,
++  getPaletteOwnershipWorktreeIds,
++  isUnifiedTabOwnedByWorktree
++} from '@/lib/workspace/ownership/unified-tab-host-ownership'
++import type { CodeProjectSession } from './code-project-session'
++
++type CodeWorkspace = Pick<CodeProjectSession, 'worktreeId' | 'executionHostId'>
++
++export function isCodeConversationWorkspaceActive(
++  state: AppState,
++  session: CodeWorkspace
++): boolean {
++  return (
++    state.activeView === 'terminal' &&
++    state.activeWorktreeId === session.worktreeId &&
++    state.activeWorkspaceExecutionHostId === session.executionHostId &&
++    codeConversationRestoreTabIds(state, session)?.length === 0
++  )
++}
++
++/** An empty plan is safe to dock; null requires choosing a conversation outside Code. */
++export function codeConversationRestoreTabIds(
++  state: AppState,
++  session: CodeWorkspace
++): string[] | null {
++  const tabs = state.unifiedTabsByWorktree[session.worktreeId] ?? []
++  const groups = state.groupsByWorktree[session.worktreeId] ?? []
++  // Legacy panes can paint before the controller gives their selected tabs a group ownership check.
++  if (
++    groups.length === 0 &&
++    (tabs.length > 0 ||
++      (state.tabsByWorktree[session.worktreeId]?.length ?? 0) > 0 ||
++      (state.browserTabsByWorktree[session.worktreeId]?.length ?? 0) > 0 ||
++      state.openFiles.some((file) => file.worktreeId === session.worktreeId))
++  ) {
++    return null
++  }
++  const worktree = selectKnownWorktreeById(state, session.worktreeId, session.executionHostId)
++  let ambiguousWorktreeIds: ReadonlySet<string> | undefined
++  const belongsToCode = (tab: Tab): boolean => {
++    if (tab.worktreeId !== session.worktreeId) {
++      return false
++    }
++    if (isStructuredTab(tab)) {
++      return structuredAgentSessionOwnerForTab(state, tab) === session.executionHostId
++    }
++    return Boolean(
++      worktree &&
++      isUnifiedTabOwnedByWorktree(
++        tab,
++        worktree,
++        (ambiguousWorktreeIds ??= findAmbiguousWorktreeIds(getPaletteOwnershipWorktreeIds(state)))
++      )
++    )
++  }
++  const replacements: string[] = []
++  // Every split group's selected pane is visible, including groups without keyboard focus.
++  for (const group of groups) {
++    const active = group.activeTabId ? workspaceTabById(tabs, group.activeTabId) : undefined
++    if (!active || active.groupId !== group.id || belongsToCode(active)) {
++      continue
++    }
++    const replacement = group.tabOrder
++      .map((id) => workspaceTabById(tabs, id))
++      .find(
++        (tab) =>
++          tab?.groupId === group.id && tab.contentType === active.contentType && belongsToCode(tab)
++      )
++    if (!replacement) {
++      return null
++    }
++    replacements.push(replacement.id)
++  }
++  return replacements
++}
+diff --git a/src/renderer/src/components/code-mode/code-project-session.test.ts b/src/renderer/src/components/code-mode/code-project-session.test.ts
+index bb00403..1936967 100644
+--- a/src/renderer/src/components/code-mode/code-project-session.test.ts
++++ b/src/renderer/src/components/code-mode/code-project-session.test.ts
+@@ -1,7 +1,11 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+ 
+ const fixture = vi.hoisted(() => ({
+-  appState: { activeWorktreeId: 'next' },
++  appState: {
++    activeWorktreeId: 'next',
++    setActiveWorktree: () => true,
++    setActiveView: () => {}
++  },
+   close: vi.fn<(sessionId: string) => Promise<void>>(),
+   worktrees: [
+     { id: 'next', path: '/projects/next', hostId: 'local' },
+@@ -61,6 +65,10 @@ function switchFinished(): Promise<void> {
+ 
+ beforeEach(() => {
+   fixture.appState.activeWorktreeId = 'next'
++  fixture.worktrees = [
++    { id: 'next', path: '/projects/next', hostId: 'local' },
++    { id: 'later', path: '/projects/later', hostId: 'local' }
++  ]
+   fixture.close.mockReset()
+   vi.stubGlobal('window', { api: { codeServer: { close: fixture.close } } })
+   original = {
+@@ -100,6 +108,28 @@ afterEach(() => {
+ })
+ 
+ describe('Code workspace replacement ownership', () => {
++  it('restores collaboration when the target changes while the previous Code session closes', async () => {
++    const closing = Promise.withResolvers<void>()
++    fixture.close.mockReturnValue(closing.promise)
++    useCodeMode.setState({ visible: true })
++    const finished = switchFinished()
++    openCurrentCodeProject()
++
++    fixture.worktrees = fixture.worktrees.map((row) =>
++      row.id === 'next' ? { ...row, path: '/projects/moved' } : row
++    )
++    closing.resolve()
++    await finished
++
++    expect(useCodeMode.getState()).toMatchObject({
++      session: null,
++      visible: false,
++      switchingProject: false,
++      phase: 'stopped',
++      error: 'The project path has changed. Open the project again.'
++    })
++  })
++
+   it('keeps the original session reachable when main rejects a stale clean cache', async () => {
+     const closing = Promise.withResolvers<void>()
+     fixture.close.mockReturnValue(closing.promise)
+diff --git a/src/renderer/src/components/code-mode/code-project-session.ts b/src/renderer/src/components/code-mode/code-project-session.ts
+index feddef8..1b3199e 100644
+--- a/src/renderer/src/components/code-mode/code-project-session.ts
++++ b/src/renderer/src/components/code-mode/code-project-session.ts
+@@ -42,6 +42,9 @@ type CodeModeState = {
+   openingFolder: boolean
+   switchingProject: boolean
+   phase: CodeServerState['phase']
++  conversationsOpen: boolean
++  editorRatio: number
++  conversationDock: { sessionId: string; element: HTMLDivElement } | null
+ }
+ 
+ export const useCodeMode = create<CodeModeState>(() => ({
+@@ -53,9 +56,19 @@ export const useCodeMode = create<CodeModeState>(() => ({
+   latestPath: null,
+   openingFolder: false,
+   switchingProject: false,
+-  phase: 'stopped'
++  phase: 'stopped',
++  conversationsOpen: true,
++  editorRatio: 0.62,
++  conversationDock: null
+ }))
+ 
++export function activateCodeWorkspace(session: CodeProjectSession): void {
++  session.assertCurrent()
++  const state = useAppStore.getState()
++  state.setActiveWorktree(session.worktreeId, session.executionHostId)
++  state.setActiveView('terminal')
++}
++
+ export async function retryCodeProject(): Promise<void> {
+   const state = useCodeMode.getState()
+   if (!state.session || state.dirtyCount !== 0 || state.switchingProject) {
+@@ -222,7 +235,7 @@ async function openCodeProject(
+       current.session.root === root &&
+       JSON.stringify(current.session.context) === JSON.stringify(context)
+     ) {
+-      current.session.assertCurrent()
++      activateCodeWorkspace(current.session)
+       useCodeMode.setState({
+         visible: true,
+         session:
+@@ -273,10 +286,11 @@ async function openCodeProject(
+       error: null,
+       latestPath: null
+     })
++    activateCodeWorkspace(useCodeMode.getState().session!)
+   } catch (error) {
+-    if (switching && useCodeMode.getState().session) {
++    if (switching) {
+       useCodeMode.setState({
+-        visible: true,
++        visible: useCodeMode.getState().session !== null,
+         error: error instanceof Error ? error.message : String(error)
+       })
+     }
+diff --git a/src/renderer/src/components/code-mode/use-code-server-bridge.ts b/src/renderer/src/components/code-mode/use-code-server-bridge.ts
+index 4322cfd..1978f32 100644
+--- a/src/renderer/src/components/code-mode/use-code-server-bridge.ts
++++ b/src/renderer/src/components/code-mode/use-code-server-bridge.ts
+@@ -33,7 +33,6 @@ export function useCodeServerBridge(session: CodeProjectSession): {
+ } {
+   const [url, setUrl] = useState<string | null>(null)
+   const { id: sessionId, worktreeId, root, executionHostId, assertCurrent } = session
+-  const ready = useCodeMode((state) => state.ready)
+   useCodeProjectChanges(session)
+   const recover = useCallback(() => recoverCodeSession(sessionId, setUrl), [sessionId])
+   const command = useCallback(
+@@ -120,16 +119,5 @@ export function useCodeServerBridge(session: CodeProjectSession): {
+       }
+     }
+   }, [sessionId, root, worktreeId, executionHostId, assertCurrent])
+-  useEffect(() => {
+-    if (!ready) {
+-      return
+-    }
+-    const syncTheme = (): void =>
+-      command({ kind: 'theme', dark: document.documentElement.classList.contains('dark') })
+-    syncTheme()
+-    const observer = new MutationObserver(syncTheme)
+-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+-    return () => observer.disconnect()
+-  }, [ready, command])
+   return { url, command, recover }
+ }
+diff --git a/src/renderer/src/components/terminal/keyboard-shortcuts/use-terminal-keyboard-shortcuts.ts b/src/renderer/src/components/terminal/keyboard-shortcuts/use-terminal-keyboard-shortcuts.ts
+index 1731dd0..403b2aa 100644
+--- a/src/renderer/src/components/terminal/keyboard-shortcuts/use-terminal-keyboard-shortcuts.ts
++++ b/src/renderer/src/components/terminal/keyboard-shortcuts/use-terminal-keyboard-shortcuts.ts
+@@ -1,4 +1,4 @@
+-import { useEffect } from 'react'
++import { useContext, useEffect } from 'react'
+ import { handleTerminalWorkspaceKeyDown } from './terminal-workspace-keydown'
+ import type { TerminalActivationController } from '../tab-lifecycle/use-terminal-activation-actions'
+ import { addAppKeyListener, removeAppKeyListener } from '@/lib/keyboard/app-keyboard-router'
+@@ -6,12 +6,14 @@ import { useAppStore } from '@/store'
+ import type { AppState } from '@/store/types'
+ import { selectWorktreeCreationSurfaceShown } from '@/lib/workspace/creation/worktree-creation-surface'
+ import { isFloatingWorkspaceKeyTarget } from '@/components/floating-terminal/workspace/floating-workspace-terminal-actions'
++import { TerminalWorkbenchVisibility } from '../workbench/terminal-workbench-visibility'
+ 
+ function isWorkspaceViewShown(state: AppState): boolean {
+   return state.activeView === 'terminal' && !selectWorktreeCreationSurfaceShown(state)
+ }
+ 
+ export function useTerminalKeyboardShortcuts(controller: TerminalActivationController): void {
++  const workbenchVisible = useContext(TerminalWorkbenchVisibility)
+   const {
+     activeWorktreeId,
+     handleCloseAllFiles,
+@@ -34,7 +36,7 @@ export function useTerminalKeyboardShortcuts(controller: TerminalActivationContr
+     const onKeyDown = (event: KeyboardEvent): void => {
+       // The workbench stays mounted behind other pages; do not act on tabs the user cannot see.
+       if (
+-        isWorkspaceViewShown(useAppStore.getState()) ||
++        (workbenchVisible && isWorkspaceViewShown(useAppStore.getState())) ||
+         isFloatingWorkspaceKeyTarget(event.target)
+       ) {
+         handleTerminalWorkspaceKeyDown(event, controller, shortcutPlatform)
+@@ -53,6 +55,7 @@ export function useTerminalKeyboardShortcuts(controller: TerminalActivationContr
+     handleCloseAllFiles,
+     keybindings,
+     mobileEmulatorEnabled,
+-    terminalShortcutPolicy
++    terminalShortcutPolicy,
++    workbenchVisible
+   ])
+ }
+diff --git a/src/renderer/src/components/terminal/workbench/PersistentWorkbenchPortal.tsx b/src/renderer/src/components/terminal/workbench/PersistentWorkbenchPortal.tsx
+new file mode 100644
+index 0000000..f50ff1b
+--- /dev/null
++++ b/src/renderer/src/components/terminal/workbench/PersistentWorkbenchPortal.tsx
+@@ -0,0 +1,40 @@
++import { useLayoutEffect, useRef, useState } from 'react'
++import { createPortal } from 'react-dom'
++
++/** Keep one React tree while Code docks the existing tabs beside the editor. */
++export function PersistentWorkbenchPortal({
++  target,
++  children
++}: {
++  target: HTMLElement | null
++  children: React.ReactNode
++}): React.JSX.Element {
++  const home = useRef<HTMLDivElement>(null)
++  const [container, setContainer] = useState<HTMLDivElement | null>(null)
++  useLayoutEffect(() => {
++    const element = document.createElement('div')
++    element.style.display = 'contents'
++    element.dataset.persistentWorkbench = ''
++    home.current?.append(element)
++    setContainer(element)
++    return () => element.remove()
++  }, [])
++  useLayoutEffect(() => {
++    const destination = target ?? home.current
++    if (!container || !destination || container.parentElement === destination) {
++      return
++    }
++    // State-preserving moves also keep embedded guests and focused inputs alive.
++    if (container.isConnected && typeof destination.moveBefore === 'function') {
++      destination.moveBefore(container, null)
++    } else {
++      destination.append(container)
++    }
++  }, [container, target])
++  return (
++    <>
++      <div ref={home} className="contents" />
++      {container ? createPortal(children, container) : null}
++    </>
++  )
++}
+diff --git a/src/renderer/src/components/terminal/workbench/TerminalLegacyBrowserPanes.tsx b/src/renderer/src/components/terminal/workbench/TerminalLegacyBrowserPanes.tsx
+index 145cfb9..7995cc7 100644
+--- a/src/renderer/src/components/terminal/workbench/TerminalLegacyBrowserPanes.tsx
++++ b/src/renderer/src/components/terminal/workbench/TerminalLegacyBrowserPanes.tsx
+@@ -1,11 +1,14 @@
++import { useContext } from 'react'
+ import BrowserPane from '../../browser-pane/assemble-chrome/browser-workspace-pane'
+ import type { TerminalController } from './use-terminal-controller'
++import { TerminalWorkbenchVisibility } from './terminal-workbench-visibility'
+ 
+ export function TerminalLegacyBrowserPanes({
+   controller
+ }: {
+   controller: TerminalController
+ }): React.JSX.Element {
++  const workbenchVisible = useContext(TerminalWorkbenchVisibility)
+   const {
+     activeBrowserTabId,
+     activeTabType,
+@@ -23,7 +26,7 @@ export function TerminalLegacyBrowserPanes({
+       {workspaceSurfaces.map((workspace) => {
+         const browserTabs = browserTabsByWorktree[workspace.id] ?? []
+         const isVisibleWorktree =
+-          activeView === 'terminal' && workspace.id === renderedActiveWorktreeId
++          workbenchVisible && activeView === 'terminal' && workspace.id === renderedActiveWorktreeId
+         if (browserTabs.length === 0) {
+           return null
+         }
+diff --git a/src/renderer/src/components/terminal/workbench/TerminalLegacyTerminalPanes.tsx b/src/renderer/src/components/terminal/workbench/TerminalLegacyTerminalPanes.tsx
+index 91be253..dd3162d 100644
+--- a/src/renderer/src/components/terminal/workbench/TerminalLegacyTerminalPanes.tsx
++++ b/src/renderer/src/components/terminal/workbench/TerminalLegacyTerminalPanes.tsx
+@@ -1,15 +1,18 @@
++import { useContext } from 'react'
+ import { createPortal } from 'react-dom'
+ import TerminalPane from '../../terminal-pane/TerminalPane'
+ import { TerminalRestoringPlaceholder } from '../../terminal-pane/mounting/TerminalRestoringPlaceholder'
+ import { findActivityTerminalPortal } from '../../activity/terminal-portal/activity-terminal-portal'
+ import { shouldMountBackgroundWorktreeTab } from '../workspace-mounting/background-terminal-worktree-mount'
+ import type { TerminalController } from './use-terminal-controller'
++import { TerminalWorkbenchVisibility } from './terminal-workbench-visibility'
+ 
+ export function TerminalLegacyTerminalPanes({
+   controller
+ }: {
+   controller: TerminalController
+ }): React.JSX.Element {
++  const workbenchVisible = useContext(TerminalWorkbenchVisibility)
+   const {
+     activeTabId,
+     activeTabType,
+@@ -41,7 +44,10 @@ export function TerminalLegacyTerminalPanes({
+       {workspaceSurfaces
+         .filter((workspace) => mountedWorktreeIdsRef.current.has(workspace.id))
+         .map((workspace) => {
+-          const isVisible = activeView === 'terminal' && workspace.id === renderedActiveWorktreeId
++          const isVisible =
++            workbenchVisible &&
++            activeView === 'terminal' &&
++            workspace.id === renderedActiveWorktreeId
+           const shouldMeasureHiddenWorktree =
+             !isVisible && measurableBackgroundWorktreeIdsRef.current.has(workspace.id)
+           const shouldColdParkTerminalPanes =
+diff --git a/src/renderer/src/components/terminal/workbench/TerminalSplitWorkspaceSurfaces.tsx b/src/renderer/src/components/terminal/workbench/TerminalSplitWorkspaceSurfaces.tsx
+index 4d15133..5874509 100644
+--- a/src/renderer/src/components/terminal/workbench/TerminalSplitWorkspaceSurfaces.tsx
++++ b/src/renderer/src/components/terminal/workbench/TerminalSplitWorkspaceSurfaces.tsx
+@@ -1,14 +1,17 @@
++import { useContext } from 'react'
+ import { useAnyBrowserGuestNeedsPaint } from '../../browser-pane/host-guest/retention/browser-guest-paint-retention'
+ import { WorktreeSplitSurface } from './TerminalWorktreeSplitSurface'
+ import { selectParkedEquivalentMountTabIds } from '../workspace-mounting/startup-terminal-tab-hold'
+ import { hasPendingBackgroundMounts } from '../workspace-mounting/activation-deferred-tab-admission'
+ import type { TerminalController } from './use-terminal-controller'
++import { TerminalWorkbenchVisibility } from './terminal-workbench-visibility'
+ 
+ export function TerminalSplitWorkspaceSurfaces({
+   controller
+ }: {
+   controller: TerminalController
+ }): React.JSX.Element | null {
++  const workbenchVisible = useContext(TerminalWorkbenchVisibility)
+   const {
+     activationDeferredMountTabIdsByWorktreeRef,
+     activeGroupIdByWorktree,
+@@ -49,7 +52,10 @@ export function TerminalSplitWorkspaceSurfaces({
+           if (!layout) {
+             return null
+           }
+-          const isVisible = activeView === 'terminal' && workspace.id === renderedActiveWorktreeId
++          const isVisible =
++            workbenchVisible &&
++            activeView === 'terminal' &&
++            workspace.id === renderedActiveWorktreeId
+           const shouldMeasureHiddenWorktree =
+             !isVisible && measurableBackgroundWorktreeIdsRef.current.has(workspace.id)
+           const shouldColdParkTerminalPanes =
+diff --git a/src/renderer/src/components/terminal/workbench/TerminalWorkbenchContainer.tsx b/src/renderer/src/components/terminal/workbench/TerminalWorkbenchContainer.tsx
+index 4a1bb59..05bdac6 100644
+--- a/src/renderer/src/components/terminal/workbench/TerminalWorkbenchContainer.tsx
++++ b/src/renderer/src/components/terminal/workbench/TerminalWorkbenchContainer.tsx
+@@ -1,5 +1,9 @@
+ import type React from 'react'
+ import { useAnyBrowserGuestNeedsPaint } from '../../browser-pane/host-guest/retention/browser-guest-paint-retention'
++import { useCodeConversationDock } from '../../code-mode/code-conversation-dock'
++import { useCodeMode } from '../../code-mode/code-project-session'
++import { PersistentWorkbenchPortal } from './PersistentWorkbenchPortal'
++import { TerminalWorkbenchVisibility } from './terminal-workbench-visibility'
+ 
+ // Keep hidden browser guests compositing while a phone/agent drives them; display:none silently stops screencasts.
+ export function TerminalWorkbenchContainer({
+@@ -9,23 +13,31 @@ export function TerminalWorkbenchContainer({
+   isVisible: boolean
+   children: React.ReactNode
+ }): React.JSX.Element {
+-  const retainBrowserGuestPaint = useAnyBrowserGuestNeedsPaint(!isVisible)
++  const dock = useCodeConversationDock()
++  const codeVisible = useCodeMode((state) => state.visible)
++  // The dock registers during layout; keep the editor alive until its DOM destination exists.
++  const visible = isVisible && (!codeVisible || dock.visible)
++  const retainBrowserGuestPaint = useAnyBrowserGuestNeedsPaint(!visible)
+   return (
+-    <div
+-      className={
+-        isVisible
+-          ? 'flex flex-1 min-w-0 min-h-0'
+-          : retainBrowserGuestPaint
+-            ? // Remove the invisible workbench from flex flow so the active page keeps full height.
+-              'absolute inset-0 flex opacity-0 pointer-events-none'
+-            : 'hidden flex-1 min-w-0 min-h-0'
+-      }
+-      // Keep hidden paintable panes outside keyboard/accessibility navigation.
+-      inert={!isVisible}
+-      aria-hidden={!isVisible}
+-      data-terminal-workbench-container=""
+-    >
+-      {children}
+-    </div>
++    <TerminalWorkbenchVisibility value={visible}>
++      <PersistentWorkbenchPortal target={dock.target}>
++        <div
++          className={
++            visible
++              ? 'flex flex-1 min-w-0 min-h-0'
++              : retainBrowserGuestPaint
++                ? // Remove the invisible workbench from flex flow so the active page keeps full height.
++                  'absolute inset-0 flex opacity-0 pointer-events-none'
++                : 'hidden flex-1 min-w-0 min-h-0'
++          }
++          // Keep hidden paintable panes outside keyboard/accessibility navigation.
++          inert={!visible}
++          aria-hidden={!visible}
++          data-terminal-workbench-container=""
++        >
++          {children}
++        </div>
++      </PersistentWorkbenchPortal>
++    </TerminalWorkbenchVisibility>
+   )
+ }
+diff --git a/src/renderer/src/components/terminal/workbench/terminal-workbench-visibility.ts b/src/renderer/src/components/terminal/workbench/terminal-workbench-visibility.ts
+new file mode 100644
+index 0000000..198abd2
+--- /dev/null
++++ b/src/renderer/src/components/terminal/workbench/terminal-workbench-visibility.ts
+@@ -0,0 +1,3 @@
++import { createContext } from 'react'
++
++export const TerminalWorkbenchVisibility = createContext(true)
+diff --git a/src/renderer/src/i18n/locales/en.json b/src/renderer/src/i18n/locales/en.json
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -1,5 +1,14 @@
+ {
+   "codeMode": {
++    "theme": "Theme",
++    "chooseTheme": "Choose color theme…",
++    "browseThemeExtensions": "Browse theme extensions…",
++    "conversations": "Agent conversations",
++    "hideConversations": "Hide conversations",
++    "conversationProjectChanged": "The active conversation belongs to another workspace.",
++    "conversationHostChanged": "A visible conversation belongs to another host. Choose conversations on the same host as this Code project.",
++    "returnToConversations": "Return to Dravion to choose conversations",
++    "returnToProject": "Show this project’s conversations",
+     "recoverTitle": "Restart Code in this folder?",
+     "recoverDescription": "Code stopped unexpectedly. Restarting reopens the same folder and its saved backups. Recent edits that were not backed up may be lost.",
+     "recover": "Restart Code",
+diff --git a/src/renderer/src/i18n/locales/zh.json b/src/renderer/src/i18n/locales/zh.json
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -1,5 +1,14 @@
+ {
+   "codeMode": {
++    "theme": "主题",
++    "chooseTheme": "选择颜色主题…",
++    "browseThemeExtensions": "浏览并安装主题…",
++    "conversations": "智能体会话",
++    "hideConversations": "收起会话",
++    "conversationProjectChanged": "当前会话已切换到其他工作区。",
++    "conversationHostChanged": "当前显示的会话属于另一台主机，请选择与 Code 项目相同主机的会话。",
++    "returnToConversations": "返回 Dravion 选择会话",
++    "returnToProject": "显示此项目的会话",
+     "recoverTitle": "在当前文件夹重启 Code？",
+     "recoverDescription": "Code 意外停止。重启后会重新打开当前文件夹并读取已保存的备份；尚未备份的最近编辑可能丢失。",
+     "recover": "重启 Code",
+diff --git a/src/shared/code-workbench/code-server-api.ts b/src/shared/code-workbench/code-server-api.ts
+index 3413e98..e916c5d 100644
+--- a/src/shared/code-workbench/code-server-api.ts
++++ b/src/shared/code-workbench/code-server-api.ts
+@@ -29,7 +29,8 @@ export type CodeServerCommand =
+   | { kind: 'toggleSidebar' }
+   | { kind: 'refresh' }
+   | { kind: 'openFile'; path: string }
+-  | { kind: 'theme'; dark: boolean }
++  | { kind: 'selectTheme' }
++  | { kind: 'browseThemeExtensions' }
+   | { kind: 'saveAll' }
+   | { kind: 'assertClean' }
+ 

@@ -1,0 +1,818 @@
+--- before/apps/desktop-client/host/workspace-codex-accounts.ts
++++ after/apps/desktop-client/host/workspace-codex-accounts.ts
+@@ -9,6 +9,7 @@
+ import { canonicalCodexDirectory, codexLaunch, codexProfileArgs, readCodexAccount, safeCodexText, type CodexProcess } from "./codex-launch";
+ import { WorkspaceDesktopData } from "./workspace-data";
+ import { HostError, type Params } from "./runtime";
++import { codexLoginLink } from "../shared/login-links";
+ 
+ export interface CodexAccountOptions {
+   process?: CodexProcess; environment?: () => NodeJS.ProcessEnv; now?: () => Date; changed?: () => void;
+@@ -22,7 +23,7 @@
+   readonly process: CodexProcess;
+   private readonly environment: () => NodeJS.ProcessEnv;
+   private readonly active = new Map<string, { controller: AbortController; done: Promise<unknown> }>();
+-  private readonly links = new Map<string, { authorizationURL?: "https://auth.openai.com/codex/device"; userCode?: string }>();
++  private readonly links = new Map<string, { authorizationURL?: string; userCode?: string }>();
+   private closing?: Promise<void>;
+   constructor(readonly data: WorkspaceDesktopData, private readonly works: () => WorkspaceWork[], private readonly options: CodexAccountOptions = {}) {
+     this.process = options.process ?? runProcess; this.environment = options.environment ?? childEnvironment;
+@@ -83,7 +84,7 @@
+       plan: "unknown", planSource: "unknown", planObservedAt: undefined });
+   }
+   private async inspect(id: string, signal: AbortSignal): Promise<CodexAccount> {
+-    const account = this.get(id), launch = this.launch(this.binding(account), this.data.database.root);
++    const account = this.get(id), launch = this.launch(this.binding(account), account.configDir);
+     const status = await this.process({ ...launch, args: [...codexProfileArgs(), "login", "status"], timeoutMs: 8000, maxBytes: 16_384, signal });
+     if (signal.aborted) throw new ProcessError("检测已取消。", "cancelled");
+     const message = (status.stdout + "\n" + status.stderr).trim();
+@@ -102,15 +103,16 @@
+       identityKey: observed.identityKey, identityLabel: observed.identityLabel, identitySource: observed.identitySource,
+       identityRevision: current.identityRevision + (current.identityKey !== observed.identityKey ? 1 : 0),
+       plan: observed.plan, planSource: observed.planSource, planObservedAt: observed.plan !== "unknown" ? this.stamp() : undefined,
++      lastError: current.lastError && ["authentication", "configuration"].includes(current.lastError.kind) ? undefined : current.lastError,
+       ...(changed ? { status: "paused", lastSuccessAt: undefined, lastError: { kind: "authentication", at: this.stamp(), message: "官方身份发生变化；旧会话已失效，请核对后恢复。" } } : {}) };
+     this.save(next); return next;
+   }
+-  private operate(id: string, action: Operation["action"], duringExecution = false, signal?: AbortSignal): Promise<CodexAccount> {
++  private operate(id: string, action: Operation["action"], duringExecution = false, signal?: AbortSignal, loginMethod: "browser" | "device" = "browser"): Promise<CodexAccount> {
+     this.assertOpen();
+     const account = this.get(id);
+     if (!duringExecution) this.idle(account);
+     if (this.authBusy(account)) throw new HostError("此身份已有认证操作。", 409);
+-    const launch = this.launch(this.binding(account), this.data.database.root);
++    const launch = this.launch(this.binding(account), account.configDir);
+     const controller = new AbortController(), abort = () => controller.abort();
+     signal?.addEventListener("abort", abort, { once: true }); if (signal?.aborted) controller.abort();
+     const operation: Operation = { state: "running", action, accountKey: codexLeaseKey(account) };
+@@ -122,14 +124,14 @@
+       let confirmed = false;
+       try {
+         if (action !== "check") {
+-          const result = await this.process({ ...launch, args: [...codexProfileArgs(), ...(action === "login" ? ["login", "--device-auth"] : ["logout"])],
++          const result = await this.process({ ...launch, args: [...codexProfileArgs(), ...(action === "login" ? ["login", ...(loginMethod === "device" ? ["--device-auth"] : [])] : ["logout"])],
+             signal: controller.signal, timeoutMs: action === "login" ? 300_000 : 15_000, maxBytes: 65_536,
+             onLine: line => {
+               if (action !== "login" || controller.signal.aborted) return;
+               const previous = this.links.get(id) ?? {};
+-              const url = /https:\/\/auth\.openai\.com\/codex\/device(?=$|\s)/.test(line);
+-              const code = /\b[A-Z0-9]{4,8}-[A-Z0-9]{4,8}\b/.exec(line)?.[0];
+-              if (url || code) { this.links.set(id, { ...previous, ...(url ? { authorizationURL: "https://auth.openai.com/codex/device" } : {}), ...(code ? { userCode: code } : {}) }); this.options.changed?.(); }
++              const authorizationURL = codexLoginLink(line);
++              const code = loginMethod === "device" ? /\b[A-Z0-9]{4,8}-[A-Z0-9]{4,8}\b/.exec(line)?.[0] : undefined;
++              if (authorizationURL || code) { this.links.set(id, { ...previous, ...(authorizationURL ? { authorizationURL } : {}), ...(code ? { userCode: code } : {}) }); this.options.changed?.(); }
+             } });
+           confirmed = true;
+           if (result.code !== 0) throw new HostError("官方认证操作未成功，请重新检测。", 409);
+@@ -172,7 +174,7 @@
+       if (this.list().some(other => inside(other.configDir, configDir) || inside(configDir, other.configDir))) throw new HostError("该 Codex 目录已接入或与其他账号重叠，符号链接不能重复接入。", 409);
+       const account: CodexAccount = { id, name: input.name, hostID: this.data.database.workspaceID, configDir, binaryPath: input.binaryPath,
+         configRevision: 1, identityRevision: 1, identitySource: "unknown", status: "enabled", auth: "signed_out", plan: "unknown", planSource: "unknown", createdAt: this.stamp() };
+-      this.launch(this.binding(account), this.data.database.root);
++      this.launch(this.binding(account), account.configDir);
+       this.data.database.atomic(() => {
+         this.save(account);
+         this.data.updateState(state => ({ ...state, connections: [...state.connections, {
+@@ -195,7 +197,9 @@
+       this.data.database.atomic(() => { this.invalidate(account); this.data.database.remove(operationKind, id); });
+       return this.check(id);
+     }
+-    z.object({ id: codexAccountID }).strict().parse(raw);
++    let loginMethod: "browser" | "device" = "browser";
++    if (method === "codex.account.login") loginMethod = z.object({ id: codexAccountID, method: z.enum(["browser", "device"]).default("browser") }).strict().parse(raw).method;
++    else z.object({ id: codexAccountID }).strict().parse(raw);
+     if (method === "codex.account.check") return this.check(id);
+     if (method === "codex.account.cancel") {
+       const active = this.active.get(id);
+@@ -208,7 +212,7 @@
+       if (account.status === "archived") throw new HostError("请先恢复账号管理。", 409);
+       const action = method.endsWith("logout") ? "logout" : "login";
+       // The operation persists its failure and unconfirmed state; request returns the live login projection.
+-      void this.operate(id, action).catch(() => undefined);
++      void this.operate(id, action, false, undefined, loginMethod).catch(() => undefined);
+       return { started: true, action, configDir: account.configDir };
+     }
+     throw new HostError("未知 Codex 账号命令。", 404);
+--- before/apps/desktop-client/host/codex-launch.ts
++++ after/apps/desktop-client/host/codex-launch.ts
+@@ -14,7 +14,7 @@
+   "CHATGPT_BASE_URL", "CODEX_CHATGPT_BASE_URL", "CODEX_RS_AUTH_BASE_URL", "CODEX_RS_CHATGPT_BASE_URL"] as const;
+ export const codexProfile = { forced_login_method: "chatgpt", cli_auth_credentials_store: "file", model_provider: "openai" } as const;
+ export const codexConfigArgs = (config: Record<string, unknown>): string[] => Object.entries(config).flatMap(([key, value]) => ["-c", `${key}=${JSON.stringify(value)}`]);
+-export const codexProfileArgs = () => codexConfigArgs(codexProfile);
++export const codexProfileArgs = () => codexConfigArgs({ ...codexProfile, project_root_markers: [".git"] });
+ export const CODEX_EXTENSION_FEATURES = ["apps", "plugins", "remote_plugin", "multi_agent", "hooks", "memories", "goals",
+   "skill_mcp_dependency_install", "tool_suggest", "sleep_tool", "daemon_auto_start", "browser_use", "browser_use_external", "computer_use"];
+ export const codexFeatureArgs = (names: string[], enabled = false) => codexConfigArgs(Object.fromEntries(names.map(name => ["features." + name, enabled])));
+@@ -58,10 +58,17 @@
+   const conflicts = CODEX_AUTH_ENV.filter(key => !!parent[key]);
+   if (conflicts.length) throw new HostError("Codex 订阅认证来源冲突：" + conflicts.join("、"), 409, "CODEX_AUTH_CONFLICT");
+   checkProfile(join(canonical, "config.toml"));
+-  for (let directory = realpathSync(cwd); ; directory = dirname(directory)) {
++  const workingDirectory = realpathSync(cwd);
++  let projectRoot = workingDirectory;
++  for (let directory = workingDirectory; ; directory = dirname(directory)) {
++    if (existsSync(join(directory, ".git"))) { projectRoot = directory; break; }
++    if (directory === parse(directory).root) break;
++  }
++  // Match the pinned project discovery boundary; HOME is not a project config layer.
++  for (let directory = workingDirectory; ; directory = dirname(directory)) {
+     const file = join(directory, ".codex", "config.toml");
+     if (existsSync(file)) throw new HostError("项目含有 Codex 配置覆盖，无法证明独立官方认证；本次未启动。", 409, "CODEX_AUTH_CONFLICT");
+-    if (directory === parse(directory).root) break;
++    if (directory === projectRoot) break;
+   }
+   const env: NodeJS.ProcessEnv = { ...parent, CODEX_HOME: canonical };
+   // Only the selected home and approved network environment survive parent session transport overrides.
+--- before/apps/desktop-client/host/workspace-claude-accounts.ts
++++ after/apps/desktop-client/host/workspace-claude-accounts.ts
+@@ -132,17 +132,18 @@
+     const next: ClaudeAccount = { ...current, auth: "observed", authMethod: auth.authMethod, checkedAt: this.stamp(),
+       identityKey: auth.identityKey, identityLabel: auth.identityLabel, identitySource: auth.identitySource,
+       identityRevision: current.identityRevision + (current.identityKey !== auth.identityKey ? 1 : 0),
++      lastError: current.lastError && ["authentication", "configuration"].includes(current.lastError.kind) ? undefined : current.lastError,
+       ...(changed ? { status: "paused", lastSuccessAt: undefined, lastError: { kind: "authentication", message: "官方身份发生变化；旧会话已失效，请核对后明确恢复。", at: this.stamp() } } : {}),
+       ...(auth.plan ? { plan: auth.plan, planSource: "cli", planObservedAt: this.stamp() } : {}) };
+     this.saveObservation(next); return next;
+   }
+-  async check(id: string, directory = this.data.database.root, duringExecution = false): Promise<ClaudeAccount> {
++  async check(id: string, directory?: string, duringExecution = false): Promise<ClaudeAccount> {
+     this.assertOpen();
+     const account = this.get(id);
+     if (!duringExecution) this.idle(account);
+     if (this.authenticationBusy(account)) throw new HostError("该身份的认证操作仍在运行或尚未确认结束。", 409);
+     const controller = new AbortController();
+-    const done = Promise.resolve().then(() => this.checkStatus(account, directory, controller.signal))
++    const done = Promise.resolve().then(() => this.checkStatus(account, directory ?? account.configDir, controller.signal))
+       .finally(() => { this.checking.delete(id); this.options.changed?.(); });
+     this.checking.set(id, { controller, done, accountKey: claudeLeaseKey(account) });
+     return done;
+@@ -225,7 +226,7 @@
+     if (method === "claude.account.login" || method === "claude.account.logout") {
+       z.object({ id: claudeAccountID }).strict().parse(raw); this.idle(account);
+       if (account.status === "archived") throw new HostError("请先恢复账号管理。", 409);
+-      const launch = this.launch(this.binding(account), this.data.database.root);
++      const launch = this.launch(this.binding(account), account.configDir);
+       const action = method.endsWith("logout") ? "logout" : "login", controller = new AbortController();
+       const operation = { state: "running", action, at: this.stamp(), accountKey: claudeLeaseKey(account) } satisfies AuthOperation;
+       this.data.database.atomic(() => this.data.database.put("work:claude-auth", id, operation));
+@@ -277,7 +278,8 @@
+     throw new HostError("未知 Claude 账号命令。", 404);
+   }
+   models(id: string): string[] {
+-    const model = claudeDefaultModel(this.binding(this.get(id)), this.data.database.root, this.environment());
++    const account = this.get(id);
++    const model = claudeDefaultModel(this.binding(account), account.configDir, this.environment());
+     return model ? [model, ""] : [""];
+   }
+   settled(work: WorkspaceWork, result: ExecutionResult): void {
+--- before/apps/desktop-client/host/workspace-translation.ts
++++ after/apps/desktop-client/host/workspace-translation.ts
+@@ -2,7 +2,7 @@
+ import { z } from "zod";
+ import type { ExecutionBinding, ExecutionResult, PostWork, WorkspaceWork } from "@dravion/workspace-core";
+ import type { WorkspaceHost } from "@dravion/runtime-host/workspace";
+-import { defaultTranslationSettings, protectTranslation, restoreTranslation, translationPrompt, translationPurpose,
++import { defaultTranslationSettings, needsTranslation, protectTranslation, restoreTranslation, translationPrompt, translationPurpose,
+   translationSettingsSchema, type TranslationResult, type TranslationSettings } from "../shared/translation";
+ import type { NativeMessage } from "../shared/native-snapshot";
+ import { WorkspaceDesktopData } from "./workspace-data";
+@@ -10,7 +10,7 @@
+ import { workspaceFingerprint } from "./workspace-identity";
+ import { HostError, type Params } from "./runtime";
+ 
+-type Record = TranslationResult & { cacheKey: string; sourceMessageID?: string; binding: ExecutionBinding };
++type Record = TranslationResult & { cacheKey: string; sourceMessageID?: string; binding?: ExecutionBinding };
+ const text = z.string().min(1).max(32_000).refine(value => !!value.trim());
+ const TRANSLATION_TIMEOUT_SECONDS = 120;
+ export class WorkspaceTranslation {
+@@ -21,7 +21,7 @@
+     const id = request.commandID.startsWith("translation:") ? request.commandID.slice(12) : undefined;
+     if (!id) return undefined;
+     const record = this.record(id);
+-    if (request.employeeID !== record.employeeID || request.channelID !== "translation:" + id) throw new HostError("翻译归属不一致。", 409);
++    if (!record.binding || request.employeeID !== record.employeeID || request.channelID !== "translation:" + id) throw new HostError("翻译归属不一致。", 409);
+     return record.binding;
+   }
+   private record(id: string): Record {
+@@ -31,8 +31,8 @@
+   }
+   private supported(employeeID: string) {
+     const role = this.admission.role(employeeID), connection = this.admission.connection(role.connectionID);
+-    if (!connection.claudeAccountID && !(connection.kind === "deepseek-harness" && connection.transport === "dshLocal")) {
+-      throw new HostError("翻译请选择已登录的 Claude 账号员工或本地 DSH 员工；这些连接支持关闭全部工具。", 409);
++    if (!connection.claudeAccountID && !connection.codexAccountID && !(connection.kind === "deepseek-harness" && connection.transport === "dshLocal")) {
++      throw new HostError("翻译请选择已登录的 Claude、Codex 账号员工或本地 DSH 员工；这些连接支持关闭全部工具。", 409);
+     }
+     return role;
+   }
+@@ -104,6 +104,13 @@
+     const existing = this.data.objects<Record>("translation").findLast(record => record.cacheKey === cacheKey);
+     if (existing && (!input.retry || ["queued", "running", "completed", "unconfirmed"].includes(this.view(existing).state))) return this.view(existing);
+     const id = randomUUID(), commandID = "translation:" + id;
++    if (!needsTranslation(input.text, from, to)) {
++      const record: Record = { id, channelID: input.channelID, purpose: input.purpose, original: input.text, translated: input.text,
++        from, to, employeeID: role.id, model: role.model, createdAt: new Date().toISOString(), state: "completed", cacheKey,
++        ...(input.messageID ? { sourceMessageID: input.messageID } : {}) };
++      this.data.database.atomic(() => this.data.putObject("translation", id, record));
++      return this.view(record);
++    }
+     const normal = this.admission.freeze({ commandID, channelID: input.channelID, employeeID: role.id, text: input.text, completionPolicy: "turn" });
+     this.admission.authorizeGrant(normal);
+     const prompt = translationPrompt(input.text, from, to);
+--- before/apps/desktop-client/shared/translation.ts
++++ after/apps/desktop-client/shared/translation.ts
+@@ -17,9 +17,17 @@
+ export function protectTranslation(text: string) {
+   if (/⟦DV_KEEP_\d+⟧/u.test(text)) throw new Error("文本包含翻译保留标记，请移除该标记后重试。");
+   const values: string[] = [];
+-  const pattern = /```[^]*?```|~~~[^]*?~~~|`+[^`\n]+`+|https?:\/\/[^\s<>\])，。；！？]+|(?:[A-Za-z]:\\|\/(?:Users|home|tmp|var|etc|usr|opt|workspace)\/|\.\.?\/)[^\s<>\])，。；！？]+|!?\[[^\]\n]*\]\([^\n)]*\)|(?:@|＠)[\p{L}\p{N}_.:-]+|\[(?:image|file|attachment)[^\]\n]*\]/gu;
++  const pattern = /```[^]*?```|~~~[^]*?~~~|`+[^`\n]+`+|<pasted-text\b[^>]*>[^]*?<\/pasted-text>|<attached-(?:image|file)\b[^>]*\/\s*>|https?:\/\/[^\s<>\])，。；！？]+|(?:[A-Za-z]:\\|\/(?:Users|home|tmp|var|etc|usr|opt|workspace)\/|\.\.?\/)[^\s<>\])，。；！？]+|!?\[[^\]\n]*\]\([^\n)]*\)|(?:@|＠)[\p{L}\p{N}_.:-]+|\[(?:image|file|attachment)[^\]\n]*\]/gu;
+   const masked = text.replace(pattern, value => { const index = values.push(value) - 1; return `⟦DV_KEEP_${index}⟧`; });
+   return { masked, values };
++}
++export function needsTranslation(text: string, from: TranslationResult["from"], to: TranslationResult["to"]): boolean {
++  if (from === to) return false;
++  const prose = protectTranslation(text).masked.replace(/⟦DV_KEEP_\d+⟧/gu, "");
++  if (!/\p{L}/u.test(prose)) return false;
++  if (from.startsWith("zh") && to === "en") return /\p{Script=Han}/u.test(prose);
++  if (from === "en" && to.startsWith("zh")) return /[A-Za-z]{2}/u.test(prose);
++  return true;
+ }
+ export function restoreTranslation(text: string, values: string[]): string {
+   const matches = [...text.matchAll(/⟦DV_KEEP_(\d+)⟧/gu)].map(match => Number(match[1]));
+--- before/apps/desktop-client/shared/codex-accounts.ts
++++ after/apps/desktop-client/shared/codex-accounts.ts
+@@ -1,6 +1,7 @@
+ import { z } from "zod";
+ import { claudeAccountSchema, claudeFailureSchema } from "./claude-accounts";
+ import { codexAuthSchema } from "./codex-auth";
++import { codexLoginLink } from "./login-links";
+ 
+ export const codexAccountID = z.string().uuid();
+ export const codexFailureSchema = claudeFailureSchema.extend({
+@@ -27,7 +28,7 @@
+   accounts: z.array(codexAccountSchema.extend({
+     busy: z.boolean(), duplicateOf: codexAccountID.optional(), quota: z.literal("unknown"),
+     login: z.enum(["idle", "running", "unconfirmed"]),
+-    authorizationURL: codexAuthSchema.shape.authorizationURL,
++    authorizationURL: z.string().max(8192).refine(value => codexLoginLink(value) === value).optional(),
+     userCode: codexAuthSchema.shape.userCode,
+     reportedTokens: z.number().int().nonnegative(), unreportedCalls: z.number().int().nonnegative(),
+   }).strict()),
+--- before/apps/desktop-client/shared/login-links.ts
++++ after/apps/desktop-client/shared/login-links.ts
+@@ -1,4 +1,25 @@
+ /** Only official authorization pages may become clickable CLI output. Links live in memory until login ends. */
++export function codexLoginLink(text: string): string | undefined {
++  for (const match of text.matchAll(/https:\/\/[^\s<>"\x1b]+/g)) {
++    if (match[0].length > 8192) continue;
++    let url: URL;
++    try { url = new URL(match[0]); } catch { continue; }
++    if (url.origin !== "https://auth.openai.com" || url.username || url.password || url.port || url.hash) continue;
++    if (url.pathname === "/codex/device" && !url.search) return url.href;
++    if (url.pathname !== "/oauth/authorize" || url.searchParams.get("response_type") !== "code"
++      || url.searchParams.get("code_challenge_method") !== "S256" || !url.searchParams.get("code_challenge")
++      || !url.searchParams.get("state") || !url.searchParams.get("client_id")) continue;
++    const keys = [...url.searchParams.keys()];
++    if (new Set(keys).size !== keys.length) continue;
++    let callback: URL;
++    try { callback = new URL(url.searchParams.get("redirect_uri") ?? ""); } catch { continue; }
++    if (callback.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(callback.hostname)
++      || !callback.port || callback.pathname !== "/auth/callback" || callback.username || callback.password || callback.search || callback.hash) continue;
++    return url.href;
++  }
++  return undefined;
++}
++
+ export function claudeLoginLink(text: string): string | undefined {
+   for (const match of text.matchAll(/https:\/\/[^\s<>"\x1b]+/g)) {
+     if (match[0].length > 4096) continue;
+--- before/apps/desktop-client/renderer/CodexAccountsPanel.tsx
++++ after/apps/desktop-client/renderer/CodexAccountsPanel.tsx
+@@ -11,13 +11,18 @@
+ 
+ export function CodexAccountsPanel({ snapshot }: { snapshot: NativeSnapshot }) {
+   const [selectedID, setSelectedID] = useState(""), [adding, setAdding] = useState(false);
++  const action = useAction();
+   const data = snapshot.codexAccounts;
+   if (!data) return null;
+   const selected = data.accounts.find(account => account.id === selectedID) ?? data.accounts.find(account => account.status !== "archived") ?? data.accounts[0];
+   return <section className="dv-claude-accounts" aria-label="Codex 账号">
+     <header className="dv-heading"><div><h3>Codex 账号</h3><p>每个账号独立登录。员工和生图区使用对应的账号连接。</p></div>
+       <button className={button} disabled={snapshot.fixture} aria-expanded={adding} onClick={() => setAdding(!adding)}><Plus size={14} />{adding ? "收起添加" : "添加 Codex 账号"}</button></header>
+-    {adding && <CodexAccountForm onSaved={id => { setSelectedID(id); setAdding(false); }} />}
++    {adding && <CodexAccountForm onSaved={(id, login) => {
++      setSelectedID(id); setAdding(false);
++      void action.act(() => command(login ? "codex.account.login" : "codex.account.check", { id }), login ? "已启动官方授权，请在浏览器完成登录。" : "已检测账号，请核对身份。");
++    }} />}
++    {action.status}
+     {data.accounts.length ? <div className="dv-claude-workspace"><nav className="dv-claude-directory" aria-label="选择 Codex 账号">
+       {data.accounts.map(account => <button key={account.id} className={"dv-claude-account " + (selected?.id === account.id ? "is-selected" : "")}
+         aria-current={selected?.id === account.id ? "true" : undefined} onClick={() => setSelectedID(account.id)}>
+@@ -27,14 +32,14 @@
+       : <Empty>还没有独立 Codex 账号。添加后通过 ChatGPT 官方页面登录。</Empty>}
+   </section>;
+ }
+-function CodexAccountForm({ onSaved }: { onSaved(id: string): void }) {
++function CodexAccountForm({ onSaved }: { onSaved(id: string, login: boolean): void }) {
+   const [existing, setExisting] = useState(false);
+-  return <div className="dv-claude-editor"><h4>添加 Codex 账号</h4><Form label="添加账号" submit={async data => {
++  return <div className="dv-claude-editor"><h4>添加 Codex 账号</h4><Form label={existing ? "接入账号" : "添加并登录"} submit={async data => {
+     const input = createCodexAccountSchema.parse({ name: value(data, "name"), binaryPath: value(data, "binaryPath"),
+       ...(existing ? { configDir: value(data, "configDir") } : {}) });
+     const result = object(await command("codex.account.create", input)), id = label(result.id);
+     if (!id) throw new Error("宿主未返回账号标识，请重新读取后核对。");
+-    onSaved(id);
++    onSaved(id, !existing);
+   }}><div className="dv-grid">
+     <Field title="账号昵称"><input name="name" required maxLength={80} placeholder="例如：日常账号" /></Field>
+     <Field title="Codex CLI 路径"><input name="binaryPath" required defaultValue="codex" maxLength={4096} spellCheck={false} /></Field>
+@@ -52,7 +57,7 @@
+   const employees = snapshot.state.roles.filter(role => connections.includes(role.connectionID));
+   return <div className="dv-claude-detail" data-codex-account-id={account.id}>
+     <div className="dv-claude-detail-heading"><div><h4>{account.name}</h4><p>{account.identityLabel || "身份未核实"}</p></div></div>
+-    <div className="dv-claude-statuses"><span>{authNames[account.auth]}</span><span>{archived ? "已归档" : account.status === "paused" ? "新增调用已暂停" : "管理已启用"}</span><span>{account.busy ? "正在占用" : "当前无占用"}</span></div>
++    <div className="dv-claude-statuses"><span>{account.login === "running" ? "认证处理中" : authNames[account.auth]}</span><span>{archived ? "已归档" : account.status === "paused" ? "新增调用已暂停" : "管理已启用"}</span><span>{account.busy ? "正在占用" : "当前无占用"}</span></div>
+     {account.duplicateOf && <Notice>这个目录与另一账号档案使用相同身份，共用调用名额。</Notice>}
+     <dl className="dv-claude-facts"><div><dt>官方套餐</dt><dd>{account.plan === "unknown" ? "未知" : account.plan}</dd><small>登录成功不代表额度充足</small></div>
+       <div><dt>生图剩余次数</dt><dd>未知</dd><small>以官方生图回执为准</small></div>
+@@ -61,15 +66,16 @@
+     <div className="dv-claude-directory-path"><span>当前账号配置目录</span><code>{account.configDir}</code><small>CLI：{account.binaryPath}</small></div>
+     {account.lastError && <Notice>{account.lastError.message}</Notice>}
+     <div className="dv-actions">{archived ? <button className={button} disabled={unavailable} onClick={() => void run("status", { status: "paused" })}>恢复管理</button> : <>
+-      <button className={button} disabled={unavailable} onClick={() => void run("login")}>使用 ChatGPT 登录</button>
++      <button className={button} disabled={unavailable} onClick={() => void run("login")}>使用 ChatGPT 官方授权</button>
++      <button className={button} disabled={unavailable} onClick={() => void run("login", { method: "device" })}>使用设备码登录</button>
+       <button className={button} disabled={unavailable} onClick={() => void run("check")}>检测登录</button>
+       <button className={button} disabled={busy || account.status !== "enabled" && account.busy} onClick={() => void run("status", { status: account.status === "enabled" ? "paused" : "enabled" })}>{account.status === "enabled" ? "暂停新增调用" : "恢复新增调用"}</button>
+       <button className={button} disabled={unavailable} onClick={() => void run("logout")}>退出登录</button>
+       <button className={button} disabled={unavailable} onClick={() => void run("status", { status: "archived" })}>归档管理</button>
+     </>}{account.login === "running" && <button className={button} disabled={busy} onClick={() => void run("cancel")}>取消认证</button>}</div>
+     {account.login === "running" && <Notice>等待官方授权完成，完成后将更新此账号的登录状态。</Notice>}
+-    {account.login === "running" && account.authorizationURL && account.userCode && <div className="dv-device-code">
+-      <p>在官方页面输入本次设备码：<strong>{account.userCode}</strong></p>
++    {account.login === "running" && account.authorizationURL && <div className="dv-device-code">
++      {account.userCode ? <p>在官方页面输入本次设备码：<strong>{account.userCode}</strong></p> : <p>在浏览器中选择 ChatGPT 账号并完成授权。</p>}
+       <a className={button} href={account.authorizationURL} target="_blank" rel="noreferrer"><ExternalLink size={14} />打开 ChatGPT 授权页面</a></div>}
+     {account.login === "unconfirmed" && <div className="dv-claude-recovery"><Notice>上次认证操作尚未确认结束，请核对上方目录对应的外部进程。</Notice>
+       <label><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />我已确认外部认证进程结束</label>
+--- before/apps/desktop-client/renderer/ClaudeAccountsPanel.tsx
++++ after/apps/desktop-client/renderer/ClaudeAccountsPanel.tsx
+@@ -29,6 +29,7 @@
+ function AccountManager({ snapshot, data }: { snapshot: NativeSnapshot; data: ClaudeAccountsSnapshot }) {
+   const [selectedID, setSelectedID] = useState("");
+   const [adding, setAdding] = useState(false);
++  const action = useAction();
+   const selected = data.accounts.find(account => account.id === selectedID)
+     ?? data.accounts.find(account => account.status !== "archived") ?? data.accounts[0];
+   return <section className="dv-claude-accounts" aria-label="Claude 账号">
+@@ -37,7 +38,11 @@
+         <Plus size={14} />{adding ? "收起添加" : "添加 Claude 账号"}
+       </button></header>
+     {snapshot.fixture && <Notice>这是隔离预览，账号操作与模型运行均不可用。</Notice>}
+-    {adding && !snapshot.fixture && <AccountForm onSaved={id => { setSelectedID(id); setAdding(false); }} />}
++    {adding && !snapshot.fixture && <AccountForm onSaved={(id, login) => {
++      setSelectedID(id); setAdding(false);
++      void action.act(() => command(login ? "claude.account.login" : "claude.account.check", { id }), login ? "已启动官方授权，请在浏览器完成登录。" : "已检测账号，请核对身份。");
++    }} />}
++    {action.status}
+     {!data.accounts.length ? <Empty>还没有接入 Claude 账号。添加时可创建独立目录，或接入本机已有的登录目录。</Empty>
+       : <div className="dv-claude-workspace">
+         <nav className="dv-claude-directory" aria-label="选择 Claude 账号">{data.accounts.map(account =>
+@@ -51,18 +56,18 @@
+   </section>;
+ }
+ 
+-function AccountForm({ account, onSaved }: { account?: Account; onSaved(id: string): void }) {
++function AccountForm({ account, onSaved }: { account?: Account; onSaved(id: string, login: boolean): void }) {
+   const [directoryMode, setDirectoryMode] = useState(account ? "existing" : "new");
+   return <div className="dv-claude-editor">
+     <h4>{account ? "编辑账号档案" : "添加 Claude 账号"}</h4>
+-    <Form label={account ? "保存账号" : "添加账号"} submit={async data => {
++    <Form label={account ? "保存账号" : directoryMode === "new" ? "添加并登录" : "接入账号"} submit={async data => {
+       const input = createClaudeAccountSchema.parse({ name: value(data, "name"), binaryPath: value(data, "binaryPath"),
+         plan: value(data, "plan"), ...(directoryMode === "existing" ? { configDir: value(data, "configDir") } : {}) });
+       const result = object(await command(account ? "claude.account.update" : "claude.account.create",
+         account ? { ...input, id: account.id, expectedRevision: account.configRevision } : input));
+       const id = label(result.id);
+       if (!id) throw new Error("宿主未返回账号档案，请重新读取后核对。");
+-      onSaved(id);
++      onSaved(id, !account && directoryMode === "new");
+     }}>
+       <div className="dv-grid">
+         <Field title="账号昵称"><input name="name" required maxLength={80} defaultValue={account?.name ?? ""} placeholder="例如：日常账号" /></Field>
+@@ -76,7 +81,7 @@
+       </div>
+       {directoryMode === "existing" ? <Field title="已有配置目录的绝对路径" hint="原地引用，不搬动登录与会话。macOS / Linux 目录须归当前用户所有，权限为 0700。">
+         <input name="configDir" required maxLength={4096} defaultValue={account?.configDir ?? ""} placeholder="/Users/你的用户名/.claude" spellCheck={false} />
+-      </Field> : <p className="dv-claude-hint">保存时在本机数据目录内创建稳定的独立目录；修改昵称不会移动它。保存后可核对完整路径，再发起官方登录。</p>}
++      </Field> : <p className="dv-claude-hint">创建独立账号目录后打开 Claude 官方授权，使用你的 Pro 或 Max 订阅登录。</p>}
+       {account && <p className="dv-claude-hint">修改目录或 CLI 路径会使旧身份绑定失效，需要重新检测登录。</p>}
+     </Form>
+   </div>;
+--- before/apps/desktop-client/renderer/ClaudeAccountsPanel.test.tsx
++++ after/apps/desktop-client/renderer/ClaudeAccountsPanel.test.tsx
+@@ -111,14 +111,16 @@
+     await render(); await click(button("添加 Claude 账号"));
+     field<HTMLInputElement>("name").value = "新账号";
+     await submit(field("name").closest("form")!);
+-    expect(fixture.command).toHaveBeenLastCalledWith("claude.account.create", { name: "新账号", binaryPath: "claude", plan: "unknown" });
++    expect(fixture.command).toHaveBeenCalledWith("claude.account.create", { name: "新账号", binaryPath: "claude", plan: "unknown" });
++    expect(fixture.command).toHaveBeenLastCalledWith("claude.account.login", { id: accountID });
+     await click(button("添加 Claude 账号"));
+     field<HTMLInputElement>("name").value = "已有账号";
+     await act(async () => { field<HTMLSelectElement>("directoryMode").value = "existing"; field("directoryMode").dispatchEvent(new Event("change", { bubbles: true })); });
+     field<HTMLInputElement>("configDir").value = "/fixture/existing";
+     await submit(field("name").closest("form")!);
+-    expect(fixture.command).toHaveBeenLastCalledWith("claude.account.create", { name: "已有账号", binaryPath: "claude", plan: "unknown", configDir: "/fixture/existing" });
+-    expect(fixture.command).toHaveBeenCalledTimes(2);
++    expect(fixture.command).toHaveBeenCalledWith("claude.account.create", { name: "已有账号", binaryPath: "claude", plan: "unknown", configDir: "/fixture/existing" });
++    expect(fixture.command).toHaveBeenLastCalledWith("claude.account.check", { id: accountID });
++    expect(fixture.command).toHaveBeenCalledTimes(4);
+   });
+ 
+   it("keeps pause and authentication cancellation available while an account is busy", async () => {
+--- before/apps/desktop-client/renderer/translation.tsx
++++ after/apps/desktop-client/renderer/translation.tsx
+@@ -1,26 +1,26 @@
+-import { useEffect, useRef, useState, type ReactNode } from "react";
++import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+ import { Languages, Loader2 } from "lucide-react";
+ import type { NativeSnapshot } from "../shared/native-snapshot";
+-import { defaultTranslationSettings, translationLanguages, translationResultSchema, translationSettingsSchema, type TranslationResult } from "../shared/translation";
++import { defaultTranslationSettings, needsTranslation, translationLanguages, translationResultSchema, translationSettingsSchema, type TranslationResult } from "../shared/translation";
+ import { command, useDesktopSnapshot } from "./api";
+ import { button, Field, Form } from "./controls";
+ import "./translation.css";
+ 
+-export function TranslationSettingsPanel({ snapshot }: { snapshot: NativeSnapshot }) {
++export function TranslationSettingsPanel({ snapshot, expanded = false }: { snapshot: NativeSnapshot; expanded?: boolean }) {
+   const settings = snapshot.translationSettings ?? defaultTranslationSettings;
+   const eligible = snapshot.state.roles.filter(role => {
+     const connection = snapshot.state.connections.find(c => c.id === role.connectionID);
+-    return role.enabled && !role.paused && (connection?.claudeAccountID || connection?.transport === "dshLocal");
++    return role.enabled && !role.paused && (connection?.claudeAccountID || connection?.codexAccountID || connection?.transport === "dshLocal");
+   });
+-  return <details className="dv-translation-settings"><summary><Languages size={17} /> 双向翻译 <small>{settings.enabled ? "已开启" : "已关闭"}</small></summary>
+-    <p>用你熟悉的语言写消息，预览译文后发送。回复可以自动翻译，并随时切回原文。翻译会占用所选员工的模型调用额度。</p>
++  return <details className="dv-translation-settings" open={expanded || undefined}><summary><Languages size={17} /> 双向翻译 <small>{settings.enabled ? "已开启" : "已关闭"}</small></summary>
++    <p>发送时自动翻译成 AI 使用的语言，回复完成后译回你的语言。原文始终保留，翻译失败时消息不会发送。翻译会使用所选员工的模型额度。</p>
+     <Form key={JSON.stringify(settings)} label="保存翻译设置" submit={data => command("translation.settings", translationSettingsSchema.parse({
+       enabled: data.get("enabled") === "on", employeeID: String(data.get("employeeID") ?? ""),
+       userLanguage: data.get("userLanguage"), aiLanguage: data.get("aiLanguage"), autoReplies: data.get("autoReplies") === "on",
+     }))}>
+       <label><input name="enabled" type="checkbox" defaultChecked={settings.enabled} />开启翻译</label>
+       <div className="dv-grid"><Field title="翻译员工" hint="使用该员工当前模型与账号，受原时段和并发规则约束。">
+-        <select name="employeeID" defaultValue={settings.employeeID}><option value="">请选择 Claude 账号或本地 DSH 员工</option>
++        <select name="employeeID" defaultValue={settings.employeeID}><option value="">请选择 Claude、Codex 或本地 DSH 员工</option>
+           {eligible.map(role => <option key={role.id} value={role.id}>{role.name} · {role.model || "客户端默认"}</option>)}
+           {settings.employeeID && !eligible.some(role => role.id === settings.employeeID) && <option value={settings.employeeID}>原翻译员工当前不可用</option>}
+         </select></Field>
+@@ -44,7 +44,7 @@
+   const start = async (retry = false) => {
+     if (running.current) return;
+     const current = generation.current;
+-    running.current = true; setStarting(true); setError(""); setReadError("");
++    running.current = true; setStarting(true); setResult(undefined); setError(""); setReadError("");
+     try {
+       const next = translationResultSchema.parse(await command("translation.request", { ...input, retry }));
+       if (current === generation.current) setResult(next);
+@@ -94,23 +94,56 @@
+     <button type="button" disabled={!confirmed} onClick={() => void translation.confirmStopped()}>解除占用</button></div>;
+ }
+ 
+-export function ComposerTranslation({ text, channelID, disabled, onApply }: {
+-  text: string; channelID?: string; disabled?: boolean; onApply: (text: string, id: string) => void;
++export interface ComposerTranslationHandle {
++  submit(ready: (text: string, id: string) => void): boolean;
++}
++
++export function ComposerTranslation({ text, channelID, disabled, onApply, control }: {
++  text: string; channelID?: string; disabled?: boolean; onApply: (text: string, id: string) => void; control?: Ref<ComposerTranslationHandle>;
+ }) {
+   const { snapshot } = useDesktopSnapshot();
+   const translation = useTranslation({ channelID: channelID ?? "", text, purpose: "prompt-for-ai" });
+-  if (!snapshot?.translationSettings?.enabled || !channelID) return null;
++  const [settingsOpen, setSettingsOpen] = useState(false);
++  const settings = snapshot?.translationSettings ?? defaultTranslationSettings;
++  const key = JSON.stringify([channelID, text, settings]);
++  const pending = useRef<{ key: string; ready: (text: string, id: string) => void } | null>(null);
++  useEffect(() => { pending.current = null; }, [key]);
++  useImperativeHandle(control, () => ({ submit(ready) {
++    if (!settings.enabled || !channelID) return false;
++    // Invalid reserved markers must reach host validation, never bypass translation and get sent.
++    try { if (!needsTranslation(text, settings.userLanguage, settings.aiLanguage)) return false; } catch { /* host reports validation */ }
++    if (!pending.current && !translation.busy && !disabled) {
++      pending.current = { key, ready }; void translation.start(true);
++    }
++    return true;
++  } }));
+   const result = translation.result;
++  useEffect(() => {
++    const send = pending.current;
++    if (!send || send.key !== key || translation.busy) return;
++    if (result?.state === "completed" && result.translated) {
++      pending.current = null; send.ready(result.translated, result.id);
++    } else if (translation.error || result && ["failed", "cancelled", "unconfirmed"].includes(result.state)) pending.current = null;
++  }, [result, translation.busy, translation.error, key]);
++  if (!snapshot || !channelID) return null;
+   return <div className="dv-composer-translation">
+-    <button type="button" disabled={disabled || !text.trim() || translation.busy} onClick={() => void translation.start(true)}>
++    <button type="button" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}>
++      <Languages size={14} />{settings.userLanguage.startsWith("zh") && settings.aiLanguage === "en" ? "中英翻译" : "双向翻译"} · {settings.enabled ? "已开启" : "已关闭"}
++    </button>
++    {settingsOpen && <div className="dv-composer-translation-settings" role="dialog" aria-label="双向翻译设置"
++      onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setSettingsOpen(false); } }}>
++      <button type="button" className={button} onClick={() => setSettingsOpen(false)}>收起设置</button>
++      <TranslationSettingsPanel snapshot={snapshot} expanded />
++    </div>}
++    {settings.enabled && <><button type="button" disabled={disabled || !text.trim() || translation.busy} onClick={() => void translation.start(true)}>
+       {translation.busy ? <Loader2 size={14} className="animate-spin" /> : <Languages size={14} />} {translation.busy ? result?.state === "queued" ? "翻译等待执行" : "正在翻译" : "预览发送译文"}
+     </button>
+-    {translation.busy && <button type="button" onClick={() => void translation.cancel()} disabled={!result}>取消</button>}
+-    {translation.error && <p role="alert">{translation.error}</p>}
++    {translation.busy && <button type="button" onClick={() => { pending.current = null; void translation.cancel(); }} disabled={!result}>取消</button>}
++    {translation.error && <p role="alert">{translation.error} 消息尚未发送，原文已保留。</p>}
+     <TranslationReadFailure translation={translation} />
+     <ConfirmTranslationStopped translation={translation} />
+     {result?.state === "completed" && result.translated && <div className="dv-translation-preview"><p>{result.translated}</p>
+-      <button type="button" className={button} onClick={() => onApply(result.translated!, result.id)}>采用译文</button><small>采用后仍需点击发送；聊天保留原文。</small></div>}
++      <button type="button" className={button} onClick={() => onApply(result.translated!, result.id)}>采用译文</button><small>发送时使用译文；输入框和聊天保留原文。</small></div>}</>}
+   </div>;
+ }
+ 
+@@ -121,7 +154,8 @@
+   const { snapshot } = useDesktopSnapshot();
+   const translation = useTranslation({ channelID, text, messageID, purpose: "reply-for-reader" });
+   const [show, setShow] = useState(true);
+-  const auto = snapshot?.translationSettings?.enabled && snapshot.translationSettings.autoReplies && completed && !!messageID
++  const settings = snapshot?.translationSettings ?? defaultTranslationSettings;
++  const auto = settings.enabled && settings.autoReplies && completed && !!messageID
+     && completedAt !== undefined && completedAt >= autoReplySince;
+   const requested = useRef("");
+   const key = JSON.stringify([channelID, messageID, text, snapshot?.translationSettings]);
+--- before/apps/desktop-client/renderer/translation.css
++++ after/apps/desktop-client/renderer/translation.css
+@@ -2,7 +2,9 @@
+ .dv-translation-settings summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
+ .dv-translation-settings summary small { margin-left: auto; font-weight: 400; opacity: .65; }
+ .dv-translation-settings > p { font-size: 13px; line-height: 1.65; margin: 12px 0; opacity: .7; }
+-.dv-composer-translation { font-size: 12px; padding: 6px 10px; }
++.dv-composer-translation { position: relative; font-size: 12px; padding: 6px 10px; }
++.dv-composer-translation-settings { position: absolute; bottom: 100%; left: 0; z-index: 40; box-sizing: border-box; width: min(560px, 100%); max-height: min(540px, 65vh); overflow-y: auto; padding: 12px; border: 1px solid var(--color-hairline, #ddd); border-radius: 14px; background: var(--color-card, #fff); box-shadow: 0 8px 30px #0002; }
++.dv-composer-translation-settings .dv-translation-settings { border: 0; margin: 0; padding: 8px; }
+ .dv-composer-translation > button, .dv-reply-translation button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; }
+ .dv-composer-translation button:hover, .dv-reply-translation button:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+ .dv-translation-preview { padding: 12px; border-radius: 10px; background: color-mix(in srgb, currentColor 4%, transparent); }
+--- before/apps/desktop-client/renderer/translation.test.tsx
++++ after/apps/desktop-client/renderer/translation.test.tsx
+@@ -1,11 +1,13 @@
+-import { act } from "react";
++import { act, createRef } from "react";
+ import { createRoot, type Root } from "react-dom/client";
+ import { afterEach, beforeEach, expect, it, vi } from "vitest";
+-import { ComposerTranslation } from "./translation";
++import { ComposerTranslation, type ComposerTranslationHandle } from "./translation";
+ import { command } from "./api";
+ import type { TranslationResult } from "../shared/translation";
+ 
+-vi.mock("./api", () => ({ command: vi.fn(), useDesktopSnapshot: () => ({ snapshot: { translationSettings: { enabled: true } } }) }));
++vi.mock("./api", () => ({ command: vi.fn(), useDesktopSnapshot: () => ({ snapshot: { translationSettings: {
++  enabled: true, employeeID: "one", userLanguage: "zh-CN", aiLanguage: "en", autoReplies: true,
++} } }) }));
+ const queued: TranslationResult = { id: "translation-one", channelID: "dm:one", purpose: "prompt-for-ai", state: "running", original: "请翻译",
+   from: "zh-CN", to: "en", employeeID: "one", model: "fixture", createdAt: "2026-11-20T00:00:00Z" };
+ let container: HTMLDivElement, root: Root;
+@@ -41,3 +43,39 @@
+   await act(async () => root.render(null)); await act(async () => vi.advanceTimersByTimeAsync(5000));
+   expect(command).toHaveBeenCalledTimes(2);
+ });
++
++it("translates before sending once, keeps the original draft and blocks repeated clicks", async () => {
++  const control = createRef<ComposerTranslationHandle>(), send = vi.fn();
++  vi.mocked(command).mockResolvedValueOnce(queued).mockResolvedValueOnce({ ...queued, state: "completed", translated: "Please translate" });
++  await act(async () => root.render(<ComposerTranslation control={control} text="请翻译" channelID="dm:one" onApply={vi.fn()} />));
++  await act(async () => {
++    expect(control.current!.submit(send)).toBe(true);
++    expect(control.current!.submit(send)).toBe(true);
++  });
++  expect(send).not.toHaveBeenCalled(); expect(command).toHaveBeenCalledTimes(1);
++  await act(async () => vi.advanceTimersByTimeAsync(500));
++  expect(send).toHaveBeenCalledExactlyOnceWith("Please translate", queued.id);
++});
++
++it("does not send failed translations or a result for an edited draft", async () => {
++  const control = createRef<ComposerTranslationHandle>(), send = vi.fn();
++  vi.mocked(command).mockRejectedValueOnce(Error("翻译不可用"));
++  await act(async () => root.render(<ComposerTranslation control={control} text="请翻译" channelID="dm:one" onApply={vi.fn()} />));
++  await act(async () => { control.current!.submit(send); });
++  expect(send).not.toHaveBeenCalled(); expect(container.textContent).toContain("消息尚未发送");
++  let finish!: (value: TranslationResult) => void;
++  vi.mocked(command).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
++  await act(async () => { control.current!.submit(send); });
++  await act(async () => root.render(<ComposerTranslation control={control} text="新草稿" channelID="dm:two" onApply={vi.fn()} />));
++  await act(async () => finish({ ...queued, state: "completed", translated: "Old" }));
++  expect(send).not.toHaveBeenCalled();
++});
++
++it("lets already English text and pure code send without a translation call", async () => {
++  const control = createRef<ComposerTranslationHandle>();
++  for (const text of ["Please review", "```ts\nconst 中文 = 1;\n```", '<attached-image path="图片.png" name="图片" />']) {
++    await act(async () => root.render(<ComposerTranslation control={control} text={text} channelID="dm:one" onApply={vi.fn()} />));
++    expect(control.current!.submit(vi.fn())).toBe(false);
++  }
++  expect(command).not.toHaveBeenCalled();
++});
+--- before/apps/desktop-client/renderer/DravionExtension.tsx
++++ after/apps/desktop-client/renderer/DravionExtension.tsx
+@@ -37,6 +37,7 @@
+ export { DravionAutomationModules } from "./dravion-automation-modules";
+ export { DravionPendingWork } from "./duty-work";
+ export { ComposerTranslation, ReplyTranslation, SentTranslation } from "./translation";
++export type { ComposerTranslationHandle } from "./translation";
+ export { MuseActivityRail } from "./MuseActivityRail";
+ export { DravionSidebarFooter } from "./DravionSidebarFooter";
+ 
+--- before/third_party/openmausbot-ui/src/components/Composer.tsx
++++ after/third_party/openmausbot-ui/src/components/Composer.tsx
+@@ -1,6 +1,6 @@
+ // Modified by Dravion, 2026-11-20: shared Orb feedback, model controls, project workspace and task isolation in the existing draft.
+ import { ProjectWorkspaceControl, TaskIsolationChoice, TaskLongRunChoice } from "@dravion/chat-tools";
+-import { ComposerTranslation } from "@dravion/desktop-extension";
++import { ComposerTranslation, type ComposerTranslationHandle } from "@dravion/desktop-extension";
+ import { directMessageSent, roomMessageSent } from "@/lib/product-events";
+ import { useComposerDictation } from "@/lib/use-composer-dictation";
+ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
+@@ -514,7 +514,7 @@
+   // Simple mode's round button is the call, Send while there is text, and Stop while the bot works.
+   const stopInSlot = simpleDock && stoppable && !locked && !hasContent && !calling;
+   const callShown = !simpleDock || (!hasContent && !stopInSlot);
+-  const slot = slotColors(bot?.color, Boolean(group));
++  const slot = slotColors();
+   // A one-to-one bot at work: Enter does the chosen follow-up and Ctrl/⌘ with it the other one. Rooms keep their own queue.
+   const followUpFor = (alternate: boolean) => resolveFollowUp({ running: busy && !group && Boolean(bot), alternate, preferred: followUpDefault, canSteer }) ?? undefined;
+   const steersNow = group ? canSteer : followUpFor(false) === "steer";
+@@ -551,7 +551,9 @@
+       dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...retry });
+     }
+   };
+-  const send = (followUp: FollowUp | undefined = followUpFor(false)) => {
++  const translationControl = useRef<ComposerTranslationHandle>(null);
++  const composedText = composeMessage(serializeThreadRefs(effectiveText, threads, currentBotId), attachments);
++  const send = (followUp: FollowUp | undefined = followUpFor(false), translated?: { text: string; id: string }) => {
+     if (locked || attachmentPending) return;
+     if (
+       attachments.some((attachment) => attachment.kind === "image") &&
+@@ -560,10 +562,14 @@
+       dispatch({ type: "error", message: t("composer.error.noImages") });
+       return;
+     }
+-    const composed = composeMessage(serializeThreadRefs(effectiveText, threads, currentBotId), attachments);
++    const composed = composedText;
+     if (!composed) { composerFeedback(shellRef.current, "empty"); return; }
+     stopDictation();
+-    const body = restoredRequestText(draftId) ?? composed;
++    const revision = draftRevision(draftId);
++    if (!translated && !restoredRequestText(draftId) && translationControl.current?.submit((text, id) => {
++      if (draftIdRef.current === draftId && draftRevision(draftId) === revision) send(followUp, { text, id });
++    })) return;
++    const body = translated?.text ?? restoredRequestText(draftId) ?? composed;
+     const dataContext = dataContextFor(body, state.computerOpen ? state.dataView : null, !group && bot ? { botId: bot.id, threadId } : undefined);
+     const sentDraft: ComposerDraftSnapshot = {
+       draftId,
+@@ -571,7 +577,7 @@
+       sendId: restoredSendId(draftId) ?? randomUuid(),
+       text,
+       requestText: body,
+-      translationID: restoredTranslationID(draftId),
++      translationID: translated?.id ?? restoredTranslationID(draftId),
+       attachments: [...attachments],
+       reply: replyTo ?? null,
+       replyToId: replyTo?.id,
+@@ -793,8 +799,8 @@
+         )}
+         <div className={singleRow ? cn("min-w-0 flex-1 rounded-[26px] px-3 py-1.5", ELEVATED_FLOAT) : "contents"}>
+         {replyTo && <ComposerReplyStrip message={replyTo} fallbackName={bot?.name} onClear={onClearReply} />}
+-        <ComposerTranslation text={text} channelID={threadId} disabled={locked || attachmentPending || attachments.length > 0}
+-          onApply={(translated, id) => { editText(translated); rememberTranslatedDraft(draftId, translated, id, randomUuid()); }} />
++        <ComposerTranslation control={translationControl} text={composedText} channelID={threadId} disabled={locked || attachmentPending}
++          onApply={(translated, id) => { rememberTranslatedDraft(draftId, translated, id, randomUuid()); }} />
+         {!locked && !singleRow && goal?.on && <div className="flex flex-wrap items-center gap-2 pb-2" data-task-options>
+           <TaskLongRunChoice text={text} onChange={editText} /><TaskIsolationChoice text={text} onChange={editText} />
+         </div>}
+--- before/apps/desktop-client/test/workspace-codex-accounts.test.ts
++++ after/apps/desktop-client/test/workspace-codex-accounts.test.ts
+@@ -7,6 +7,7 @@
+ import type { CodexAccount } from "../shared/codex-accounts";
+ import { codexAccountsSnapshotSchema } from "../shared/codex-accounts";
+ import { nativeSnapshotSchema } from "../shared/native-snapshot";
++import { codexLoginLink } from "../shared/login-links";
+ 
+ it("runs two real synthetic subprocess homes, keeps parent environment intact and resumes only the same account after restart", async () => {
+   const f = await codexFixture(), a = await f.account("alpha"), b = await f.account("beta"), directory = await f.role(a);
+@@ -82,7 +83,7 @@
+ 
+ it("keeps login codes in memory and cancels the selected login process without touching the other account", async () => {
+   const f = await codexFixture(), a = await f.account("login-a", { loginWait: true }, false), b = await f.account("login-b");
+-  await f.runtime.request("codex.account.login", { id: a.id });
++  await f.runtime.request("codex.account.login", { id: a.id, method: "device" });
+   await expect.poll(() => f.runtime.codexAccounts.snapshot().find(value => value.id === a.id)?.userCode).toBe("TEST-CODE");
+   expect(f.runtime.codexAccounts.snapshot().find(value => value.id === a.id)).toMatchObject({ login: "running", authorizationURL: "https://auth.openai.com/codex/device" });
+   expect(JSON.stringify(f.runtime.data.database.list("desktop:object"))).not.toContain("TEST-CODE");
+@@ -93,6 +94,38 @@
+   await f.runtime.request("codex.account.logout", { id: b.id });
+   await expect.poll(() => f.runtime.codexAccounts.get(b.id).auth).toBe("signed_out");
+   expect(f.events().find(event => event.args.includes("logout"))?.home).toBe(b.configDir);
++});
++
++it("isolates browser login from daily HOME config while retaining project config rejection", async () => {
++  const f = await codexFixture();
++  const daily = join(f.environment.HOME!, ".codex"), profile = join(f.environment.HOME!, "Library", "accounts", "one");
++  await mkdir(daily, { mode: 0o700 }); await writeFile(join(daily, "config.toml"), 'model_provider="daily-custom"\n');
++  await mkdir(profile, { recursive: true, mode: 0o700 });
++  const account = await f.runtime.request<CodexAccount>("codex.account.create", { name: "browser", binaryPath: f.binaryPath, configDir: profile });
++  await f.configure(account, { identity: "browser", signedOut: true, loginWait: true });
++  await f.runtime.request("codex.account.login", { id: account.id });
++  await expect.poll(() => f.runtime.codexAccounts.snapshot()[0]?.authorizationURL, { timeout: 5000 }).toContain("/oauth/authorize?");
++  const live = f.runtime.codexAccounts.snapshot()[0]!;
++  expect(live.userCode).toBeUndefined(); expect(codexLoginLink(live.authorizationURL!)).toBe(live.authorizationURL);
++  expect(JSON.stringify(f.runtime.data.database.list("desktop:object"))).not.toContain("code_challenge");
++  expect(f.events().find(event => event.args.includes("login"))).toMatchObject({ cwd: profile, home: profile });
++  await f.runtime.request("codex.account.cancel", { id: account.id });
++  expect(f.runtime.codexAccounts.snapshot()[0]?.authorizationURL).toBeUndefined();
++  await f.configure(account, { loginWait: false }); await f.runtime.request("codex.account.login", { id: account.id });
++  await expect.poll(() => f.runtime.codexAccounts.get(account.id).auth).toBe("observed");
++  const project = join(f.environment.HOME!, "project"), nested = join(project, "src");
++  await mkdir(nested, { recursive: true }); await mkdir(join(project, ".git")); await mkdir(join(project, ".codex"));
++  await writeFile(join(project, ".codex", "config.toml"), 'model_provider="other"');
++  expect(() => f.runtime.codexAccounts.launch(f.runtime.codexAccounts.binding(account), nested)).toThrow("项目含有");
++  expect(readFileSync(join(daily, "config.toml"), "utf8")).toBe('model_provider="daily-custom"\n');
++});
++
++it("allows only official Codex browser URLs with a local callback and PKCE", () => {
++  const valid = "https://auth.openai.com/oauth/authorize?response_type=code&client_id=fixture&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&code_challenge=fixture&code_challenge_method=S256&state=fixture";
++  expect(codexLoginLink("Open: " + valid)).toBe(valid);
++  for (const candidate of [valid.replace("auth.openai.com", "evil.test"), valid.replace("localhost", "evil.test"), valid.replace("S256", "plain"), valid + "&state=other", valid + "#fragment"]) {
++    expect(codexLoginLink(candidate)).toBeUndefined();
++  }
+ });
+ 
+ it("retains crash/unknown authentication leases across restart and requires explicit stopped confirmation", async () => {
+--- before/apps/desktop-client/test/workspace-translation.test.ts
++++ after/apps/desktop-client/test/workspace-translation.test.ts
+@@ -1,8 +1,32 @@
+ import { expect, it, vi } from "vitest";
+ import { claudeFixture } from "./claude-fixture";
+-import { protectTranslation, restoreTranslation, type TranslationResult } from "../shared/translation";
++import { needsTranslation, protectTranslation, restoreTranslation, type TranslationResult } from "../shared/translation";
+ import { claudeLoginLink } from "../shared/login-links";
+ import type { NativeMessage } from "../shared/native-snapshot";
++import { codexFixture } from "./codex-fixture";
++
++it("skips code, attachments and target-language prose while preserving attachment markup byte for byte", () => {
++  const markup = '<attached-image path="中文.png" name="附件" />\n<pasted-text index="1">\n中文代码\n</pasted-text>';
++  expect(needsTranslation(markup, "zh-CN", "en")).toBe(false);
++  expect(needsTranslation("English `中文`", "zh-CN", "en")).toBe(false);
++  expect(needsTranslation("中文", "zh-CN", "en")).toBe(true);
++  const protectedText = protectTranslation("检查图片\n" + markup);
++  expect(restoreTranslation(protectedText.masked, protectedText.values)).toBe("检查图片\n" + markup);
++});
++
++it("supports the isolated Codex text-only executor without tools, resumes or an extra queue", async () => {
++  const f = await codexFixture(), account = await f.account("translator"); await f.role(account);
++  await f.runtime.request("translation.settings", { enabled: true, employeeID: "employee", userLanguage: "zh-CN", aiLanguage: "en", autoReplies: true });
++  const input = { channelID: "dm:employee", text: "翻译这段话", purpose: "prompt-for-ai" };
++  const result = await f.runtime.request<TranslationResult>("translation.request", input); await f.idle();
++  expect(await f.runtime.request("translation.get", { id: result.id })).toMatchObject({ state: "completed", original: input.text });
++  const call = f.events().find(event => event.kind === "model")!;
++  expect(call.args).toContain("--ephemeral"); expect(call.args).toContain("features.shell_tool=false");
++  expect(call.args).toContain("features.image_generation=false"); expect(call.resume).toBeUndefined();
++  const skipped = await f.runtime.request<TranslationResult>("translation.request", { ...input, text: "Already English" });
++  expect(skipped).toMatchObject({ state: "completed", translated: "Already English" });
++  expect(skipped.assignmentID).toBeUndefined(); expect(f.events().filter(event => event.kind === "model")).toHaveLength(1);
++});
+ 
+ it("preserves code, paths, links and mentions and rejects damaged or invented markers", () => {
+   const original = "请检查 `run()` 和 /Users/test/app.ts，链接 https://example.test/a ，@employee\n```js\nconst 中文 = 1;\n```";
+@@ -81,7 +105,7 @@
+   const f = await claudeFixture(), account = await f.account("translator"); await f.role(account);
+   const settings = { enabled: true, employeeID: "employee", userLanguage: "zh-CN", aiLanguage: "en", autoReplies: true };
+   await f.runtime.request("translation.settings", settings);
+-  await f.send("reply-source"); await f.models(1); f.cli.finish(); await f.idle();
++  await f.send("reply-source"); await f.models(1); f.cli.finish(0, { text: "The supplied material is ready." }); await f.idle();
+   const message = f.runtime.snapshot().messages["dm:employee"]!.find(message => message.authorKind === "employee")!;
+   const input = { channelID: "dm:employee", text: message.text, messageID: message.id, purpose: "reply-for-reader" };
+   const first = await f.runtime.request<TranslationResult>("translation.request", input);
+--- before/apps/desktop-client/host/claude-launch.ts
++++ after/apps/desktop-client/host/claude-launch.ts
+@@ -26,7 +26,9 @@
+ 
+ function settingsFiles(configDir: string, cwd: string, home: string): string[] {
+   const paths = [join(configDir, "settings.json"), join(configDir, "settings.local.json")];
++  const homeBoundary = existsSync(home) ? realpathSync(home) : home;
+   for (let directory = cwd; ; directory = dirname(directory)) {
++    if (directory === homeBoundary) break;
+     paths.push(join(directory, ".claude", "settings.json"), join(directory, ".claude", "settings.local.json"));
+     if (directory === parse(directory).root) break;
+   }

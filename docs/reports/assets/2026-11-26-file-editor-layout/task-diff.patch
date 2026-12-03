@@ -1,0 +1,459 @@
+--- a/apps/desktop-client/renderer/composer.css
++++ b/apps/desktop-client/renderer/composer.css
+@@ -2,7 +2,7 @@
+ main[data-chat-thread] .chat-column-dock { max-width: calc(var(--dv-composer-max, var(--chat-column-max)) + 2 * var(--dv-composer-gutter, 20px)); }
+ main[data-chat-thread] [data-composer-backdrop] { inset-inline: calc(-1 * var(--dv-composer-gutter, 20px)); }
+ .dv-reference-composer textarea,
+-main[data-chat-thread] [data-tour="composer"]:not(.dv-reference-composer) textarea { min-height: 128px; }
++main[data-chat-thread] [data-tour="composer"]:not(.dv-reference-composer) textarea { min-height: 78px; }
+ .dv-composer-toolbar {
+   position: relative;
+   z-index: 2;
+--- a/apps/desktop-client/renderer/preview-workspace.css
++++ b/apps/desktop-client/renderer/preview-workspace.css
+@@ -2,23 +2,23 @@
+ .dv-preview-toolbar :is(button,a,select):focus-visible, .dv-preview-file-list button:focus-visible, .dv-sources-card button:focus-visible { outline:2px solid var(--color-ink-secondary); outline-offset:-2px; }
+ .dv-preview-entry[hidden] { display:none; }
+ .dv-preview-entry > .dv-changes-panel { position:relative; inset:auto; width:100%; flex:1; min-height:0; border:0; box-shadow:none; background:var(--color-app); }
+-.dv-preview-toolbar { display:flex; align-items:center; flex:none; gap:6px; height:48px; padding:6px 10px; border-bottom:1px solid var(--color-edge); background:var(--color-app); font-size:12px; }
+-.dv-preview-path { display:flex; align-items:center; gap:6px; flex:1; min-width:0; height:30px; padding:0 11px; margin:0; border-radius:16px; background:var(--color-panel); color:var(--color-ink-secondary); font-size:12px; font-weight:400; }
++.dv-preview-toolbar { display:flex; align-items:center; flex:none; gap:6px; height:34px; padding:3px 12px; border-bottom:1px solid var(--color-edge); background:var(--color-app); font-size:12px; }
++.dv-preview-path { display:flex; align-items:center; gap:6px; flex:1; min-width:0; height:26px; margin:0; color:var(--color-ink-secondary); font-size:12px; font-weight:400; }
+ .dv-preview-path svg { flex:none; }
+ .dv-preview-path span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+-.dv-preview-pill, .dv-preview-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; gap:6px; height:30px; border-radius:16px; color:var(--color-ink-secondary); white-space:nowrap; }
+-.dv-preview-pill { padding:0 10px; background:var(--color-panel); }
+-.dv-preview-icon { width:30px; }
++.dv-preview-pill, .dv-preview-icon { display:inline-flex; align-items:center; justify-content:center; flex:none; gap:6px; height:26px; border-radius:4px; color:var(--color-ink-secondary); white-space:nowrap; }
++.dv-preview-pill { padding:0 8px; }
++.dv-preview-icon { width:26px; }
+ .dv-preview-icon:hover, .dv-preview-pill:hover, .dv-preview-pill[aria-pressed=true] { background:var(--color-control); color:var(--color-ink); }
+ .dv-preview-split { display:flex; flex:1; min-height:0; min-width:0; overflow:hidden; }
+-.dv-preview-file-rail { width:220px; flex:none; padding:10px 7px; min-height:0; overflow:auto; border-left:1px solid var(--color-edge); background:var(--color-app); }
+-.dv-file-filter { display:flex; align-items:center; gap:6px; height:28px; padding:0 9px; margin:0 2px 12px; border:1px solid var(--color-edge); border-radius:16px; color:var(--color-ink-secondary); }
++.dv-preview-file-rail { width:220px; flex:none; padding:8px 0; min-height:0; overflow:auto; border-left:1px solid var(--color-edge); background:var(--color-app); }
++.dv-file-filter { display:flex; align-items:center; gap:6px; height:28px; padding:0 8px; margin:0 8px 10px; border:1px solid var(--color-edge); border-radius:4px; color:var(--color-ink-secondary); }
+ .dv-file-filter input { min-width:0; width:100%; background:none; outline:none; font-size:12px; }
+ .dv-file-filter:focus-within { outline:1px solid var(--color-ink-secondary); }
+ .dv-preview-file-rail h3 { display:flex; justify-content:space-between; padding:0 8px 10px; font-size:12px; font-weight:500; }
+ .dv-preview-file-rail h3 span { color:var(--color-ink-secondary); font-weight:400; }
+-.dv-preview-file-list { display:flex; flex-direction:column; gap:2px; }
+-.dv-preview-file-list button, .dv-file-folder summary { display:flex; align-items:center; gap:7px; width:100%; min-height:30px; padding:5px 8px; border-radius:6px; font-size:12px; text-align:left; }
++.dv-preview-file-list { display:flex; flex-direction:column; }
++.dv-preview-file-list button, .dv-file-folder summary { display:flex; align-items:center; gap:7px; width:100%; min-height:26px; padding:3px 8px; font-size:12px; text-align:left; }
+ .dv-preview-file-list button:hover, .dv-preview-file-list button[aria-current=true], .dv-file-folder summary:hover { background:var(--color-panel); }
+ .dv-file-folder summary { cursor:pointer; list-style:none; color:var(--color-ink-secondary); }
+ .dv-file-folder summary::-webkit-details-marker { display:none; }
+@@ -48,15 +48,14 @@
+ .dv-artifact-markdown p { margin:14px 0; }
+ .dv-artifact-markdown :is(ul,ol) { margin:14px 0; }
+ .dv-artifact-markdown table { width:100%; }
+-.dv-preview-entry .dv-artifact-source { border:0; border-radius:0; background:var(--color-app); }
+ @container workspace (max-width:620px) {
+   .dv-preview-file-rail { width:170px; }
+-  .dv-artifact-body { padding:20px 18px 36px; }
++  .dv-artifact-body { padding:16px 18px 28px; }
+   .dv-preview-toolbar .dv-preview-pill { padding:0 7px; font-size:11px; }
+ }
+ @container workspace (max-width:480px) {
+   .dv-preview-file-rail { width:145px; }
+-  .dv-preview-toolbar { flex-wrap:wrap; height:auto; min-height:48px; }
++  .dv-preview-toolbar { flex-wrap:wrap; height:auto; min-height:34px; }
+   .dv-preview-path { flex-basis:100%; }
+   .dv-artifact-markdown { font-size:13px; }
+ }
+--- a/apps/desktop-client/renderer/artifact-preview.css
++++ b/apps/desktop-client/renderer/artifact-preview.css
+@@ -1,26 +1,27 @@
+ .dv-artifact { display:flex; flex:1; min-height:0; min-width:0; flex-direction:column; color:var(--color-ink); background:var(--color-app); }
+-.dv-artifact-body { flex:1; min-height:0; min-width:0; overflow:auto; padding:24px 28px 48px; }
++.dv-artifact-body { flex:1; min-height:0; min-width:0; overflow:auto; padding:20px 24px 32px; }
+ .dv-artifact-body img { display:block; max-width:100%; height:auto; border-radius:4px; }
+-.dv-artifact-body iframe { display:block; width:100%; height:100%; min-height:60vh; border:0; background:var(--color-app); }
+-.dv-artifact-body[data-source=true] { padding:0; }
++.dv-artifact-body iframe { display:block; flex:1; width:100%; height:100%; min-height:0; border:0; background:var(--color-app); }
++.dv-artifact-body[data-source=true], .dv-artifact-body:has(> iframe) { display:flex; flex-direction:column; overflow:hidden; padding:0; }
++.dv-artifact-body[data-source=true] > :is(.dv-artifact-note,.dv-artifact-error) { padding:12px 16px; }
+ .dv-artifact-note { font-size: 13px; line-height: 1.7; color: var(--color-ink-secondary); }
+ .dv-artifact-path { margin-top: 8px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; word-break: break-all; color: var(--color-ink-tertiary, var(--color-ink-secondary)); }
+ .dv-artifact-error { font-size: 13px; color: var(--color-danger, #d94b52); }
+-.dv-artifact-source { min-width: 0; overflow: hidden; border: 1px solid var(--color-hairline); border-radius: 10px; background: var(--color-panel); }
+-.dv-artifact-source-toolbar { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 4px 9px;
+-  border-bottom: 1px solid var(--color-hairline); background: var(--color-raised); color: var(--color-ink-secondary); font-size: 11px; }
+-.dv-artifact-source-language { padding: 2px 6px; border-radius: 5px; background: var(--color-panel); color: var(--color-ink); font: 600 10px/1.4 var(--font-mono, ui-monospace, monospace); }
+-.dv-artifact-source-toolbar button { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; margin-left: auto; border-radius: 6px; color: var(--color-ink-secondary); }
++.dv-artifact-source { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; overflow:hidden; border:0; border-radius:0; background:var(--color-app); }
++.dv-artifact-source-toolbar { order:1; display:flex; align-items:center; flex:none; gap:10px; min-height:28px; padding:2px 12px;
++  border-top:1px solid var(--color-edge); color:var(--color-ink-secondary); font-size:11px; }
++.dv-artifact-source-language { color:var(--color-ink-secondary); font:11px/1.4 var(--font-mono, ui-monospace, monospace); }
++.dv-artifact-source-toolbar button { display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; margin-left:auto; border-radius:4px; color:var(--color-ink-secondary); }
+ .dv-artifact-source-toolbar button:hover { background: var(--color-panel); color: var(--color-ink); }
+ .dv-artifact-source-copy-state { min-width: 38px; color: var(--color-ink-secondary); }
+-.dv-artifact-source-scroll { max-width: 100%; max-height: calc(100vh - 170px); overflow: auto; overscroll-behavior: contain; }
++.dv-artifact-source-scroll { flex:1; min-height:0; max-width:100%; overflow:auto; overscroll-behavior:contain; }
+ .dv-artifact-source-scroll:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+-.dv-artifact-source pre { width: max-content; min-width: 100%; margin: 0; padding: 8px 0; color: var(--color-ink); font: 12px/1.65 var(--font-mono, ui-monospace, monospace); tab-size: 2; }
++.dv-artifact-source pre { width:max-content; min-width:100%; margin:0; padding:8px 0 16px; color:var(--color-ink); font:13px/1.65 var(--font-mono, ui-monospace, monospace); tab-size:2; }
+ .dv-artifact-source code { display: block; }
+ .dv-artifact-source-line { display: grid; grid-template-columns: 3.75em max-content; min-width: 100%; white-space: pre; }
+-.dv-artifact-source-number { position: sticky; left: 0; z-index: 0; padding: 0 9px 0 5px; border-right: 1px solid var(--color-hairline); background: var(--color-panel); color: var(--color-ink-tertiary, var(--color-ink-secondary)); text-align: right; user-select: none; }
++.dv-artifact-source-number { position:sticky; left:0; z-index:1; padding:0 9px 0 5px; background:var(--color-app); color:var(--color-ink-tertiary, var(--color-ink-secondary)); text-align:right; user-select:none; }
+ .dv-artifact-source-text { min-width: max-content; padding: 0 12px; }
+-.dv-artifact-source-note { margin: 0; padding: 5px 9px; border-top: 1px solid var(--color-hairline); color: var(--color-ink-secondary); font-size: 10px; }
++.dv-artifact-source-note { order:2; flex:none; margin:0; padding:5px 12px; border-top:1px solid var(--color-hairline); color:var(--color-ink-secondary); font-size:11px; }
+ .dv-artifact-markdown ul, .dv-artifact-markdown ol { padding-left: 20px; list-style: revert; }
+ .dv-artifact-markdown pre { overflow: auto; padding: 10px; border-radius: 8px; background: var(--color-panel); }
+ .dv-artifact-markdown table { border-collapse: collapse; font-size: 12px; }
+--- a/apps/desktop-client/renderer/artifact-preview.tsx
++++ b/apps/desktop-client/renderer/artifact-preview.tsx
+@@ -115,7 +115,7 @@
+       <a className="dv-preview-icon" href={artifactURL(threadId, artifact, true)} download={artifact.name} aria-label="下载生成文件" title="下载"><Download size={16} /></a>
+       {artifacts.length > 1 && <button type="button" className="dv-preview-icon" aria-label="文件列表" title="文件列表" aria-pressed={filesVisible} onClick={() => setFilesVisible(value => !value)}><List size={16} /></button>}
+     </header>
+-    <div className="dv-preview-split"><div className="dv-artifact-body" data-source={source}>
++    <div className="dv-preview-split"><div className="dv-artifact-body" data-source={source || artifact.kind === "text"}>
+       <ArtifactContent key={JSON.stringify([threadId, artifactKey(artifact)])} threadId={threadId} artifact={artifact} artifacts={artifacts} onSelect={onSelect} source={source} />
+     </div>{artifact.kind !== "image" && artifacts.length > 1 && filesVisible && <FileRail files={artifacts} selected={artifact.path} select={onSelect} directory={directory} />}</div>
+   </aside>;
+--- a/apps/desktop-client/renderer/changed-file-preview.css
++++ b/apps/desktop-client/renderer/changed-file-preview.css
+@@ -1,5 +1,3 @@
+-.dv-changed-file-content { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:auto; }
+-.dv-current-file-label { flex:none; padding:8px 16px 0; font-size:11px; color:var(--color-ink-tertiary); }
+-.dv-changed-file-content .dv-artifact-source { flex:1; min-height:0; display:flex; flex-direction:column; margin:0; border:0; border-radius:0; background:var(--color-app); }
+-.dv-changed-file-content .dv-artifact-source-scroll { flex:1; max-height:none; }
++.dv-changed-file-content { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
++.dv-current-file-label { flex:none; padding:5px 12px; font-size:11px; color:var(--color-ink-tertiary); }
+ .dv-changed-file-content > .dv-artifact-note, .dv-changed-file-content > .dv-artifact-error { padding:14px 18px; font-size:13px; line-height:1.7; }
+--- a/apps/desktop-client/renderer/workspace-files.css
++++ b/apps/desktop-client/renderer/workspace-files.css
+@@ -1,12 +1,12 @@
+ .dv-workspace-files { display:flex; flex-direction:column; height:100%; min-height:0; color:var(--color-ink); }
+ .dv-workspace-files > header { display:flex; align-items:center; justify-content:space-between; flex:none; padding:10px 14px 4px; font-size:12px; font-weight:550; }
+-.dv-workspace-file-search { display:flex; align-items:center; flex:none; gap:7px; margin:6px 12px 10px; padding:7px 9px; border-radius:7px; background:var(--color-raised); color:var(--color-ink-secondary); }
++.dv-workspace-file-search { display:flex; align-items:center; flex:none; gap:7px; margin:6px 10px 8px; padding:5px 8px; border:1px solid var(--color-edge); border-radius:4px; color:var(--color-ink-secondary); }
+ .dv-workspace-file-search input { width:100%; min-width:0; outline:none; background:transparent; color:var(--color-ink); font-size:12px; }
+ .dv-workspace-file-search:focus-within { outline:1px solid var(--color-focus); }
+-.dv-workspace-files-scroll { flex:1; min-height:0; overflow:auto; padding:0 6px 12px; scrollbar-gutter:stable; }
++.dv-workspace-files-scroll { flex:1; min-height:0; overflow:auto; padding:0 0 12px; scrollbar-gutter:stable; }
+ .dv-workspace-root { display:flex; align-items:center; gap:7px; padding:5px 10px 10px; font-size:11px; color:var(--color-ink-secondary); }
+ .dv-workspace-root span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+-.dv-workspace-file-row { display:flex; align-items:center; width:100%; min-width:0; gap:6px; padding:6px 10px; border-radius:6px; font-size:12px; text-align:left; transition:background-color 120ms ease; }
++.dv-workspace-file-row { display:flex; align-items:center; width:100%; min-width:0; min-height:26px; gap:6px; padding:3px 10px; font-size:12px; text-align:left; transition:background-color 120ms ease; }
+ .dv-workspace-file-row > svg { flex:none; color:var(--color-ink-secondary); }
+ .dv-workspace-file-row > span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+ .dv-workspace-file-row:hover, .dv-workspace-file-row[aria-current=true] { background:var(--color-raised); }
+--- a/apps/desktop-client/scripts/smoke-workspace-files.mjs
++++ b/apps/desktop-client/scripts/smoke-workspace-files.mjs
+@@ -3,6 +3,7 @@
+ import { tmpdir } from "node:os";
+ import { join } from "node:path";
+ import { openAccountMenu } from "./account-navigation.mjs";
++import { verifyFileEditorLayout } from "./smoke-file-editor-layout.mjs";
+ 
+ export async function smokeWorkspaceFiles({ page, snapshot, until, output, evaluate, resizeWindow, capture }) {
+   assert.equal((await snapshot()).fixture, true);
+@@ -13,6 +14,7 @@
+     await mkdir(join(first, "src"), { recursive: true }); await mkdir(second);
+     await writeFile(join(first, "README.md"), "# 工作空间\n\n文件在对话区域打开，聊天草稿仍然保留。\n");
+     await writeFile(join(first, "src", "project.json"), JSON.stringify({ name: "Dravion", workspace: "website", status: "ready", files: ["README.md", "src/project.json"] }, null, 2));
++    await writeFile(join(first, "src", "long.txt"), Array.from({ length: 180 }, (_, index) => `${index + 1}: ${'长行滚动验证 '.repeat(index === 0 ? 60 : 4)}`).join('\n'));
+     await writeFile(join(second, "notes.md"), "# 第二个工作空间\n\n这里使用单独的文件夹。\n");
+     await evaluate(`globalThis.directoryResults = []; dialog.showOpenDialog = async () => {
+       if (!globalThis.directoryResults.length) throw new Error("Missing fixture directory selection");
+@@ -46,6 +48,7 @@
+       await openAccountMenu(page); await page.getByRole("menuitem", { name: "设置", exact: true }).click();
+       await page.getByRole("radio", { name, exact: true }).click(); await page.keyboard.press("Escape");
+       await resizeWindow({ width: 1440, height: 900 });
++      const editor = await verifyFileEditorLayout(page.locator('.dv-workspace-file-preview:visible'));
+       await capture(`workspace-files-${theme}.png`);
+       const bounds = await page.evaluate(() => {
+         const rect = selector => { const value = document.querySelector(selector).getBoundingClientRect(); return { x: value.x, right: value.right, width: value.width, bottom: value.bottom }; };
+@@ -53,9 +56,34 @@
+           headerTabs: rect(".dv-right-panel-header .dv-panel-tabs"), overflow: document.documentElement.scrollWidth > innerWidth };
+       });
+       assert.equal(bounds.overflow, false); assert.ok(bounds.file.right <= bounds.panel.x + 1);
+-      assert.ok(bounds.headerTabs.right < bounds.controls.x, "右侧标签与按钮不重叠"); metrics.push({ theme, ...bounds });
++      assert.ok(bounds.headerTabs.right < bounds.controls.x, "右侧标签与按钮不重叠"); metrics.push({ theme, ...bounds, editor });
+     }
++    await file('src/long.txt').click();
++    const longCode = page.getByRole('region', { name: 'long.txt 代码', exact: true });
++    await longCode.waitFor();
++    metrics.push({ label: 'long-file', editor: await verifyFileEditorLayout(page.locator('.dv-workspace-file-preview:visible')) });
++    const scroll = await longCode.evaluate(node => {
++      node.scrollTop = 800; node.scrollLeft = 400;
++      const number = node.querySelector('.dv-artifact-source-number').getBoundingClientRect();
++      return { top: node.scrollTop, left: node.scrollLeft, gutter: number.x, viewport: node.getBoundingClientRect().x };
++    });
++    assert.ok(scroll.top > 0 && scroll.left > 0, '长文件在正文内双向滚动');
++    assert.ok(Math.abs(scroll.gutter - scroll.viewport) <= 1, '横向滚动时行号保持可见');
++    await evaluate('app.show(); app.focus({steal:true}); win.show(); win.focus(); win.webContents.focus();');
++    await until(() => page.evaluate(() => document.hasFocus()), Boolean, '复制前让隔离窗口获得焦点');
++    await page.locator('.dv-workspace-file-preview:visible').getByRole('button', { name: '复制代码', exact: true }).click();
++    await page.locator('.dv-workspace-file-preview:visible').getByRole('button', { name: '已复制代码', exact: true }).waitFor();
++    await file('README.md').click();
++    const markdown = page.locator('.dv-workspace-file-preview:visible');
++    await markdown.getByRole('button', { name: '查看源代码', exact: true }).click();
++    await markdown.getByRole('region', { name: 'README.md 代码', exact: true }).waitFor();
++    metrics.push({ label: 'markdown-source', editor: await verifyFileEditorLayout(markdown) });
++    await markdown.getByRole('button', { name: '显示预览', exact: true }).click();
++    await markdown.getByRole('heading', { name: '工作空间', exact: true }).waitFor();
++    await bar.getByRole('tab', { name: '文件：project.json', exact: true }).click();
++    checks.push('源码铺满中央区域，路径无胶囊底色；长文件单层双向滚动、固定行号及复制可用，Markdown 源码与预览切换正常');
+     await resizeWindow({ width: 900, height: 680 });
++    metrics.push({ label: 'narrow', editor: await verifyFileEditorLayout(page.locator('.dv-workspace-file-preview:visible')) });
+     await capture("workspace-files-narrow.png");
+     await page.getByRole("button", { name: "打开工作空间文件", exact: true }).click();
+     await code.waitFor(); assert.equal(await code.isVisible(), true);
+--- a/apps/desktop-client/scripts/smoke-conversation-welcome.mjs
++++ b/apps/desktop-client/scripts/smoke-conversation-welcome.mjs
+@@ -42,13 +42,15 @@
+       const textarea = input.querySelector('textarea'), textStyle = getComputedStyle(textarea), avatar = heading.querySelector('.dv-brand-avatar');
+       const translation = input.querySelector('.dv-translation-toggle'), approval = input.querySelector('[data-approval-chip]');
+       const tools = input.querySelector('[data-composer-tools]');
++      const claudeIcons = [...document.querySelectorAll('[data-brand-avatar="claude"]')].filter(node => node.getBoundingClientRect().width > 0)
++        .map(node => ({ background: getComputedStyle(node).backgroundColor, src: node.querySelector('img')?.getAttribute('src') }));
+       const rect = node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom, right: r.right }; };
+       return { pane: rect(main), heading: rect(heading), input: rect(input), starters: rect(starters),
+         textarea: rect(textarea), inputLineHeight: parseFloat(textStyle.lineHeight),
+         inputPadding: parseFloat(textStyle.paddingTop) + parseFloat(textStyle.paddingBottom),
+         translation: rect(translation), approval: approval ? rect(approval) : null,
+         translationInTools: tools?.contains(translation) ?? false,
+-        translationCount: input.querySelectorAll('.dv-translation-toggle').length,
++        translationCount: input.querySelectorAll('.dv-translation-toggle').length, claudeIcons,
+         compact: !input.classList.contains('dv-reference-composer'),
+         avatarBackground: avatar ? getComputedStyle(avatar).backgroundColor : null,
+         providerCount: input.querySelectorAll('[data-selected-provider]').length,
+@@ -61,12 +63,13 @@
+     assert.ok(value.input.y >= value.heading.bottom - 1, JSON.stringify(value));
+     assert.ok(value.input.y - value.heading.bottom <= 12, "输入框紧邻问候区");
+     assert.ok(value.input.right <= value.pane.right + 1 && value.input.x >= value.pane.x - 1);
+-    assert.ok(value.textarea.height - value.inputPadding >= value.inputLineHeight * 5 - 1, "至少五行可编辑空间");
++    assert.ok(value.textarea.height - value.inputPadding >= value.inputLineHeight * 3 - 1, "至少三行可编辑空间");
++    assert.ok(value.textarea.height - value.inputPadding < value.inputLineHeight * 4, "短草稿保持三行高度，不再占五行空间");
+     assert.equal(value.translationCount, 1, "翻译只保留一个入口");
+     assert.ok(value.translation.y >= value.textarea.bottom - 1, "翻译位于编辑区下方");
+     assert.ok(value.translation.bottom <= value.input.bottom && value.translation.right <= value.input.right);
+     if (!value.compact) {
+-      assert.ok(value.input.height >= 176, "移走顶部翻译行后，整体输入框仍加高");
++      assert.ok(value.input.height >= 120 && value.input.height <= 176, "输入框保持紧凑，窄窗底部按钮允许分行");
+       assert.equal(value.translationInTools, true);
+       if (value.approval) {
+         assert.ok(value.translation.x >= value.approval.right, "翻译在权限按钮右侧");
+@@ -77,6 +80,11 @@
+     assert.ok(value.input.width >= Math.min(896, value.pane.width - 40) - 1, "输入区随窗口展开，默认上限 896px");
+     if (value.avatarBackground !== null) assert.equal(value.avatarBackground, 'rgba(0, 0, 0, 0)');
+     assert.equal(value.providerCount, 0);
++    assert.ok(value.claudeIcons.length > 0);
++    for (const icon of value.claudeIcons) {
++      assert.equal(icon.background, 'rgba(0, 0, 0, 0)', 'Claude 星标无底块');
++      assert.match(icon.src, /claude-starburst-.*\.svg$/, 'Claude 使用放射星标');
++    }
+     assert.ok(value.starters.y >= value.input.bottom && value.starters.bottom <= value.viewport.height);
+     await page.screenshot({ path: join(output, `${label}.png`), animations: "disabled" });
+   };
+@@ -165,9 +173,10 @@
+   assert.ok(widthPreferences[2].width > widthPreferences[1].width);
+   geometry.push({ label: 'width-preferences', widths: widthPreferences });
+   checks.push("标准、宽版和全宽均通过真实设置入口切换，宽度依次为 896px、1280px 和可用窗口宽度");
+-  checks.push("欢迎品牌图标透明无底块，输入区默认宽 896px、至少五行；外层无供应商，发送及翻译开关不改变输入区宽度");
++  checks.push("欢迎品牌图标透明无底块，输入区默认宽 896px、短草稿三行高；外层无供应商，发送及翻译开关不改变输入区宽度");
+   checks.push("翻译统一位于编辑区下方，桌面紧邻权限按钮且垂直居中，窄窗和矮窗没有重叠或溢出");
+   checks.push("私人 Bot、Claude 和 Codex 共用欢迎页；浅深色、窄窗、矮窗及减少动态效果无溢出");
++  checks.push("Claude 侧栏、标签和欢迎头像统一为透明背景的橙色放射星标");
+   await writeFile(join(output, "welcome-geometry.json"), JSON.stringify(geometry, null, 2) + "\n");
+   await cdp.detach();
+   return checks;
+--- a/apps/desktop-client/scripts/smoke-content-workspace.mjs
++++ b/apps/desktop-client/scripts/smoke-content-workspace.mjs
+@@ -2,6 +2,7 @@
+ import { mkdir, truncate, writeFile } from "node:fs/promises";
+ import { join } from "node:path";
+ import { selectPanelTool } from "./panel-navigation.mjs";
++import { verifyFileEditorLayout } from "./smoke-file-editor-layout.mjs";
+ 
+ export async function smokeContentWorkspace({ page, snapshot, until, output }) {
+   const initial = await snapshot(); assert.equal(initial.fixture, true);
+@@ -62,6 +63,7 @@
+   await preview.getByRole("button", { name: "查看源代码", exact: true }).click();
+   await preview.locator(".dv-artifact-source-line").first().waitFor();
+   assert.ok(await preview.locator(".dv-artifact-source-line").count() > 10);
++  geometry.push({ label: 'source-light', editor: await verifyFileEditorLayout(preview) });
+   await capture("source-light");
+   await preview.getByRole("button", { name: "显示预览", exact: true }).click();
+   await preview.getByRole("textbox", { name: "筛选文件", exact: true }).fill("report.pdf");
+@@ -106,6 +108,7 @@
+   const message = page.locator("[data-reply-bubble]").filter({ hasText: "已完成界面排版检查" }).last();
+   await message.getByRole("button", { name: "预览 build-output.txt", exact: true }).click();
+   await preview.locator(".dv-artifact-source-text").filter({ hasText: "隔离构建日志：全部检查通过。" }).waitFor();
++  geometry.push({ label: 'message-file', editor: await verifyFileEditorLayout(preview) });
+   assert.equal(await page.getByRole("dialog").count(), 0, "文本文件展开在侧栏");
+   await capture("message-file-light");
+   await tabs.getByRole("tab", { name: "report.md", exact: true }).click();
+@@ -134,6 +137,7 @@
+   assert.equal(await preview.locator(".dv-diff").count(), 0, "点击文件直接显示源码");
+   assert.match(await preview.locator(".dv-artifact-source-text").allTextContents().then(lines => lines.join("\n")), /你好，.*第 1 版/);
+   assert.equal(await preview.getByText("当前文件", { exact: true }).count(), 1);
++  geometry.push({ label: 'changed-file', editor: await verifyFileEditorLayout(preview) });
+   await capture("code-file-light");
+   await theme("深色"); await capture("code-file-dark"); await theme("浅色");
+   await writeFile(join(project.path, "src/greeting.ts"), "export const refreshed = '当前磁盘内容';\n");
+--- a/apps/desktop-client/renderer/artifact-source-code.tsx
++++ b/apps/desktop-client/renderer/artifact-source-code.tsx
+@@ -2,6 +2,7 @@
+ import { Check, Copy } from "lucide-react";
+ import type { ThemedTokenWithVariants } from "shiki/core";
+ import { getCodeHighlighter, HIGHLIGHT_MAX_CHARS } from "../../../third_party/openmausbot-ui/src/components/CodeBlock";
++import { copyText } from "@/lib/copy-text";
+ 
+ type ReadState = { code: string; tokens?: ThemedTokenWithVariants[][]; error?: string };
+ type CopyState = "idle" | "copied" | "failed";
+@@ -33,12 +34,7 @@
+   }, [code, extension]);
+ 
+   async function copy() {
+-    try {
+-      await navigator.clipboard.writeText(code);
+-      setCopied("copied");
+-    } catch {
+-      setCopied("failed");
+-    }
++    setCopied(await copyText(code) === "copied" ? "copied" : "failed");
+   }
+ 
+   return <section className="dv-artifact-source" aria-label={`${name} 源码预览`}>
+--- a/apps/desktop-client/renderer/artifact-preview.test.tsx
++++ b/apps/desktop-client/renderer/artifact-preview.test.tsx
+@@ -74,6 +74,24 @@
+     await act(async () => (container.querySelector('[aria-label="复制代码"]') as HTMLButtonElement).click());
+     expect(writeText).toHaveBeenCalledWith("const value = 1;\nreturn value;");
+     expect(container.textContent).toContain("已复制");
++  });
++  it.each([true, false])("uses the shared copy path when web clipboard is denied and reports success=%s accurately", async copied => {
++    vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockRejectedValue(new Error("Write permission denied")) } });
++    const original = Object.getOwnPropertyDescriptor(document, "execCommand");
++    const execCommand = vi.fn(() => copied);
++    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
++    const source: GeneratedArtifact = { path: "/projects/demo/source.txt", name: "source.txt", kind: "text", revision: "r1" };
++    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("真实代码")));
++    try {
++      await mount(source.path, [source]);
++      await act(async () => (container.querySelector('[aria-label="复制代码"]') as HTMLButtonElement).click());
++      expect(execCommand).toHaveBeenCalledWith("copy");
++      expect(container.querySelector(".dv-artifact-source-copy-state")?.textContent).toBe(copied ? "已复制" : "复制失败");
++      expect(document.querySelector('textarea[readonly]')).toBeNull();
++    } finally {
++      if (original) Object.defineProperty(document, "execCommand", original);
++      else Reflect.deleteProperty(document, "execCommand");
++    }
+   });
+   it("keeps a visible shimmering loading state until the file is read", async () => {
+     let finish!: (value: Response) => void;
+--- a/apps/desktop-client/renderer/BrandAvatar.tsx
++++ b/apps/desktop-client/renderer/BrandAvatar.tsx
+@@ -3,7 +3,7 @@
+ import { DravionMascot } from "./DravionMascot";
+ import { AvatarGreetingFrame } from "./AvatarGreetingFrame";
+ import { characterActivity } from "./character-motion";
+-import claudeIcon from "../../../assets/brand/providers/claude-clawd.svg";
++import claudeIcon from "../../../assets/brand/providers/claude-starburst.svg";
+ import openaiIcon from "../../../assets/brand/providers/openai-blossom.svg";
+ import deepseekIcon from "../../../assets/brand/providers/deepseek.png";
+ import doubaoIcon from "../../../assets/brand/providers/doubao.png";
+--- a/apps/desktop-client/renderer/brand-avatars.css
++++ b/apps/desktop-client/renderer/brand-avatars.css
+@@ -23,7 +23,7 @@
+ .dv-brand-avatar[data-portrait-activity="sleeping"] .dv-brand-icon { opacity: .55; }
+ .dv-brand-avatar[data-avatar-animated="false"][data-avatar-working]::after { animation: none; }
+ .dv-ball-stage:not(:empty) + image { display: none; }
+-.dv-brand-claude .dv-brand-icon { width: 92%; height: 92%; }
++.dv-brand-claude { background:transparent; }
+ .dv-brand-doubao .dv-brand-icon { width: 100%; height: 100%; }
+ .dv-dravion-mascot { display: block; flex: none; overflow: visible; }
+ .dv-brand-picker { margin: 0 0 14px; padding-bottom: 14px; border-bottom: 1px solid var(--color-hairline); }
+--- a/apps/desktop-client/test/brand-avatar-rendering.spec.ts
++++ b/apps/desktop-client/test/brand-avatar-rendering.spec.ts
+@@ -15,7 +15,7 @@
+ import { workbenchFixture } from "./employee-workbench.fixture";
+ 
+ const PROVIDERS = ["claude", "openai", "deepseek", "doubao", "workbuddy"] as const;
+-const PROVIDER_ASSETS = { claude: "claude-clawd.svg", openai: "openai-blossom.svg", deepseek: "deepseek.png", doubao: "doubao.png", workbuddy: "workbuddy.svg" };
++const PROVIDER_ASSETS = { claude: "claude-starburst.svg", openai: "openai-blossom.svg", deepseek: "deepseek.png", doubao: "doubao.png", workbuddy: "workbuddy.svg" };
+ const CLIENT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+ const selections: { name: string; profile: Pick<BotAvatarProps["bot"], "brandAvatar" | "mascotBody"> }[] = [
+   ...CHARACTER_BODY_IDS.map(body => ({ name: `saved ${body}`, profile: { mascotBody: body } })),
+--- a/assets/brand/providers/NOTICE.md
++++ b/assets/brand/providers/NOTICE.md
+@@ -14,6 +14,8 @@
+ 
+ ## 员工与私人助手
+ 
++2026-11-26 用户修订：Claude Bot 改用橙色放射星标与透明背景，不再显示 Clawd。`claude-starburst.svg` 复用仓内 `third_party/openmausbot-ui/src/components/ProviderIcons.tsx` 的 ClaudeMark 路径与 #d97757 色值，与现有模型菜单标志一致；未修改第三方原文件。旧 Clawd 文件及来源记录保留，默认头像不再引用它。
++
+ 员工默认通过 `apps/desktop-client/renderer/BrandAvatar.tsx` 展示本页登记的官方图标；未自定义的既有员工随默认渲染同步生效，无需改写存储。招呼动作作用于整个图标，工作光环与状态提示保留，私人助手继续使用经典球球。
+ 
+ 用户上传的头像和显式自定义角色选择继续保留。角色选择使用 `apps/desktop-client/renderer/EmployeePortrait.tsx` 的四种厂商原型，每种有三款装扮；Q 版为 Dravion 个人学习使用的改编，不是官方吉祥物发布。自定义角色的表情复用 Emotion Ball 眼形数据，见 `assets/avatars/characters/NOTICE.md`。
+--- a/assets/brand/providers/source-manifest.json
++++ b/assets/brand/providers/source-manifest.json
+@@ -4,7 +4,7 @@
+   "sourceNotes": "NOTICE.md",
+   "claudeCodeVersion": "2.1.319",
+   "files": {
+-    "NOTICE.md": "031d93b32ae3cceac09665efef780fd65cc6a6925c1fde6a3ef23a26cae25d8b",
++    "NOTICE.md": "33354edf06609ff54752261d14d1672f9de85d35d57592642c20e23fd2780f9f",
+     "claude-clawd.svg": "7f479353220fd23698696422495ddc3fb82ed3ccac4465a7ca7605383ffe131e",
+     "deepseek.png": "cba0168e484cf74016847e09aff47c839f4198000a52f19e76f44a73dafe24e4",
+     "openai-blossom.svg": "15cf3a9496228d068c2079ef133a760906af1a19ca2ab3440d88ecb1950609b2",
+@@ -14,9 +14,10 @@
+     "workbuddy.svg": "10ccbc099e7bc3d5ff12c315c4edd7b21386aa7166c1ec19997b3d55010d5c7d",
+     "doubao.png": "9f62440aa4a37f9342f3e472eb064286b377a6be67e6e600fab1054874f5647f",
+     "sources/doubao-app-icon.png": "c16e4c4ced26aaf24dbf21fa8ecc54fe0c2dafa062a9a3203fa4d25ec469ba8f",
+-    "sources/claude-code-default-pose.json": "3c45c710086545dbf7e21571e9434c406487d215758f5ade45c349cea4c9affb"
++    "sources/claude-code-default-pose.json": "3c45c710086545dbf7e21571e9434c406487d215758f5ade45c349cea4c9affb",
++    "claude-starburst.svg": "7fadd69abd71dec18082585ca311f942cb33b11588820f0bf0ba6a41c1380dd2"
+   },
+   "originalDravionLogoSHA256": "61602fd9c297472627f3a892ff302d58eeaf6c41b8324e711b9310b0bdb2d439",
+-  "updatedOn": "2026-11-20",
++  "updatedOn": "2026-11-26",
+   "doubaoAppVersion": "2.36.8"
+ }
+--- a/apps/desktop-client/scripts/smoke-file-editor-layout.mjs
++++ b/apps/desktop-client/scripts/smoke-file-editor-layout.mjs
+@@ -0,0 +1,31 @@
++import assert from "node:assert/strict";
++
++/** Measure the shared source viewer in central workspace tabs and the right pane. */
++export async function verifyFileEditorLayout(view) {
++  await view.evaluate(async () => {
++    await document.fonts.ready;
++    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
++  });
++  const value = await view.evaluate(node => {
++    const source = node.querySelector('.dv-artifact-source'), parent = source.parentElement;
++    const scroll = source.querySelector('.dv-artifact-source-scroll'), footer = source.querySelector('.dv-artifact-source-toolbar');
++    const path = node.querySelector('.dv-preview-path'), toolbar = node.querySelector('.dv-preview-toolbar');
++    const rect = item => item.getBoundingClientRect().toJSON(), style = getComputedStyle(source);
++    return { source: rect(source), parent: rect(parent), scroll: rect(scroll), footer: rect(footer), toolbar: rect(toolbar),
++      radius: style.borderRadius, border: style.borderWidth, shadow: style.boxShadow,
++      background: style.backgroundColor, parentBackground: getComputedStyle(source.closest('.dv-artifact')).backgroundColor,
++      pathBackground: getComputedStyle(path).backgroundColor,
++      parentScrollHeight: parent.scrollHeight, parentHeight: parent.clientHeight,
++      lines: source.querySelectorAll('.dv-artifact-source-line').length };
++  });
++  assert.equal(value.radius, '0px'); assert.equal(value.border, '0px'); assert.equal(value.shadow, 'none');
++  assert.equal(value.background, value.parentBackground, '源码与查看区域使用同一背景');
++  assert.equal(value.pathBackground, 'rgba(0, 0, 0, 0)', '路径不使用胶囊底色');
++  assert.ok(Math.abs(value.source.x - value.parent.x) <= 1 && Math.abs(value.source.right - value.parent.right) <= 1, '源码铺满可用宽度');
++  assert.ok(Math.abs(value.source.bottom - value.parent.bottom) <= 1, '短文件也铺满可用高度');
++  assert.ok(Math.abs(value.scroll.y - value.source.y) <= 1 && Math.abs(value.scroll.bottom - value.footer.y) <= 1, '正文与底部状态栏紧邻');
++  assert.ok(Math.abs(value.footer.bottom - value.source.bottom) <= 1, '行数和复制入口固定在底部');
++  assert.ok(value.parentScrollHeight <= value.parentHeight + 1, '仅正文滚动，容器不产生第二条滚动条');
++  assert.ok(value.toolbar.height <= 64, '路径工具栏保持紧凑，窄栏最多两行');
++  return value;
++}
+--- a/assets/brand/providers/claude-starburst.svg
++++ b/assets/brand/providers/claude-starburst.svg
+@@ -0,0 +1,3 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="256" height="257" viewBox="0 0 256 257" fill="#d97757">
++  <path d="m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z"/>
++</svg>

@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-26",
+  "scope": "macOS Swift 旧宿主和 Windows Portable 旧宿主。测试仅使用临时目录、合成消息和本地 fixture 执行器。",
+  "swift": {
+    "buildCommand": "swift build --package-path apps/desktop-client/native --scratch-path platforms/desktop/.build --build-tests --disable-automatic-resolution --disable-sandbox",
+    "buildExitCode": 0,
+    "buildOutput": "Build complete! (20.61秒)",
+    "testCommand": "swift test --skip-build --package-path apps/desktop-client/native --scratch-path platforms/desktop/.build --disable-automatic-resolution --disable-sandbox --filter ordinaryGroupDeletionPreservesProjectPrivateChatsAndHistoricalUsage",
+    "testTimeoutSeconds": 60,
+    "testExitCode": 0,
+    "testOutput": [
+      "✔ Test ordinaryGroupDeletionPreservesProjectPrivateChatsAndHistoricalUsage() passed after 0.093 seconds.",
+      "✔ Test run with 1 test in 1 suite passed after 0.093 seconds."
+    ]
+  },
+  "portable": {
+    "testCommand": "npm run test --workspace @dravion/desktop-client -- test/portable-runtime.test.ts",
+    "testExitCode": 0,
+    "testOutput": ["Test Files  1 passed (1)", "Tests  20 passed (20)"]
+  },
+  "typecheck": {
+    "command": "npm run typecheck --workspace @dravion/desktop-client",
+    "exitCode": 0
+  },
+  "additionalHandoffTests": {
+    "command": "npm run test --workspace @dravion/desktop-client -- test/portable-runtime.test.ts test/employee-handoff.test.ts test/employee-handoff-runtime.test.ts",
+    "exitCode": 1,
+    "output": [
+      "Tests  1 failed | 52 passed | 1 skipped (54)",
+      "Error: listen EPERM: operation not permitted 127.0.0.1"
+    ]
+  },
+  "verifiedBehavior": [
+    "删除备注为“旁聊”的单人普通群。",
+    "保护明确归属的私聊和旧 threads 索引中的私聊。",
+    "Swift 旧宿主拒绝本群缺回执或回执指纹不符的发送意图，并允许删除拥有匹配回执的群。其他群的未确认意图不影响当前群。",
+    "保留关联项目、其他频道、历史分工、发送幂等记录和用量，重启后群与聊天消息仍已删除。",
+    "Windows Portable 写盘失败时保留内存和磁盘中已有的群和消息。"
+  ],
+  "legacyUsagePresentation": "旧 Swift 的请求额度汇总仍以项目任务为范围。Portable 没有请求用量页。历史群调用的测量数据保留于各自的宿主存储，Swift 数据也可由迁移后的 Workspace 用量读取。"
+}

@@ -1,0 +1,2671 @@
+--- a/src/main/dravion-tools/dravion-tool-ipc.ts
++++ b/src/main/dravion-tools/dravion-tool-ipc.ts
+@@ -18,6 +18,15 @@
+ import { ImageStudio } from './image-studio/image-studio'
+ import { ImageStudioStore } from './image-studio/image-studio-store'
+ import { KnowledgeStore } from './knowledge/knowledge-store'
++import {
++  imageApiProfileInput,
++  imageApiProfileRef,
++  type ImageApiProviders
++} from '../../shared/dravion-tools/image-api-contract'
++import { ImageApiStore } from './image-studio/image-api-store'
++import { runApiStudioImage } from './image-studio/image-api-transport'
++import { getMainHttpClient } from '../network/http-client'
++import { listCcSwitchProviders, resolveCcSwitchProvider } from '../cc-switch/cc-switch-provider'
+ import { importLegacyKnowledge } from './knowledge/legacy-knowledge-import'
+ 
+ const knowledgeEntry = lazyZodSchema(() =>
+@@ -52,7 +61,7 @@
+   getSettings: () => GlobalSettings
+ ): void {
+   let openingKnowledge: Promise<{ store: KnowledgeStore; path: string }> | undefined
+-  let openingStudio: Promise<ImageStudio> | undefined
++  let openingStudio: Promise<{ studio: ImageStudio; apis: ImageApiStore }> | undefined
+   const knowledge = () =>
+     (openingKnowledge ??= openToolDatabase(profileDirectory, 'knowledge.sqlite')
+       .then(({ db, path }) => ({ store: new KnowledgeStore(db), path }))
+@@ -62,21 +71,34 @@
+       }))
+   const studio = () =>
+     (openingStudio ??= openToolDatabase(profileDirectory, 'image-studio.sqlite')
+-      .then(
+-        ({ db, root }) =>
+-          new ImageStudio(new ImageStudioStore(db), root, {
++      .then(({ db, root }) => {
++        const apis = new ImageApiStore(db, ({ kind: _kind, ...route }) =>
++          resolveCcSwitchProvider(route)
++        )
++        return {
++          apis,
++          studio: new ImageStudio(new ImageStudioStore(db), root, {
++            resolveApi: (ref) => {
++              const config = apis.resolve(ref)
++              return {
++                name: `${config.name} · ${config.model}`,
++                run: (prompt, signal) =>
++                  runApiStudioImage(getMainHttpClient().fetch, config, prompt, signal)
++              }
++            },
+             listAccounts: () => codexAccounts.listAccounts(),
+             probe: (account, cwd) => probeStudioAccount(account, getSettings(), cwd),
+             run: (input) => runCodexStudioImage({ ...input, settings: getSettings() })
+           })
+-      )
++        }
++      })
+       .catch((error: unknown) => {
+         openingStudio = undefined
+         throw error
+       }))
+   app.on('will-quit', () => {
+     void openingStudio?.then(
+-      (imageStudio) => imageStudio.shutdown(),
++      ({ studio }) => studio.shutdown(),
+       () => {}
+     )
+   })
+@@ -119,16 +141,48 @@
+     }
+   })
+ 
+-  handle('imageAccounts', async () => (await studio()).accounts())
+-  handle('imageJobs', async () => (await studio()).list())
++  handle('imageApiProfiles', async () => (await studio()).apis.list())
++  handle('imageApiSave', async (_event, raw) =>
++    (await studio()).apis.save(imageApiProfileInput.parse(raw))
++  )
++  handle('imageApiDelete', async (_event, raw) =>
++    (await studio()).apis.remove(imageApiProfileRef.parse(raw))
++  )
++  handle('imageApiProviders', (): ImageApiProviders => {
++    const providers: ImageApiProviders['providers'] = []
++    let error: string | undefined
++    for (const app of ['codex', 'claude'] as const) {
++      try {
++        for (const provider of listCcSwitchProviders(app)) {
++          const model = provider.models[0]?.id
++          if (provider.authentication !== 'api' || provider.unavailableReason || !model) {
++            continue
++          }
++          const resolved = resolveCcSwitchProvider({ app, providerId: provider.id, model })
++          if (resolved.protocol === 'anthropic') {
++            continue
++          }
++          providers.push({
++            name: `${provider.name} · ${app}`,
++            credential: { kind: 'cc-switch', app, providerId: provider.id, model }
++          })
++        }
++      } catch {
++        error = '无法完整读取本机 CC Switch API 配置。可以手动添加 API。'
++      }
++    }
++    return { providers, ...(error ? { error } : {}) }
++  })
++  handle('imageAccounts', async () => (await studio()).studio.accounts())
++  handle('imageJobs', async () => (await studio()).studio.list())
+   handle('imageStart', async (_event, raw) =>
+-    (await studio()).start(imageStudioStartInput.parse(raw))
++    (await studio()).studio.start(imageStudioStartInput.parse(raw))
+   )
+   handle('imageCancel', async (_event, raw) =>
+-    (await studio()).cancel(z.string().uuid().parse(raw))
++    (await studio()).studio.cancel(z.string().uuid().parse(raw))
+   )
+   handle('imageFile', async (_event, raw) => {
+     const { jobId, imageId, revision } = imageEntry.parse(raw)
+-    return (await studio()).file(jobId, imageId, revision)
++    return (await studio()).studio.file(jobId, imageId, revision)
+   })
+ }
+--- a/src/main/dravion-tools/image-studio/codex-image-run.ts
++++ b/src/main/dravion-tools/image-studio/codex-image-run.ts
+@@ -1,6 +1,6 @@
+ import { mkdtemp, realpath } from 'node:fs/promises'
+ import { tmpdir } from 'node:os'
+-import { extname, isAbsolute, join, relative, sep } from 'node:path'
++import { isAbsolute, join, relative, sep } from 'node:path'
+ import { z } from 'zod'
+ import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
+ import type { CodexManagedAccountSummary } from '../../../shared/agent-accounts/managed-account-types'
+@@ -8,7 +8,6 @@
+   MAX_STUDIO_IMAGE_BYTES,
+   type StudioImageMime
+ } from '../../../shared/dravion-tools/image-studio-contract'
+-import { assertRasterImagePreviewWithinLimits } from '../../../shared/file-preview/raster-image-preview-limits'
+ import { removeTree } from '../../../shared/file-write/windows-transient-lock-removal'
+ import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
+ import { openCodexAppServerConnection } from '../../codex/app-server/codex-app-server-connection'
+@@ -17,6 +16,7 @@
+ import { readToolFile } from '../dravion-tool-files'
+ import { prepareStudioCodexLaunch, readStudioAccount } from './codex-image-account'
+ import { imageFailureDetail } from './image-studio-account-identity'
++import { readStudioImageMime } from './studio-image'
+ 
+ const TURN_TIMEOUT_MS = 5 * 60_000
+ const INTERRUPT_TIMEOUT_MS = 8_000
+@@ -46,39 +46,10 @@
+     })
+   })
+ )
+-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+ 
+ export type ImageRunResult =
+   | { state: 'completed'; mime: StudioImageMime; bytes: Buffer }
+   | { state: 'quota' | 'failed' | 'cancelled' | 'unconfirmed'; detail?: string }
+-
+-export function readStudioImageMime(path: string, bytes: Buffer): StudioImageMime {
+-  const extension = extname(path).toLowerCase()
+-  if (bytes.length >= 12) {
+-    if (extension === '.png' && bytes.subarray(0, 8).equals(PNG_SIGNATURE)) {
+-      assertRasterImagePreviewWithinLimits(bytes, 'image/png')
+-      return 'image/png'
+-    }
+-    if (
+-      (extension === '.jpg' || extension === '.jpeg') &&
+-      bytes[0] === 255 &&
+-      bytes[1] === 216 &&
+-      bytes[2] === 255
+-    ) {
+-      assertRasterImagePreviewWithinLimits(bytes, 'image/jpeg')
+-      return 'image/jpeg'
+-    }
+-    if (
+-      extension === '.webp' &&
+-      bytes.toString('ascii', 0, 4) === 'RIFF' &&
+-      bytes.toString('ascii', 8, 12) === 'WEBP'
+-    ) {
+-      assertRasterImagePreviewWithinLimits(bytes, 'image/webp')
+-      return 'image/webp'
+-    }
+-  }
+-  throw new Error('Codex 返回的产物不是可验证的 PNG、JPEG 或 WebP。')
+-}
+ 
+ async function readGeneratedImage(
+   home: string,
+--- /dev/null
++++ b/src/main/dravion-tools/image-studio/image-api-store.test.ts
+@@ -0,0 +1,184 @@
++import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
++import { afterEach, expect, test, vi } from 'vitest'
++import { imageStudioStartInput } from '../../../shared/dravion-tools/image-studio-contract'
++import {
++  setSecretStore,
++  _resetSecretStoreForTests
++} from '../../../shared/secure-storage/secret-store'
++import SyncDatabase from '../../sqlite/sync-database'
++import { ImageApiStore } from './image-api-store'
++import { ImageStudio } from './image-studio'
++import { ImageStudioStore } from './image-studio-store'
++import { runApiStudioImage } from './image-api-transport'
++
++afterEach(_resetSecretStoreForTests)
++function encryptedStore() {
++  const key = randomBytes(32)
++  setSecretStore({
++    isEncryptionAvailable: () => true,
++    describeProtectionGap: () => null,
++    describeSealing: () => ({ kind: 'os-keychain' }),
++    encryptString: (text) => {
++      const nonce = randomBytes(12)
++      const cipher = createCipheriv('aes-256-gcm', key, nonce)
++      const content = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()])
++      return Buffer.concat([nonce, cipher.getAuthTag(), content])
++    },
++    decryptString: (sealed) => {
++      const cipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, 12))
++      cipher.setAuthTag(sealed.subarray(12, 28))
++      return Buffer.concat([cipher.update(sealed.subarray(28)), cipher.final()]).toString('utf8')
++    }
++  })
++}
++const fields = {
++  name: 'Images',
++  baseUrl: 'https://images.example.test/v1',
++  model: 'image-test',
++  format: 'gpt-image' as const,
++  credential: { kind: 'manual' as const }
++}
++
++test('API profile round-trip seals secrets, preserves blank edits, rejects stale changes and changed destinations', () => {
++  encryptedStore()
++  const db = new SyncDatabase(':memory:')
++  try {
++    const store = new ImageApiStore(db, () => {
++      throw new Error('not used')
++    })
++    const first = store.save({ ...fields, key: 'private-fixture-credential' })
++    expect(JSON.stringify(store.list())).not.toContain('private-fixture')
++    const row = db.prepare('SELECT * FROM image_api_profiles').get()!
++    expect(Buffer.from(row.sealed_key as Uint8Array).includes(Buffer.from('private-fixture'))).toBe(
++      false
++    )
++    const second = store.save({ ...first, name: 'Renamed' })
++    expect(store.resolve(second).key).toBe('private-fixture-credential')
++    expect(() => store.resolve(first)).toThrow('已变更')
++    expect(() => store.save({ ...first, name: 'Stale' })).toThrow('已变更')
++    expect(() => store.save({ ...second, baseUrl: 'https://another.example.test/v1' })).toThrow(
++      '重新输入密钥'
++    )
++    expect(() => store.save({ ...second, model: 'private-fixture-credential' })).toThrow('密钥字段')
++    store.remove(second)
++    expect(store.list()).toEqual([])
++    expect(() => store.resolve(second)).toThrow('已删除')
++  } finally {
++    db.close()
++  }
++})
++
++test('API batches freeze their source, persist bytes, and deduplicate a repeated submission', async () => {
++  encryptedStore()
++  const db = new SyncDatabase(':memory:')
++  try {
++    const apis = new ImageApiStore(db, () => {
++      throw new Error('not used')
++    })
++    const profile = apis.save({ ...fields, key: 'private-fixture-credential' })
++    const receipts = new ImageStudioStore(db)
++    const requests: string[] = []
++    const studio = new ImageStudio(receipts, '', {
++      listAccounts: async () => {
++        throw new Error('API must not consult Codex')
++      },
++      probe: async () => {
++        throw new Error('not used')
++      },
++      run: async () => {
++        throw new Error('not used')
++      },
++      resolveApi: (ref) => {
++        const config = apis.resolve(ref)
++        return {
++          name: `${config.name} · ${config.model}`,
++          run: (prompt, signal) =>
++            runApiStudioImage(
++              async (url, init) => {
++                requests.push(url)
++                expect(JSON.parse(String(init?.body))).toEqual({
++                  model: 'image-test',
++                  prompt: 'landscape',
++                  n: 1
++                })
++                if (requests.length === 1) {
++                  apis.save({
++                    ...profile,
++                    baseUrl: 'https://edited.example.test/v1',
++                    key: 'different-fixture-key'
++                  })
++                }
++                return Response.json({
++                  data: [
++                    {
++                      b64_json:
++                        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aM/0AAAAASUVORK5CYII='
++                    }
++                  ]
++                })
++              },
++              config,
++              prompt,
++              signal
++            )
++        }
++      }
++    })
++    const input = {
++      id: randomUUID(),
++      prompt: 'landscape',
++      count: 2,
++      accountIds: [],
++      apiProfile: { id: profile.id, revision: profile.revision },
++      rotateOnQuota: false
++    }
++    studio.start(input)
++    await vi.waitFor(() => expect(receipts.get(input.id)?.state).toBe('completed'))
++    expect(requests).toEqual([
++      'https://images.example.test/v1/images/generations',
++      'https://images.example.test/v1/images/generations'
++    ])
++    expect(studio.start(input).images).toHaveLength(2)
++    expect(requests).toHaveLength(2)
++    expect(() => studio.start({ ...input, count: 3 })).toThrow('其他生图要求')
++    expect(() => imageStudioStartInput.parse({ ...input, accountIds: ['account'] })).toThrow()
++    const image = receipts.get(input.id)!.images[0]
++    expect(receipts.file(input.id, image.id, image.sha256).bytes.byteLength).toBe(image.bytes)
++  } finally {
++    db.close()
++  }
++})
++
++test('CC Switch references never copy keys and refuse a changed endpoint identity', () => {
++  const db = new SyncDatabase(':memory:')
++  let identity = 'before'
++  const credential = {
++    kind: 'cc-switch' as const,
++    app: 'codex' as const,
++    providerId: `ccs-${'a'.repeat(64)}`,
++    model: 'chat-model'
++  }
++  try {
++    const store = new ImageApiStore(db, () => ({
++      authentication: 'api',
++      app: 'codex',
++      providerId: credential.providerId,
++      name: 'CCS',
++      baseURL: fields.baseUrl,
++      model: 'chat-model',
++      protocol: 'responses',
++      key: 'ccs-fixture-key',
++      bearer: true,
++      identity: 'key-identity',
++      endpointIdentity: identity,
++      reasoningLevels: []
++    }))
++    const profile = store.save({ ...fields, baseUrl: '', credential })
++    expect(db.prepare('SELECT sealed_key FROM image_api_profiles').get()?.sealed_key).toBeNull()
++    expect(store.resolve(profile).key).toBe('ccs-fixture-key')
++    identity = 'after'
++    expect(() => store.resolve(profile)).toThrow('接口已变更')
++  } finally {
++    db.close()
++  }
++})
+--- /dev/null
++++ b/src/main/dravion-tools/image-studio/image-api-store.ts
+@@ -0,0 +1,139 @@
++import { randomUUID } from 'node:crypto'
++import {
++  imageApiProfileInput,
++  imageApiProfileSchema,
++  type ImageApiCredential,
++  type ImageApiProfile,
++  type ImageApiProfileInput,
++  type ImageApiProfileRef
++} from '../../../shared/dravion-tools/image-api-contract'
++import { getSecretStore } from '../../../shared/secure-storage/secret-store'
++import type { ResolvedCcSwitchProvider } from '../../cc-switch/cc-switch-provider'
++import type SyncDatabase from '../../sqlite/sync-database'
++import { imageApiEndpoint, type ImageApiConfig } from './image-api-transport'
++
++type CcCredential = Extract<ImageApiCredential, { kind: 'cc-switch' }>
++type ResolveCredential = (credential: CcCredential) => ResolvedCcSwitchProvider
++
++export class ImageApiStore {
++  constructor(
++    private readonly db: SyncDatabase,
++    private readonly resolveCredential: ResolveCredential
++  ) {
++    db.exec(`CREATE TABLE IF NOT EXISTS image_api_profiles (
++      id TEXT PRIMARY KEY, profile TEXT NOT NULL, sealed_key BLOB, endpoint_identity TEXT
++    )`)
++  }
++
++  list(): ImageApiProfile[] {
++    return this.db
++      .prepare('SELECT profile FROM image_api_profiles ORDER BY rowid')
++      .all()
++      .map((row) => imageApiProfileSchema.parse(JSON.parse(String(row.profile))))
++  }
++
++  save(raw: ImageApiProfileInput): ImageApiProfile {
++    const input = imageApiProfileInput.parse(raw)
++    const { id = randomUUID(), revision, key, ...fields } = input
++    const prior = this.db.prepare('SELECT * FROM image_api_profiles WHERE id = ?').get(id)
++    const previous = prior && imageApiProfileSchema.parse(JSON.parse(String(prior.profile)))
++    if (input.id && (!previous || revision !== previous.revision)) {
++      throw new Error('API 配置已变更或删除，请刷新后重试。')
++    }
++    let baseUrl = fields.baseUrl
++    let sealedKey: Uint8Array | null = null
++    let endpointIdentity: string | null = null
++    let secret: string
++    if (fields.credential.kind === 'cc-switch') {
++      if (key) {
++        throw new Error('引用 CC Switch 时无需另填密钥。')
++      }
++      const resolved = this.resolveCredential(fields.credential)
++      if (resolved.protocol === 'anthropic') {
++        throw new Error('此来源为 Anthropic 接口，不能用于 Images API。')
++      }
++      baseUrl = resolved.baseURL
++      endpointIdentity = resolved.endpointIdentity
++      secret = resolved.key
++    } else {
++      const secrets = getSecretStore()
++      if (key) {
++        const sealing = secrets.describeSealing?.()
++        if (!secrets.isEncryptionAvailable() || !sealing || sealing.kind === 'none') {
++          throw new Error('系统密钥存储当前不可用。')
++        }
++        sealedKey = secrets.encryptString(key)
++        secret = key
++      } else if (
++        previous?.credential.kind === 'manual' &&
++        prior?.sealed_key instanceof Uint8Array
++      ) {
++        sealedKey = prior.sealed_key
++        secret = secrets.decryptString(Buffer.from(sealedKey))
++        if (previous.baseUrl !== baseUrl) {
++          throw new Error('更换 API 地址时需要重新输入密钥。')
++        }
++      } else {
++        throw new Error('新建生图 API 配置需要密钥。')
++      }
++    }
++    imageApiEndpoint(baseUrl)
++    if (
++      ![fields.name, fields.model, baseUrl].every(
++        (value) => value !== secret && !(secret.length >= 8 && value.includes(secret))
++      )
++    ) {
++      throw new Error('请将密钥只填在密钥字段。')
++    }
++    const profile = imageApiProfileSchema.parse({ ...fields, baseUrl, id, revision: randomUUID() })
++    this.db
++      .prepare(`INSERT INTO image_api_profiles (id, profile, sealed_key, endpoint_identity) VALUES (?, ?, ?, ?)
++      ON CONFLICT(id) DO UPDATE SET profile = excluded.profile, sealed_key = excluded.sealed_key, endpoint_identity = excluded.endpoint_identity`)
++      .run(id, JSON.stringify(profile), sealedKey, endpointIdentity)
++    return profile
++  }
++
++  remove(ref: ImageApiProfileRef): void {
++    this.readRow(ref)
++    this.db.prepare('DELETE FROM image_api_profiles WHERE id = ?').run(ref.id)
++  }
++
++  resolve(ref: ImageApiProfileRef): ImageApiConfig {
++    const { row, profile } = this.readRow(ref)
++    let key: string
++    if (profile.credential.kind === 'cc-switch') {
++      const resolved = this.resolveCredential(profile.credential)
++      if (
++        resolved.endpointIdentity !== row.endpoint_identity ||
++        resolved.baseURL !== profile.baseUrl
++      ) {
++        throw new Error('CC Switch 的接口已变更，请重新保存生图 API 配置。')
++      }
++      key = resolved.key
++    } else {
++      if (!(row.sealed_key instanceof Uint8Array)) {
++        throw new Error('生图 API 密钥缺失。')
++      }
++      key = getSecretStore().decryptString(Buffer.from(row.sealed_key))
++    }
++    return {
++      name: profile.name,
++      model: profile.model,
++      format: profile.format,
++      baseUrl: profile.baseUrl,
++      key
++    }
++  }
++
++  private readRow(ref: ImageApiProfileRef) {
++    const row = this.db.prepare('SELECT * FROM image_api_profiles WHERE id = ?').get(ref.id)
++    if (!row) {
++      throw new Error('所选生图 API 配置已删除。')
++    }
++    const profile = imageApiProfileSchema.parse(JSON.parse(String(row.profile)))
++    if (profile.revision !== ref.revision) {
++      throw new Error('生图 API 配置已变更，请重新选择。')
++    }
++    return { row, profile }
++  }
++}
+--- /dev/null
++++ b/src/main/dravion-tools/image-studio/image-api-transport.test.ts
+@@ -0,0 +1,130 @@
++import { expect, test } from 'vitest'
++import { imageApiEndpoint, runApiStudioImage } from './image-api-transport'
++
++const png =
++  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aM/0AAAAASUVORK5CYII='
++const config = {
++  name: 'test',
++  baseUrl: 'https://images.example.test/v1',
++  key: 'synthetic-secret',
++  model: 'image-model',
++  format: 'gpt-image' as const
++}
++
++test('image transport requires safe endpoints and keeps credentials out of error responses', async () => {
++  expect(imageApiEndpoint('http://127.0.0.1:4321/v1')).toBe(
++    'http://127.0.0.1:4321/v1/images/generations'
++  )
++  for (const url of [
++    'http://images.example.test/v1',
++    'https://user:pass@example.test',
++    'https://example.test/v1?key=abc',
++    'https://example.test/v1/images/generations'
++  ]) {
++    expect(() => imageApiEndpoint(url)).toThrow()
++  }
++  for (const [status, state] of [
++    [401, 'failed'],
++    [429, 'failed'],
++    [503, 'unconfirmed']
++  ] as const) {
++    const result = await runApiStudioImage(
++      async () => new Response(config.key, { status }),
++      config,
++      'portrait',
++      new AbortController().signal
++    )
++    expect(result.state).toBe(state)
++    expect(JSON.stringify(result)).not.toContain(config.key)
++  }
++  const broken = await runApiStudioImage(
++    async () => {
++      throw new Error(config.key)
++    },
++    config,
++    'portrait',
++    new AbortController().signal
++  )
++  expect(broken.state).toBe('unconfirmed')
++  expect(JSON.stringify(broken)).not.toContain(config.key)
++})
++
++test('only one bounded, verified raster image is accepted; URL responses are never fetched', async () => {
++  const input = { data: [{ b64_json: png }] }
++  const result = await runApiStudioImage(
++    async () => Response.json(input),
++    config,
++    'portrait',
++    new AbortController().signal
++  )
++  expect(result).toEqual({
++    state: 'completed',
++    mime: 'image/png',
++    bytes: Buffer.from(png, 'base64')
++  })
++  for (const data of [
++    { data: [{ url: 'http://169.254.169.254/credentials' }] },
++    { data: [{ b64_json: 'PHN2Zz48L3N2Zz4=' }] },
++    { data: [{ b64_json: png }, { b64_json: png }] },
++    { data: [{ b64_json: `${png}!!!` }] }
++  ]) {
++    let calls = 0
++    const response = await runApiStudioImage(
++      async () => {
++        calls++
++        return Response.json(data)
++      },
++      config,
++      'portrait',
++      new AbortController().signal
++    )
++    expect(response.state).toBe('unconfirmed')
++    expect(calls).toBe(1)
++  }
++  const oversized = await runApiStudioImage(
++    async () => new Response('{}', { headers: { 'content-length': '999999999' } }),
++    config,
++    'portrait',
++    new AbortController().signal
++  )
++  expect(oversized.state).toBe('unconfirmed')
++})
++
++test('cancellation after dispatch stays unconfirmed and never resubmits', async () => {
++  const controller = new AbortController()
++  let calls = 0
++  const result = await runApiStudioImage(
++    async (_url, init) => {
++      calls++
++      expect(init?.redirect).toBe('error')
++      controller.abort()
++      init?.signal?.throwIfAborted()
++      return Response.json({ data: [{ b64_json: png }] })
++    },
++    config,
++    'portrait',
++    controller.signal
++  )
++  expect(result.state).toBe('unconfirmed')
++  expect(calls).toBe(1)
++  const before = await runApiStudioImage(
++    async () => {
++      throw new Error('must not dispatch')
++    },
++    config,
++    'portrait',
++    controller.signal
++  )
++  expect(before.state).toBe('cancelled')
++})
++
++test('multi-megabyte base64 does not overflow the validation stack', async () => {
++  const bytes = Buffer.concat([Buffer.from(png, 'base64'), Buffer.alloc(4 * 1024 * 1024)])
++  const result = await runApiStudioImage(
++    async () => Response.json({ data: [{ b64_json: bytes.toString('base64') }] }),
++    config,
++    'large raster',
++    new AbortController().signal
++  )
++  expect(result.state).toBe('completed')
++})
+--- /dev/null
++++ b/src/main/dravion-tools/image-studio/image-api-transport.ts
+@@ -0,0 +1,147 @@
++// Bounded Images response adapted from OpenMausBot/server/image-generation.ts (Apache-2.0).
++import { z } from 'zod'
++import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
++import { MAX_STUDIO_IMAGE_BYTES } from '../../../shared/dravion-tools/image-studio-contract'
++import type { ImageApiProfile } from '../../../shared/dravion-tools/image-api-contract'
++import type { MainHttpClient } from '../../network/http-client'
++import type { ImageRunResult } from './codex-image-run'
++import { studioImageMime } from './studio-image'
++
++const RESPONSE_LIMIT = Math.ceil(MAX_STUDIO_IMAGE_BYTES / 3) * 4 + 64 * 1024
++const REQUEST_TIMEOUT = 5 * 60_000
++const responseSchema = lazyZodSchema(() =>
++  z.object({ data: z.array(z.object({ b64_json: z.string().min(1) })).length(1) })
++)
++export type ImageApiConfig = Pick<ImageApiProfile, 'name' | 'model' | 'format' | 'baseUrl'> & {
++  key: string
++}
++class ImageResponseError extends Error {}
++
++export function imageApiEndpoint(baseUrl: string): string {
++  let url: URL
++  try {
++    url = new URL(baseUrl)
++  } catch {
++    throw new Error('生图 API 基础地址无效。')
++  }
++  if (url.username || url.password || url.search || url.hash) {
++    throw new Error('API 地址不能包含凭据、查询参数或片段。')
++  }
++  if (
++    url.protocol !== 'https:' &&
++    !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
++  ) {
++    throw new Error('远程 API 请使用 HTTPS。本机服务可以使用 HTTP。')
++  }
++  if (/\/(images\/generations|responses|chat\/completions|messages)\/?$/.test(url.pathname)) {
++    throw new Error('请填写 API 基础地址，不要包含具体接口路径。')
++  }
++  return `${url.href.replace(/\/$/, '')}/images/generations`
++}
++
++async function boundedImageResponse(response: Response, signal: AbortSignal): Promise<string> {
++  if (Number(response.headers.get('content-length')) > RESPONSE_LIMIT) {
++    await response.body?.cancel()
++    throw new ImageResponseError('生图 API 响应超过大小上限。')
++  }
++  const reader = response.body?.getReader()
++  if (!reader) {
++    throw new ImageResponseError('生图 API 没有返回图片数据。')
++  }
++  const chunks: Uint8Array[] = []
++  let bytes = 0
++  try {
++    for (;;) {
++      signal.throwIfAborted()
++      const part = await reader.read()
++      if (part.done) {
++        break
++      }
++      bytes += part.value.byteLength
++      if (bytes > RESPONSE_LIMIT) {
++        throw new ImageResponseError('生图 API 响应超过大小上限。')
++      }
++      chunks.push(part.value)
++    }
++    return Buffer.concat(chunks).toString('utf8')
++  } finally {
++    try {
++      await reader.cancel()
++    } finally {
++      reader.releaseLock()
++    }
++  }
++}
++
++export async function runApiStudioImage(
++  send: MainHttpClient['fetch'],
++  config: ImageApiConfig,
++  prompt: string,
++  cancellation: AbortSignal
++): Promise<ImageRunResult> {
++  const endpoint = imageApiEndpoint(config.baseUrl)
++  if (!/^[\x21-\x7e]{1,4096}$/.test(config.key)) {
++    throw new Error('生图 API 密钥无效。')
++  }
++  if (cancellation.aborted) {
++    return { state: 'cancelled' }
++  }
++  const signal = AbortSignal.any([cancellation, AbortSignal.timeout(REQUEST_TIMEOUT)])
++  try {
++    const response = await send(endpoint, {
++      method: 'POST',
++      redirect: 'error',
++      signal,
++      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.key}` },
++      body: JSON.stringify({
++        model: config.model,
++        prompt,
++        n: 1,
++        ...(config.format === 'openai-compatible' ? { response_format: 'b64_json' } : {})
++      })
++    })
++    if (!response.ok) {
++      await response.body?.cancel()
++      return {
++        state: response.status >= 500 ? 'unconfirmed' : 'failed',
++        detail:
++          response.status === 401 || response.status === 403
++            ? `生图 API 授权失败（HTTP ${response.status}），请检查密钥与生图权限。`
++            : `生图 API 返回 HTTP ${response.status}，已停止，未自动重试。`
++      }
++    }
++    const text = await boundedImageResponse(response, signal)
++    signal.throwIfAborted()
++    let data: z.infer<typeof responseSchema>
++    try {
++      data = responseSchema.parse(JSON.parse(text))
++    } catch {
++      throw new ImageResponseError('接口未返回单张 base64 图片，请使用支持 Images API 的模型。')
++    }
++    const encoded = data.data[0].b64_json
++    if (encoded.length > Math.ceil(MAX_STUDIO_IMAGE_BYTES / 3) * 4 || encoded.length % 4 !== 0) {
++      throw new ImageResponseError('生图 API 返回了无效的 base64 图片。')
++    }
++    const bytes = Buffer.from(encoded, 'base64')
++    if (bytes.toString('base64') !== encoded) {
++      throw new ImageResponseError('生图 API 返回了无效的 base64 图片。')
++    }
++    let mime: ReturnType<typeof studioImageMime>
++    try {
++      mime = studioImageMime(bytes)
++    } catch {
++      throw new ImageResponseError('图片格式、大小或像素尺寸校验失败。')
++    }
++    return { state: 'completed', mime, bytes }
++  } catch (cause) {
++    return {
++      state: 'unconfirmed',
++      detail:
++        cause instanceof ImageResponseError
++          ? `${cause.message} 请求可能已执行，未自动重发。`
++          : cancellation.aborted
++            ? '已停止等待，远端请求可能仍在执行。未自动重发。'
++            : '未收到可确认的生图结果，请检查接口与网络。请求可能已执行，未自动重发。'
++    }
++  }
++}
+--- a/src/main/dravion-tools/image-studio/image-studio.ts
++++ b/src/main/dravion-tools/image-studio/image-studio.ts
+@@ -17,8 +17,16 @@
+   studioAccountName
+ } from './image-studio-account-identity'
+ import type { ImageStudioStore } from './image-studio-store'
++import { imageStudioStartInput } from '../../../shared/dravion-tools/image-studio-contract'
++import type { ImageApiProfileRef } from '../../../shared/dravion-tools/image-api-contract'
++
++type ImageSource = {
++  name: string
++  run: (prompt: string, signal: AbortSignal) => Promise<ImageRunResult>
++}
+ 
+ type ImageStudioPorts = {
++  resolveApi?: (ref: ImageApiProfileRef) => ImageSource
+   listAccounts: () => Promise<CodexRateLimitAccountsState>
+   probe: (account: CodexManagedAccountSummary, cwd: string) => Promise<ImageStudioAccount>
+   run: (
+@@ -47,7 +55,7 @@
+           error:
+             state === 'unconfirmed'
+               ? '上次退出前未收到调用的结束回执。'
+-              : '上次退出前尚未提交给 Codex。'
++              : '上次退出前尚未提交生成请求。'
+         })
+       }
+     }
+@@ -73,11 +81,20 @@
+     return output
+   }
+ 
+-  start(input: ImageStudioStartInput): ImageStudioJob {
++  start(raw: ImageStudioStartInput): ImageStudioJob {
++    const input = imageStudioStartInput.parse(raw)
+     const previous = this.store.get(input.id)
+     if (previous) {
+-      const { id, accountIds, prompt, count, rotateOnQuota } = previous
+-      if (!isDeepStrictEqual({ id, accountIds, prompt, count, rotateOnQuota }, input)) {
++      const { id, accountIds, prompt, count, rotateOnQuota, apiProfile } = previous
++      const priorInput = {
++        id,
++        accountIds,
++        prompt,
++        count,
++        rotateOnQuota,
++        ...(apiProfile ? { apiProfile } : {})
++      }
++      if (!isDeepStrictEqual(priorInput, input)) {
+         throw new Error('此提交已用于其他生图要求。')
+       }
+       return previous
+@@ -155,15 +172,27 @@
+ 
+   private async run(initial: ImageStudioJob, signal: AbortSignal): Promise<void> {
+     let job = initial
+-    const accounts = await this.resolveAccounts(job.accountIds)
+-    for (const account of accounts) {
++    let sources: ImageSource[]
++    if (job.apiProfile) {
++      if (!this.ports.resolveApi) {
++        throw new Error('生图 API 服务不可用。')
++      }
++      sources = [this.ports.resolveApi(job.apiProfile)]
++    } else {
++      const accounts = await this.resolveAccounts(job.accountIds)
++      sources = accounts.map((account) => ({
++        name: studioAccountName(account),
++        run: (prompt, signal) => this.ports.run({ account, prompt, signal })
++      }))
++    }
++    for (const source of sources) {
+       let result: ImageRunResult | undefined
+       do {
+         if (signal.aborted) {
+           this.store.save({ ...job, state: 'cancelled' })
+           return
+         }
+-        const accountName = studioAccountName(account)
++        const accountName = source.name
+         const attemptId = randomUUID()
+         job = {
+           ...job,
+@@ -171,7 +200,7 @@
+           attempts: [...job.attempts, { id: attemptId, accountName, state: 'running' }]
+         }
+         this.store.save(job)
+-        result = await this.ports.run({ account, prompt: job.prompt, signal })
++        result = await source.run(job.prompt, signal)
+         const detail = result.state === 'completed' ? undefined : result.detail
+         job = {
+           ...job,
+--- /dev/null
++++ b/src/main/dravion-tools/image-studio/studio-image.ts
+@@ -0,0 +1,42 @@
++import { extname } from 'node:path'
++import {
++  MAX_STUDIO_IMAGE_BYTES,
++  type StudioImageMime
++} from '../../../shared/dravion-tools/image-studio-contract'
++import { assertRasterImagePreviewWithinLimits } from '../../../shared/file-preview/raster-image-preview-limits'
++
++const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
++
++export function studioImageMime(bytes: Buffer): StudioImageMime {
++  if (bytes.length < 12 || bytes.length > MAX_STUDIO_IMAGE_BYTES) {
++    throw new Error('图片为空或超过 20 MB 上限。')
++  }
++  let mime: StudioImageMime
++  if (bytes.subarray(0, 8).equals(PNG_SIGNATURE)) {
++    mime = 'image/png'
++  } else if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) {
++    mime = 'image/jpeg'
++  } else if (
++    bytes.toString('ascii', 0, 4) === 'RIFF' &&
++    bytes.toString('ascii', 8, 12) === 'WEBP'
++  ) {
++    mime = 'image/webp'
++  } else {
++    throw new Error('返回的产物不是可验证的 PNG、JPEG 或 WebP。')
++  }
++  assertRasterImagePreviewWithinLimits(bytes, mime)
++  return mime
++}
++
++export function readStudioImageMime(path: string, bytes: Buffer): StudioImageMime {
++  const mime = studioImageMime(bytes)
++  const extensions = {
++    'image/png': ['.png'],
++    'image/jpeg': ['.jpg', '.jpeg'],
++    'image/webp': ['.webp']
++  }
++  if (!extensions[mime].includes(extname(path).toLowerCase())) {
++    throw new Error('图片扩展名与实际格式不一致。')
++  }
++  return mime
++}
+--- a/src/preload/api/dravion-tools-bridge.ts
++++ b/src/preload/api/dravion-tools-bridge.ts
+@@ -1,4 +1,10 @@
+ import { ipcRenderer } from 'electron'
++import type {
++  ImageApiProfile,
++  ImageApiProfileInput,
++  ImageApiProfileRef,
++  ImageApiProviders
++} from '../../shared/dravion-tools/image-api-contract'
+ import type {
+   ImageStudioAccount,
+   ImageStudioJob,
+@@ -15,6 +21,10 @@
+ } from '../../shared/dravion-tools/knowledge-contract'
+ 
+ export type DravionToolsApi = {
++  imageApiProfiles: () => Promise<ImageApiProfile[]>
++  imageApiSave: (input: ImageApiProfileInput) => Promise<ImageApiProfile>
++  imageApiDelete: (input: ImageApiProfileRef) => Promise<void>
++  imageApiProviders: () => Promise<ImageApiProviders>
+   knowledgeSearch: (input: KnowledgeSearchInput) => Promise<KnowledgeSearchResult>
+   knowledgeRead: (id: string) => Promise<KnowledgeCardDetails>
+   knowledgeSave: (input: KnowledgeSaveInput) => Promise<KnowledgeCardDetails>
+@@ -29,6 +39,10 @@
+ }
+ 
+ export const dravionToolsApi: DravionToolsApi = {
++  imageApiProfiles: () => ipcRenderer.invoke('dravionTools:imageApiProfiles'),
++  imageApiSave: (input) => ipcRenderer.invoke('dravionTools:imageApiSave', input),
++  imageApiDelete: (input) => ipcRenderer.invoke('dravionTools:imageApiDelete', input),
++  imageApiProviders: () => ipcRenderer.invoke('dravionTools:imageApiProviders'),
+   knowledgeSearch: (input) => ipcRenderer.invoke('dravionTools:knowledgeSearch', input),
+   knowledgeRead: (id) => ipcRenderer.invoke('dravionTools:knowledgeRead', id),
+   knowledgeSave: (input) => ipcRenderer.invoke('dravionTools:knowledgeSave', input),
+--- a/src/renderer/src/components/app-rail/AppRail.fixture.tsx
++++ b/src/renderer/src/components/app-rail/AppRail.fixture.tsx
+@@ -3,6 +3,7 @@
+ import { useAppStore } from '@/store'
+ import type { GlobalSettings } from '../../../../shared/settings/global-settings-types'
+ import { AppRail } from './AppRail'
++import { DravionToolsSidebarEntry } from '../dravion-tools/DravionToolsNavigation'
+ 
+ // Tall enough for every page plus "…"; the short one folds into More.
+ const TALL_PX = 420
+@@ -18,7 +19,14 @@
+ }
+ 
+ // The web bridge has no runtime here; echo writes back so toggles land in the store as they do in the app.
+-function echoSettingsWrites(overrides: Partial<GlobalSettings> = {}): void {
++function echoSettingsWrites(overrides: Partial<GlobalSettings> = {}, localTools = false): void {
++  Object.defineProperty(window, '__ORCA_WEB_CLIENT__', { value: false, configurable: true })
++  // These fixtures only render navigation; no tool methods or account data are supplied.
++  Object.defineProperty(window.api, 'dravionTools', {
++    value: localTools ? {} : undefined,
++    configurable: true,
++    writable: true
++  })
+   useAppStore.setState((state) =>
+     state.settings
+       ? { settings: { ...state.settings, experimentalAppRail: true, ...overrides } }
+@@ -81,3 +89,44 @@
+     sub?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+   }
+ })
++
++export const toolHubTall = defineFixture({
++  width: 300,
++  store: { activeView: 'knowledge' },
++  setup: () => echoSettingsWrites({ showArtifactsButton: true, showSkillsButton: true }, true),
++  render: () => <RailFrame height={600} />
++})
++
++export const toolHubShort = defineFixture({
++  width: 300,
++  setup: () => echoSettingsWrites({}, true),
++  render: () => <RailFrame height={260} />
++})
++
++export const toolHubMoreOpen = defineFixture({
++  width: 420,
++  store: { activeView: 'image-studio' },
++  setup: () => echoSettingsWrites({}, true),
++  render: () => <RailFrame height={260} />,
++  interact: () => click('[data-app-rail-item="more"]')
++})
++
++export const toolHubLegacySidebar = defineFixture({
++  width: 240,
++  store: { activeView: 'knowledge' },
++  setup: () => echoSettingsWrites({}, true),
++  render: () => (
++    <div className="flex flex-col gap-0.5 bg-worktree-sidebar p-2">
++      <DravionToolsSidebarEntry />
++    </div>
++  )
++})
++
++export const toolHubWebUnavailable = defineFixture({
++  width: 300,
++  setup: () => {
++    echoSettingsWrites({}, true)
++    Object.defineProperty(window, '__ORCA_WEB_CLIENT__', { value: true, configurable: true })
++  },
++  render: () => <RailFrame height={TALL_PX} />
++})
+--- a/src/renderer/src/components/app-rail/AppRail.tsx
++++ b/src/renderer/src/components/app-rail/AppRail.tsx
+@@ -1,7 +1,7 @@
+ import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
+ import { BookOpen, CalendarClock, Files, Layers, List, Smartphone } from 'lucide-react'
+ import { useAppStore } from '@/store/index'
+-import { useTranslate } from '@/i18n/use-translate'
++import { useTranslate, type Translate } from '@/i18n/use-translate'
+ import { useHelpMenuController } from '@/components/sidebar/chrome/help-menu-controller'
+ import { nextAppRailFocusIndex } from './app-rail-roving-focus'
+ import { APP_RAIL_WIDTH, WORKSPACE_LIST_REGION_ID } from './app-rail-layout'
+@@ -37,6 +37,42 @@
+ import { getTitlebarSidebarToggle } from '@/app-shell/chrome/titlebar-sidebar-toggle-ref'
+ import { useDravionToolDestinations } from '../dravion-tools/DravionToolsNavigation'
+ 
++function destinationLabel(id: AppRailDestinationId, t: Translate): string {
++  switch (id) {
++    case 'tasks':
++      return t('auto.components.sidebar.SidebarNav.fee535205b', 'Tasks')
++    case 'automations':
++      return t('auto.components.sidebar.SidebarNav.f323383e9a', 'Automations')
++    case 'artifacts':
++      return t('auto.components.sidebar.SidebarNav.artifacts', 'Artifacts')
++    case 'skills':
++      return t('auto.components.sidebar.SidebarNav.skills', 'Skills')
++    case 'mobile':
++      return t('auto.components.sidebar.SidebarNav.1b5c41caee', 'Orca Mobile')
++  }
++}
++
++function destinationIcon(
++  id: AppRailDestinationId,
++  size: number,
++  strokeWidth?: number,
++  className?: string
++): React.ReactNode {
++  const props = { size, strokeWidth, className, 'aria-hidden': true }
++  switch (id) {
++    case 'tasks':
++      return <List {...props} />
++    case 'automations':
++      return <CalendarClock {...props} />
++    case 'artifacts':
++      return <Files {...props} />
++    case 'skills':
++      return <BookOpen {...props} />
++    case 'mobile':
++      return <Smartphone {...props} />
++  }
++}
++
+ /** Icon-only app navigation below the left titlebar; one tab stop, arrow keys move within it. */
+ export function AppRail({
+   listVisible,
+@@ -85,35 +121,44 @@
+     []
+   )
+   // Hidden destinations are left out before partitioning; hidden is never folded.
+-  const shownDestinations = shownRailDestinationsFromKey(shownDestinationsKey)
+-  const fittedPartition = partitionAppRail(shownDestinations.length, capacity)
+-  const partition = {
+-    ...fittedPartition,
+-    more: fittedPartition.more || toolDestinations.length > 0
+-  }
++  const shownDestinationIds = shownRailDestinationsFromKey(shownDestinationsKey)
++  const shownDestinations = [
++    ...toolDestinations.map(({ Icon, ...destination }) => ({
++      ...destination,
++      icon: <Icon size={APP_RAIL_ICON_SIZE} strokeWidth={APP_RAIL_ICON_STROKE_WIDTH} aria-hidden />,
++      menuIcon: <Icon className="size-4" aria-hidden />,
++      ownsFocusOnOpen: false
++    })),
++    ...shownDestinationIds.map((id) => ({
++      id,
++      label: destinationLabel(id, t),
++      icon: destinationIcon(id, APP_RAIL_ICON_SIZE, APP_RAIL_ICON_STROKE_WIDTH),
++      menuIcon: destinationIcon(id, 16),
++      current: id === currentDestination,
++      ownsFocusOnOpen: id === 'automations',
++      onSelect: () => activateRailDestination(id)
++    }))
++  ]
++  const partition = partitionAppRail(shownDestinations.length, capacity)
+   const railDestinations = shownDestinations.slice(0, partition.shownDestinations)
+   const foldedDestinations = shownDestinations.slice(partition.shownDestinations)
+-  const destinationActive = (id: AppRailDestinationId): boolean => id === currentDestination
+ 
+   const renderedItems: AppRailItemId[] = [
+     'workspaces',
+-    ...railDestinations,
++    ...railDestinations.map((destination) => destination.id),
+     partition.more ? 'more' : 'customize',
+     'account'
+   ]
+-  const shownCurrentDestination =
+-    currentDestination && shownDestinations.includes(currentDestination) ? currentDestination : null
++  const shownCurrentDestination = shownDestinations.find((destination) => destination.current)
+   const activeItem: AppRailItemId | null = workspacesActive
+     ? 'workspaces'
+     : shownCurrentDestination
+       ? railDestinations.includes(shownCurrentDestination)
+-        ? shownCurrentDestination
++        ? shownCurrentDestination.id
+         : 'more'
+       : settingsActive
+         ? 'account'
+-        : toolDestinations.some((entry) => entry.current)
+-          ? 'more'
+-          : null
++        : null
+   const [lastFocusedItem, setLastFocusedItem] = useState<AppRailItemId | null>(null)
+   const tabStopItem =
+     lastFocusedItem && renderedItems.includes(lastFocusedItem)
+@@ -182,46 +227,11 @@
+   // The toolbar inside the landmark gets its own name so screen readers don't hear "App navigation" twice.
+   const toolsLabel = t('appRail.toolsLabel', 'App tools')
+   const workspacesLabel = t('appRail.workspaces', 'Workspaces')
+-  // The list rows' labels and icons, so the rail reads the same.
+-  const destinationLabel = (id: AppRailDestinationId): string => {
+-    switch (id) {
+-      case 'tasks':
+-        return t('auto.components.sidebar.SidebarNav.fee535205b', 'Tasks')
+-      case 'automations':
+-        return t('auto.components.sidebar.SidebarNav.f323383e9a', 'Automations')
+-      case 'artifacts':
+-        return t('auto.components.sidebar.SidebarNav.artifacts', 'Artifacts')
+-      case 'skills':
+-        return t('auto.components.sidebar.SidebarNav.skills', 'Skills')
+-      case 'mobile':
+-        return t('auto.components.sidebar.SidebarNav.1b5c41caee', 'Orca Mobile')
+-    }
+-  }
+-  const destinationIcon = (
+-    id: AppRailDestinationId,
+-    size: number,
+-    strokeWidth?: number,
+-    className?: string
+-  ): React.ReactNode => {
+-    const props = { size, strokeWidth, className, 'aria-hidden': true }
+-    switch (id) {
+-      case 'tasks':
+-        return <List {...props} />
+-      case 'automations':
+-        return <CalendarClock {...props} />
+-      case 'artifacts':
+-        return <Files {...props} />
+-      case 'skills':
+-        return <BookOpen {...props} />
+-      case 'mobile':
+-        return <Smartphone {...props} />
+-    }
+-  }
+-  const shownDestinationSet = new Set<AppRailDestinationId>(shownDestinations)
+-  // Every page but Workspaces, in rail order, shown or not.
++  const shownDestinationSet = new Set<AppRailDestinationId>(shownDestinationIds)
++  // Optional pages retain the visibility preferences shared with Settings.
+   const customizeRows: AppRailCustomizeRow[] = APP_RAIL_DESTINATION_IDS.map((id) => ({
+     id,
+-    label: destinationLabel(id),
++    label: destinationLabel(id, t),
+     icon: destinationIcon(id, 14, undefined, 'size-3.5'),
+     shown: shownDestinationSet.has(id),
+     onToggle: () => setRailDestinationShown(id, !shownDestinationSet.has(id))
+@@ -301,15 +311,15 @@
+               onClick={() => navigateFromRail(() => activateWorkspacesRailItem(useAppStore))}
+             />
+           </RailItem>
+-          {railDestinations.map((id) => (
+-            <RailItem key={id} tooltip={destinationLabel(id)}>
++          {railDestinations.map((destination) => (
++            <RailItem key={destination.id} tooltip={destination.label}>
+               <AppRailButton
+-                itemId={id}
+-                icon={destinationIcon(id, APP_RAIL_ICON_SIZE, APP_RAIL_ICON_STROKE_WIDTH)}
+-                label={destinationLabel(id)}
+-                active={destinationActive(id)}
+-                tabStop={tabStopItem === id}
+-                onClick={() => activateRailDestination(id)}
++                itemId={destination.id}
++                icon={destination.icon}
++                label={destination.label}
++                active={destination.current}
++                tabStop={tabStopItem === destination.id}
++                onClick={destination.onSelect}
+               />
+             </RailItem>
+           ))}
+@@ -317,18 +327,10 @@
+             <AppRailMoreMenu
+               tabStop={tabStopItem === 'more'}
+               customizeRows={customizeRows}
+-              destinations={[
+-                ...foldedDestinations.map((id) => ({
+-                  id,
+-                  label: destinationLabel(id),
+-                  icon: destinationIcon(id, 14),
+-                  current: destinationActive(id),
+-                  // Automations focuses its own title when opened.
+-                  ownsFocusOnOpen: id === 'automations',
+-                  onSelect: () => activateRailDestination(id)
+-                })),
+-                ...toolDestinations
+-              ]}
++              destinations={foldedDestinations.map((destination) => ({
++                ...destination,
++                icon: destination.menuIcon
++              }))}
+             />
+           ) : (
+             <AppRailCustomizeMenu rows={customizeRows} tabStop={tabStopItem === 'customize'} />
+--- a/src/renderer/src/components/app-rail/AppRailButton.tsx
++++ b/src/renderer/src/components/app-rail/AppRailButton.tsx
+@@ -9,6 +9,9 @@
+ 
+ const APP_RAIL_ITEM_IDS = [
+   'workspaces',
++  'knowledge',
++  'image-studio',
++  'accounts',
+   'tasks',
+   'automations',
+   'artifacts',
+--- a/src/renderer/src/components/app-rail/AppRailMoreMenu.tsx
++++ b/src/renderer/src/components/app-rail/AppRailMoreMenu.tsx
+@@ -82,6 +82,7 @@
+         </TooltipContent>
+       </Tooltip>
+       <DropdownMenuContent
++        density="comfortable"
+         side="right"
+         align="start"
+         sideOffset={8}
+--- a/src/renderer/src/components/dravion-tools/DravionToolsNavigation.tsx
++++ b/src/renderer/src/components/dravion-tools/DravionToolsNavigation.tsx
+@@ -1,31 +1,28 @@
+-import { BookOpen, Image, Wrench } from 'lucide-react'
++import { BookOpen, Image, UserCog } from 'lucide-react'
++import { isWebClientLocation } from '@/app-shell/platform/web-client-location'
+ import { navigateFromRail } from '@/components/app-rail/app-rail-navigation'
+ import { Button } from '@/components/ui/button'
+-import {
+-  DropdownMenu,
+-  DropdownMenuContent,
+-  DropdownMenuItem,
+-  DropdownMenuTrigger
+-} from '@/components/ui/dropdown-menu'
+ import { useTranslate } from '@/i18n/use-translate'
+ import { useAppStore } from '@/store/index'
+ 
+ export function useDravionToolDestinations() {
+   const t = useTranslate()
+   const activeView = useAppStore((state) => state.activeView)
+-  if (!window.api?.dravionTools) {
++  const api = window.api?.dravionTools
++  // A missing web namespace is a callable fallback proxy, not a desktop capability.
++  if (isWebClientLocation() || !api || typeof api !== 'object') {
+     return []
+   }
+-  return [
++  const pages = [
+     {
+       id: 'knowledge' as const,
+       label: t('dravionTools.knowledge', 'Knowledge'),
+-      icon: <BookOpen className="size-3.5" aria-hidden />
++      Icon: BookOpen
+     },
+     {
+       id: 'image-studio' as const,
+       label: t('dravionTools.imageStudio', 'Image studio'),
+-      icon: <Image className="size-3.5" aria-hidden />
++      Icon: Image
+     }
+   ].map((destination) => ({
+     ...destination,
+@@ -38,40 +35,46 @@
+         useAppStore.getState().setActiveView(destination.id)
+       })
+   }))
++  return [
++    ...pages,
++    {
++      id: 'accounts' as const,
++      label: t('dravionTools.image.manageAccounts', 'Manage accounts'),
++      Icon: UserCog,
++      // Settings owns the current-page state for this shortcut.
++      current: false,
++      onSelect: () =>
++        navigateFromRail(() => {
++          const state = useAppStore.getState()
++          state.openSettingsTarget({ pane: 'accounts', repoId: null, hostScope: { kind: 'local' } })
++          state.openSettingsPage()
++        })
++    }
++  ]
+ }
+ 
+ export function DravionToolsSidebarEntry(): React.JSX.Element | null {
+-  const t = useTranslate()
+   const destinations = useDravionToolDestinations()
+-  const current = destinations.find((entry) => entry.current)
+   if (!destinations.length) {
+     return null
+   }
+   return (
+-    <DropdownMenu modal={false}>
+-      <DropdownMenuTrigger asChild>
++    <>
++      {destinations.map(({ id, label, Icon, current, onSelect }) => (
+         <Button
++          key={id}
++          type="button"
+           variant="ghost-inset"
+-          size="menu"
+-          className="w-full justify-start"
++          size="sm"
++          className="min-h-11 w-full justify-start gap-2 px-2 text-sm data-[current=true]:bg-accent data-[current=true]:text-accent-foreground"
+           data-current={current ? 'true' : undefined}
++          aria-current={current ? 'page' : undefined}
++          onClick={onSelect}
+         >
+-          <Wrench className="size-4" aria-hidden />
+-          {current?.label ?? t('dravionTools.tools', 'Tools')}
++          <Icon className="size-6 shrink-0" aria-hidden />
++          <span className="min-w-0 truncate">{label}</span>
+         </Button>
+-      </DropdownMenuTrigger>
+-      <DropdownMenuContent side="right" align="start" className="w-44">
+-        {destinations.map((entry) => (
+-          <DropdownMenuItem
+-            key={entry.id}
+-            onSelect={entry.onSelect}
+-            aria-current={entry.current ? 'page' : undefined}
+-          >
+-            {entry.icon}
+-            {entry.label}
+-          </DropdownMenuItem>
+-        ))}
+-      </DropdownMenuContent>
+-    </DropdownMenu>
++      ))}
++    </>
+   )
+ }
+--- /dev/null
++++ b/src/renderer/src/components/dravion-tools/ImageApiSettings.tsx
+@@ -0,0 +1,349 @@
++import { useEffect, useState, type FormEvent } from 'react'
++import { Plus, Settings2 } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import { Input } from '@/components/ui/input'
++import { Label } from '@/components/ui/label'
++import {
++  Select,
++  SelectContent,
++  SelectItem,
++  SelectTrigger,
++  SelectValue
++} from '@/components/ui/select'
++import {
++  Sheet,
++  SheetContent,
++  SheetDescription,
++  SheetHeader,
++  SheetTitle
++} from '@/components/ui/sheet'
++import { useTranslate } from '@/i18n/use-translate'
++import { useMountedRef } from '@/hooks/useMountedRef'
++import type {
++  ImageApiProfile,
++  ImageApiProviders
++} from '../../../../shared/dravion-tools/image-api-contract'
++import { displayToolError } from './dravion-tool-error-message'
++
++export function ImageApiSettings(props: {
++  profile?: ImageApiProfile
++  saved: (profile: ImageApiProfile) => void
++  removed: () => void
++}) {
++  const t = useTranslate()
++  const [open, setOpen] = useState(false)
++  return (
++    <Sheet open={open} onOpenChange={setOpen}>
++      <Button
++        type="button"
++        variant="outline"
++        className="min-h-9 text-sm"
++        onClick={() => setOpen(true)}
++      >
++        {props.profile ? <Settings2 className="size-5" /> : <Plus className="size-5" />}
++        {props.profile
++          ? t('dravionTools.image.api.edit', 'Edit API')
++          : t('dravionTools.image.api.add', 'Add API')}
++      </Button>
++      <SheetContent className="flex w-full flex-col sm:max-w-lg">
++        <SheetHeader>
++          <SheetTitle>
++            {props.profile
++              ? t('dravionTools.image.api.edit', 'Edit API')
++              : t('dravionTools.image.api.add', 'Add API')}
++          </SheetTitle>
++          <SheetDescription>
++            {t(
++              'dravionTools.image.api.description',
++              'Use an Images API and a model with image generation access.'
++            )}
++          </SheetDescription>
++        </SheetHeader>
++        {open ? <ApiForm {...props} close={() => setOpen(false)} /> : null}
++      </SheetContent>
++    </Sheet>
++  )
++}
++
++function ApiForm({
++  profile,
++  saved,
++  removed,
++  close
++}: {
++  profile?: ImageApiProfile
++  saved: (profile: ImageApiProfile) => void
++  removed: () => void
++  close: () => void
++}) {
++  const t = useTranslate()
++  const mounted = useMountedRef()
++  const [name, setName] = useState(profile?.name ?? '')
++  const [baseUrl, setBaseUrl] = useState(profile?.baseUrl ?? 'https://api.openai.com/v1')
++  const [model, setModel] = useState(profile?.model ?? '')
++  const [format, setFormat] = useState<ImageApiProfile['format']>(profile?.format ?? 'gpt-image')
++  const [credential, setCredential] = useState<ImageApiProfile['credential']>(
++    profile?.credential ?? { kind: 'manual' }
++  )
++  const [key, setKey] = useState('')
++  const [providers, setProviders] = useState<ImageApiProviders | null>(null)
++  const [error, setError] = useState<string | null>(null)
++  const [busy, setBusy] = useState(false)
++  const [confirmDelete, setConfirmDelete] = useState(false)
++  useEffect(() => {
++    void window.api.dravionTools!.imageApiProviders().then(
++      (value) => {
++        if (mounted.current) {
++          setProviders(value)
++        }
++      },
++      (cause) => {
++        if (mounted.current) {
++          setProviders({ providers: [], error: displayToolError(cause) })
++        }
++      }
++    )
++  }, [mounted])
++  const submit = async (event: FormEvent) => {
++    event.preventDefault()
++    if (busy) {
++      return
++    }
++    setBusy(true)
++    setError(null)
++    try {
++      const next = await window.api.dravionTools!.imageApiSave({
++        ...(profile ? { id: profile.id, revision: profile.revision } : {}),
++        name,
++        baseUrl: credential.kind === 'manual' ? baseUrl : '',
++        model,
++        format,
++        credential,
++        ...(key.trim() && credential.kind === 'manual' ? { key: key.trim() } : {})
++      })
++      if (mounted.current) {
++        setKey('')
++        saved(next)
++        close()
++      }
++    } catch (cause) {
++      if (mounted.current) {
++        setError(displayToolError(cause))
++      }
++    } finally {
++      if (mounted.current) {
++        setBusy(false)
++      }
++    }
++  }
++  const remove = async () => {
++    if (!profile || busy) {
++      return
++    }
++    setBusy(true)
++    setError(null)
++    try {
++      await window.api.dravionTools!.imageApiDelete({ id: profile.id, revision: profile.revision })
++      if (mounted.current) {
++        removed()
++        close()
++      }
++    } catch (cause) {
++      if (mounted.current) {
++        setError(displayToolError(cause))
++      }
++    } finally {
++      if (mounted.current) {
++        setBusy(false)
++      }
++    }
++  }
++  const sourceValue =
++    credential.kind === 'manual' ? 'manual' : `${credential.app}:${credential.providerId}`
++  const sourceOptions = providers?.providers ?? []
++  const missingSource =
++    credential.kind === 'cc-switch' &&
++    !sourceOptions.some(
++      (entry) => `${entry.credential.app}:${entry.credential.providerId}` === sourceValue
++    )
++  return (
++    <form
++      onSubmit={(event) => void submit(event)}
++      className="scrollbar-sleek flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4"
++    >
++      <fieldset disabled={busy} className="space-y-4">
++        <div className="space-y-2">
++          <Label htmlFor="image-api-name">
++            {t('dravionTools.image.api.name', 'Configuration name')}
++          </Label>
++          <Input
++            id="image-api-name"
++            value={name}
++            onChange={(event) => setName(event.target.value)}
++            required
++            maxLength={100}
++          />
++        </div>
++        <div className="space-y-2">
++          <Label htmlFor="image-api-source">
++            {t('dravionTools.image.api.credential', 'API credentials')}
++          </Label>
++          <Select
++            value={sourceValue}
++            onValueChange={(value) => {
++              const next = sourceOptions.find(
++                (entry) => `${entry.credential.app}:${entry.credential.providerId}` === value
++              )
++              if (value === 'manual') {
++                setCredential({ kind: 'manual' })
++              } else if (next) {
++                setCredential(next.credential)
++              }
++              setKey('')
++            }}
++          >
++            <SelectTrigger id="image-api-source" className="min-h-9 w-full">
++              <SelectValue />
++            </SelectTrigger>
++            <SelectContent>
++              <SelectItem value="manual">
++                {t('dravionTools.image.api.manual', 'Enter an API key')}
++              </SelectItem>
++              {missingSource ? (
++                <SelectItem value={sourceValue} disabled>
++                  {t(
++                    'dravionTools.image.api.missingSource',
++                    'Saved CC Switch source is unavailable'
++                  )}
++                </SelectItem>
++              ) : null}
++              {sourceOptions.map((entry) => (
++                <SelectItem
++                  key={`${entry.credential.app}:${entry.credential.providerId}`}
++                  value={`${entry.credential.app}:${entry.credential.providerId}`}
++                >
++                  CC Switch · {entry.name}
++                </SelectItem>
++              ))}
++            </SelectContent>
++          </Select>
++          {providers?.error ? (
++            <p role="status" className="text-xs text-muted-foreground">
++              {providers.error}
++            </p>
++          ) : null}
++        </div>
++        {credential.kind === 'manual' ? (
++          <>
++            <div className="space-y-2">
++              <Label htmlFor="image-api-url">
++                {t('dravionTools.image.api.baseUrl', 'API base URL')}
++              </Label>
++              <Input
++                id="image-api-url"
++                type="url"
++                value={baseUrl}
++                onChange={(event) => setBaseUrl(event.target.value)}
++                required
++                maxLength={4096}
++              />
++            </div>
++            <div className="space-y-2">
++              <Label htmlFor="image-api-key">{t('dravionTools.image.api.key', 'API key')}</Label>
++              <Input
++                id="image-api-key"
++                type="password"
++                autoComplete="new-password"
++                value={key}
++                onChange={(event) => setKey(event.target.value)}
++                required={profile?.credential.kind !== 'manual'}
++                maxLength={4096}
++              />
++              {profile?.credential.kind === 'manual' ? (
++                <p className="text-xs text-muted-foreground">
++                  {t(
++                    'dravionTools.image.api.keepKey',
++                    'Leave blank to keep the saved key. Re-enter it when changing the address.'
++                  )}
++                </p>
++              ) : null}
++            </div>
++          </>
++        ) : (
++          <p className="text-sm text-muted-foreground">
++            {t(
++              'dravionTools.image.api.ccHint',
++              'The address and key come from CC Switch. Enter the image model supported by that provider.'
++            )}
++          </p>
++        )}
++        <div className="space-y-2">
++          <Label htmlFor="image-api-format">
++            {t('dravionTools.image.api.format', 'Image API format')}
++          </Label>
++          <Select
++            value={format}
++            onValueChange={(value) => setFormat(value as ImageApiProfile['format'])}
++          >
++            <SelectTrigger id="image-api-format" className="min-h-9 w-full">
++              <SelectValue />
++            </SelectTrigger>
++            <SelectContent>
++              <SelectItem value="gpt-image">GPT Image</SelectItem>
++              <SelectItem value="openai-compatible">
++                {t('dravionTools.image.api.compatible', 'OpenAI compatible (base64)')}
++              </SelectItem>
++            </SelectContent>
++          </Select>
++        </div>
++        <div className="space-y-2">
++          <Label htmlFor="image-api-model">
++            {t('dravionTools.image.api.model', 'Image model ID')}
++          </Label>
++          <Input
++            id="image-api-model"
++            value={model}
++            onChange={(event) => setModel(event.target.value)}
++            required
++            maxLength={200}
++          />
++        </div>
++      </fieldset>
++      {error ? (
++        <p role="alert" className="text-sm text-destructive">
++          {error}
++        </p>
++      ) : null}
++      {confirmDelete ? (
++        <p className="text-sm">
++          {t(
++            'dravionTools.image.api.deleteHint',
++            'Remove this API configuration? Generated images and history will be kept.'
++          )}
++        </p>
++      ) : null}
++      <div className="mt-auto flex flex-wrap gap-2 pt-2">
++        {profile ? (
++          <Button
++            type="button"
++            variant={confirmDelete ? 'destructive' : 'ghost'}
++            disabled={busy}
++            onClick={() => (confirmDelete ? void remove() : setConfirmDelete(true))}
++          >
++            {confirmDelete
++              ? t('dravionTools.image.api.confirmDelete', 'Confirm removal')
++              : t('dravionTools.image.api.remove', 'Remove API')}
++          </Button>
++        ) : null}
++        <Button type="button" variant="ghost" className="ml-auto" disabled={busy} onClick={close}>
++          {t('dravionTools.cancel', 'Cancel')}
++        </Button>
++        <Button type="submit" disabled={busy}>
++          {busy
++            ? t('dravionTools.image.api.saving', 'Saving…')
++            : t('dravionTools.image.api.save', 'Save API')}
++        </Button>
++      </div>
++    </form>
++  )
++}
+--- a/src/renderer/src/components/dravion-tools/ImageStudioAccountPicker.tsx
++++ b/src/renderer/src/components/dravion-tools/ImageStudioAccountPicker.tsx
+@@ -26,7 +26,7 @@
+   return (
+     <Popover>
+       <PopoverTrigger asChild>
+-        <Button size="sm" variant="outline">
++        <Button className="min-h-9 text-sm" variant="outline">
+           {selected.length
+             ? t('dravionTools.image.selectedAccounts', '{{count}} accounts selected', {
+                 count: selected.length
+@@ -40,7 +40,7 @@
+           <h2 className="text-sm font-medium">
+             {t('dravionTools.image.accounts', 'Codex accounts')}
+           </h2>
+-          <Button variant="ghost" size="xs" disabled={loading} onClick={refresh}>
++          <Button variant="ghost" className="min-h-9 text-sm" disabled={loading} onClick={refresh}>
+             <RotateCw />
+             {loading
+               ? t('dravionTools.image.checking', 'Checking')
+@@ -64,9 +64,9 @@
+             </p>
+           ) : null}
+           {accounts?.map((account) => (
+-            <div
++            <label
+               key={account.id}
+-              className="flex items-start gap-2.5 border-b border-border px-3 py-2.5 last:border-b-0"
++              className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-border px-3 py-3 last:border-b-0"
+             >
+               <Checkbox
+                 id={`studio-account-${account.id}`}
+@@ -76,12 +76,7 @@
+                 className="mt-0.5"
+               />
+               <div className="min-w-0 flex-1 space-y-1">
+-                <label
+-                  htmlFor={`studio-account-${account.id}`}
+-                  className="block break-words text-sm leading-tight"
+-                >
+-                  {account.name}
+-                </label>
++                <span className="block break-words text-sm leading-tight">{account.name}</span>
+                 {account.reason ? (
+                   <p className="break-words text-xs text-muted-foreground">{account.reason}</p>
+                 ) : null}
+@@ -89,11 +84,11 @@
+               <Badge variant="secondary" className="max-w-24 overflow-hidden">
+                 {account.plan ?? t('dravionTools.image.unknownPlan', 'Unknown plan')}
+               </Badge>
+-            </div>
++            </label>
+           ))}
+         </div>
+         <div className="flex justify-end border-t border-border px-2 py-1.5">
+-          <Button variant="ghost" size="sm" onClick={openCodexSettings}>
++          <Button variant="ghost" className="min-h-9 text-sm" onClick={openCodexSettings}>
+             {t('dravionTools.image.manageAccounts', 'Manage accounts')}
+           </Button>
+         </div>
+--- a/src/renderer/src/components/dravion-tools/ImageStudioPage.tsx
++++ b/src/renderer/src/components/dravion-tools/ImageStudioPage.tsx
+@@ -24,7 +24,9 @@
+ import { isImageJobActive, StudioJob } from './ImageStudioResults'
+ import { displayToolError } from './dravion-tool-error-message'
+ import { imageJobLabel } from './dravion-tool-labels'
+-import { StudioAccountPicker } from './ImageStudioAccountPicker'
++import { ImageStudioSourcePicker } from './ImageStudioSourcePicker'
++import { useImageStudioDraft } from './image-studio-draft'
++import type { ImageApiProfile } from '../../../../shared/dravion-tools/image-api-contract'
+ 
+ const counts = Array.from({ length: MAX_STUDIO_IMAGES }, (_, index) => index + 1)
+ 
+@@ -36,16 +38,23 @@
+   const [accounts, setAccounts] = useState<ImageStudioAccount[] | null>(null)
+   const [accountsLoading, setAccountsLoading] = useState(true)
+   const [accountsError, setAccountsError] = useState<string | null>(null)
+-  const [selectedAccounts, setSelectedAccounts] = useState<string[]>([])
++  const { mode, prompt, count, rotation, selectedAccounts, apiProfile } = useImageStudioDraft()
++  const [profiles, setProfiles] = useState<ImageApiProfile[]>([])
++  const [profilesLoading, setProfilesLoading] = useState(true)
++  const [profilesError, setProfilesError] = useState<string | null>(null)
++  const selectedProfile = profiles.find((entry) => entry.id === apiProfile?.id)
++  const sourceReady =
++    mode === 'accounts'
++      ? !accountsLoading && !accountsError && selectedAccounts.length > 0
++      : !profilesLoading &&
++        !profilesError &&
++        Boolean(selectedProfile && selectedProfile.revision === apiProfile?.revision)
+   const [jobs, setJobs] = useState<ImageStudioJob[] | null>(null)
+   const [jobId, setJobId] = useState<string>()
+   const job = jobs?.find((entry) => entry.id === jobId) ?? jobs?.[0]
+   const working = jobs?.some(isImageJobActive) ?? false
+   const [error, setError] = useState<string | null>(null)
+   const [stopping, setStopping] = useState<string | null>(null)
+-  const [prompt, setPrompt] = useState('')
+-  const [count, setCount] = useState(1)
+-  const [rotation, setRotation] = useState(false)
+   const [submitting, setSubmitting] = useState(false)
+   const latestJobs = useRef(0)
+ 
+@@ -61,18 +70,41 @@
+         return
+       }
+       setAccounts(list)
+-      setSelectedAccounts((current) =>
+-        current.filter((id) => list.some((account) => account.id === id && account.ready))
+-      )
++      useImageStudioDraft.setState((current) => ({
++        selectedAccounts: current.selectedAccounts.filter((id) =>
++          list.some((account) => account.id === id && account.ready)
++        )
++      }))
+     } catch (cause) {
+       if (!mounted.current) {
+         return
+       }
+       setAccountsError(displayToolError(cause))
+-      setSelectedAccounts([])
+     } finally {
+       if (mounted.current) {
+         setAccountsLoading(false)
++      }
++    }
++  }, [api, mounted])
++
++  const refreshProfiles = useCallback(async (): Promise<void> => {
++    if (!api) {
++      return
++    }
++    setProfilesLoading(true)
++    setProfilesError(null)
++    try {
++      const next = await api.imageApiProfiles()
++      if (mounted.current) {
++        setProfiles(next)
++      }
++    } catch (cause) {
++      if (mounted.current) {
++        setProfilesError(displayToolError(cause))
++      }
++    } finally {
++      if (mounted.current) {
++        setProfilesLoading(false)
+       }
+     }
+   }, [api, mounted])
+@@ -100,7 +132,8 @@
+   useEffect(() => {
+     void refreshAccounts()
+     void refreshJobs()
+-  }, [refreshAccounts, refreshJobs])
++    void refreshProfiles()
++  }, [refreshAccounts, refreshJobs, refreshProfiles])
+   useEffect(() => {
+     if (!working) {
+       return
+@@ -120,14 +153,7 @@
+ 
+   const submit = async (event: FormEvent): Promise<void> => {
+     event.preventDefault()
+-    if (
+-      !api ||
+-      submitting ||
+-      working ||
+-      accountsLoading ||
+-      !prompt.trim() ||
+-      !selectedAccounts.length
+-    ) {
++    if (!api || submitting || working || !prompt.trim() || !sourceReady) {
+       return
+     }
+     setSubmitting(true)
+@@ -135,10 +161,11 @@
+     try {
+       const next = await api.imageStart({
+         id: createBrowserUuid(),
+-        accountIds: selectedAccounts,
++        accountIds: mode === 'accounts' ? selectedAccounts : [],
++        ...(mode === 'api' && apiProfile ? { apiProfile } : {}),
+         prompt,
+         count,
+-        rotateOnQuota: rotation
++        rotateOnQuota: mode === 'accounts' && rotation
+       })
+       if (!mounted.current) {
+         return
+@@ -146,7 +173,7 @@
+       latestJobs.current++
+       setJobId(next.id)
+       setJobs((current) => [next, ...(current ?? []).filter((entry) => entry.id !== next.id)])
+-      setPrompt('')
++      useImageStudioDraft.setState({ prompt: '' })
+       void refreshJobs()
+     } catch (cause) {
+       if (mounted.current) {
+@@ -182,75 +209,71 @@
+       aria-label={t('dravionTools.imageStudio', 'Image studio')}
+     >
+       <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-4 py-2">
+-        <Button variant="ghost" size="sm" onClick={closePage}>
++        <Button variant="ghost" className="min-h-9 text-sm" onClick={closePage}>
+           <ArrowLeft /> {t('dravionTools.backToWorkspace', 'Back to workspace')}
+         </Button>
+-        <ImageIcon className="size-4 text-muted-foreground" aria-hidden />
++        <ImageIcon className="size-5 text-muted-foreground" aria-hidden />
+         <h1 className="text-sm font-semibold">{t('dravionTools.imageStudio', 'Image studio')}</h1>
+-        {api ? (
+-          <div className="ml-auto">
+-            <StudioAccountPicker
+-              accounts={accounts}
+-              selected={selectedAccounts}
+-              loading={accountsLoading}
+-              error={accountsError}
+-              refresh={() => void refreshAccounts()}
+-              change={(id, checked) =>
+-                setSelectedAccounts((current) =>
+-                  checked ? [...current, id] : current.filter((entry) => entry !== id)
+-                )
+-              }
+-            />
+-          </div>
+-        ) : null}
+       </header>
+       {api ? (
+         <>
+-          <div className="flex min-h-0 flex-1 flex-col @2xl:flex-row">
+-            {jobs?.length ? (
+-              <nav
+-                className="scrollbar-sleek max-h-28 shrink-0 overflow-auto border-b border-border @2xl:h-full @2xl:max-h-none @2xl:w-60 @2xl:border-r @2xl:border-b-0"
+-                aria-label={t('dravionTools.image.batches', 'Image batches')}
+-              >
+-                {jobs.map((entry) => (
+-                  <div
+-                    key={entry.id}
+-                    data-current={job?.id === entry.id || undefined}
+-                    className="border-b border-border p-1 data-[current=true]:bg-accent"
+-                  >
+-                    <Button
+-                      size="sm"
+-                      variant="ghost-inset"
+-                      aria-pressed={job?.id === entry.id}
+-                      className="h-auto w-full justify-start"
+-                      onClick={() => setJobId(entry.id)}
++          <div className="scrollbar-sleek flex min-h-0 flex-1 flex-col overflow-y-auto @2xl:overflow-hidden">
++            <ImageStudioSourcePicker
++              accounts={accounts}
++              accountsLoading={accountsLoading}
++              accountsError={accountsError}
++              refreshAccounts={refreshAccounts}
++              profiles={profiles}
++              profilesLoading={profilesLoading}
++              profilesError={profilesError}
++              refreshProfiles={refreshProfiles}
++              sourceReady={sourceReady}
++            />
++            <div className="flex min-h-96 flex-1 flex-col @2xl:min-h-0 @2xl:flex-row">
++              {jobs?.length ? (
++                <nav
++                  className="scrollbar-sleek max-h-28 shrink-0 overflow-auto border-b border-border @2xl:h-full @2xl:max-h-none @2xl:w-60 @2xl:border-r @2xl:border-b-0"
++                  aria-label={t('dravionTools.image.batches', 'Image batches')}
++                >
++                  {jobs.map((entry) => (
++                    <div
++                      key={entry.id}
++                      data-current={job?.id === entry.id || undefined}
++                      className="border-b border-border p-1 data-[current=true]:bg-accent"
+                     >
+-                      <span className="flex min-w-0 flex-1 flex-col gap-1 text-left">
+-                        <span className="truncate">{entry.prompt}</span>
+-                        <span className="text-xs font-normal text-muted-foreground">
+-                          {imageJobLabel(t, entry.state)} · {entry.images.length}/{entry.count}
++                      <Button
++                        variant="ghost-inset"
++                        aria-pressed={job?.id === entry.id}
++                        className="h-auto min-h-11 w-full justify-start text-sm"
++                        onClick={() => setJobId(entry.id)}
++                      >
++                        <span className="flex min-w-0 flex-1 flex-col gap-1 text-left">
++                          <span className="truncate">{entry.prompt}</span>
++                          <span className="text-xs font-normal text-muted-foreground">
++                            {imageJobLabel(t, entry.state)} · {entry.images.length}/{entry.count}
++                          </span>
+                         </span>
+-                      </span>
+-                    </Button>
+-                  </div>
+-                ))}
+-              </nav>
+-            ) : null}
+-            <div className="scrollbar-sleek min-h-0 min-w-0 flex-1 overflow-auto">
+-              {job ? (
+-                <StudioJob
+-                  key={job.id}
+-                  job={job}
+-                  onStop={() => void stop(job.id)}
+-                  stopping={stopping === job.id}
+-                />
+-              ) : (
+-                <p role="status" className="px-5 py-5 text-sm text-muted-foreground">
+-                  {jobs
+-                    ? t('dravionTools.image.empty', 'Generated images will appear here.')
+-                    : t('dravionTools.image.loading', 'Loading image batches…')}
+-                </p>
+-              )}
++                      </Button>
++                    </div>
++                  ))}
++                </nav>
++              ) : null}
++              <div className="scrollbar-sleek min-h-0 min-w-0 flex-1 overflow-auto">
++                {job ? (
++                  <StudioJob
++                    key={job.id}
++                    job={job}
++                    onStop={() => void stop(job.id)}
++                    stopping={stopping === job.id}
++                  />
++                ) : (
++                  <p role="status" className="px-5 py-5 text-sm text-muted-foreground">
++                    {jobs
++                      ? t('dravionTools.image.empty', 'Generated images will appear here.')
++                      : t('dravionTools.image.loading', 'Loading image batches…')}
++                  </p>
++                )}
++              </div>
+             </div>
+           </div>
+           <form
+@@ -272,13 +295,16 @@
+                 )}
+                 maxLength={MAX_STUDIO_PROMPT_LENGTH}
+                 value={prompt}
+-                onChange={(event) => setPrompt(event.target.value)}
++                onChange={(event) => useImageStudioDraft.setState({ prompt: event.target.value })}
+               />
+               <div className="flex flex-wrap items-center gap-2.5">
+-                <Select value={String(count)} onValueChange={(value) => setCount(Number(value))}>
++                <Select
++                  value={String(count)}
++                  onValueChange={(value) => useImageStudioDraft.setState({ count: Number(value) })}
++                >
+                   <SelectTrigger
+                     aria-label={t('dravionTools.image.count', 'Number of images')}
+-                    size="sm"
++                    className="min-h-9 text-sm"
+                   >
+                     <SelectValue />
+                   </SelectTrigger>
+@@ -290,11 +316,13 @@
+                     ))}
+                   </SelectContent>
+                 </Select>
+-                {selectedAccounts.length > 1 ? (
+-                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
++                {mode === 'accounts' && selectedAccounts.length > 1 ? (
++                  <label className="flex min-h-9 items-center gap-2 text-sm text-muted-foreground">
+                     <Checkbox
+                       checked={rotation}
+-                      onCheckedChange={(checked) => setRotation(checked === true)}
++                      onCheckedChange={(checked) =>
++                        useImageStudioDraft.setState({ rotation: checked === true })
++                      }
+                     />
+                     {t(
+                       'dravionTools.image.rotateOnQuota',
+@@ -302,22 +330,17 @@
+                     )}
+                   </label>
+                 ) : null}
+-                {!accountsLoading && !selectedAccounts.length ? (
+-                  <span className="text-xs text-muted-foreground">
+-                    {t('dravionTools.image.chooseFree', 'Select a verified Free account.')}
++                {!sourceReady ? (
++                  <span className="text-sm text-muted-foreground">
++                    {mode === 'accounts'
++                      ? t('dravionTools.image.chooseFree', 'Select a verified Free account.')
++                      : t('dravionTools.image.api.choose', 'Add or select an image API.')}
+                   </span>
+                 ) : null}
+                 <Button
+                   type="submit"
+-                  className="ml-auto"
+-                  size="sm"
+-                  disabled={
+-                    submitting ||
+-                    working ||
+-                    accountsLoading ||
+-                    !selectedAccounts.length ||
+-                    !prompt.trim()
+-                  }
++                  className="ml-auto min-h-10 text-sm"
++                  disabled={submitting || working || !sourceReady || !prompt.trim()}
+                 >
+                   <Send />
+                   {submitting
+--- a/src/renderer/src/components/dravion-tools/ImageStudioResults.tsx
++++ b/src/renderer/src/components/dravion-tools/ImageStudioResults.tsx
+@@ -80,7 +80,7 @@
+         <span>
+           {image.name} · {image.accountName}
+         </span>
+-        <Button asChild variant="outline" size="sm">
++        <Button asChild variant="outline" className="min-h-9 text-sm [&_svg]:size-5">
+           <a href={preview} download={image.name}>
+             <Download />
+             {t('dravionTools.image.download', 'Download')}
+@@ -120,8 +120,7 @@
+         {isImageJobActive(job) ? (
+           <Button
+             variant="ghost"
+-            size="sm"
+-            className="ml-auto"
++            className="ml-auto min-h-9 text-sm [&_svg]:size-5"
+             disabled={stopping}
+             onClick={onStop}
+           >
+@@ -153,7 +152,7 @@
+               {job.images.map((image) => (
+                 <Button
+                   key={image.id}
+-                  size="xs"
++                  className="min-h-9 text-sm"
+                   variant={selected.id === image.id ? 'secondary' : 'outline'}
+                   aria-pressed={selected.id === image.id}
+                   onClick={() => setChosen(image.id)}
+--- /dev/null
++++ b/src/renderer/src/components/dravion-tools/ImageStudioSourcePicker.tsx
+@@ -0,0 +1,159 @@
++import { KeyRound, Users } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import {
++  Select,
++  SelectContent,
++  SelectItem,
++  SelectTrigger,
++  SelectValue
++} from '@/components/ui/select'
++import { useTranslate } from '@/i18n/use-translate'
++import type { ImageApiProfile } from '../../../../shared/dravion-tools/image-api-contract'
++import type { ImageStudioAccount } from '../../../../shared/dravion-tools/image-studio-contract'
++import { StudioAccountPicker } from './ImageStudioAccountPicker'
++import { ImageApiSettings } from './ImageApiSettings'
++import { useImageStudioDraft } from './image-studio-draft'
++
++export function ImageStudioSourcePicker({
++  accounts,
++  accountsLoading,
++  accountsError,
++  refreshAccounts,
++  profiles,
++  profilesLoading,
++  profilesError,
++  refreshProfiles,
++  sourceReady
++}: {
++  accounts: ImageStudioAccount[] | null
++  accountsLoading: boolean
++  accountsError: string | null
++  refreshAccounts: () => Promise<void>
++  profiles: ImageApiProfile[]
++  profilesLoading: boolean
++  profilesError: string | null
++  refreshProfiles: () => Promise<void>
++  sourceReady: boolean
++}) {
++  const t = useTranslate()
++  const { mode, selectedAccounts, apiProfile } = useImageStudioDraft()
++  const selectedProfile = profiles.find((entry) => entry.id === apiProfile?.id)
++  return (
++    <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border/60 px-4 py-3">
++      <div
++        role="group"
++        aria-label={t('dravionTools.image.api.generationSource', 'Generation source')}
++        className="flex items-center gap-1 rounded-md border border-border p-1"
++      >
++        <Button
++          type="button"
++          variant={mode === 'accounts' ? 'secondary' : 'ghost'}
++          aria-pressed={mode === 'accounts'}
++          className="min-h-9 text-sm"
++          onClick={() => useImageStudioDraft.setState({ mode: 'accounts' })}
++        >
++          <Users className="size-5" />
++          {t('dravionTools.image.api.accountMode', 'Accounts')}
++        </Button>
++        <Button
++          type="button"
++          variant={mode === 'api' ? 'secondary' : 'ghost'}
++          aria-pressed={mode === 'api'}
++          className="min-h-9 text-sm"
++          onClick={() => {
++            useImageStudioDraft.setState({ mode: 'api' })
++            void refreshProfiles()
++          }}
++        >
++          <KeyRound className="size-5" />
++          {t('dravionTools.image.api.apiMode', 'API')}
++        </Button>
++      </div>
++      {mode === 'accounts' ? (
++        <StudioAccountPicker
++          accounts={accounts}
++          selected={selectedAccounts}
++          loading={accountsLoading}
++          error={accountsError}
++          refresh={() => void refreshAccounts()}
++          change={(id, checked) =>
++            useImageStudioDraft.setState((current) => ({
++              selectedAccounts: checked
++                ? [...current.selectedAccounts, id]
++                : current.selectedAccounts.filter((entry) => entry !== id)
++            }))
++          }
++        />
++      ) : (
++        <>
++          <Select
++            value={
++              selectedProfile?.revision === apiProfile?.revision ? (selectedProfile?.id ?? '') : ''
++            }
++            onValueChange={(id) => {
++              const next = profiles.find((entry) => entry.id === id)
++              if (next) {
++                useImageStudioDraft.setState({
++                  apiProfile: { id: next.id, revision: next.revision }
++                })
++              }
++            }}
++          >
++            <SelectTrigger
++              aria-label={t('dravionTools.image.api.select', 'Select image API')}
++              className="min-h-9 w-64 max-w-full"
++              disabled={profilesLoading || profiles.length === 0}
++            >
++              <SelectValue placeholder={t('dravionTools.image.api.select', 'Select image API')} />
++            </SelectTrigger>
++            <SelectContent>
++              {profiles.map((entry) => (
++                <SelectItem key={entry.id} value={entry.id}>
++                  {entry.name} · {entry.model}
++                </SelectItem>
++              ))}
++            </SelectContent>
++          </Select>
++          {selectedProfile ? (
++            <ImageApiSettings
++              key={selectedProfile.revision}
++              profile={selectedProfile}
++              saved={(next) => {
++                useImageStudioDraft.setState({
++                  apiProfile: { id: next.id, revision: next.revision }
++                })
++                void refreshProfiles()
++              }}
++              removed={() => {
++                useImageStudioDraft.setState({ apiProfile: null })
++                void refreshProfiles()
++              }}
++            />
++          ) : null}
++          <ImageApiSettings
++            saved={(next) => {
++              useImageStudioDraft.setState({
++                apiProfile: { id: next.id, revision: next.revision }
++              })
++              void refreshProfiles()
++            }}
++            removed={() => void refreshProfiles()}
++          />
++          {profilesError ? (
++            <p role="alert" className="w-full text-sm text-destructive">
++              {profilesError}
++            </p>
++          ) : null}
++          {apiProfile && !profilesLoading && !sourceReady ? (
++            <p role="status" className="w-full text-sm text-muted-foreground">
++              {t(
++                'dravionTools.image.api.changed',
++                'The saved API changed. Select it again to review the current configuration.'
++              )}
++            </p>
++          ) : null}
++        </>
++      )}
++    </div>
++  )
++}
+--- a/src/renderer/src/components/dravion-tools/KnowledgeEditor.tsx
++++ b/src/renderer/src/components/dravion-tools/KnowledgeEditor.tsx
+@@ -1,4 +1,4 @@
+-import type { FormEvent } from 'react'
++import { useId, type FormEvent } from 'react'
+ import { Button } from '@/components/ui/button'
+ import { Input } from '@/components/ui/input'
+ import { Textarea } from '@/components/ui/textarea'
+@@ -21,6 +21,8 @@
+   onCancel: () => void
+ }) {
+   const t = useTranslate()
++  const titleId = useId()
++  const bodyId = useId()
+   return (
+     <form onSubmit={onSubmit} className="mx-auto flex max-w-3xl flex-col gap-4 px-5 py-6 @2xl:px-8">
+       <h2 className="text-lg font-semibold">
+@@ -28,26 +30,28 @@
+           ? t('dravionTools.notes.editCard', 'Edit card')
+           : t('dravionTools.notes.add', 'Add note')}
+       </h2>
+-      <label className="space-y-1.5 text-sm">
+-        {t('dravionTools.notes.title', 'Title')}
++      <div className="space-y-1.5 text-sm">
++        <label htmlFor={titleId}>{t('dravionTools.notes.title', 'Title')}</label>
+         <Input
++          id={titleId}
+           value={draft.title}
+           autoFocus
+           maxLength={1000}
+           required
+           onChange={(event) => onChange({ ...draft, title: event.target.value })}
+         />
+-      </label>
+-      <label className="space-y-1.5 text-sm">
+-        {t('dravionTools.notes.body', 'Body (Markdown)')}
++      </div>
++      <div className="space-y-1.5 text-sm">
++        <label htmlFor={bodyId}>{t('dravionTools.notes.body', 'Body (Markdown)')}</label>
+         <Textarea
++          id={bodyId}
+           value={draft.body}
+           required
+           variant="code"
+           className="min-h-48 resize-y"
+           onChange={(event) => onChange({ ...draft, body: event.target.value })}
+         />
+-      </label>
++      </div>
+       {error ? (
+         <p role="alert" className="text-sm text-destructive">
+           {error}
+--- a/src/renderer/src/components/dravion-tools/KnowledgePage.tsx
++++ b/src/renderer/src/components/dravion-tools/KnowledgePage.tsx
+@@ -165,13 +165,13 @@
+       <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-4 py-2">
+         <Button
+           variant="ghost"
+-          size="sm"
++          className="min-h-9 text-sm [&_svg]:size-5"
+           onClick={closePage}
+           disabled={saving || importing || Boolean(draft)}
+         >
+           <ArrowLeft /> {t('dravionTools.backToWorkspace', 'Back to workspace')}
+         </Button>
+-        <BookOpen className="size-4 text-muted-foreground" aria-hidden />
++        <BookOpen className="size-5 text-muted-foreground" aria-hidden />
+         <h1 className="text-sm font-semibold">{t('dravionTools.knowledge', 'Knowledge')}</h1>
+         {result ? (
+           <span className="text-xs text-muted-foreground">
+@@ -181,7 +181,7 @@
+         <div className="ml-auto flex items-center gap-2">
+           <Button
+             variant="ghost"
+-            size="sm"
++            className="min-h-9 text-sm [&_svg]:size-5"
+             disabled={!api || importing || Boolean(draft)}
+             onClick={() => void importCards()}
+           >
+@@ -192,7 +192,7 @@
+           </Button>
+           <Button
+             variant="outline"
+-            size="sm"
++            className="min-h-9 text-sm [&_svg]:size-5"
+             disabled={!api || importing || Boolean(draft)}
+             onClick={() => {
+               setDetailError(null)
+--- a/src/renderer/src/components/dravion-tools/KnowledgeReading.tsx
++++ b/src/renderer/src/components/dravion-tools/KnowledgeReading.tsx
+@@ -90,7 +90,7 @@
+             </p>
+           ) : null}
+         </div>
+-        <Button variant="outline" size="sm" onClick={onEdit}>
++        <Button variant="outline" className="min-h-9 text-sm [&_svg]:size-5" onClick={onEdit}>
+           <Pencil /> {t('dravionTools.notes.edit', 'Edit')}
+         </Button>
+       </header>
+@@ -106,8 +106,7 @@
+                 <div key={source.id}>
+                   <Button
+                     variant="ghost-inset"
+-                    size="inlineChip"
+-                    className="h-auto max-w-full justify-start text-left"
++                    className="h-auto min-h-9 max-w-full justify-start text-left text-sm"
+                     disabled={pending}
+                     aria-expanded={entry?.id === source.id}
+                     onClick={() => void open(source.id, 'source')}
+@@ -135,8 +134,7 @@
+                 <div key={revision.id}>
+                   <Button
+                     variant="ghost-inset"
+-                    size="inlineChip"
+-                    className="h-auto max-w-full flex-wrap justify-start"
++                    className="h-auto min-h-9 max-w-full flex-wrap justify-start text-sm"
+                     disabled={pending}
+                     aria-expanded={entry?.id === revision.id}
+                     onClick={() => void open(revision.id, 'revision')}
+--- /dev/null
++++ b/src/renderer/src/components/dravion-tools/image-studio-draft.ts
+@@ -0,0 +1,20 @@
++import { create } from 'zustand'
++import type { ImageApiProfileRef } from '../../../../shared/dravion-tools/image-api-contract'
++
++type ImageStudioDraft = {
++  mode: 'accounts' | 'api'
++  prompt: string
++  count: number
++  rotation: boolean
++  selectedAccounts: string[]
++  apiProfile: ImageApiProfileRef | null
++}
++
++export const useImageStudioDraft = create<ImageStudioDraft>(() => ({
++  mode: 'accounts',
++  prompt: '',
++  count: 1,
++  rotation: false,
++  selectedAccounts: [],
++  apiProfile: null
++}))
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -40,6 +40,33 @@
+     "imageStudio": "Image studio",
+     "tools": "Tools",
+     "image": {
++      "api": {
++        "generationSource": "Generation source",
++        "accountMode": "Accounts",
++        "apiMode": "API",
++        "add": "Add API",
++        "edit": "Edit API",
++        "description": "Use an Images API and a model with image generation access.",
++        "name": "Configuration name",
++        "credential": "API credentials",
++        "manual": "Enter an API key",
++        "missingSource": "Saved CC Switch source is unavailable",
++        "baseUrl": "API base URL",
++        "key": "API key",
++        "keepKey": "Leave blank to keep the saved key. Re-enter it when changing the address.",
++        "ccHint": "The address and key come from CC Switch. Enter the image model supported by that provider.",
++        "format": "Image API format",
++        "compatible": "OpenAI compatible (base64)",
++        "model": "Image model ID",
++        "deleteHint": "Remove this API configuration? Generated images and history will be kept.",
++        "confirmDelete": "Confirm removal",
++        "remove": "Remove API",
++        "saving": "Saving…",
++        "save": "Save API",
++        "select": "Select image API",
++        "choose": "Add or select an image API.",
++        "changed": "The saved API changed. Select it again to review the current configuration."
++      },
+       "selectedAccounts": "{{count}} accounts selected",
+       "selectAccounts": "Select accounts",
+       "accounts": "Codex accounts",
+@@ -1839,7 +1866,6 @@
+       "agentModelDescription": "Used for bot conversations and automations. A new model applies to new conversations; the Home Chat keeps its current one.",
+       "permissions": "Permissions",
+       "permissionsDescription": "The starting permission for new sessions. Anything beyond it asks in the session.",
+-      "active": "Active",
+       "memoryFact": "Memory",
+       "cancel": "Cancel",
+       "save": "Save",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -42,6 +42,33 @@
+     "backToWorkspace": "返回工作区",
+     "cancel": "取消",
+     "image": {
++      "api": {
++        "generationSource": "生成来源",
++        "accountMode": "账号生成",
++        "apiMode": "API 生成",
++        "add": "添加 API",
++        "edit": "编辑 API",
++        "description": "配置图片生成接口，并选择已开通生图权限的模型。",
++        "name": "配置名称",
++        "credential": "API 凭据来源",
++        "manual": "手动填写密钥",
++        "missingSource": "已保存的 CC Switch 来源不可用",
++        "baseUrl": "API 基础地址",
++        "key": "API 密钥",
++        "keepKey": "留空保留已保存的密钥。更换地址时需要重新输入。",
++        "ccHint": "地址和密钥使用 CC Switch 配置。请填写该服务商支持的生图模型。",
++        "format": "图片接口格式",
++        "compatible": "OpenAI 兼容（base64）",
++        "model": "生图模型 ID",
++        "deleteHint": "确认移除此 API 配置？已生成的图片与历史会保留。",
++        "confirmDelete": "确认移除",
++        "remove": "移除 API",
++        "saving": "正在保存…",
++        "save": "保存 API",
++        "select": "选择生图 API",
++        "choose": "添加或选择一个生图 API。",
++        "changed": "API 配置已变更，请重新选择并确认当前配置。"
++      },
+       "queued": "等待启动",
+       "running": "生成中",
+       "completed": "已完成",
+@@ -1352,7 +1379,6 @@
+       "agentModelDescription": "用于 bot 的对话和自动化。新模型适用于新对话；主聊天会保留当前使用的模型",
+       "permissions": "权限",
+       "permissionsDescription": "新会话的初始权限。超出此权限的操作会在会话中请求批准",
+-      "active": "已启用",
+       "memoryFact": "记忆",
+       "cancel": "取消",
+       "save": "保存",
+--- /dev/null
++++ b/src/shared/dravion-tools/image-api-contract.ts
+@@ -0,0 +1,59 @@
++import { z } from 'zod'
++import { lazyZodSchema } from '../schema/lazy-zod-schema'
++
++const modelId = lazyZodSchema(() =>
++  z
++    .string()
++    .trim()
++    .min(1)
++    .max(200)
++    .refine((value) => !/\p{Cc}/u.test(value) && !value.includes('://'))
++)
++export const imageApiCredential = lazyZodSchema(() =>
++  z.discriminatedUnion('kind', [
++    z.strictObject({ kind: z.literal('manual') }),
++    z.strictObject({
++      kind: z.literal('cc-switch'),
++      app: z.enum(['claude', 'codex']),
++      providerId: z.string().regex(/^ccs-[a-f0-9]{64}$/),
++      model: modelId
++    })
++  ])
++)
++export const imageApiProfileFields = lazyZodSchema(() =>
++  z.strictObject({
++    name: z.string().trim().min(1).max(100),
++    baseUrl: z.string().trim().max(4096),
++    model: modelId,
++    format: z.enum(['gpt-image', 'openai-compatible']),
++    credential: imageApiCredential
++  })
++)
++export const imageApiProfileInput = lazyZodSchema(() =>
++  imageApiProfileFields.extend({
++    id: z.string().uuid().optional(),
++    revision: z.string().uuid().optional(),
++    key: z
++      .string()
++      .trim()
++      .min(1)
++      .max(4096)
++      .regex(/^[\x21-\x7e]+$/)
++      .optional()
++  })
++)
++export const imageApiProfileSchema = lazyZodSchema(() =>
++  imageApiProfileFields.extend({ id: z.string().uuid(), revision: z.string().uuid() })
++)
++export const imageApiProfileRef = lazyZodSchema(() =>
++  z.strictObject({ id: z.string().uuid(), revision: z.string().uuid() })
++)
++export type ImageApiProfile = z.infer<typeof imageApiProfileSchema>
++export type ImageApiProfileInput = z.infer<typeof imageApiProfileInput>
++export type ImageApiProfileRef = z.infer<typeof imageApiProfileRef>
++export type ImageApiCredential = z.infer<typeof imageApiCredential>
++export type ImageApiProviderOption = {
++  name: string
++  credential: Extract<ImageApiCredential, { kind: 'cc-switch' }>
++}
++export type ImageApiProviders = { providers: ImageApiProviderOption[]; error?: string }
+--- a/src/shared/dravion-tools/image-studio-contract.ts
++++ b/src/shared/dravion-tools/image-studio-contract.ts
+@@ -1,23 +1,32 @@
+ import { z } from 'zod'
+ import { lazyZodSchema } from '../schema/lazy-zod-schema'
++import { imageApiProfileRef } from './image-api-contract'
+ 
+ export const MAX_STUDIO_IMAGES = 12
+ export const MAX_STUDIO_PROMPT_LENGTH = 8000
+ export const MAX_STUDIO_IMAGE_BYTES = 20 * 1024 * 1024
+ const accountId = lazyZodSchema(() => z.string().min(1).max(128))
+ 
+-export const imageStudioStartInput = lazyZodSchema(() =>
++const imageStudioStartFields = lazyZodSchema(() =>
+   z.strictObject({
+     id: z.string().uuid(),
+     prompt: z.string().trim().min(1).max(MAX_STUDIO_PROMPT_LENGTH),
+     count: z.number().int().min(1).max(MAX_STUDIO_IMAGES),
+     accountIds: z
+       .array(accountId)
+-      .min(1)
+       .max(MAX_STUDIO_IMAGES)
+       .refine((ids) => new Set(ids).size === ids.length),
++    apiProfile: imageApiProfileRef.optional(),
+     rotateOnQuota: z.boolean()
+   })
++)
++function hasOneImageSource(input: z.infer<typeof imageStudioStartFields>): boolean {
++  return input.apiProfile
++    ? input.accountIds.length === 0 && !input.rotateOnQuota
++    : input.accountIds.length > 0
++}
++export const imageStudioStartInput = lazyZodSchema(() =>
++  imageStudioStartFields.refine(hasOneImageSource, '请选择账号或一项 API 配置。')
+ )
+ export type ImageStudioStartInput = z.infer<typeof imageStudioStartInput>
+ 
+@@ -47,7 +56,7 @@
+ export type StudioImageBytes = { mime: StudioImageMime; bytes: Uint8Array }
+ 
+ export const imageStudioJobSchema = lazyZodSchema(() =>
+-  imageStudioStartInput
++  imageStudioStartFields
+     .extend({
+       createdAt: z.string(),
+       state: z.enum([
+@@ -70,6 +79,7 @@
+         })
+       )
+     })
++    .refine(hasOneImageSource)
+     .transform((job) => ({
+       ...job,
+       // Earlier local receipts were append-only and had no attempt ID; preserve their order identity.

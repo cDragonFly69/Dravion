@@ -1,0 +1,38 @@
+Date: 2026-12-02
+Task: Allow same-provider model and reasoning level changes during active runs
+
+1. Format & Lint (oxfmt + oxlint)
+   Command: PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm exec oxfmt --write <18 modified files> && pnpm exec oxlint <18 modified files>
+   Result: Exit 0, 0 errors, 0 warnings across 18 files.
+
+2. Targeted Unit Tests (vitest)
+   Command: PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm test src/main/cc-switch/cc-switch-session-change.test.ts --maxWorkers=2
+   Result: Exit 0 — 1 test file passed, 14 passed (14 total), duration 8.39s.
+   Covers:
+   - Running Claude & Codex chats updating model and reasoning level on the same bound source without stopping the active child
+   - Refusing cross-provider switches while running ('current work and queued messages')
+   - Clearing reasoning level back to default while running without interrupting the active turn
+   - In-flight ran-options reporting prior effort after a live clear without throwing CCS_OPTIONS_LOCKED
+   - Queued follow-up messages picking up the newly selected model and reasoning level once the active turn finishes
+   - Same-source updates while idle preserving canChange: true
+
+   Broader Suite Check:
+   Command: PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm test src/main/cc-switch/ src/main/native-chat/agent-session-wire/options/ --maxWorkers=2
+   Result: 11 passed / 1 failed (41 passed / 1 failed). The sole failure is pre-existing in src/main/cc-switch/cc-switch-provider.test.ts:77 (expects object without reasoningConfigured: true).
+
+3. TypeScript Checks
+   - pnpm tc:web: Exit 0 (0 errors).
+   - pnpm tc:node: Exit 1 due only to pre-existing errors in src/main/updater/lifecycle/updater-install-execution.ts and src/main/updater/mac-install/updater-mac-install-preflight.ts; 0 errors in modified files.
+
+4. Electron Production Build
+   Command: PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm run build:electron-vite
+   Result: Exit 0 — main (14,686 modules), preload (450 modules, sandbox preload verified), renderer (444 chunks, 11397.1 KB minified, 14.69s).
+
+5. Headless Component Fixture Verification
+   Command: PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm fixtures:shot 'native-chat/session/options/controls/NativeChatOfficialModelCatalog:running*' --theme both --out docs/reports/assets/2026-12-02-running-model-effort-selection
+   Result: Exit 0 — 6 shots in 8664ms (running, runningUpdated, runningSourcesLocked in light & dark themes).
+   Assertions verified inside browser:
+   - Effort slider and model rows enabled on the same provider while running
+   - Clicking gpt-official-only and advancing effort slider updates route to { model: 'gpt-official-only', effort: 'high' }
+   - Provider switch buttons inside the Codex source list remain disabled while running
+   Cleanup: pnpm fixtures:shot --stop (Fixture server stopped).

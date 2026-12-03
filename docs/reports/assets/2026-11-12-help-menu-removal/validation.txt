@@ -1,0 +1,55 @@
+帮助入口精简 — 验证记录
+日期：2026-11-12
+范围：third_party/openmausbot-ui/src/components/SidebarProfileMenu.tsx 及同名测试
+
+一、移除内容（源码）
+- profileMenuItems 的菜单数组删去 key 为 help 和 feedback 的两项，保留 shortcuts 与 about。
+- 参数 onHelp、onFeedback 及其类型声明删除；调用处打开 HELP_CENTER_URL、FEEDBACK_URL 的两行删除。
+- 导入清理：lucide 的 HelpCircle、./DiscordIcon、@/lib/app-links 的 FEEDBACK_URL 与 HELP_CENTER_URL。
+- 局部变量 help 更名为 supportItems，注释改为 "the phone app and support"。
+
+二、测试改动
+- SidebarProfileMenu.test.ts：support 子菜单期望由 ["help","feedback","shortcuts","about"] 改为 ["shortcuts","about"]，
+  简单模式由 ["help","feedback","shortcuts","about","update"] 改为 ["shortcuts","about","update"]；
+  两处 build() 辅助函数去掉 onHelp、onFeedback；
+  删除 describe("outward links") 整块（原先断言两个上游链接常量），并移除对应 import。
+
+三、命令与结果
+cd /Users/dragonfly/codeproject/Dravion
+
+1) npm run typecheck
+   tsc -b 通过，无输出。
+
+2) npm run check:boundaries
+   boundaries ok (2 packs checked)
+
+3) npm run check:licenses
+   licenses ok (51 registered sources, 3 restricted, 3 authorized)
+
+4) npm run check:architecture
+   architecture inventory is stale: docs/architecture/evidence/p0-source-inventory.json
+   说明：该清单不扫描 third_party/（脚本中 third_party 出现 0 次），过期来自工作区其它会话
+   对 apps/api、apps/tool-gateway 的未提交改动。本次未重跑快照。
+
+5) npm test
+   Test Files 1 failed | 53 passed (54)
+   Tests 1 failed | 586 passed (587)
+   失败项：apps/desktop-client/test/server.test.ts 的 write EPIPE 未处理错误（uncaught exception，
+   报在 "returns an explicit size error for oversized JSON (chunked=false)" 之后）。
+   单独重跑该文件：64 tests passed，仍有同一 EPIPE 提示，属既有噪声，与本次改动无关。
+
+6) 组件测试（该文件不在任何既有 vitest include 中，使用临时配置，跑完删除）
+   Test Files 1 failed (1)
+   Tests 2 failed | 62 passed (64)
+   失败的两项在 describe("Get the phone app")：
+     "draws a code to scan for each, and points on to Connect your phone where this window can pair"
+     "offers every destination the menu does, in the same order"
+   原因：Error: Portals are not currently supported by the server renderer
+   （renderToStaticMarkup 渲染 PhoneAppDialog，happy-dom 环境不支持 portal），与菜单项删除无关。
+
+四、来源登记
+- patch-manifest.json 增加两条记录（修改后 SHA-256）：
+  src/components/SidebarProfileMenu.tsx        da16939b11c69527af083b356a58371112b0b2ce1d98d8bb91841b6a59b52bb5
+  src/components/SidebarProfileMenu.test.ts    599ee53821114374bfadc906af8f01fc2f339485897f049c489f4436f5788c00
+- DRAVION-PATCHES.md 追加 2026-11-12 帮助入口精简段落。
+- 语言包 sidebar.menu.help / sidebar.menu.feedback 未删除。

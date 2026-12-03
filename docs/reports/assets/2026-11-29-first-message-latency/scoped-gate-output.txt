@@ -1,0 +1,97 @@
+check:changed: 4 changed file(s) since c30738f33ab5d77d80c0609a924abe1d4e76bcd5 (c30738f33a); running 28 check(s).
+✓ format (0.1s)
+✓ oxlint (0.5s)
+✓ changed-code quality (4.5s)
+✓ daemon-blocking-call-ratchet (1.3s)
+✓ unit tests (6.2s)
+✓ direct-link-open-ratchet (0.5s)
+✓ typecheck (tsconfig.node, tsconfig.tc.web, tsconfig.tc.cli, tsconfig.tc.bot-evals) (6.4s)
+✓ bot-card-field-reader-ratchet (6.0s)
+✓ flaky-test-pattern-ratchet (3.5s)
+✓ layout-writer-ratchets (4.4s)
+✓ legacy-relay-fence-ratchet (4.3s)
+✓ main-sync-spawn-ratchet (4.7s)
+✓ max-lines-ratchet (3.0s)
+✓ memo-translate-subscription-ratchet (0.5s)
+✓ path-literal-ratchet (0.4s)
+✓ repo-host-read-ratchet (3.1s)
+✓ runtime-electron-ratchet (2.6s)
+✓ ts-nocheck-ratchet (1.6s)
+✓ unproven-pty-retirement-ratchet (1.3s)
+✓ worktree-id-composer-ratchet (1.5s)
+✓ zod-prefer-lazy-ratchet (1.7s)
+✓ test file runners (5.1s)
+✓ import boundaries (9.0s)
+$ node config/scripts/preflight/changed-checks/check-changed.mjs --base=c30738f33ab5d77d80c0609a924abe1d4e76bcd5 --timeout=1
+
+✗ main-sync-fs-ratchet (8.3s)
+src/main/cc-switch/cc-switch-provider.ts: 1 sync fs call(s), baseline allows 0.
+src/main/doubao/doubao-acp-launch-spec.ts: 2 sync fs call(s), baseline allows 0.
+src/main/network/managed/claude-network-environment.ts: 5 sync fs call(s), baseline allows 0.
+src/main/network/managed/network-settings-store.ts: 4 sync fs call(s), baseline allows 0.
+src/main/workbuddy/workbuddy-launch.ts: 4 sync fs call(s), baseline allows 0.
+Sync fs blocks the thread it runs on: Electron main (every window) or the daemon/orcad loop (every terminal). move CPU or SQL work to a worker, utility process or backend; async is right only for real I/O waits (node:fs/promises for filesystem waits).
+A one-shot startup or shutdown use may raise the file's count in config/main-sync-fs-baseline.txt with reviewer sign-off.
+
+✗ main-blocking-api-ratchet (14.0s)
+main-blocking-compression ratchet OK — 8 grandfathered blocking compression use(s).
+main-blocking-crypto ratchet OK — 3 grandfathered blocking crypto use(s).
+main-blocking-atomics ratchet OK — 4 grandfathered blocking atomics use(s).
+main-blocking-ipc ratchet OK — 11 grandfathered blocking ipc use(s).
+src/main/cc-switch/cc-switch-provider.ts: 7 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/dravion-tool-db.ts: 2 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/dravion-tool-ipc.ts: 1 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/image-studio/image-api-store.ts: 11 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/image-studio/image-studio-store.ts: 14 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/knowledge/knowledge-store.ts: 31 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/knowledge/legacy-knowledge-import.ts: 15 blocking sqlite use(s), baseline allows 0.
+src/main/dravion-tools/translation/translation-store.ts: 19 blocking sqlite use(s), baseline allows 0.
+Move CPU or SQL work to a worker, utility process or the backend; async is right only for real I/O waits. Use asynchronous requests and replies for IPC.
+
+✗ recurring-timer-ratchet (3.0s)
+src/renderer/src/components/dravion-tools/ImageStudioPage.tsx: 1 setInterval call(s), baseline allows 0.
+A fixed-cadence interval keeps working when nothing changes, the window is hidden or its dependency keeps failing.
+Prefer a push signal; otherwise use installWindowVisibilityInterval (renderer) or a timer that backs off and stops when idle.
+Rewriting it as a self-rescheduling setTimeout at the same fixed cadence is the same bug; review will treat it so.
+An interval whose cadence is the feature (a clock, a heartbeat with a stop) may raise the file's count in config/recurring-timer-baseline.txt with reviewer sign-off.
+
+✗ main-blocking-helper-ratchet (26.0s)
+src/main/cc-switch/cc-switch-claude-launch.ts: 2 blocking helper reference(s), baseline allows 0. Uses: auditClaudeLaunchSettings (readdirSync in src/main/network/managed/claude-network-environment.ts), resolveBoundCcSwitchCliRoute (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/cc-switch/cc-switch-codex-launch.ts: 1 blocking helper reference(s), baseline allows 0. Uses: resolveBoundCcSwitchCliRoute (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/cc-switch/cc-switch-ipc.ts: 2 blocking helper reference(s), baseline allows 0. Uses: bindCcSwitchCliRoute (SQLite in src/main/cc-switch/cc-switch-provider.ts), listCcSwitchProviders (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/cc-switch/cc-switch-provider.ts: 3 blocking helper reference(s), baseline allows 0. Uses: readDatabase (existsSync in src/main/cc-switch/cc-switch-provider.ts), resolveCcSwitchCliProvider (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/cc-switch/cc-switch-session-route.ts: 3 blocking helper reference(s), baseline allows 0. Uses: resolveCcSwitchCliProvider (SQLite in src/main/cc-switch/cc-switch-provider.ts), resolveCcSwitchCliRoute (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/claude-accounts/sign-in/claude-command-process.ts: 8 blocking helper reference(s), baseline allows 7. Uses: buildWindowsHostInteractiveLoginSpawn (readFileSync in src/main/providers/shell-launch/windows/windows-interactive-login-spawn.ts), managedClaudeEnvironment (readdirSync in src/main/network/managed/claude-network-environment.ts), resolveClaudeCommand (readFileSync in src/main/wsl/filesystem/wsl-guest-windows-drive-path.ts), resolveClaudeInvocation (existsSync in src/main/wsl/execution/wsl-executable-path.ts), resolveWslExecutablePath (existsSync in src/main/wsl/execution/wsl-executable-path.ts), withCliRuntimeOnPath (statSync in src/shared/shell/command-resolution/cli-fs-reads.ts).
+src/main/claude/child-process/claude-stream-json-launch-options.ts: 3 blocking helper reference(s), baseline allows 0. Uses: managedClaudeEnvironment (readdirSync in src/main/network/managed/claude-network-environment.ts), withCcSwitchClaudeLaunch (readdirSync in src/main/network/managed/claude-network-environment.ts), withoutRejectedClaudeApiKey (existsSync in src/main/claude/configuration/claude-global-config.ts).
+src/main/claude/claude-stream-json-connection.ts: 1 blocking helper reference(s), baseline allows 0. Uses: resolveClaudeStreamJsonLaunchOptions (readdirSync in src/main/network/managed/claude-network-environment.ts).
+src/main/codex-accounts/login/codex-login-spawn.ts: 3 blocking helper reference(s), baseline allows 0. Uses: buildWindowsHostInteractiveLoginSpawn (readFileSync in src/main/providers/shell-launch/windows/windows-interactive-login-spawn.ts), resolveCodexCommand (readFileSync in src/main/wsl/filesystem/wsl-guest-windows-drive-path.ts), withCliRuntimeOnPath (statSync in src/shared/shell/command-resolution/cli-fs-reads.ts).
+src/main/codex-accounts/managed-homes/host-codex-managed-home-ownership.ts: 6 blocking helper reference(s), baseline allows 5. Uses: canonicalizeIfPresent (realpathSync in src/main/codex-accounts/managed-homes/host-codex-managed-home-ownership.ts), evaluate (statSync in src/main/codex-accounts/managed-homes/host-codex-managed-home-ownership.ts), readMarker (lstatSync in src/main/codex-accounts/managed-homes/host-codex-managed-home-ownership.ts).
+src/main/codex/configuration/settings/codex-config-mirror.ts: 29 blocking helper reference(s), baseline allows 27. Uses: applyMeasuredRuntimeOwnedConfig (lstatSync in src/main/codex-accounts/managed-homes/host-codex-managed-home-ownership.ts), applyRuntimeOwnedConfig (realpathSync in src/main/codex/configuration/shared-server/codex-daemon-socket-path-guard.ts), codexDaemonSocketPathExceedsLimit (realpathSync in src/main/codex/configuration/shared-server/codex-daemon-socket-path-guard.ts), ensureCodexDaemonSocketGuard (writeFileSync in src/main/filesystem/atomic-file-publication.ts), getCodexConfigSyncStatus (mkdirSync in src/main/codex/configuration/homes/codex-home-paths.ts), getOrcaManagedCodexHomePath (mkdirSync in src/main/codex/configuration/homes/codex-home-paths.ts), mirrorSystemConfigIntoManagedCodexHome (mkdirSync in src/main/codex/configuration/settings/config-settings-promotion.ts), prepareSystemConfigForFreshRuntimeMirror (realpathSync in src/main/codex/configuration/settings/codex-config-path-reference-rewrite.ts), prepareSystemConfigForRuntimeMirror (realpathSync in src/main/codex/configuration/settings/codex-config-path-reference-rewrite.ts), promoteCodexRuntimeSettingsToSystem (mkdirSync in src/main/codex/configuration/settings/config-settings-promotion.ts), recoverInterruptedGuardedFileOperation (readFileSync in src/main/filesystem/atomic-file-publication.ts), snapshotCodexRuntimeSettingsBaseline (mkdirSync in src/main/codex/configuration/homes/codex-home-paths.ts), syncSystemConfigIntoManagedCodexHomeUnsafe (writeFileSync in src/main/filesystem/atomic-file-publication.ts), writeCodexDaemonSocketGuard (writeFileSync in src/main/filesystem/atomic-file-publication.ts), writeFileAtomicallyIfUnchanged (writeFileSync in src/main/filesystem/atomic-file-publication.ts).
+src/main/codex/configuration/settings/codex-config-runtime-owned-values.ts: 3 blocking helper reference(s), baseline allows 1. Uses: applyMeasuredRuntimeOwnedConfig (lstatSync in src/main/codex-accounts/managed-homes/host-codex-managed-home-ownership.ts), codexDaemonSocketPathExceedsLimit (realpathSync in src/main/codex/configuration/shared-server/codex-daemon-socket-path-guard.ts), hasCodexManagedAccountMarker (lstatSync in src/main/codex-accounts/managed-homes/host-codex-managed-home-ownership.ts).
+src/main/codex/configuration/settings/config-settings-promotion.ts: 12 blocking helper reference(s), baseline allows 11. Uses: extractOrdinaryCodexSettings (realpathSync in src/main/codex/trust/identity/codex-trust-identity.ts), getHostPromotionHomes (mkdirSync in src/main/codex/configuration/homes/codex-home-paths.ts), getOrcaManagedCodexHomePath (mkdirSync in src/main/codex/configuration/homes/codex-home-paths.ts), hasCodexManagedAccountMarker (lstatSync in src/main/codex-accounts/managed-homes/host-codex-managed-home-ownership.ts), migrateGuestCarryForward (writeFileSync in src/main/filesystem/atomic-file-publication.ts), promoteCodexRuntimeSettingsToSystemUnsafe (mkdirSync in src/main/codex/configuration/settings/config-settings-promotion.ts), recoverInterruptedGuardedFileOperation (readFileSync in src/main/filesystem/atomic-file-publication.ts), resolvePromotionWriteTarget (realpathSync in src/main/codex/configuration/settings/config-settings-promotion-write-target.ts), resolvesIntoWslShare (realpathSync in src/main/wsl/filesystem/wsl-share-path-resolution.ts), writeCodexSettingsBaseline (writeFileSync in src/main/filesystem/atomic-file-publication.ts), writeTomlConfigAtomically (mkdirSync in src/main/codex/configuration/toml/config-toml-atomic-write.ts).
+src/main/dravion-tools/dravion-tool-ipc.ts: 6 blocking helper reference(s), baseline allows 0. Uses: importLegacyKnowledge (SQLite in src/main/dravion-tools/knowledge/legacy-knowledge-import.ts), listCcSwitchProviders (SQLite in src/main/cc-switch/cc-switch-provider.ts), openToolDatabase (SQLite in src/main/dravion-tools/dravion-tool-db.ts), resolveCcSwitchProvider (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/dravion-tools/image-studio/codex-image-account.ts: 2 blocking helper reference(s), baseline allows 0. Uses: resolveCodexCommandForSpawn (readFileSync in src/main/wsl/filesystem/wsl-guest-windows-drive-path.ts), withCliRuntimeOnPath (statSync in src/shared/shell/command-resolution/cli-fs-reads.ts).
+src/main/dravion-tools/knowledge/legacy-knowledge-import.ts: 6 blocking helper reference(s), baseline allows 0. Uses: indexedCards (SQLite in src/main/dravion-tools/knowledge/legacy-knowledge-import.ts), indexedRevisions (SQLite in src/main/dravion-tools/knowledge/legacy-knowledge-import.ts), workspaceFamily (SQLite in src/main/dravion-tools/knowledge/legacy-knowledge-import.ts).
+src/main/dravion-tools/translation/translation-ipc.ts: 3 blocking helper reference(s), baseline allows 0. Uses: listCcSwitchProviders (SQLite in src/main/cc-switch/cc-switch-provider.ts), openToolDatabase (SQLite in src/main/dravion-tools/dravion-tool-db.ts), resolveCcSwitchProvider (SQLite in src/main/cc-switch/cc-switch-provider.ts).
+src/main/ipc/pty/host-env/assembly.ts: 9 blocking helper reference(s), baseline allows 8. Uses: applyOpenCodeStatusPluginEnv (existsSync in src/main/pty/shell-startup/shell-startup-env.ts), applyPtyManagedNetworkEnv (readdirSync in src/main/network/managed/claude-network-environment.ts), ensureOpenCodeStartupPromptForLaunch (lstatSync in src/shared/agent-launch/plugins/opencode/opencode-installed-plugin.ts), getManagedWslCliDir (existsSync in src/main/cli/wsl/wsl-managed-cli.ts), prependOrcaCliDirToChildPath (existsSync in src/main/cli/launchers/linux-terminal-orca-cli-shim.ts), resolveCodexShellLaunchPreflightCommand (statSync in src/main/pty/shell-startup/codex-shell-launch-preflight.ts), resolvePiAgentSourceDir (existsSync in src/main/pty/shell-startup/shell-startup-env.ts).
+src/main/ipc/pty/host-env/managed-network.ts: 1 blocking helper reference(s), baseline allows 0. Uses: managedClaudeEnvironment (readdirSync in src/main/network/managed/claude-network-environment.ts).
+src/main/ipc/register-core-handlers/register-core-handlers.ts: 20 blocking helper reference(s), baseline allows 17. Uses: installProjectRuntimeGitRouter (statSync in src/main/workspaces/execution-host/project-runtime-git-router.ts), registerAiVaultSearchHandlers (existsSync in src/main/ai-vault/scan-service/session-scanner-service-spawn.ts), registerAppHandlers (existsSync in src/main/ipc/app.ts), registerCcSwitchHandlers (SQLite in src/main/cc-switch/cc-switch-provider.ts), registerCliHandlers (realpathSync in src/main/updater/linux-package/appimage-runtime-identity.ts), registerCodexAccountHandlers (readFileSync in src/main/codex/configuration/homes/codex-pane-account-registry.ts), registerDiagnosticsHandlers (mkdirSync in src/main/ipc/diagnostics.ts), registerDravionToolHandlers (SQLite in src/main/dravion-tools/dravion-tool-ipc.ts), registerEmulatorVideoStreamHandlers (appendFileSync in src/main/emulator/emulator-probe.ts), registerEphemeralVmHandlers (existsSync in src/shared/remote-runtime/ephemeral-vm-recipes/ephemeral-vm-recipe-doctor.ts), registerNativeChatTranslationHandlers (SQLite in src/main/dravion-tools/dravion-tool-db.ts), registerNotebookHandlers (existsSync in src/main/notebook/python-environments.ts), registerNotificationHandlers (existsSync in src/main/ipc/notifications/notification-authorization-status.ts), registerOrcaProfileHandlers (existsSync in src/main/orca-profiles/profile-index-store.ts), registerOrcaUninstallHandlers (readFileSync in src/main/updater/linux-package/linux-update-package-type.ts), registerPluginHandlers (existsSync in src/main/plugins/panels/guest-isolation/plugin-frame-guest-sessions.ts), registerSessionHandlers (appendFileSync in src/main/persistence/window-save-divergence.ts), registerShellHandlers (existsSync in src/main/external-editors/external-editor-launch.ts), registerWslMoveWiring (rmSync in src/main/persistence/moving-wsl-projects/terminal-state/wsl-move-slept-scrollback.ts), resolveDesktopAuthorizedPath (realpathSync in src/main/ipc/worktrees/floating-workspace-directory.ts).
+src/main/network/managed/claude-network-environment.ts: 8 blocking helper reference(s), baseline allows 0. Uses: assertClaudeSettingsUseProtectedProxy (readdirSync in src/main/network/managed/claude-network-environment.ts), auditClaudeLaunchSettings (readdirSync in src/main/network/managed/claude-network-environment.ts), checkSettingsArgument (openSync in src/main/network/managed/claude-network-environment.ts), managedSettingsFiles (readdirSync in src/main/network/managed/claude-network-environment.ts), readSettingsFile (openSync in src/main/network/managed/claude-network-environment.ts).
+src/main/text-generation/execution/commit-message-agent-environment.ts: 4 blocking helper reference(s), baseline allows 3. Uses: managedClaudeEnvironment (readdirSync in src/main/network/managed/claude-network-environment.ts), prepareShellConfigDirEnv (existsSync in src/main/pty/shell-startup/shell-startup-env.ts), readInheritedOrShellEnvVar (existsSync in src/main/pty/shell-startup/shell-startup-env.ts), readShellStartupEnvVar (existsSync in src/main/pty/shell-startup/shell-startup-env.ts).
+src/main/workbuddy/workbuddy-acp-launch-spec.ts: 2 blocking helper reference(s), baseline allows 0. Uses: resolveWorkBuddyLaunch (readFileSync in src/main/workbuddy/workbuddy-launch.ts), workBuddyConfigDirectory (readFileSync in src/main/workbuddy/workbuddy-launch.ts).
+src/main/workbuddy/workbuddy-launch.ts: 8 blocking helper reference(s), baseline allows 0. Uses: findWorkBuddyInstallation (readFileSync in src/main/workbuddy/workbuddy-launch.ts), inspectInstallation (readFileSync in src/main/workbuddy/workbuddy-launch.ts), isFile (statSync in src/main/workbuddy/workbuddy-launch.ts).
+Each listed helper makes a synchronous fs, child_process or SQLite call, or calls one that does. Move CPU or SQL work to a worker, utility process or the backend; async is right only for real I/O waits. Use asynchronous requests and replies for IPC.
+If a helper itself just became blocking, fix it there: every file that calls it is charged.
+Names match file-wide: a local or parameter that reuses an imported helper's name is counted; rename it.
+A one-shot startup or shutdown call may raise the file's row in config/main-blocking-helper-baseline.txt with reviewer sign-off and a trailing "# why" note.
+A moved or renamed file keeps its allowance: node config/scripts/static-analysis/ratchets/runtime-lifecycle/check-main-blocking-helper-ratchet.mjs --prune carries its row to the new path.
+src/main/codex-accounts/login/codex-login-session.ts: now 7, baseline 10.
+The baseline may only shrink. Fix it: node config/scripts/static-analysis/ratchets/runtime-lifecycle/check-main-blocking-helper-ratchet.mjs --prune
+
+✗ localization extraction (23.1s)
+Extracted 24650 keys; 1126 dynamic defaults are report-only, 829 existing English entries are not statically referenced (1 named nowhere in source), and 0 inline defaults differ from en.json.
+Catalog keys no source references. Delete them from every locale catalog and config/scripts/locale-*-overrides.*, then run `pnpm sync:localization-runtime-catalog`:
+  dravionTools.tools
+
+✗ 5 of 28 check(s) failed in 49.3s: main-sync-fs-ratchet, main-blocking-api-ratchet, recurring-timer-ratchet, main-blocking-helper-ratchet, localization extraction
+[ELIFECYCLE] Command failed with exit code 1.

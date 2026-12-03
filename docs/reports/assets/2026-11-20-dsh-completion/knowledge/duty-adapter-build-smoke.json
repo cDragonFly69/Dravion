@@ -1,0 +1,13 @@
+{
+  "command": [
+    "node",
+    "--input-type=module",
+    "-e",
+    "import { build } from \"esbuild\"; import { mkdtemp, rm } from \"node:fs/promises\"; import { tmpdir } from \"node:os\"; import { join } from \"node:path\"; import { pathToFileURL } from \"node:url\"; const root = await mkdtemp(join(tmpdir(), \"dravion-duty-adapter-build-\")); try { const output = join(root, \"adapter.mjs\"); await build({ entryPoints: [\"apps/desktop-client/host/workspace-duty-adapter.ts\"], bundle: true, platform: \"node\", format: \"esm\", outfile: output }); const module = await import(pathToFileURL(output).href); for (const name of [\"freeze\", \"handles\", \"beforeExecute\", \"settled\", \"tick\", \"stop\", \"confirmStopped\", \"close\"]) if (typeof module.WorkspaceDutyAdapter?.prototype[name] !== \"function\") throw new Error(\"missing API: \" + name); console.log(\"Duty adapter bundle and public API smoke passed; no native/model invocation.\"); } finally { await rm(root, { recursive: true, force: true }); }"
+  ],
+  "cwd": "/Users/dragonfly/codeproject/Dravion",
+  "seconds": 0.134,
+  "hardTimeoutSeconds": 60,
+  "timedOut": false,
+  "exitCode": 1
+}

@@ -1,0 +1,471 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 591]
+[Planning deferred tasks]
+[1 / 3]
+[13 / 68] RelayWidgetShared
+[19 / 73] RelayWidgetShared
+[21 / 73] SwiftTerm
+[35 / 88] SwiftTerm
+[36 / 103] RelayCore
+[37 / 103] SwiftTerm
+[41 / 103] RelayCore
+[42 / 103] RelayCore
+[46 / 103] RelayCore
+[47 / 103] SwiftTerm
+[48 / 105] SwiftTerm
+[51 / 105] SwiftTerm
+/Users/dragonfly/codeproject/Dravion/third_party/swiftterm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift:1908:22: warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+1906 |                 return nil
+1907 |             }
+1908 |             vertices.withUnsafeBytes { raw in
+     |                      `- warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+1909 |                 memcpy(buffer.contents(), raw.baseAddress!, byteCount)
+1910 |             }
+
+/Users/dragonfly/codeproject/Dravion/third_party/swiftterm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift:2132:18: warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+2130 |             return (nil, 0)
+2131 |         }
+2132 |         vertices.withUnsafeBytes { raw in
+     |                  `- warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+2133 |             memcpy(buffer.contents(), raw.baseAddress!, byteCount)
+2134 |         }
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[53 / 105] RelayCore
+[55 / 105]
+[56 / 105] RelayCore
+[64 / 110] RelayCore
+[73 / 123] RelaySmoke-product
+[78 / 123] RelaySmoke-product
+[80 / 124] DravionKit
+[84 / 128] RelaySmoke-product
+[85 / 128] RelaySmoke-product
+[86 / 128] Relay
+[96 / 150] Relay
+[97 / 150] Relay
+[98 / 150] Relay
+[99 / 150] Relay
+[100 / 150] Relay
+[101 / 150] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceDatabase.swift:274:17: warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+272 |         try run("UPDATE receipt_batches SET body = ?, wake = ?, delivered_at = ? WHERE batch_id = ?",
+273 |                 String(decoding: try RelayJSON.encoder().encode(record), as: UTF8.self), wake.rawValue,
+274 |                 record.deliveredAt?.timeIntervalSince1970, id)
+    |                 |                   |- note: provide a default value to avoid this warning
+    |                 |                   |- note: force-unwrap the value to avoid this warning
+    |                 |                   `- note: explicitly cast to 'Any' with 'as Any' to silence this warning
+    |                 `- warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+275 |     }
+276 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:342:17: warning: result of 'try?' is unused [#NoUsage]
+ 340 |             let last = try? database.get(Date.self, "heartbeat", role.id)
+ 341 |             guard let previous = last else {
+ 342 |                 try? database.put("heartbeat", role.id, now)
+     |                 `- warning: result of 'try?' is unused [#NoUsage]
+ 343 |                 continue
+ 344 |             }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:349:13: warning: result of 'try?' is unused [#NoUsage]
+ 347 |             guard scheduled <= now else { continue }
+ 348 |             // Record the attempt even when skipped: the user asked for no catch-up queue.
+ 349 |             try? database.put("heartbeat", role.id, now)
+     |             `- warning: result of 'try?' is unused [#NoUsage]
+ 350 |             // QR6：周期身份由员工、日程版本与规范化后的计划时间决定，重启或重复 tick 都算同一个周期。
+ 351 |             // 先过不在岗、当日预算、模型时段这些便宜判断，再认领周期：被挡下的心跳不该白白消耗一个槽位。
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:545:9: warning: result of 'try?' is unused [#NoUsage]
+ 543 |             .flatMap { try? RelayInitiative.transition($0, to: .failed) } ?? .failed
+ 544 |         current.reason = reason; current.decidedAt = Date()
+ 545 |         try? database.put("initiative", current.id, current)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+ 546 |         revision += 1
+ 547 |     }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:1990:9: warning: result of 'try?' is unused [#NoUsage]
+1988 |         if result.usageReported { budget.tokens = budget.tokens.adding(result.usage) } else { budget.usageUnreported = true }
+1989 |         budget.updatedAt = now
+1990 |         try? database.put("duty-budget", key, budget)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+1991 |     }
+1992 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[102 / 150] Relay
+[103 / 150] RelayCore
+[105 / 150] RelayCore
+[106 / 150] RelayCore
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[107 / 150] Relay
+[109 / 150] Relay
+[110 / 150] Relay
+[110 / 150]
+[112 / 150] WorkBuddyBridgeTests-product
+[114 / 152] WorkBuddyBridgeTests-product
+[114 / 152] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/Status/ServiceStatus+IncidentIO.swift:25:35: warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 23 | 
+ 24 |         async let summary = fetch(url)
+ 25 |         async let impacts = fetch(history?.url)
+    |                                   `- warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 26 |         guard let feed = await summary.flatMap(incidentIOSummary) else { return nil }
+ 27 |         var components = feed.components.filter(rule.matches)
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:224:96: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+222 | 
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+    |                                                                                                `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+226 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:225:94: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+    |                                                                                              `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+226 | 
+227 |         let (codingResult, agentResult) = await (coding, agent)
+
+[#SendableClosureCaptures]: <https://docs.swift.org/compiler/documentation/diagnostics/sendable-closure-captures>
+[121 / 152] WorkBuddyBridgeTests-product
+[125 / 153] RelayCrashProbe-product
+[126 / 154] RelayCoreTests-product
+[129 / 169] RelayCoreTests-product
+[131 / 169] WorkBuddyBridgeTests-product
+[133 / 169] WorkBuddyBridgeTests-product
+[134 / 169] RelayCoreTests-product
+[134 / 169] WorkBuddyBridgeTests-product
+[137 / 169] RelayCoreTests-product
+[138 / 169] RelayCoreTests-product
+[139 / 169] RelayCoreTests-product
+[140 / 168] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[146 / 170] Relay
+[149 / 170] RelayCoreTests-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/PersonalAssistantTests.swift:182:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+180 |         let role = try #require(store.state.roles.first { $0.id == "engineer" })
+181 |         let connection = try #require(store.state.connections.first { $0.id == role.connectionID })
+182 |         var policy = try store.policy(for: role); policy.restrictHours = true; policy.windows = hours.windows
+    |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+183 |         try store.savePolicy(policy)
+184 |         try host.saveAssistantSettings(.init(employeeID: role.id))
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/PersonalAssistantTests.swift:362:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+360 |         host.knowledge = try RelayKnowledgeStore(root: dir)
+361 |         let role = try #require(store.state.roles.first { $0.id == "engineer" })
+362 |         var policy = try store.policy(for: role)
+    |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+363 |         policy.restrictHours = true
+364 |         policy.windows = [.init(startMinute: 0, endMinute: 0, weekdays: [Calendar.current.component(.weekday, from: Date()) % 7 + 1])]
+
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+macro expansion #expect:1:94: warning: main actor-isolated class property 'maxDetailBytes' can not be referenced from a nonisolated autoclosure; this is an error in the Swift 6 language mode
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/LocalSkillsTests.swift:106:82: note: expanded code originates here
+104 |         #expect(detail.body.contains(skill.file.path))
+105 |         #expect(!detail.body.contains("BODY_ONLY_IN_FILE"))
+106 |         #expect(detail.body.utf8.count < RelayCapabilityDiscovery.maxDetailBytes)
+    |         `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkBinaryOperation(detail.body.utf8.count,{ $0 < $1() },RelayCapabilityDiscovery.maxDetailBytes,expression: .__fromBinaryOperation(.__fromSyntaxNode("detail.body.utf8.count"),"<",.__fromSyntaxNode("RelayCapabilityDiscovery.maxDetailBytes")),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                                                                                              `- warning: main actor-isolated class property 'maxDetailBytes' can not be referenced from a nonisolated autoclosure; this is an error in the Swift 6 language mode
+    +-------------------------------------------------------------------
+107 |         let receipt = RelayToolActivity.parse(["type": "pi_tool", "tool": "mcp__dravion_capabilities__describe",
+108 |             "status": "completed", "result": ["content": [["type": "text", "text": detail.body]]]])
+
+RelayCore.RelayCapabilityDiscovery.maxDetailBytes:2:31: note: class property declared here
+1 | class RelayCapabilityDiscovery {
+2 | @MainActor internal class let maxDetailBytes: Int}
+  |                               `- note: class property declared here
+3 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/MediaTests.swift:177:101: warning: backward matching of the unlabeled trailing closure is deprecated; label the argument with 'run' to suppress this warning [#TrailingClosureMatching]
+175 |         let fixture = try MediaFixture(); defer { fixture.close() }
+176 |         let original = fixture.runner(audio: true)
+177 |         let pipeline = RelayMediaPipeline(root: fixture.root, configuration: fixture.configuration) { request, cancellation in
+    |                                                                                                     `- warning: backward matching of the unlabeled trailing closure is deprecated; label the argument with 'run' to suppress this warning [#TrailingClosureMatching]
+178 |             if request.command.hasSuffix("whisper-cli") {
+179 |                 return try await RelayProcessRunner().run(.init(command: "/bin/sleep", arguments: ["2"], directory: request.directory, timeout: 0.05), cancellation: cancellation)
+
+RelayCore.RelayMediaPipeline.init:2:8: note: 'init(root:configuration:acquire:run:)' declared here
+1 | struct RelayMediaPipeline {
+2 | public init(root: URL, configuration: RelayCore.RelayMediaConfiguration, acquire: RelayCore.RelayMediaPipeline.Acquirer? = nil, run: @escaping RelayCore.RelayMediaPipeline.Runner = { try await RelayProcessRunner().run($0, cancellation: $1) })}
+  |        `- note: 'init(root:configuration:acquire:run:)' declared here
+3 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ModelFailureTests.swift:130:26: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+128 |             role.standIns = ["deepseek-engineer"]
+129 |             try rig.store.saveRole(role)
+130 |             var policy = try rig.store.policy(for: role)
+    |                          `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+131 |             policy.cooldownSeconds = 1; policy.automaticRetries = 3
+132 |             try rig.store.savePolicy(policy)
+
+[#TrailingClosureMatching]: <https://docs.swift.org/compiler/documentation/diagnostics/trailing-closure-matching>
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+[150 / 170] RelayCoreTests-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/Browser/RelayBrowserWorkspace.swift:46:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 44 |         let identity = page.id
+ 45 |         if starting == nil {
+ 46 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 47 |                 guard let self else { return ["unauthorized": true] }
+ 48 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler/documentation/diagnostics/implicit-strong-capture>
+[152 / 178] WorkBuddyBridgeTests-product
+[153 / 179] WorkBuddyBridgeTests-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/CapabilityRecoveryTests.swift:100:52: warning: '#require(_:_:)' is redundant because 'store.state.projects.first' never equals 'nil' (from macro 'require')
+ 98 |                                              result: .init(policy: .turn), threadID: "recovery:" + id)
+ 99 |         assignment.directExecution = true
+100 |         assignment.executionProject = try #require(store.state.projects.first)
+    |                                                    `- warning: '#require(_:_:)' is redundant because 'store.state.projects.first' never equals 'nil' (from macro 'require')
+101 |         assignment.workRouting = .init(rootID: id, policy: RelayWorkPolicy(responsibleID: owner.id, allowedEmployeeIDs: ["helper"])
+102 |             .freezingPermissions(of: owner), assessment: .init(minimumLevel: .basic, acceptance: "检查保留的产物"))
+[153 / 181] Relay-product
+[155 / 183] Relay
+[155 / 183] RelayCoreTests-product
+[155 / 183] Relay
+macro expansion #require:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:172:98: note: expanded code originates here
+170 |             let root = try rig.teamRoot()
+171 |             let team = try #require(root.projectTeam)
+172 |             let channel = try #require(try rig.host.channels().first { $0.id == team.channelID })
+    |                               `- note: in expansion of macro 'require' here
+    +--- macro expansion #require --------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().first { $0.id == team.channelID },expression: .__fromSyntaxNode("try rig.host.channels().first { $0.id == team.channelID }"),comments: [],isRequired: true,sourceLocation: Testing.SourceLocation.__here()).__required()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+173 |             #expect(channel.leadID == "lead" && channel.projectID == rig.project.id)
+174 |             #expect(channel.projectTeamRootID == root.id)
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:281:60: note: expanded code originates here
+279 |                     #expect(throws: Error.self) { try action(changed) }
+280 |                 }
+281 |                 #expect(try rig.host.channels().count == 1)
+    |                 `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().count == 1,expression: .__fromSyntaxNode("try rig.host.channels().count == 1"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+282 |                 #expect(try rig.host.assignments().filter { $0.routeParentID == assignment.id }.count == 1)
+283 |                 return .init(text: "唯一分工已排队", usageReported: false)
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:290:56: note: expanded code originates here
+288 |             let expired = try #require(previousAction)
+289 |             #expect(throws: Error.self) { try expired(proposal) }
+290 |             #expect(try rig.host.channels().count == 1)
+    |             `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().count == 1,expression: .__fromSyntaxNode("try rig.host.channels().count == 1"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+291 |             #expect(try rig.host.assignments().count == 3)
+292 |         }
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:309:61: note: expanded code originates here
+307 |                 for roster in rosters {
+308 |                     #expect(throws: Error.self) { try action(teamProposal(roster)) }
+309 |                     #expect(try rig.host.channels().isEmpty)
+    |                     `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().isEmpty,expression: .__fromSyntaxNode("try rig.host.channels().isEmpty"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+310 |                     #expect(try rig.host.assignments().count == 1)
+311 |                 }
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:341:53: note: expanded code originates here
+339 |             #expect(rig.host.sendDirect("lead", text: "再次检查协作入口"))
+340 |             try await rig.settle(calls: 2)
+341 |             #expect(try rig.host.channels().isEmpty)
+    |             `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().isEmpty,expression: .__fromSyntaxNode("try rig.host.channels().isEmpty"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+342 |             #expect(try rig.host.assignments().allSatisfy { $0.projectTeam == nil && $0.routeParentID == nil })
+343 |         }
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:358:57: note: expanded code originates here
+356 |                 try rig.host.database.put("assignment", parent.id, parent)
+357 |                 #expect(throws: Error.self) { try action(teamProposal()) }
+358 |                 #expect(try rig.host.channels().isEmpty)
+    |                 `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().isEmpty,expression: .__fromSyntaxNode("try rig.host.channels().isEmpty"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+359 |                 #expect(try rig.host.assignments().count == 1)
+360 |                 return .init(text: "必须为协作者与最终汇总预留调用预算", usageReported: false)
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:390:56: note: expanded code originates here
+388 |             #expect(rig.host.sendDirect("lead", text: "完成隔离协作"))
+389 |             try await rig.settle(calls: 3)
+390 |             #expect(try rig.host.channels().count == 1)
+    |             `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().count == 1,expression: .__fromSyntaxNode("try rig.host.channels().count == 1"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+391 |             #expect(try rig.host.assignments().filter { $0.routeParentID != nil }.count == 1)
+392 |             #expect(!rig.client.requests.contains { $0.role.id == "outsider" })
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:450:56: note: expanded code originates here
+448 |             #expect(Set(try rig.host.assignments().map(\.id)) == originalIDs)
+449 |             #expect(!rig.client.requests.contains { $0.role.id == "worker-two" || $0.role.id == "outsider" })
+450 |             #expect(try rig.host.channels().count == 1)
+    |             `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().count == 1,expression: .__fromSyntaxNode("try rig.host.channels().count == 1"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+451 |         }
+452 |     }
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:481:56: note: expanded code originates here
+479 |             #expect(reply.text.contains("项目群与分工已保存"))
+480 |             #expect(!reply.text.contains("<dravion-project-team>"))
+481 |             #expect(try rig.host.channels().count == 1)
+    |             `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().count == 1,expression: .__fromSyntaxNode("try rig.host.channels().count == 1"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+482 |             #expect(try rig.host.assignments().filter { $0.routeSummaryFor == root.id }.count == 1)
+483 |         }
+
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+[155 / 183] RelayCoreTests-product
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:92:68: note: expanded code originates here
+ 90 |         #expect(intent.runID != nil)
+ 91 |         #expect(store.state.runs.count == 1)
+ 92 |         #expect(try host.initiative(item.id)?.status == .executing)
+    |         `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try host.initiative(item.id)?.status == .executing,expression: .__fromSyntaxNode("try host.initiative(item.id)?.status == .executing"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+ 93 |         // 幂等键就是派发意图 ID，任务上是同一份记录。
+ 94 |         #expect(store.state.runs.first?.input.dispatchID == intent.dispatchID)
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:152:74: note: expanded code originates here
+150 | 
+151 |         host.approveInitiative(item.id)
+152 |         #expect(try host.initiative(item.id)?.status == .timeoutRejected)
+    |         `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try host.initiative(item.id)?.status == .timeoutRejected,expression: .__fromSyntaxNode("try host.initiative(item.id)?.status == .timeoutRejected"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+153 |         #expect(try host.database.dispatch(forInitiative: item.id) == nil)
+154 |     }
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:182:68: note: expanded code originates here
+180 |         try await wait { (try? host.database.dispatch(forInitiative: item.id))??.status == .linked }
+181 |         #expect(store.state.runs.count == 1)
+182 |         #expect(try host.initiative(item.id)?.status == .executing)
+    |         `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try host.initiative(item.id)?.status == .executing,expression: .__fromSyntaxNode("try host.initiative(item.id)?.status == .executing"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+183 |     }
+184 | 
+
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/SessionMergeDataTests.swift:33:22: warning: result of call to 'append' is unused [#NoUsage]
+31 |         try database.put("channel", channel.id, channel)
+32 |         let directID = RelayWorkforceHost.directChannel(role.id)
+33 |         try database.append(.init(id: "session-direct-message", channelID: directID, seq: 0,
+   |                      `- warning: result of call to 'append' is unused [#NoUsage]
+34 |                                   authorKind: .user, authorID: "user", text: "私聊消息，附件随任务保留。"))
+35 |         try database.append(.init(id: "session-channel-message", channelID: channel.id, seq: 0,
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/SessionMergeDataTests.swift:35:22: warning: result of call to 'append' is unused [#NoUsage]
+33 |         try database.append(.init(id: "session-direct-message", channelID: directID, seq: 0,
+34 |                                   authorKind: .user, authorID: "user", text: "私聊消息，附件随任务保留。"))
+35 |         try database.append(.init(id: "session-channel-message", channelID: channel.id, seq: 0,
+   |                      `- warning: result of call to 'append' is unused [#NoUsage]
+36 |                                   authorKind: .employee, authorID: role.id, text: "群消息。"))
+37 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/RelayCoreTests.swift:103:23: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+ 101 |     /// 直接写入一条用于统计的任务（不经调度器），便于验证群统计口径。
+ 102 |     func addStatsRun(groupID: String?, status: RelayRunStatus, input: Int, cached: Int, output: Int, seconds: Double) throws {
+ 103 |         let project = try store.state.projects.first ?? RelayProject(id: "project", name: "测试项目", path: directory.path)
+     |                       `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+ 104 |         var value = RelayRunInput(title: status.rawValue, goal: "统计", projectID: project.id, groupID: groupID)
+ 105 |         value.title = status.rawValue
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/RelayCoreTests.swift:869:40: warning: '#require(_:_:)' is redundant because 'calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 3))' never equals 'nil' (from macro 'require')
+ 867 |         #expect(routing.staleness(of: slot, now: now, calendar: calendar) == nil)   // cache still warm
+ 868 |         routing.freshSessionDailyHour = 4
+ 869 |         slot.lastUsedAt = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 3)))
+     |                                        `- warning: '#require(_:_:)' is redundant because 'calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 3))' never equals 'nil' (from macro 'require')
+ 870 |         #expect(routing.staleness(of: slot, now: now, calendar: calendar)?.contains("4:00") == true)
+ 871 |         slot.lastUsedAt = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 5)))
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/RelayCoreTests.swift:871:40: warning: '#require(_:_:)' is redundant because 'calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 5))' never equals 'nil' (from macro 'require')
+ 869 |         slot.lastUsedAt = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 3)))
+ 870 |         #expect(routing.staleness(of: slot, now: now, calendar: calendar)?.contains("4:00") == true)
+ 871 |         slot.lastUsedAt = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 5)))
+     |                                        `- warning: '#require(_:_:)' is redundant because 'calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 5))' never equals 'nil' (from macro 'require')
+ 872 |         routing.freshSessionIdleMinutes = 0
+ 873 |         #expect(routing.staleness(of: slot, now: now, calendar: calendar) == nil)
+
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+[157 / 183] RelayCoreTests-product
+[159 / 181] Relay
+[160 / 181]
+[161 / 181] Relay
+[167 / 175] RelayDesktop-product
+[167 / 176] RelayBrowserTests-product
+[170 / 179] RelaySessionTests-product
+[182 / 194] RelayBrowserTests-product
+[186 / 194] RelaySessionTests-product
+[189 / 196] Relay-product
+[190 / 196] Relay-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelaySessionTests/RelayInputHistoryKeysTests.swift:93:41: warning: '#require(_:_:)' is redundant because 'bitmap.representation(using: .tiff, properties: [:])' never equals 'nil' (from macro 'require')
+ 91 |         bitmap.setColor(.red, atX: 0, y: 0)
+ 92 |         pasteboard.clearContents()
+ 93 |         pasteboard.setData(try #require(bitmap.representation(using: .tiff, properties: [:])), forType: .tiff)
+    |                                         `- warning: '#require(_:_:)' is redundant because 'bitmap.representation(using: .tiff, properties: [:])' never equals 'nil' (from macro 'require')
+ 94 |         let images = try #require(try RelayInputClipboard.attachments(pasteboard, history: history))
+ 95 |         #expect(images.count == 1 && images[0].pathExtension == "png")
+[191 / 197] RelaySessionTests-product
+[193 / 197] RelaySessionTests-product
+[193 / 197] RelayBrowserTests-product
+[195 / 198] RelayBrowserTests-product
+[195 / 198] RelaySessionTests-product
+[197 / 198] RelaySessionTests-product
+[199 / 199] RelaySessionTests-product
+Build complete! (33.98秒)

@@ -1,0 +1,44 @@
+{
+  "date": "2026-11-12",
+  "scope": "apps/desktop-client 员工页（Dravion 功能 → 员工）",
+  "problem": "对话框 → 内容面板 → 带边框/阴影的工作区卡片 → 着色的目录列，再加 11 个描边输入框和 31px 图标方块，页面像画中画",
+  "change": [
+    "renderer/styles.css：员工页扁平化（工作区去边框/底色/圆角/阴影，目录列只留一条竖向发丝线）",
+    "renderer/people.tsx：详情表单拆成 身份 / 分工与模型 / 运行限制 / 行为说明 四段，默认项目与员工记忆改用同一套段落节奏",
+    "renderer/people.tsx：员工记忆条目的 YAML 前置块在展示前剥离（shared/employee-notes.ts）",
+    "renderer/styles.css：记录块的保存按钮降级为次要按钮，页面只保留一个主操作"
+  ],
+  "surfaces": {
+    "workspace_before": { "background": "rgb(32, 32, 32)", "border": "1px", "radius": "12px", "shadow": "有" },
+    "workspace_after": { "background": "rgba(0, 0, 0, 0)", "border": "0px", "radius": "0px", "shadow": "none" },
+    "directory_before": { "background": "color-mix(inset)", "radius": "8px", "shadow": "none", "divider": "整块底色" },
+    "directory_after": { "background": "rgba(0, 0, 0, 0)", "radius": "0px", "divider": "border-right 1px hairline 45%" },
+    "detail_after": { "background": "rgba(0, 0, 0, 0)", "border": "0px", "radius": "0px", "shadow": "none" },
+    "field_after": { "background": "color(src) 11% ink + raised", "border": "1px 透明", "radius": "8px", "focus": "accent 描边环" }
+  },
+  "sections": ["identity", "runtime", "limits", "prompt", "project", "memory"],
+  "layout": { "columns": "250px + minmax(0, 1fr)", "divider": "1px", "max_width": "1180px" },
+  "tests": {
+    "sidebar": { "files": 2, "tests": 44, "result": "passed" },
+    "desktop": { "files": 24, "tests": 335, "result": "passed", "note": "test/server.test.ts 之后仍有一次预存的未处理 EPIPE，与本改动无关，单独运行该文件同样复现" },
+    "new": ["test/employee-notes.test.ts (4)", "test/employee-page-flat.test.ts (3)"],
+    "typecheck": "tsc --noEmit 通过"
+  },
+  "package": {
+    "build": "20261112213542",
+    "previous": "20261112213104",
+    "previous_backup": "apps/desktop-client/release/previous/Dravion-20261112213104-20261112213542.app",
+    "installed": "/Applications/Dravion.app",
+    "signature": "codesign --verify --deep --strict 通过",
+    "app_asar_sha256": "0f090e83a92e76d2ac3b75a45d088fcff2589bd2755d790df0db6df886008a8d"
+  },
+  "evidence": [
+    "before-after-light.png",
+    "before-light.png",
+    "after-light.png",
+    "after-dark.png",
+    "after-light-records.png",
+    "installed-top.png",
+    "installed-memory.png"
+  ]
+}

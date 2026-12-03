@@ -1,0 +1,89 @@
+{
+  "date": "2026-11-20",
+  "archivedAtUTC": "2026-11-20T04:53:21.333574+00:00",
+  "result": "24 Python unittest cases passed; py_compile passed for installer and tests; no real installation performed",
+  "implementation": "Post-replacement verification failures restore only the recognized previous application. Business data is never restored or written by the installer rollback.",
+  "identity": [
+    "CFBundleVersion",
+    "app.asar SHA256",
+    "native host SHA256"
+  ],
+  "failureBehavior": [
+    "Persist the original installation failure before stopping the failed new application or moving bundles.",
+    "Recheck both identities before rollback, reject symlink bundles, and reject unknown hashes even when build numbers match.",
+    "Stop only processes under the recognized installed path, recheck identity after stopping, and retain the failed new app in the installation Trash directory.",
+    "Restore the previous bundle and register it; reopen it only when it was running before installation.",
+    "Keep the original error, failed phase, rollback outcome and any rollback error in the installation record.",
+    "Abort on identity changes, running processes, or occupied quarantine paths; preserve the available bundles.",
+    "A candidate cleanup failure after successful verification does not roll back the healthy installation."
+  ],
+  "validation": {
+    "command": [
+      "python3",
+      "scripts/install-verified-macos.test.py",
+      "-v"
+    ],
+    "durationSeconds": 0.33,
+    "exitCode": 0,
+    "hardDeadlineSeconds": 60,
+    "realInstallation": false
+  },
+  "syntax": {
+    "result": "passed",
+    "files": [
+      "scripts/install-verified-macos.py",
+      "scripts/install-verified-macos.test.py"
+    ]
+  },
+  "mockBoundary": {
+    "realFilesystem": "Only synthetic application bundles and synthetic business state in TemporaryDirectory; real copy and rename operations.",
+    "mocked": [
+      "codesign",
+      "ditto",
+      "ps",
+      "open",
+      "lsregister",
+      "os.kill",
+      "monotonic time and sleep",
+      "business snapshot"
+    ],
+    "realMacOSInstallationCommandsExecuted": false,
+    "realApplicationLaunched": false,
+    "businessDataAccessed": false
+  },
+  "coverage": [
+    "successful installation and retained previous app",
+    "post-install signature, registration, open, missing native process and debug-argument failures",
+    "business data changes preserved during both launch failure and quitting",
+    "staging rename and old-app restore rename failures",
+    "new and backup hash drift despite matching build numbers",
+    "hash changes before swap and while stopping the new application",
+    "backup symlink, occupied quarantine and unresponsive new processes",
+    "reopen failure and an originally stopped old application",
+    "candidate cleanup failure, source drift, reviewed exact source changes and an existing record",
+    "record-path separation from business data and failure persistence before stopping the new application"
+  ],
+  "limitations": [
+    "Actual codesign, LaunchServices and application startup have not been exercised; this is mock validation only.",
+    "Identity uses the existing build number and two payload hashes; it is not a hash of every file in the bundle.",
+    "Rollback verifies that the old main process reopens, not the old native functionality.",
+    "Preflight errors before a transaction starts do not create an installation record; an existing record is preserved.",
+    "The operation is not crash recovery; a process crash, power loss or record-storage failure may require manual inspection.",
+    "The installer does not write business data; an application opened by it may perform its own normal data writes."
+  ],
+  "sources": {
+    "scripts/install-verified-macos.py": {
+      "sha256": "d1ca6c5d137987ceda776e45aab6a84fe1706cb84bab390e789926d48b22f614",
+      "mtimeNs": 1795150178383734422,
+      "modifiedBeforeFinalTestLog": true
+    },
+    "scripts/install-verified-macos.test.py": {
+      "sha256": "c31eb512cb977a26074d1ce3d961a35c90f7f2449375d71bd327a2539d004039",
+      "mtimeNs": 1795150178384002381,
+      "modifiedBeforeFinalTestLog": true
+    }
+  },
+  "installerBeforeSHA256": "cb1e478b13f1f88f0c781272e774a73e3e770b8da17c73d248860f9281119749",
+  "diffCheck": "Targeted git diff --check and no-index diff --check passed; no source edits after the 24-test run.",
+  "swiftBuildLock": "Returned to main thread; this archival step ran Python only."
+}

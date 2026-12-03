@@ -1,0 +1,798 @@
+--- before/apps/desktop-client/renderer/image-studio.tsx
++++ after/apps/desktop-client/renderer/image-studio.tsx
+@@ -1,5 +1,5 @@
+ import { useEffect, useRef, useState } from "react";
+-import { ArrowLeft, ArrowUpRight, Camera, Check, Download, ImagePlus, Layers, Minus, Palette, Plus, RefreshCw, RotateCcw, Square, WandSparkles } from "lucide-react";
++import { ArrowLeft, Camera, Check, Download, ImagePlus, Layers, Palette, RefreshCw, RotateCcw, Square } from "lucide-react";
+ import { useStore } from "@/state/store";
+ import type { NativeSnapshot } from "../shared/native-snapshot";
+ import { imageStudioSnapshotSchema, studioImageURL, type ImageStudioJob, type ImageStudioRequest, type ImageStudioSnapshot, type StudioImage as StudioImageReceipt } from "../shared/image-studio";
+@@ -7,16 +7,16 @@
+ import { button, DateText, Notice, useAction } from "./controls";
+ import { ShimmerLabel } from "./interaction-effects";
+ import { StudioImage } from "./studio-image";
++import { StudioComposer } from "./image-studio-composer";
+ import "./image-studio.css";
+ 
+ const names: Record<ImageStudioJob["state"], string> = { queued: "等待执行", running: "正在生图", completed: "已完成", paused: "额度用尽，已暂停", failed: "生成未完成", cancelled: "已停止", unconfirmed: "等待核实原调用" };
+ const active = (job: ImageStudioJob) => ["queued", "running", "unconfirmed"].includes(job.state);
+ const DOWNLOAD_URL_TTL_MS = 60_000;
+-const aspects = [{ id: "square", name: "正方形" }, { id: "landscape", name: "横幅" }, { id: "portrait", name: "竖幅" }] as const;
+ const starters = [
+-  { name: "产品摄影", Icon: Camera, description: "柔和光线 · 干净背景", prompt: "一只白色陶瓷咖啡杯，放在浅色木质桌面上，清晨柔和的侧光，干净的米白色背景，细腻的产品摄影，主体居中。" },
+-  { name: "品牌插画", Icon: Palette, description: "简洁形状 · 温暖色彩", prompt: "为一家独立咖啡馆设计一幅品牌插画：猫咪坐在窗边，温暖的奶油色与陶土色，简洁几何形状，手绘纸张质感，不含文字。" },
+-  { name: "桌面壁纸", Icon: Layers, description: "自然风景 · 留白构图", prompt: "清晨薄雾中的远山与湖面，低饱和蓝绿色，细腻的自然光，大面积天空留白，宁静的电影感风景，适合作为桌面壁纸。" },
++  { name: "产品摄影", Icon: Camera, prompt: "一只白色陶瓷咖啡杯，放在浅色木质桌面上，清晨柔和的侧光，干净的米白色背景，细腻的产品摄影，主体居中。" },
++  { name: "品牌插画", Icon: Palette, prompt: "为一家独立咖啡馆设计一幅品牌插画：猫咪坐在窗边，温暖的奶油色与陶土色，简洁几何形状，手绘纸张质感，不含文字。" },
++  { name: "桌面壁纸", Icon: Layers, prompt: "16:9 横幅，清晨薄雾中的远山与湖面，低饱和蓝绿色，细腻的自然光，大面积天空留白，宁静的电影感风景，适合作为桌面壁纸。" },
+ ];
+ type Filter = "all" | "active" | "completed";
+ 
+@@ -36,10 +36,11 @@
+   const [data, setData] = useState<ImageStudioSnapshot>(), [error, setError] = useState("");
+   const [refresh, setRefresh] = useState(0);
+   const [selected, setSelected] = useState<string[]>([]), [prompt, setPrompt] = useState("");
+-  const [count, setCount] = useState(1), [aspect, setAspect] = useState<ImageStudioRequest["aspect"]>("square");
++  const [count, setCount] = useState(1);
+   const [rotation, setRotation] = useState<ImageStudioRequest["rotation"]>("on-quota");
+   const [filter, setFilter] = useState<Filter>("all");
+   const promptInput = useRef<HTMLTextAreaElement>(null);
++  const library = useRef<HTMLDivElement>(null);
+   const submission = useRef<{ fingerprint: string; id: string } | undefined>(undefined);
+   const submitting = useRef(false), action = useAction();
+   useEffect(() => {
+@@ -58,13 +59,13 @@
+   }, [refresh, visible]);
+   const reload = () => setRefresh(value => value + 1);
+   const accounts = data?.accounts ?? [];
+-  const blocked = snapshot.fixture || !!error || !data || !selected.length || !prompt.trim() || action.pending || !Number.isInteger(count) || count < 1 || count > 12
++  const blocked = snapshot.fixture || !!error || !data || !selected.length || !prompt.trim() || prompt.length > 8000 || action.pending || !Number.isInteger(count) || count < 1 || count > 12
+     || selected.some(id => !accounts.some(account => account.employeeID === id && account.ready));
+   const create = async (event: React.FormEvent) => {
+     event.preventDefault();
+     if (blocked || submitting.current) return;
+     submitting.current = true;
+-    const input = { prompt, employeeIDs: selected, count, aspect, rotation, freeOnly: true as const };
++    const input = { prompt, employeeIDs: selected, count, aspect: "auto" as const, rotation, freeOnly: true as const };
+     const fingerprint = JSON.stringify(input), storageKey = "dravion:image-studio:submission";
+     try {
+       await action.act(async () => {
+@@ -79,6 +80,7 @@
+         sessionStorage.setItem(storageKey, JSON.stringify(submission.current));
+         await command("imageStudio.create", { id: submission.current.id, ...input });
+         sessionStorage.removeItem(storageKey); submission.current = undefined; setFilter("all"); reload();
++        if (library.current) library.current.scrollTop = 0;
+       }, "已加入生图队列。");
+     } finally { submitting.current = false; }
+   };
+@@ -86,63 +88,34 @@
+   const imageCount = jobs.reduce((total, job) => total + job.images.length, 0);
+   const shown = jobs.filter(job => filter === "all" || (filter === "active" ? active(job) : job.state === "completed"));
+   const editPrompt = (value: string, job?: ImageStudioJob) => {
+-    setPrompt(value);
+-    if (job) { setAspect(job.aspect); setCount(job.count); }
++    const legacyAspect = job && job.aspect !== "auto" ? { square: "正方形", landscape: "横幅", portrait: "竖幅" }[job.aspect] : undefined;
++    setPrompt(value + (legacyAspect ? `\n\n画幅：${legacyAspect}。` : ""));
++    if (job) setCount(job.count);
+     promptInput.current?.focus();
+-    promptInput.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+   };
+   return <div className="dv-image-studio">
+-    <header className="dv-studio-heading"><div className="dv-studio-title"><span className="dv-studio-title-icon"><ImagePlus size={21} strokeWidth={1.6} /></span><div><h1>生图区</h1><p>Codex · 图像创作</p></div></div>
++    <header className="dv-studio-heading"><div className="dv-studio-title"><span className="dv-studio-title-icon"><ImagePlus size={21} strokeWidth={1.6} /></span><h1>生图区</h1></div>
+       <div className="dv-studio-heading-actions"><span>{imageCount} 张作品</span>{back && <button className={button} onClick={back}><ArrowLeft size={14} />返回聊天</button>}</div></header>
+     {error && <Notice>{error}<button className={button} onClick={reload}>重新读取进度</button></Notice>}
+-    <div className="dv-studio-layout"><form className="dv-studio-composer" aria-label="创作设置" onSubmit={event => void create(event)} onKeyDown={event => {
+-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.requestSubmit(); }
+-    }}>
+-      <div className="dv-studio-controls"><div className="dv-studio-section-title"><h2>创作设置</h2><span>文字生图</span></div>
+-      <label className="dv-studio-prompt-field"><span>画面描述<small>{prompt.length} / 8000</small></span>
+-        <textarea ref={promptInput} name="imagePrompt" required maxLength={8000} rows={6} value={prompt} onChange={event => setPrompt(event.target.value)} placeholder={"你想创作什么？\n描述主体、风格、光线和构图…"} /></label>
+-      <fieldset className="dv-studio-aspects"><legend>画幅</legend><div>{aspects.map(option => <label key={option.id} className={aspect === option.id ? "is-selected" : undefined}>
+-        <input type="radio" name="imageAspect" value={option.id} checked={aspect === option.id} onChange={() => setAspect(option.id)} />
+-        <span className={"dv-studio-aspect-shape " + option.id} aria-hidden="true" /><span>{option.name}</span>
+-      </label>)}</div></fieldset>
+-      <div className="dv-studio-count"><span>生成张数<small>每次最多 12 张</small></span><div>
+-        <button type="button" aria-label="减少张数" disabled={count <= 1} onClick={() => setCount(value => Math.max(1, value - 1))}><Minus size={14} /></button>
+-        <input aria-label="张数" type="number" min={1} max={12} required value={count || ""} onChange={event => setCount(Number(event.target.value))} />
+-        <button type="button" aria-label="增加张数" disabled={count >= 12} onClick={() => setCount(value => Math.min(12, value + 1))}><Plus size={14} /></button>
+-      </div></div>
+-      <div className="dv-studio-account-heading"><h2>生图账号 <small>已选 {selected.length}</small></h2><button type="button" className="dv-studio-text-button" onClick={() => window.dispatchEvent(new CustomEvent("dravion:open", { detail: "connections" }))}>管理<ArrowUpRight size={12} /></button></div>
+-      <fieldset className="dv-studio-accounts"><legend className="sr-only">生图账号</legend>
+-        {accounts.length ? accounts.map(account => {
+-          const duplicate = accounts.some(other => other.accountID === account.accountID && other.employeeID !== account.employeeID && selected.includes(other.employeeID));
+-          return <label key={account.employeeID} className={selected.includes(account.employeeID) ? "is-selected" : ""}>
+-            <input type="checkbox" checked={selected.includes(account.employeeID)} disabled={!account.ready || duplicate}
+-              onChange={event => setSelected(ids => event.target.checked ? [...ids, account.employeeID] : ids.filter(id => id !== account.employeeID))} />
+-            <span><strong>{account.accountName}</strong><small>{account.employeeName} · {account.reason ?? "Free · 剩余次数未知"}</small></span>
+-            {selected.includes(account.employeeID) && <span className="dv-studio-order" aria-label={"第 " + (selected.indexOf(account.employeeID) + 1) + " 个使用"}>{selected.indexOf(account.employeeID) + 1}</span>}
+-          </label>;
+-        }) : <p>{data ? "还没有可用账号。添加 Codex 账号并绑定员工后即可选择。" : "正在读取账号…"}</p>}
+-      </fieldset>
+-      <label className="dv-studio-rotation"><input type="checkbox" checked={rotation === "on-quota"} onChange={event => setRotation(event.target.checked ? "on-quota" : "manual")} />额度用尽后按所选顺序换号</label>
+-      <details className="dv-studio-policy"><summary>额度与换号规则</summary><p>仅使用官方确认的 Free 账号。额度耗尽才换号；限流、认证失败或结果不明时暂停。不会转用付费 API。</p></details>
+-      </div><footer className="dv-studio-submit">{action.status}
+-      <button type="submit" className={button + " dv-primary"} disabled={blocked}><WandSparkles size={15} />{action.pending ? "提交中…" : "开始生成"}</button>
+-      <p>{snapshot.fixture ? "隔离预览不调用真实模型" : !selected.length ? "选择账号后开始创作" : !prompt.trim() ? "写下画面描述，开始创作" : "⌘ / Ctrl + Enter 生成"}</p></footer>
+-    </form><section className="dv-studio-results" aria-label="生图记录">
++    <section className="dv-studio-results" aria-label="生图记录">
+       <header className="dv-studio-library-toolbar"><div role="group" aria-label="筛选生图记录">{([
+         ["all", "全部", jobs.length], ["active", "进行中", jobs.filter(active).length], ["completed", "已完成", jobs.filter(job => job.state === "completed").length],
+       ] as const).map(([id, name, total]) => <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}>{name}<span>{total}</span></button>)}</div>
+         <button className={button} onClick={reload} aria-label="刷新生图记录" title="刷新生图记录"><RefreshCw size={14} /></button></header>
+-      <div className="dv-studio-library">
++      <div className="dv-studio-library" ref={library}><div className="dv-studio-library-content">
+       {!data ? <div className="dv-studio-empty">{error ? <p>暂时无法读取作品，请重试。</p> : <ShimmerLabel>正在读取生图记录…</ShimmerLabel>}</div> : !jobs.length ? <div className="dv-studio-empty">
+-        <div className="dv-studio-empty-art" aria-hidden="true"><span /><span /><span><ImagePlus size={35} strokeWidth={1.2} /></span></div>
+-        <h2>第一张作品，从一句描述开始</h2><p>写下想法，或从一个灵感开始。</p>
+-        <div className="dv-studio-starters">{starters.map(({ name, Icon, description, prompt }) => <button key={name} type="button" onClick={() => editPrompt(prompt)}>
+-          <Icon size={22} strokeWidth={1.4} /><strong>{name}</strong><small>{description}</small><ArrowUpRight size={13} className="dv-studio-starter-arrow" />
+-        </button>)}</div><small className="dv-studio-empty-note">生成的图片会保存在这里</small></div>
++        <div className="dv-studio-empty-art" aria-hidden="true"><ImagePlus size={35} strokeWidth={1.2} /></div>
++        <h2>第一张作品，从一句描述开始</h2><p>想要什么画面，直接说。</p>
++        <div className="dv-studio-starters">{starters.map(({ name, Icon, prompt }) => <button key={name} type="button" onClick={() => editPrompt(prompt)}>
++          <Icon size={16} strokeWidth={1.6} /><strong>{name}</strong>
++        </button>)}</div></div>
+         : !shown.length ? <div className="dv-studio-empty"><ImagePlus size={28} strokeWidth={1.4} /><h2>{filter === "active" ? "当前没有进行中的任务" : "还没有完成的任务"}</h2><button className={button} onClick={() => setFilter("all")}>查看全部记录</button></div>
+         : shown.map(job => <StudioJob key={job.id} job={job} disabled={snapshot.fixture} visible={visible} changed={reload} reuse={() => editPrompt(job.prompt, job)} />)}
+-      </div>
+-    </section></div>
++      </div></div>
++    </section>
++    <StudioComposer prompt={prompt} setPrompt={setPrompt} inputRef={promptInput} count={count} setCount={setCount}
++      accounts={accounts} loaded={!!data} selected={selected} setSelected={setSelected} rotation={rotation} setRotation={setRotation}
++      visible={visible} fixture={snapshot.fixture} blocked={blocked} pending={action.pending} status={action.status} submit={create} />
+   </div>;
+ }
+ 
+--- before/apps/desktop-client/renderer/image-studio.css
++++ after/apps/desktop-client/renderer/image-studio.css
+@@ -1,92 +1,53 @@
+ .dv-image-workspace { flex:1; min-width:0; min-height:0; display:flex; position:relative; container-type:inline-size; background:var(--color-app); color:var(--color-ink); overflow:hidden; }
+ .dv-image-workspace[hidden] { display:none; }
+ .dv-studio-connecting { margin:auto; padding:24px; }
+-.dv-image-studio { --studio-surface:color-mix(in srgb,var(--color-app) 60%,var(--color-panel)); display:flex; flex-direction:column; width:100%; height:100%; min-height:0; min-width:0; font-size:13px; }
+-.dv-studio-heading { display:flex; flex:0 0 auto; justify-content:space-between; align-items:center; gap:16px; padding:22px 28px; border-bottom:1px solid var(--color-hairline); }
+-.dv-studio-title { display:flex; align-items:center; gap:12px; }
+-.dv-studio-title-icon { display:grid; place-items:center; width:42px; height:42px; background:var(--color-panel); border:1px solid var(--color-hairline); border-radius:12px; }
+-.dv-studio-title h1 { font-size:19px; font-weight:600; letter-spacing:-.04em; line-height:1.4; }
+-.dv-studio-title p { margin-top:3px; font-size:11px; color:var(--color-ink-secondary); }
+-.dv-studio-heading-actions { display:flex; align-items:center; gap:20px; font-size:11px; color:var(--color-ink-secondary); }
+-.dv-image-studio > .dv-notice { flex-shrink:0; margin:8px 24px; overflow-wrap:anywhere; }
+-.dv-studio-layout { display:grid; grid-template-columns:300px minmax(0,1fr); flex:1; min-height:0; }
+-.dv-studio-composer { min-height:0; min-width:0; display:flex; flex-direction:column; border-right:1px solid var(--color-hairline); background:var(--studio-surface); }
+-.dv-studio-controls { flex:1; overflow:auto; overscroll-behavior:contain; min-height:0; padding:24px 22px 12px; scrollbar-width:thin; }
+-.dv-studio-section-title { display:flex; align-items:center; justify-content:space-between; margin-bottom:22px; }
+-.dv-studio-section-title h2, .dv-studio-account-heading h2 { font-size:12px; font-weight:600; }
+-.dv-studio-section-title > span { font-size:10px; color:var(--color-ink-secondary); border:1px solid var(--color-hairline); padding:3px 7px; border-radius:5px; }
+-.dv-studio-prompt-field { display:block; }
+-.dv-studio-prompt-field > span { display:flex; align-items:center; justify-content:space-between; font-size:12px; font-weight:550; margin-bottom:10px; }
+-.dv-studio-prompt-field small { font-size:10px; font-weight:400; color:var(--color-ink-secondary); font-variant-numeric:tabular-nums; }
+-.dv-studio-composer textarea { display:block; width:100%; resize:vertical; min-height:164px; max-height:340px; padding:13px; color:var(--color-ink); background:var(--color-app); border:1px solid var(--color-hairline); border-radius:10px; font:inherit; font-size:12px; line-height:1.85; }
+-.dv-studio-composer textarea::placeholder { color:var(--color-ink-tertiary, var(--color-ink-secondary)); }
+-.dv-studio-aspects { border:0; padding:0; min-width:0; margin:23px 0; }
+-.dv-studio-aspects legend { margin-bottom:10px; font-size:12px; font-weight:550; }
+-.dv-studio-aspects > div { display:grid; grid-template-columns:repeat(3,1fr); gap:7px; }
+-.dv-studio-aspects label { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:9px; height:66px; border:1px solid var(--color-hairline); border-radius:8px; color:var(--color-ink-secondary); font-size:11px; cursor:pointer; }
+-.dv-studio-aspects input { position:absolute; opacity:0; width:1px; height:1px; }
+-.dv-studio-aspects label:hover { background:var(--color-panel); }
+-.dv-studio-aspects .is-selected { color:var(--color-ink); border-color:var(--color-ink); background:var(--color-panel); }
+-.dv-studio-aspects label:has(:focus-visible) { outline:2px solid var(--color-ink); outline-offset:3px; }
+-.dv-studio-aspect-shape { display:block; border:1.3px solid currentColor; border-radius:3px; height:18px; width:18px; }
+-.dv-studio-aspect-shape.landscape { width:25px; height:16px; margin:1px 0; }
+-.dv-studio-aspect-shape.portrait { width:14px; height:20px; margin:-1px 0; }
+-.dv-studio-count { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:24px; }
+-.dv-studio-count > span { display:grid; gap:5px; font-size:12px; font-weight:550; }
+-.dv-studio-count small { font-size:10px; color:var(--color-ink-secondary); font-weight:400; }
+-.dv-studio-count > div { display:flex; align-items:center; border:1px solid var(--color-hairline); border-radius:8px; padding:2px; }
+-.dv-studio-count button { display:grid; place-items:center; width:27px; height:28px; cursor:pointer; border-radius:5px; }
+-.dv-studio-count button:hover:not(:disabled) { background:var(--color-panel); }
+-.dv-studio-count button:disabled { opacity:.3; cursor:default; }
+-.dv-studio-count input { width:32px; padding:0; color:var(--color-ink); text-align:center; border:0; background:transparent; font:inherit; font-size:12px; appearance:textfield; }
+-.dv-studio-count input::-webkit-inner-spin-button { appearance:none; }
+-.dv-studio-account-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; padding-top:20px; border-top:1px solid var(--color-hairline); }
+-.dv-studio-account-heading h2 { display:flex; align-items:center; gap:8px; }
+-.dv-studio-account-heading small { font-size:10px; font-weight:400; color:var(--color-ink-secondary); }
+-.dv-studio-text-button { display:inline-flex; align-items:center; justify-content:center; gap:5px; color:var(--color-ink-secondary); font-size:11px; cursor:pointer; padding:5px 2px; }
+-.dv-studio-text-button:hover { color:var(--color-ink); }
+-.dv-studio-accounts { border:0; padding:0; margin:10px 0 14px; min-width:0; max-height:200px; overflow:auto; scrollbar-width:thin; }
+-.dv-studio-accounts label { display:flex; align-items:center; gap:9px; padding:10px 9px; cursor:pointer; border:1px solid transparent; border-radius:8px; margin-bottom:3px; }
+-.dv-studio-accounts label.is-selected { background:var(--color-panel); border-color:var(--color-hairline); }
+-.dv-studio-accounts label:has(input:disabled) { opacity:.65; cursor:default; }
+-.dv-studio-accounts label > span:nth-child(2) { display:grid; gap:4px; min-width:0; }
+-.dv-studio-accounts strong { font-size:12px; font-weight:550; overflow-wrap:anywhere; }
+-.dv-studio-accounts small, .dv-studio-hint { font-size:10px; color:var(--color-ink-secondary); line-height:1.65; overflow-wrap:anywhere; }
+-.dv-studio-accounts p { padding:10px 0; font-size:12px; color:var(--color-ink-secondary); line-height:1.8; }
+-.dv-studio-order { margin-left:auto; font-size:10px; color:var(--color-ink-secondary); font-variant-numeric:tabular-nums; }
+-.dv-studio-rotation { display:flex; gap:8px; align-items:flex-start; font-size:11px; line-height:1.7; cursor:pointer; }
+-.dv-studio-rotation input { margin-top:3px; flex-shrink:0; }
+-.dv-studio-policy { margin-top:9px; color:var(--color-ink-secondary); font-size:10px; line-height:1.8; }
+-.dv-studio-policy summary { cursor:pointer; padding:3px 0; }
+-.dv-studio-policy p { margin:7px 0; }
+-.dv-studio-submit { flex:0 0 auto; padding:15px 22px 13px; border-top:1px solid var(--color-hairline); background:var(--studio-surface); }
+-.dv-studio-submit .dv-primary { width:100%; height:40px; justify-content:center; border-radius:9px; background:var(--color-ink); color:var(--color-app); border-color:transparent; }
+-.dv-studio-submit .dv-primary:hover:not(:disabled) { background:color-mix(in srgb,var(--color-ink) 85%,var(--color-app)); }
+-.dv-studio-submit > p:last-child { text-align:center; font-size:10px; color:var(--color-ink-secondary); margin:8px 0 0; }
+-.dv-studio-submit .dv-error, .dv-studio-submit .dv-success { max-height:80px; overflow:auto; overflow-wrap:anywhere; font-size:11px; margin:0 0 10px; }
+-.dv-studio-results { display:flex; flex-direction:column; min-width:0; min-height:0; }
+-.dv-studio-library-toolbar { flex:0 0 auto; display:flex; align-items:center; justify-content:space-between; gap:12px; border-bottom:1px solid var(--color-hairline); padding:14px 24px; }
++.dv-image-studio { --studio-surface:var(--color-composer); display:flex; flex-direction:column; width:100%; height:100%; min-height:0; min-width:0; font-size:13px; }
++.dv-studio-heading { display:flex; flex:0 0 auto; justify-content:space-between; align-items:center; gap:16px; padding:18px 28px 10px; }
++.dv-studio-title { display:flex; align-items:center; gap:10px; }
++.dv-studio-title-icon { display:grid; place-items:center; width:32px; height:32px; color:var(--color-ink-secondary); }
++.dv-studio-title h1 { font-size:17px; font-weight:550; letter-spacing:-.03em; line-height:1.4; }
++.dv-studio-heading-actions { display:flex; align-items:center; gap:16px; font-size:11px; color:var(--color-ink-secondary); }
++.dv-image-studio > .dv-notice { flex-shrink:0; margin:8px 24px; max-height:80px; overflow:auto; overflow-wrap:anywhere; }
++.dv-studio-results { flex:1; display:flex; flex-direction:column; min-width:0; min-height:0; }
++.dv-studio-library-toolbar { flex:0 0 auto; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 28px; }
+ .dv-studio-library-toolbar > div { display:flex; gap:4px; }
+ .dv-studio-library-toolbar > div button { display:inline-flex; align-items:center; gap:7px; padding:7px 10px; border-radius:7px; color:var(--color-ink-secondary); font-size:12px; white-space:nowrap; cursor:pointer; }
+ .dv-studio-library-toolbar > div button[aria-pressed=true] { background:var(--color-panel); color:var(--color-ink); font-weight:550; }
+ .dv-studio-library-toolbar > div button:hover { background:var(--color-panel); }
+ .dv-studio-library-toolbar > div span { color:var(--color-ink-secondary); font-size:10px; font-variant-numeric:tabular-nums; }
+-.dv-studio-library { flex:1; overflow:auto; overscroll-behavior:contain; min-height:0; padding:26px; scrollbar-width:thin; }
++.dv-studio-library { flex:1; overflow:auto; overscroll-behavior:contain; min-height:0; padding:24px 32px; scrollbar-width:thin; }
++.dv-studio-library-content { width:100%; max-width:820px; min-height:100%; margin-inline:auto; }
+ .dv-studio-empty { display:flex; align-items:center; flex-direction:column; justify-content:center; min-height:100%; padding:32px 0; text-align:center; color:var(--color-ink-secondary); }
+-.dv-studio-empty h2 { font-size:20px; font-weight:550; letter-spacing:-.04em; color:var(--color-ink); margin:24px 0 9px; }
+-.dv-studio-empty > p { font-size:12px; line-height:1.8; margin:0; }
++.dv-studio-library-content:has(> .dv-studio-empty) { display:grid; }
++.dv-studio-empty h2 { font-size:24px; font-weight:500; letter-spacing:-.04em; color:var(--color-ink); margin:24px 0 10px; }
++.dv-studio-empty > p { font-size:13px; line-height:1.8; margin:0; }
+ .dv-studio-empty > .dv-button { margin-top:10px; }
+-.dv-studio-empty-art { position:relative; width:150px; height:120px; margin-bottom:8px; }
+-.dv-studio-empty-art span { position:absolute; width:93px; height:106px; left:29px; top:4px; border:1px solid var(--color-hairline); border-radius:13px; background:var(--studio-surface); transform:rotate(-17deg) translate(-18px,6px); }
+-.dv-studio-empty-art span:nth-child(2) { transform:rotate(15deg) translate(16px,4px); background:var(--color-panel); }
+-.dv-studio-empty-art span:last-child { display:grid; place-items:center; transform:none; color:var(--color-ink-secondary); box-shadow:0 8px 24px color-mix(in srgb,var(--color-ink) 5%,transparent); }
+-.dv-studio-starters { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; width:100%; max-width:560px; margin:30px 0 24px; }
+-.dv-studio-starters button { position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:11px; text-align:left; padding:18px 15px; border:1px solid var(--color-hairline); border-radius:10px; cursor:pointer; background:var(--studio-surface); transition:background .15s,border-color .15s; }
++.dv-studio-empty-art { display:grid; place-items:center; width:62px; height:62px; border:1px solid var(--color-hairline); border-radius:18px; background:var(--studio-surface); }
++.dv-studio-starters { display:flex; justify-content:center; flex-wrap:wrap; gap:8px; margin:28px 0 0; }
++.dv-studio-starters button { display:inline-flex; align-items:center; gap:8px; text-align:left; padding:10px 14px; border:1px solid var(--color-hairline); border-radius:20px; cursor:pointer; transition:background .15s,border-color .15s; }
+ .dv-studio-starters button:hover { background:var(--color-panel); border-color:var(--color-ink-secondary); }
+-.dv-studio-starters strong { color:var(--color-ink); font-size:12px; font-weight:550; }
+-.dv-studio-starters small { font-size:10px; line-height:1.6; }
+-.dv-studio-starter-arrow { position:absolute; right:12px; top:18px; opacity:.5; }
+-.dv-studio-empty-note { font-size:10px; }
++.dv-studio-starters strong { color:var(--color-ink-secondary); font-size:12px; font-weight:450; }
++.dv-studio-dock { flex:0 0 auto; width:100%; max-width:884px; margin-inline:auto; padding:12px 32px 16px; }
++.dv-studio-composer { display:flex; flex-direction:column; gap:14px; min-width:0; }
++.dv-studio-composer .mention-editor { width:100%; }
++.dv-studio-composer textarea { display:block; width:100%; min-height:44px; max-height:min(132px,24dvh); resize:none; overflow-y:auto; background:transparent; border:0; outline:none; font:inherit; font-size:14px; line-height:22px; }
++.dv-studio-composer textarea::placeholder { color:var(--color-ink-tertiary,var(--color-ink-secondary)); }
++.dv-studio-composer-toolbar { display:flex; align-items:flex-end; gap:8px; }
++.dv-studio-composer-tools { display:flex; align-items:center; flex-wrap:wrap; min-width:0; gap:4px; flex:1; }
++.dv-studio-mode { display:inline-flex; align-items:center; gap:7px; padding:7px; color:var(--color-ink-secondary); font-size:12px; }
++.dv-studio-tool { display:inline-flex; align-items:center; gap:6px; max-width:240px; min-height:32px; padding:6px 9px; color:var(--color-ink-secondary); font-size:12px; border-radius:9px; cursor:pointer; }
++.dv-studio-tool > span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
++.dv-studio-tool > svg { flex-shrink:0; }
++.dv-studio-tool:is(:hover,[aria-expanded=true]) { color:var(--color-ink); background:var(--color-control); }
++.dv-studio-send { display:grid; place-items:center; width:34px; height:34px; flex-shrink:0; border-radius:50%; background:var(--color-ink); color:var(--color-app); cursor:pointer; }
++.dv-studio-send:hover:not(:disabled) { opacity:.8; }
++.dv-studio-send:disabled { opacity:.25; cursor:default; }
++.dv-studio-order { color:var(--color-ink-secondary); font-size:11px; font-variant-numeric:tabular-nums; }
++.dv-studio-composer-hint { display:flex; justify-content:space-between; gap:12px; padding:9px 12px 0; color:var(--color-ink-secondary); font-size:10px; line-height:1.5; }
++.dv-studio-composer-feedback { max-height:70px; overflow:auto; overflow-wrap:anywhere; font-size:12px; }
++.dv-studio-composer-feedback > p { margin:0 0 8px; }
++.dv-studio-text-button { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--color-ink-secondary); cursor:pointer; }
++.dv-studio-text-button:hover { color:var(--color-ink); }
+ .dv-studio-job { padding-bottom:25px; margin-bottom:25px; border-bottom:1px solid var(--color-hairline); }
+ .dv-studio-job:last-child { margin-bottom:0; border-bottom:0; }
+ .dv-studio-job > header { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+@@ -99,10 +60,10 @@
+ .dv-studio-progress progress::-webkit-progress-bar { background:var(--color-hairline); }
+ .dv-studio-progress progress::-webkit-progress-value { background:var(--color-ink); }
+ .dv-studio-progress p { margin:9px 0 0; font-size:11px; color:var(--color-ink-secondary); }
+-.dv-studio-gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr)); gap:16px; }
++.dv-studio-gallery { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:16px; align-items:start; }
+ .dv-studio-gallery figure { margin:0; min-width:0; }
+ .dv-studio-gallery figure > button { display:block; width:100%; cursor:zoom-in; }
+-.dv-studio-gallery img { display:block; width:100%; aspect-ratio:1; object-fit:contain; background:var(--color-panel); }
++.dv-studio-gallery img { display:block; width:100%; height:auto; max-height:480px; object-fit:contain; background:var(--color-panel); }
+ .dv-studio-image { position:relative; overflow:hidden; border:1px solid var(--color-hairline); border-radius:10px; }
+ .dv-studio-image > span { display:block; padding:36px 12px; font-size:12px; }
+ .dv-studio-image p { padding:24px 12px; font-size:12px; }
+@@ -122,34 +83,26 @@
+ .dv-studio-preview img { display:block; width:100%; height:calc(100% - 45px); object-fit:contain; margin-top:10px; }
+ .dv-image-studio input[type=checkbox] { accent-color:var(--color-ink); }
+ .dv-image-studio :is(button,a,textarea,input):focus-visible { outline:2px solid var(--color-ink); outline-offset:3px; }
+-@container (max-width:800px) {
+-  .dv-studio-layout { grid-template-columns:270px minmax(0,1fr); }
+-  .dv-studio-heading { padding:18px 20px; }
+-  .dv-studio-controls { padding:20px 17px 12px; }
+-  .dv-studio-submit { padding:14px 17px; }
+-  .dv-studio-library-toolbar { padding:12px; gap:5px; }
++
++.dv-studio-composer textarea:focus-visible { outline:none; }
++.dv-studio-composer:has(textarea:focus-visible) { border-color:var(--color-ink-secondary); }
++@container (max-width:650px) {
++  .dv-studio-heading { padding:14px 18px 6px; }
++  .dv-studio-heading-actions { gap:8px; }
++  .dv-studio-heading-actions > span { display:none; }
++  .dv-studio-library-toolbar { padding:6px 16px; gap:5px; }
+   .dv-studio-library-toolbar > div button { gap:5px; padding:7px; font-size:11px; }
+   .dv-studio-library { padding:18px; }
+-  .dv-studio-starters { grid-template-columns:1fr; max-width:300px; gap:8px; margin:24px 0; }
+-  .dv-studio-starters button { display:grid; grid-template-columns:24px 1fr; gap:5px 12px; padding:13px; }
+-  .dv-studio-starters button > svg:first-child { grid-row:span 2; align-self:center; }
+-  .dv-studio-starters small { grid-column:2; }
+-  .dv-studio-empty h2 { font-size:17px; line-height:1.7; }
++  .dv-studio-empty h2 { font-size:20px; line-height:1.6; }
++  .dv-studio-dock { padding:10px 16px 12px; }
++  .dv-studio-mode > span { display:none; }
++  .dv-studio-tool { max-width:180px; padding:6px; }
+ }
+-@container (max-width:520px) {
+-  .dv-image-studio { overflow:auto; }
+-  .dv-studio-heading { padding:16px; flex-wrap:wrap; }
+-  .dv-studio-heading-actions { gap:10px; }
+-  .dv-studio-heading-actions > span { display:none; }
+-  .dv-studio-layout { display:flex; flex-direction:column; flex:none; min-height:auto; }
+-  .dv-studio-composer { border-right:0; border-bottom:1px solid var(--color-hairline); }
+-  .dv-studio-controls { overflow:visible; padding:20px; }
+-  .dv-studio-composer textarea { min-height:140px; }
+-  .dv-studio-accounts { max-height:160px; }
+-  .dv-studio-submit { position:sticky; bottom:0; z-index:2; padding:12px 20px; }
+-  .dv-studio-results { min-height:350px; }
+-  .dv-studio-library { overflow:visible; }
+-  .dv-studio-starters { max-width:100%; }
++@container (max-width:360px) {
++  .dv-studio-mode { display:none; }
++  .dv-studio-tool { max-width:140px; }
++  .dv-studio-starters { gap:6px; }
++  .dv-studio-starters button { padding:8px 10px; }
+ }
+ @media(max-width:767px) { .dv-studio-heading { padding-left:58px; } }
+ @media(prefers-reduced-motion:reduce) { .dv-studio-image[data-reveal=true] img { animation:none; }.dv-studio-starters button { transition:none; } }
+--- before/apps/desktop-client/shared/image-studio.ts
++++ after/apps/desktop-client/shared/image-studio.ts
+@@ -4,7 +4,7 @@
+   id: z.string().uuid(), prompt: z.string().trim().min(1).max(8000),
+   employeeIDs: z.array(z.string().min(1).max(128)).min(1).max(12).refine(ids => new Set(ids).size === ids.length),
+   count: z.number().int().min(1).max(12),
+-  aspect: z.enum(["square", "landscape", "portrait"]),
++  aspect: z.enum(["auto", "square", "landscape", "portrait"]),
+   rotation: z.enum(["on-quota", "manual"]), freeOnly: z.literal(true),
+ }).strict();
+ export type ImageStudioRequest = z.infer<typeof imageStudioRequestSchema>;
+--- before/apps/desktop-client/host/workspace-image-studio.ts
++++ after/apps/desktop-client/host/workspace-image-studio.ts
+@@ -69,9 +69,10 @@
+       || request.channelID !== "image:" + id || request.employeeID !== member.employeeID || request.text !== job.prompt) {
+       throw new HostError("生图任务与冻结账号不一致。", 409);
+     }
+-    const aspect = { square: "正方形", landscape: "横幅", portrait: "竖幅" }[job.aspect];
++    const aspect = job.aspect === "auto" ? "画幅、比例和构图遵循用户的图片要求；未指定时自行选择适合内容的画幅。"
++      : `画幅为${{ square: "正方形", landscape: "横幅", portrait: "竖幅" }[job.aspect]}。`;
+     return { ...member.binding, sessionScope: request.commandID,
+-      prompt: `使用原生 image_generation 工具生成且只生成一张${aspect}图片。保持真实生成结果，不能用绘图代码或其他工具代替。不要访问项目文件或调用其他服务。\n用户的图片要求：\n${job.prompt}`,
++      prompt: `使用原生 image_generation 工具生成且只生成一张图片。${aspect}保持真实生成结果，不能用绘图代码或其他工具代替。不要访问项目文件或调用其他服务。\n用户的图片要求：\n${job.prompt}`,
+       details: { ...member.binding.details, imageStudioID: id, imageStudioFreeOnly: true, imageStudioAttempt: job.attempts.length } };
+   }
+   private enqueue(job: Stored): void {
+--- before/apps/desktop-client/renderer/image-studio.test.tsx
++++ after/apps/desktop-client/renderer/image-studio.test.tsx
+@@ -17,6 +17,10 @@
+ const data: ImageStudioSnapshot = { accounts, jobs: [] };
+ const click = async (element: HTMLElement) => { await act(async () => element.click()); };
+ const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(element => element.textContent?.trim() === text)!;
++const generate = () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
++const openAccounts = () => click(container.querySelector<HTMLButtonElement>('[aria-label="选择生图账号"]')!);
++const account = (id: string) => document.querySelector<HTMLButtonElement>(`[role="menuitemcheckbox"][data-menu-key="${id}"]`)!;
++const escape = () => act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+ beforeEach(() => {
+   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixture.command.mockReset().mockResolvedValue(data); sessionStorage.clear();
+   fixture.snapshot = snap; fixture.dispatch.mockReset();
+@@ -26,10 +30,10 @@
+ 
+ it("requires explicit account selection and retains the submission ID across uncertain transport retries", async () => {
+   await act(async () => root.render(<ImageStudioPage snapshot={snap} />));
+-  expect(button("开始生成").disabled).toBe(true);
++  expect(generate().disabled).toBe(true);
+   const textarea = container.querySelector("textarea")!;
+   await act(async () => { const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!; setter.call(textarea, "画一只蓝鲸"); textarea.dispatchEvent(new Event("input", { bubbles: true })); });
+-  await click(container.querySelector<HTMLInputElement>('.dv-studio-accounts input')!);
++  await openAccounts(); await click(account("a")); await escape();
+   const submissions: Record<string, unknown>[] = [];
+   fixture.command.mockImplementation(async (method, input) => {
+     if (method === "imageStudio.list") return data;
+@@ -39,14 +43,15 @@
+   await submit(); expect(container.textContent).toContain("连接中断");
+   await submit(); expect(submissions).toHaveLength(2);
+   expect(submissions[0]).toEqual(submissions[1]);
+-  expect(submissions[0]).toMatchObject({ employeeIDs: ["a"], rotation: "on-quota", freeOnly: true });
++  expect(submissions[0]).toMatchObject({ employeeIDs: ["a"], rotation: "on-quota", freeOnly: true, aspect: "auto", count: 1 });
+ });
+ 
+ it("shows account unavailability and does not submit or generate on mount", async () => {
+   fixture.command.mockResolvedValue({ accounts: [{ ...accounts[0], ready: false, plan: "unknown", reason: "请先检测登录" }], jobs: [] });
+   await act(async () => root.render(<ImageStudioPage snapshot={snap} />));
+-  expect(container.textContent).toContain("请先检测登录");
+-  expect(container.querySelector<HTMLInputElement>('.dv-studio-accounts input')!.disabled).toBe(true);
++  await openAccounts();
++  expect(document.body.textContent).toContain("请先检测登录");
++  expect(account("a").disabled).toBe(true);
+   expect(fixture.command.mock.calls.map(call => call[0])).toEqual(["imageStudio.list"]);
+ });
+ 
+@@ -57,6 +62,20 @@
+   fixture.command.mockResolvedValue(data); await click(button("重新读取进度"));
+   expect(container.textContent).not.toContain("读取失败");
+   expect(fixture.command.mock.calls.map(call => call[0])).toEqual(["imageStudio.list", "imageStudio.list"]);
++});
++
++it("lets users remove a selected account after it becomes unavailable", async () => {
++  await act(async () => root.render(<ImageStudioPage snapshot={snap} />));
++  await click(container.querySelector<HTMLButtonElement>(".dv-studio-starters button")!);
++  await openAccounts(); await click(account("a")); await escape();
++  expect(generate().disabled).toBe(false);
++  fixture.command.mockResolvedValue({ accounts: [{ ...accounts[0], ready: false, reason: "账号已暂停" }], jobs: [] });
++  await click(container.querySelector<HTMLButtonElement>('[aria-label="刷新生图记录"]')!);
++  expect(generate().disabled).toBe(true);
++  await openAccounts(); expect(account("a").disabled).toBe(false);
++  await click(account("a")); await escape();
++  expect(container.querySelector('[aria-label="选择生图账号"]')!.textContent).toContain("选择账号");
++  expect(fixture.command.mock.calls.every(call => call[0] === "imageStudio.list")).toBe(true);
+ });
+ 
+ it("closes the image preview on Escape, reuses its prompt without generating, and reports download failures", async () => {
+@@ -71,7 +90,7 @@
+   expect(container.querySelector('[aria-label="图片预览"]')).toBeNull();
+   expect(container.querySelector(".dv-image-studio")).not.toBeNull();
+   await click(button("复用描述"));
+-  expect(container.querySelector("textarea")!.value).toBe("a leaf");
++  expect(container.querySelector("textarea")!.value).toBe("a leaf\n\n画幅：正方形。");
+   expect(fixture.command.mock.calls.every(call => call[0] === "imageStudio.list")).toBe(true);
+   const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "图片内容已变化" }), { status: 409 }));
+   vi.stubGlobal("fetch", fetch);
+@@ -88,19 +107,20 @@
+   await click(container.querySelector<HTMLButtonElement>(".dv-studio-starters button")!);
+   const prompt = container.querySelector("textarea")!.value;
+   expect(prompt).toContain("咖啡杯");
+-  await click(container.querySelector<HTMLInputElement>('[value="landscape"]')!);
+-  await click(container.querySelector<HTMLButtonElement>('[aria-label="增加张数"]')!);
+-  await click(container.querySelector<HTMLInputElement>('.dv-studio-accounts input')!);
++  expect(container.querySelector('[name="imageAspect"]')).toBeNull();
++  await click(container.querySelector<HTMLButtonElement>('[aria-label="设置生成张数"]')!);
++  await click(document.querySelector<HTMLButtonElement>('[role="menuitemradio"][data-menu-key="2"]')!);
++  await openAccounts(); await click(account("a"));
+   await click(button("返回聊天"));
+   expect(fixture.dispatch).toHaveBeenCalledWith({ type: "showChat" });
+   await act(async () => root.render(<ImageStudioWorkspace active={false} />));
+   expect(container.querySelector("main")!.hidden).toBe(true);
++  expect(document.querySelector('[role="menu"]')).toBeNull();
+   expect(fixture.command).toHaveBeenCalledTimes(1);
+   await act(async () => root.render(<ImageStudioWorkspace active />));
+   expect(container.querySelector("textarea")!.value).toBe(prompt);
+-  expect(container.querySelector<HTMLInputElement>('[value="landscape"]')!.checked).toBe(true);
+-  expect(container.querySelector<HTMLInputElement>('[aria-label="张数"]')!.value).toBe("2");
+-  expect(container.querySelector<HTMLInputElement>('.dv-studio-accounts input')!.checked).toBe(true);
++  expect(container.querySelector('[aria-label="设置生成张数"]')!.textContent).toContain("2 张");
++  await openAccounts(); expect(account("a").getAttribute("aria-checked")).toBe("true");
+   expect(fixture.command.mock.calls.map(call => call[0])).toEqual(["imageStudio.list", "imageStudio.list"]);
+ });
+ 
+@@ -117,16 +137,27 @@
+   expect(fixture.command.mock.calls.map(call => call[0])).toEqual(["imageStudio.list"]);
+ });
+ 
++it("keeps an oversized legacy description editable without silently truncating its aspect", async () => {
++  fixture.command.mockResolvedValue({ accounts, jobs: [{ id: "11111111-1111-4111-8111-111111111111", prompt: "画".repeat(8000), employeeIDs: ["a"], count: 1,
++    aspect: "portrait", rotation: "manual", freeOnly: true, createdAt: "2026-11-20T08:00:00Z", state: "completed", attempts: [], images: [] }] });
++  await act(async () => root.render(<ImageStudioPage snapshot={snap} />));
++  await openAccounts(); await click(account("a")); await escape();
++  await click(button("复用描述"));
++  expect(container.querySelector("textarea")!.value).toBe("画".repeat(8000) + "\n\n画幅：竖幅。");
++  expect(container.textContent).toContain("描述超过 8000 字，请精简后生成");
++  expect(generate().disabled).toBe(true);
++});
++
+ it("uses the chosen Codex profile for login and hides the shared login panel", async () => {
+   const account: CodexAccountsSnapshot["accounts"][number] = { id: "11111111-1111-4111-8111-111111111111", name: "生图账号", hostID: "fixture", configDir: "/fixture/account", binaryPath: "codex",
+     configRevision: 1, identityRevision: 1, identitySource: "unknown", auth: "signed_out", status: "enabled", createdAt: "2026-11-20T08:00:00Z",
+     plan: "unknown", planSource: "unknown", busy: false, quota: "unknown", login: "idle", reportedTokens: 0, unreportedCalls: 0 };
+   let current = { ...snap, codexAccounts: { accounts: [account] } };
+   await act(async () => root.render(<CodexAccountsPanel snapshot={current} />));
+-  await click(button("使用 ChatGPT 登录")); expect(fixture.command).toHaveBeenCalledWith("codex.account.login", { id: account.id });
++  await click(button("使用 ChatGPT 官方授权")); expect(fixture.command).toHaveBeenCalledWith("codex.account.login", { id: account.id });
+   current = { ...current, codexAccounts: { accounts: [{ ...account, busy: true, login: "running", authorizationURL: "https://auth.openai.com/codex/device", userCode: "TEST-CODE" }] } };
+   await act(async () => root.render(<CodexAccountsPanel snapshot={current} />));
+-  expect(button("使用 ChatGPT 登录").disabled).toBe(true);
++  expect(button("使用 ChatGPT 官方授权").disabled).toBe(true);
+   expect(container.querySelector("a")?.href).toBe("https://auth.openai.com/codex/device");
+   await click(button("取消认证")); expect(fixture.command).toHaveBeenLastCalledWith("codex.account.cancel", { id: account.id });
+   await act(async () => root.render(<CodexLoginPanel connection={{ kind: "codex-cli", codexAccountID: account.id } as never} snapshot={current} />));
+--- before/apps/desktop-client/test/workspace-image-studio.test.ts
++++ after/apps/desktop-client/test/workspace-image-studio.test.ts
+@@ -73,6 +73,25 @@
+   expect(imageStudioSnapshotSchema.parse(f.studio.snapshot()).jobs[0]?.images[0]).not.toHaveProperty("path");
+ });
+ 
++it("lets the description choose aspect without changing the explicit batch limit", async () => {
++  const f = await fixture(), description = "画一张 16:9 横幅，画面里有 6 只猫";
++  const job = f.create({ prompt: description, aspect: "auto" }), call = await f.wait(1);
++  expect(call.work.binding.prompt).toContain(description);
++  expect(call.work.binding.prompt).toContain("画幅、比例和构图遵循用户的图片要求");
++  expect(call.work.binding.prompt).not.toContain("正方形");
++  expect(call.work.binding.prompt).toContain("只生成一张图片");
++  f.complete(0); await expect.poll(() => f.view(job.id).state).toBe("completed");
++  expect(f.calls).toHaveLength(1);
++  expect(imageStudioSnapshotSchema.parse(f.studio.snapshot()).jobs[0]?.aspect).toBe("auto");
++});
++
++it.each([["square", "正方形"], ["landscape", "横幅"], ["portrait", "竖幅"]] as const)("preserves legacy %s jobs", async (aspect, label) => {
++  const f = await fixture(), job = f.create({ aspect }), call = await f.wait(1);
++  expect(call.work.binding.prompt).toContain(`画幅为${label}。`);
++  expect(imageStudioSnapshotSchema.parse(f.studio.snapshot()).jobs[0]?.aspect).toBe(aspect);
++  f.complete(0); await expect.poll(() => f.view(job.id).state).toBe("completed");
++});
++
+ it("moves to the next selected account only after an authoritative quota rejection without output", async () => {
+   const f = await fixture(), job = f.create(); const first = await f.wait(1);
+   first.emit({ type: "progress", value: { type: "codex_error", code: "usageLimitExceeded", definitive: true } });
+--- before/apps/desktop-client/scripts/smoke-image-studio.ts
++++ after/apps/desktop-client/scripts/smoke-image-studio.ts
+@@ -47,34 +47,28 @@
+   await page.goto(server.origin);
+   const rail = page.getByRole("navigation", { name: "工作空间快捷导航" });
+   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+-  await page.evaluate(() => window.dispatchEvent(new CustomEvent("dravion:open", { detail: "connections" })));
+-  const panel = page.getByRole("region", { name: "Codex 账号", exact: true });
+   const accounts: CodexAccount[] = [];
+   for (const [index, name] of ["生图账号 A", "生图账号 B"].entries()) {
+-    await panel.getByRole("button", { name: "添加 Codex 账号", exact: true }).click();
+-    await panel.locator('input[name="name"]').fill(name); await panel.locator('input[name="binaryPath"]').fill(binaryPath);
+-    await panel.getByRole("button", { name: "添加账号", exact: true }).click();
+-    await panel.getByRole("heading", { name, exact: true }).waitFor();
+-    const account = runtime.codexAccounts.list().find(value => value.name === name)!; accounts.push(account);
+-    await configure(account, { loginWait: index === 0, mode: index === 0 ? "quota" : "success" });
+-    await panel.getByRole("button", { name: "使用 ChatGPT 登录", exact: true }).click();
+-    if (index === 0) {
+-      await panel.getByText("TEST-CODE", { exact: true }).waitFor();
+-      assert.equal(await panel.getByRole("link", { name: "打开 ChatGPT 授权页面" }).getAttribute("href"), "https://auth.openai.com/codex/device");
+-      await panel.scrollIntoViewIfNeeded(); await page.screenshot({ path: join(output, "codex-login.png"), animations: "disabled" });
+-      await panel.getByRole("button", { name: "取消认证", exact: true }).click();
+-      await panel.getByRole("button", { name: "使用 ChatGPT 登录", exact: true }).waitFor();
+-      await panel.getByRole("button", { name: "检测登录", exact: true }).click();
+-    }
+-    await panel.locator(".dv-claude-statuses").getByText("已检测到 ChatGPT 登录", { exact: true }).waitFor();
++    const account = await runtime.request("codex.account.create", { name, binaryPath }) as CodexAccount;
++    accounts.push(account);
++    await configure(account, { mode: index === 0 ? "quota" : "success" });
++    await runtime.request("codex.account.check", { id: account.id });
+     await runtime.request("role.create", { id: "image-" + index, name: "绘图员工 " + (index + 1), stage: "executor", connectionID: "codex-" + account.id,
+       model: "", prompt: "不应进入图片任务的项目材料", enabled: true, color: "gray", effort: "default", contextLimit: 200000, outputLimit: 16000 });
+   }
+   assert.notEqual(accounts[0]!.configDir, accounts[1]!.configDir);
+-  checks.push("界面添加两个独立Codex账号；设备码展示、取消、重新检测及第二账号完成登录均通过，认证为离线RPC夹具");
+-  await page.getByRole("button", { name: "关闭 Dravion 功能", exact: true }).click();
++  checks.push("真实宿主命令准备两个隔离Codex账号；认证与额度来自离线RPC夹具，无真实登录或模型调用");
+   await rail.getByRole("button", { name: "生图区", exact: true }).click();
+   const studio = page.locator(".dv-image-studio");
++  const accountMenu = page.getByRole("menu", { name: "生图账号", exact: true });
++  const selectAccounts = async (indices: number[]) => {
++    await studio.getByRole("button", { name: "选择生图账号", exact: true }).click();
++    for (const index of indices) {
++      const item = accountMenu.locator(`[data-menu-key="image-${index}"]`);
++      if (await item.getAttribute("aria-checked") !== "true") await item.click();
++    }
++    await page.keyboard.press("Escape"); await accountMenu.waitFor({ state: "hidden" });
++  };
+   await studio.getByRole("heading", { name: "第一张作品，从一句描述开始" }).waitFor();
+   assert.equal(await studio.evaluate(element => element.closest("main")?.getAttribute("aria-label")), "生图区");
+   assert.equal(await studio.evaluate(element => !!element.closest("dialog")), false);
+@@ -83,26 +77,26 @@
+   await page.screenshot({ path: join(output, "studio-empty.png"), animations: "disabled" });
+   await studio.getByRole("button", { name: /^产品摄影/ }).click();
+   const starter = await studio.locator("textarea").inputValue(); assert.ok(starter.includes("咖啡杯"));
+-  await studio.getByRole("radio", { name: "横幅", exact: true }).check();
+-  await studio.getByRole("button", { name: "增加张数", exact: true }).click();
+-  await studio.locator(".dv-studio-accounts input").nth(0).check();
++  assert.equal(await studio.getByRole("radio").count(), 0);
++  await studio.getByRole("button", { name: "设置生成张数" }).click();
++  await page.getByRole("menuitemradio", { name: "2 张", exact: true }).click();
++  await selectAccounts([0]);
+   await rail.getByRole("button", { name: "聊天", exact: true }).click();
+   assert.equal(await studio.isVisible(), false);
+   await rail.getByRole("button", { name: "生图区", exact: true }).click();
+   assert.equal(await studio.locator("textarea").inputValue(), starter);
+-  assert.equal(await studio.getByRole("radio", { name: "横幅", exact: true }).isChecked(), true);
+-  assert.equal(await studio.getByRole("spinbutton", { name: "张数" }).inputValue(), "2");
+-  assert.equal(await studio.locator(".dv-studio-accounts input").nth(0).isChecked(), true);
++  assert.ok((await studio.getByRole("button", { name: "设置生成张数" }).innerText()).includes("2 张"));
++  assert.ok((await studio.getByRole("button", { name: "选择生图账号" }).innerText()).includes("生图账号 A"));
+   assert.equal(runtime.imageStudio.snapshot().jobs.length, 0);
+-  checks.push("侧栏直达主内容区，无弹窗遮罩；提示词示例、画幅、张数、账号选择在切换聊天后保留且未生成任务");
+-  await studio.locator('textarea[name="imagePrompt"]').fill("离线界面验收：此图为固定测试图片，不代表真实模型质量。");
+-  await studio.getByRole("spinbutton", { name: "张数" }).fill("2");
+-  await studio.locator(".dv-studio-accounts input").nth(0).check(); await studio.locator(".dv-studio-accounts input").nth(1).check();
++  checks.push("侧栏主页面无弹窗遮罩和画幅控件；底部输入框的描述、折叠张数与账号选择切页保留");
++  await studio.locator('textarea[name="imagePrompt"]').fill("16:9 横幅。离线界面验收：此图为固定测试图片，不代表真实模型质量。");
++  await selectAccounts([0, 1]);
+   await studio.getByRole("button", { name: "开始生成", exact: true }).click();
+   await studio.locator(".dv-studio-state").getByText("已完成", { exact: true }).waitFor();
+   await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>(".dv-studio-gallery img")].length === 2
+     && [...document.querySelectorAll<HTMLImageElement>(".dv-studio-gallery img")].every(image => image.complete && image.naturalWidth > 0));
+   const job = runtime.imageStudio.snapshot().jobs[0]!;
++  assert.equal(job.aspect, "auto"); assert.equal(job.count, 2);
+   assert.deepEqual(job.attempts.map(attempt => attempt.result), ["quota", "completed", "completed"]);
+   await studio.getByRole("button", { name: /^进行中/ }).click();
+   await studio.getByRole("heading", { name: "当前没有进行中的任务" }).waitFor();
+@@ -135,14 +129,23 @@
+   await page.screenshot({ path: join(output, "studio-small.png"), animations: "disabled" });
+   checks.push("历史刷新后保留且未重复调用；浅深主题、900×640窗口生成按钮固定可见且无横向溢出");
+   await page.setViewportSize({ width: 800, height: 600 });
+-  await generate.scrollIntoViewIfNeeded();
++  await studio.locator("textarea").fill("竖版 9:16，电影感风景。\n".repeat(40));
+   const narrow = await generate.boundingBox(); assert.ok(narrow && narrow.y >= 0 && narrow.y + narrow.height <= 600);
++  const textareaBounds = await studio.locator("textarea").boundingBox();
++  assert.ok(textareaBounds && textareaBounds.height <= 133 && textareaBounds.y >= 0 && textareaBounds.y + textareaBounds.height < narrow.y);
+   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+   await page.screenshot({ path: join(output, "studio-narrow.png"), animations: "disabled" });
++  await studio.getByRole("button", { name: "选择生图账号" }).click();
++  await accountMenu.waitFor();
++  const menuBounds = await accountMenu.boundingBox();
++  assert.ok(menuBounds && menuBounds.y >= 0 && menuBounds.y + menuBounds.height <= 600);
++  await page.screenshot({ path: join(output, "studio-menu.png"), animations: "disabled" });
++  await page.keyboard.press("Escape"); await accountMenu.waitFor({ state: "hidden" });
++  assert.equal(await studio.getByRole("button", { name: "选择生图账号" }).evaluate(node => node === document.activeElement), true);
+   await page.setViewportSize({ width: 900, height: 640 });
+   await configure(accounts[1]!, { mode: "hang" });
+   await studio.locator('textarea[name="imagePrompt"]').fill("验证停止中的生图任务");
+-  await studio.locator(".dv-studio-accounts input").nth(1).check(); await studio.locator("textarea").press("Control+Enter");
++  await selectAccounts([1]); await studio.locator("textarea").press("Control+Enter");
+   await until(() => runtime.imageStudio.snapshot().jobs.some(value => value.state === "running"), "生图运行");
+   await studio.getByRole("button", { name: /^进行中/ }).click();
+   await studio.getByRole("button", { name: "停止", exact: true }).waitFor();
+@@ -153,7 +156,7 @@
+   await rail.getByRole("button", { name: "生图区", exact: true }).click();
+   await studio.getByRole("button", { name: "停止", exact: true }).click();
+   await until(() => runtime.imageStudio.snapshot().jobs.some(value => value.state === "cancelled"), "生图停止");
+-  checks.push("800×600单列仍可操作；快捷键提交、真实进度、进行中筛选、离页暂停轮询和返回后停止通过");
++  checks.push("800×600长描述在输入框内滚动，发送与账号菜单不越界，Escape返回焦点；快捷键、进度、筛选、离页暂停轮询和停止通过");
+   assert.deepEqual(pageErrors, []); assert.deepEqual(external, []); assert.deepEqual(await fingerprint(), before);
+   await writeFile(join(output, "checks.json"), JSON.stringify({ passed: true, realAuthentication: false, realModelCalls: 0,
+     checks, pageErrors, externalRequests: external, rendererSHA256: digest(JSON.stringify(before)), rendererFiles: before,
+--- before/third_party/openmausbot-ui/src/components/SidebarPopoverMenu.tsx
++++ after/third_party/openmausbot-ui/src/components/SidebarPopoverMenu.tsx
+@@ -16,6 +16,7 @@
+   active?: boolean;
+   /** one choice of several: announced as chosen or not; the row draws its own mark */
+   checked?: boolean;
++  checkRole?: "radio" | "checkbox";
+   attention?: boolean;
+   attentionTone?: "danger" | "accent";
+   disabled?: boolean;
+@@ -111,7 +112,7 @@
+           {item.heading && <div className={MENU_HEADING}>{item.heading}</div>}
+           <button
+             type="button"
+-            role={item.checked === undefined ? "menuitem" : "menuitemradio"}
++            role={item.checked === undefined ? "menuitem" : `menuitem${item.checkRole ?? "radio"}`}
+             aria-checked={item.checked}
+             data-tour={item.tourId}
+             data-menu-key={item.key}
+@@ -166,6 +167,7 @@
+ 
+ export function SidebarPopoverMenu({
+   items,
++  header,
+   ariaLabel,
+   openOnHover = false,
+   placement = "above",
+@@ -180,6 +182,7 @@
+   placement?: "above" | "below";
+   align?: "start" | "end";
+   items: SidebarMenuItem[];
++  header?: React.ReactNode;
+   ariaLabel: string;
+   openOnHover?: boolean;
+   triggerClassName?: string;
+@@ -362,6 +365,7 @@
+         motion.className,
+       )}
+     >
++      {header}
+       <MenuRows
+         items={items}
+         openSubmenu={submenu}
+--- before/third_party/openmausbot-ui/src/components/SidebarPopoverMenu.test.ts
++++ after/third_party/openmausbot-ui/src/components/SidebarPopoverMenu.test.ts
+@@ -10,6 +10,15 @@
+ // The inline "below" sheet; the anchored "above" one renders in a portal and is driven in a DOM elsewhere.
+ const render = (items: Parameters<typeof SidebarPopoverMenu>[0]["items"]) =>
+   renderToStaticMarkup(createElement(SidebarPopoverMenu, { items, ariaLabel: "Menu", placement: "below", renderTrigger: () => "trigger" }));
++
++it("announces independent selections as checkboxes while retaining radio choices", () => {
++  const html = render([
++    { key: "account", label: "Account", checked: true, checkRole: "checkbox", onSelect: () => {} },
++    { key: "count", label: "Count", checked: true, onSelect: () => {} },
++  ]);
++  expect(html).toContain('role="menuitemcheckbox" aria-checked="true"');
++  expect(html).toContain('role="menuitemradio" aria-checked="true"');
++});
+ 
+ it("draws an item's second line (where it connects) and third line (a note) under its label", () => {
+   const html = render([
+--- before/apps/desktop-client/renderer/image-studio.vitest.config.ts
++++ after/apps/desktop-client/renderer/image-studio.vitest.config.ts
+@@ -4,5 +4,6 @@
+ export default defineConfig({
+   root: fileURLToPath(new URL("../../../", import.meta.url)), resolve: desktopConfig.resolve, define: desktopConfig.define,
+   esbuild: { jsx: "automatic" },
+-  test: { include: ["apps/desktop-client/renderer/image-studio.test.tsx", "apps/desktop-client/renderer/image-studio-navigation.test.ts"], environment: "happy-dom", testTimeout: 10_000, hookTimeout: 10_000 },
++  test: { include: ["apps/desktop-client/renderer/image-studio.test.tsx", "apps/desktop-client/renderer/image-studio-navigation.test.ts",
++    "third_party/openmausbot-ui/src/components/SidebarPopoverMenu.test.ts", "third_party/openmausbot-ui/src/components/SidebarPopoverMenu.anchored.test.ts"], environment: "happy-dom", testTimeout: 10_000, hookTimeout: 10_000 },
+ });
+--- before/apps/desktop-client/renderer/image-studio-composer.tsx
++++ after/apps/desktop-client/renderer/image-studio-composer.tsx
+@@ -0,0 +1,69 @@
++import type { Dispatch, FormEvent, ReactNode, RefObject, SetStateAction } from "react";
++import { ArrowUp, ArrowUpRight, Check, ChevronDown, ImagePlus, Layers, Users } from "lucide-react";
++import { MentionTextarea } from "@/components/MentionTextarea";
++import { SidebarPopoverMenu, type SidebarMenuItem } from "@/components/SidebarPopoverMenu";
++import type { ImageStudioRequest, ImageStudioSnapshot } from "../shared/image-studio";
++import "./composer.css";
++
++type Props = {
++  prompt: string; setPrompt(value: string): void; inputRef: RefObject<HTMLTextAreaElement | null>;
++  count: number; setCount(value: number): void;
++  accounts: ImageStudioSnapshot["accounts"]; loaded: boolean;
++  selected: string[]; setSelected: Dispatch<SetStateAction<string[]>>;
++  rotation: ImageStudioRequest["rotation"]; setRotation(value: ImageStudioRequest["rotation"]): void;
++  visible: boolean; fixture: boolean; blocked: boolean; pending: boolean; status: ReactNode;
++  submit(event: FormEvent): Promise<void>;
++};
++
++export function StudioComposer({ prompt, setPrompt, inputRef, count, setCount, accounts, loaded, selected, setSelected,
++  rotation, setRotation, visible, fixture, blocked, pending, status, submit }: Props) {
++  const toggle = (id: string) => setSelected(ids => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id]);
++  const unavailable = selected.some(id => !accounts.some(account => account.employeeID === id && account.ready));
++  const accountItems: SidebarMenuItem[] = accounts.map(account => {
++    const chosen = selected.includes(account.employeeID);
++    const duplicate = accounts.some(other => other.accountID === account.accountID && other.employeeID !== account.employeeID && selected.includes(other.employeeID));
++    return { key: account.employeeID, label: account.accountName, subtitle: account.employeeName,
++      note: account.reason ?? (duplicate ? "此账号已通过另一员工选中" : "Free · 剩余次数未知"),
++      checked: chosen, checkRole: "checkbox", keepOpen: true,
++      disabled: !chosen && (!account.ready || duplicate || selected.length >= 12),
++      trailing: chosen ? <span className="dv-studio-order">{selected.indexOf(account.employeeID) + 1}</span> : undefined,
++      onSelect: () => toggle(account.employeeID) };
++  });
++  for (const id of selected.filter(id => !accounts.some(account => account.employeeID === id))) {
++    accountItems.push({ key: id, label: "移除失效账号", checked: true, checkRole: "checkbox", keepOpen: true, onSelect: () => toggle(id) });
++  }
++  if (!accounts.length) accountItems.push({ key: "empty", label: loaded ? "还没有可用账号" : "正在读取账号…",
++    note: loaded ? "添加 Codex 账号并绑定员工后即可选择。" : undefined, disabled: true, onSelect: () => {} });
++  accountItems.push(
++    { key: "rotation", label: "额度用尽后自动换号", note: "按所选顺序使用", separatorBefore: true, checked: rotation === "on-quota", checkRole: "checkbox",
++      icon: rotation === "on-quota" ? <Check size={14} /> : undefined, keepOpen: true, onSelect: () => setRotation(rotation === "on-quota" ? "manual" : "on-quota") },
++    { key: "manage", label: "管理账号", icon: <ArrowUpRight size={14} />, onSelect: () => window.dispatchEvent(new CustomEvent("dravion:open", { detail: "connections" })) },
++    { key: "policy", label: "仅使用已确认的 Free 账号", note: "额度耗尽才换号；限流、认证失败或结果不明时暂停，不转用付费 API。", disabled: true, onSelect: () => {} },
++  );
++  const accountLabel = !selected.length ? "选择账号" : selected.length === 1 ? accounts.find(account => account.employeeID === selected[0])?.accountName ?? "账号不可用" : `${selected.length} 个账号`;
++  return <footer className="dv-studio-dock">
++    <div className="dv-studio-composer-feedback">{status}</div>
++    <form className="dv-studio-composer dv-reference-composer" aria-label="图像创作输入框" onSubmit={event => void submit(event)}>
++      <MentionTextarea inputRef={inputRef} peers={[]} name="imagePrompt" aria-label="画面描述" aria-describedby="studio-composer-hint"
++        required maxLength={8000} rows={2} value={prompt} onChange={event => setPrompt(event.target.value)}
++        placeholder="描述你想生成的画面，风格和横竖比例也可以直接写…"
++        onKeyDown={event => {
++          if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
++            event.preventDefault(); event.currentTarget.form?.requestSubmit();
++          }
++        }} />
++      <div className="dv-studio-composer-toolbar"><div className="dv-studio-composer-tools">
++        <span className="dv-studio-mode"><ImagePlus size={15} /><span>图像</span></span>
++        {visible && <SidebarPopoverMenu ariaLabel="生图账号" triggerLabel="选择生图账号" triggerClassName="dv-studio-tool" items={accountItems}
++          renderTrigger={() => <><Users size={14} /><span>{accountLabel}</span><ChevronDown size={12} /></>} />}
++        {visible && <SidebarPopoverMenu ariaLabel="生成张数" triggerLabel="设置生成张数" triggerClassName="dv-studio-tool"
++          items={Array.from({ length: 12 }, (_, index) => ({ key: String(index + 1), label: `${index + 1} 张`, checked: count === index + 1,
++            icon: count === index + 1 ? <Check size={14} /> : undefined, onSelect: () => setCount(index + 1) }))}
++          renderTrigger={() => <><Layers size={14} /><span>{count} 张</span><ChevronDown size={12} /></>} />}
++      </div><button type="submit" className="dv-studio-send" aria-label={pending ? "提交中…" : "开始生成"}
++        title={pending ? "提交中…" : `生成 ${count} 张图片（⌘ / Ctrl + Enter）`} disabled={blocked}><ArrowUp size={18} /></button></div>
++    </form>
++    <div className="dv-studio-composer-hint" id="studio-composer-hint"><span>{prompt.length > 8000 ? "描述超过 8000 字，请精简后生成" : fixture ? "隔离预览不调用真实模型" : unavailable ? "所选账号不可用，请重新选择" : !selected.length ? "选择账号后开始创作" : "画幅随描述 · ⌘ / Ctrl + Enter 生成"}</span>
++      {prompt.length >= 7200 && <span>{prompt.length} / 8000</span>}</div>
++  </footer>;
++}

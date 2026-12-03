@@ -1,0 +1,918 @@
+--- a/resources/code-workbench-extension/extension.cjs
++++ b/resources/code-workbench-extension/extension.cjs
+@@ -6,6 +6,8 @@
+ 
+ const MAX_MESSAGE_BYTES = 64 * 1024
+ const RECONNECT_DELAY_MS = 1_000
++const MAX_DIRTY_FILES = 10
++const MAX_DIRTY_LABEL_LENGTH = 160
+ 
+ function insideRoot(root, candidate) {
+   const relative = path.relative(root, candidate)
+@@ -38,44 +40,55 @@
+     }
+     await vscode.commands.executeCommand('dravion.conversations.focus', { preserveFocus: true })
+   }
+-  const readDirtyCount = () => {
++  const dirtyLabel = (uri, fallback = 'Untitled') => {
++    const file = uri?.fsPath || uri?.path
++    const label = file
++      ? uri.scheme === 'file' && insideRoot(root, file)
++        ? path.relative(root, file)
++        : file
++      : fallback
++    return label.replace(/[\p{Cc}\p{Cf}]/gu, ' ').slice(0, MAX_DIRTY_LABEL_LENGTH) || 'Untitled'
++  }
++  const readDirtyState = () => {
+     const folders = vscode.workspace.workspaceFolders ?? []
+     const workspaceRoot = folders.length === 1 ? folders[0].uri.fsPath : ''
+     if (!workspaceRoot || path.relative(root, workspaceRoot) !== '') {
+       throw new Error('Workspace changed. Open folders through the Tavro title bar.')
+     }
+-    const dirtyCount =
+-      vscode.workspace.textDocuments.filter(
+-        (document) => document.isDirty && document.uri.scheme !== 'vscode-notebook-cell'
+-      ).length +
+-      vscode.workspace.notebookDocuments.filter((document) => document.isDirty).length +
+-      vscode.window.tabGroups.all.reduce(
+-        (count, group) =>
+-          count +
+-          group.tabs.filter(
++    const dirtyFiles = [
++      ...vscode.workspace.textDocuments
++        .filter((document) => document.isDirty && document.uri.scheme !== 'vscode-notebook-cell')
++        .map((document) => dirtyLabel(document.uri, document.fileName)),
++      ...vscode.workspace.notebookDocuments
++        .filter((document) => document.isDirty)
++        .map((document) => dirtyLabel(document.uri)),
++      ...vscode.window.tabGroups.all.flatMap((group) =>
++        group.tabs
++          .filter(
+             (tab) =>
+               tab.isDirty &&
+               !(tab.input instanceof vscode.TabInputText) &&
+               !(tab.input instanceof vscode.TabInputTextDiff) &&
+               !(tab.input instanceof vscode.TabInputNotebook) &&
+               !(tab.input instanceof vscode.TabInputNotebookDiff)
+-          ).length,
+-        0
++          )
++          .map((tab) => dirtyLabel(tab.input?.uri, tab.label))
+       )
+-    return dirtyCount
++    ]
++    return { dirtyCount: dirtyFiles.length, dirtyFiles: dirtyFiles.slice(0, MAX_DIRTY_FILES) }
+   }
+   const reportState = () => {
+     if (socket?.readyState !== WebSocket.OPEN) {
+       return
+     }
+     try {
+-      socket.send(JSON.stringify({ type: 'state', root, dirtyCount: readDirtyCount() }))
++      socket.send(JSON.stringify({ type: 'state', root, ...readDirtyState() }))
+     } catch (error) {
+       socket.send(JSON.stringify({ type: 'error', error: error.message }))
+     }
+   }
+   const assertClean = () => {
+-    if (readDirtyCount() !== 0) {
++    if (readDirtyState().dirtyCount !== 0) {
+       reportState()
+       throw new Error('Save or revert your Code edits before closing this workspace.')
+     }
+@@ -138,7 +151,7 @@
+         if (!(await vscode.workspace.saveAll(true))) {
+           throw new Error('Some files were not saved.')
+         }
+-        return
++        return assertClean()
+       case 'assertClean':
+         return assertClean()
+       default:
+@@ -175,8 +188,8 @@
+         }
+         await execute(message.command)
+         if (connection.readyState === WebSocket.OPEN) {
++          reportState()
+           connection.send(JSON.stringify({ type: 'reply', id: message.id, ok: true }))
+-          reportState()
+         }
+       } catch (error) {
+         const detail = error instanceof Error ? error.message : String(error)
+--- a/resources/code-workbench-extension/package.json
++++ b/resources/code-workbench-extension/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "dravion-workbench",
+   "displayName": "Tavro Workbench",
+-  "version": "1.1.2",
++  "version": "1.1.3",
+   "description": "Connects this Code workspace to its owning Tavro window.",
+   "license": "MIT",
+   "publisher": "dravion",
+--- a/scripts/code-workbench/extension-bridge.test.mjs
++++ b/scripts/code-workbench/extension-bridge.test.mjs
+@@ -47,6 +47,7 @@
+       tabGroups: { all: [], onDidChangeTabs: subscribe('tabs') }
+     },
+     workspace: {
++      saveAll: options.saveAll ?? (async () => true),
+       getConfiguration: () => ({ inspect: () => ({ globalValue: true }) }),
+       workspaceFolders: [{ uri: { fsPath: options.workspaceRoot ?? root } }],
+       textDocuments: [],
+@@ -215,7 +216,9 @@
+       paths: path.win32,
+       realpath: async () => 'C:\\work\\project'
+     })
+-    assert.deepEqual(bridge.messages, [{ type: 'state', root: 'C:\\work\\project', dirtyCount: 0 }])
++    assert.deepEqual(bridge.messages, [
++      { type: 'state', root: 'C:\\work\\project', dirtyCount: 0, dirtyFiles: [] }
++    ])
+     assert.equal((await bridge.command({ kind: 'assertClean' })).ok, true)
+   }
+ )
+@@ -226,9 +229,9 @@
+   async (t) => {
+     const bridge = await activateExtension(t, { realpath: async () => '/project' })
+     const { vscode } = bridge
+-    const text = { isDirty: true, uri: { scheme: 'file' } }
+-    const notebook = { isDirty: true }
+-    const custom = { isDirty: true, input: {} }
++    const text = { isDirty: true, uri: { scheme: 'file', fsPath: '/project/src/index.ts' } }
++    const notebook = { isDirty: true, uri: { scheme: 'file', fsPath: '/project/notebook.ipynb' } }
++    const custom = { isDirty: true, input: {}, label: 'diagram.drawio' }
+     vscode.workspace.textDocuments = [
+       text,
+       { isDirty: false, uri: { scheme: 'file' } },
+@@ -248,7 +251,12 @@
+       }
+     ]
+     bridge.emit('ChangeTextDocument')
+-    assert.deepEqual(bridge.messages.at(-1), { type: 'state', root: '/project', dirtyCount: 3 })
++    assert.deepEqual(bridge.messages.at(-1), {
++      type: 'state',
++      root: '/project',
++      dirtyCount: 3,
++      dirtyFiles: ['src/index.ts', 'notebook.ipynb', 'diagram.drawio']
++    })
+ 
+     text.isDirty = false
+     notebook.isDirty = false
+@@ -256,7 +264,12 @@
+     assert.equal(bridge.messages.at(-1).dirtyCount, 1)
+     custom.isDirty = false
+     bridge.emit('tabs')
+-    assert.deepEqual(bridge.messages.at(-1), { type: 'state', root: '/project', dirtyCount: 0 })
++    assert.deepEqual(bridge.messages.at(-1), {
++      type: 'state',
++      root: '/project',
++      dirtyCount: 0,
++      dirtyFiles: []
++    })
+   }
+ )
+ 
+@@ -269,11 +282,21 @@
+     const reply = await bridge.command({ kind: 'assertClean' })
+     assert.equal(reply.ok, false)
+     assert.match(reply.error, /Save or revert/)
+-    assert.deepEqual(bridge.messages.at(-2), { type: 'state', root: '/project', dirtyCount: 1 })
++    assert.deepEqual(bridge.messages.at(-2), {
++      type: 'state',
++      root: '/project',
++      dirtyCount: 1,
++      dirtyFiles: ['Untitled']
++    })
+ 
+     bridge.vscode.workspace.textDocuments[0].isDirty = false
+     assert.equal((await bridge.command({ kind: 'assertClean' })).ok, true)
+-    assert.deepEqual(bridge.messages.at(-1), { type: 'state', root: '/project', dirtyCount: 0 })
++    assert.deepEqual(bridge.messages.at(-2), {
++      type: 'state',
++      root: '/project',
++      dirtyCount: 0,
++      dirtyFiles: []
++    })
+   }
+ )
+ 
+@@ -289,6 +312,53 @@
+     bridge.emit('ChangeWorkspaceFolders')
+     assert.equal(bridge.messages.at(-1).type, 'error')
+     assert.match(bridge.messages.at(-1).error, /Workspace changed/)
++  }
++)
++
++test(
++  'dirty labels are bounded without truncating the dirty count',
++  { timeout: TEST_TIMEOUT_MS },
++  async (t) => {
++    const bridge = await activateExtension(t, { realpath: async () => '/project' })
++    bridge.vscode.workspace.textDocuments = Array.from({ length: 12 }, (_, index) => ({
++      isDirty: true,
++      uri: { scheme: 'file', fsPath: `/project/${index}\n${'x'.repeat(200)}` }
++    }))
++    bridge.emit('ChangeTextDocument')
++    const state = bridge.messages.at(-1)
++    assert.equal(state.dirtyCount, 12)
++    assert.equal(state.dirtyFiles.length, 10)
++    assert.ok(state.dirtyFiles.every((label) => label.length === 160 && !label.includes('\n')))
++  }
++)
++
++test(
++  'saveAll preserves cancelled or remaining drafts and publishes clean state before success',
++  { timeout: TEST_TIMEOUT_MS },
++  async (t) => {
++    const draft = { isDirty: true, uri: { scheme: 'untitled', path: 'Untitled-1' } }
++    let outcome = 'cancel'
++    const bridge = await activateExtension(t, {
++      realpath: async () => '/project',
++      saveAll: async (includeUntitled) => {
++        assert.equal(includeUntitled, true)
++        if (outcome === 'saved') draft.isDirty = false
++        return outcome !== 'cancel'
++      }
++    })
++    bridge.vscode.workspace.textDocuments = [draft]
++    assert.equal((await bridge.command({ kind: 'saveAll' })).ok, false)
++    assert.equal(draft.isDirty, true)
++    outcome = 'still-dirty'
++    assert.equal((await bridge.command({ kind: 'saveAll' })).ok, false)
++    outcome = 'saved'
++    assert.equal((await bridge.command({ kind: 'saveAll' })).ok, true)
++    assert.deepEqual(bridge.messages.at(-2), {
++      type: 'state',
++      root: '/project',
++      dirtyCount: 0,
++      dirtyFiles: []
++    })
+   }
+ )
+ 
+--- a/src/shared/code-workbench/code-server-api.ts
++++ b/src/shared/code-workbench/code-server-api.ts
+@@ -22,6 +22,8 @@
+   root: string
+   phase: 'starting' | 'ready' | 'unresponsive' | 'stopped' | 'failed'
+   dirtyCount: number | null
++  /** Display-only labels, capped at ten; absent with older bridges or unknown state. */
++  dirtyFiles?: string[]
+   error?: string
+ }
+ 
+--- a/src/main/code-workbench/code-server-extension-bridge.ts
++++ b/src/main/code-workbench/code-server-extension-bridge.ts
+@@ -10,7 +10,11 @@
+ const MAX_BRIDGE_MESSAGE_BYTES = 16_384
+ const MAX_FOLDER_PATH_LENGTH = 8_192
+ 
+-export type CodeExtensionState = { dirtyCount: number | null; error?: string }
++export type CodeExtensionState = {
++  dirtyCount: number | null
++  dirtyFiles?: string[]
++  error?: string
++}
+ export type CodeExtensionBridge = {
+   url: string
+   command: (command: CodeServerCommand) => Promise<void>
+@@ -102,6 +106,7 @@
+       const message = value
+       if (message.type === 'state') {
+         const dirtyCount = message.dirtyCount
++        const dirtyFiles = message.dirtyFiles
+         if (
+           message.root !== root ||
+           (dirtyCount !== null &&
+@@ -112,12 +117,31 @@
+           )
+           return
+         }
++        if (
++          dirtyFiles !== undefined &&
++          (!Array.isArray(dirtyFiles) ||
++            dirtyCount === null ||
++            dirtyFiles.length > Math.min(dirtyCount, 10) ||
++            dirtyFiles.some(
++              (label) =>
++                typeof label !== 'string' ||
++                !label.length ||
++                label.length > 160 ||
++                /[\p{Cc}\p{Cf}]/u.test(label)
++            ))
++        ) {
++          unknown('The Code extension sent an invalid unsaved file list.')
++          return
++        }
+         ready = dirtyCount !== null
+         if (ready) {
+           clearTimeout(connectionTimer)
+           connectionTimer = undefined
+         }
+-        onState({ dirtyCount })
++        onState({
++          dirtyCount,
++          ...(dirtyFiles === undefined ? {} : { dirtyFiles: dirtyFiles as string[] })
++        })
+       } else if (message.type === 'error') {
+         unknown(
+           typeof message.error === 'string'
+--- a/src/main/code-workbench/code-server-extension-bridge.test.ts
++++ b/src/main/code-workbench/code-server-extension-bridge.test.ts
+@@ -4,6 +4,52 @@
+ import { acceptsCodeBridgeUpgrade, createCodeExtensionBridge } from './code-server-extension-bridge'
+ 
+ describe('Code extension bridge', () => {
++  it('validates display-only dirty labels and clears them on invalid state or disconnect', async () => {
++    const state = vi.fn()
++    const bridge = await createCodeExtensionBridge('/project', state, vi.fn())
++    const socket = new WebSocket(bridge.url)
++    const publish = (dirtyFiles: unknown, dirtyCount = 1) =>
++      socket.send(
++        JSON.stringify({
++          type: 'state',
++          root: '/project',
++          dirtyCount,
++          dirtyFiles
++        })
++      )
++    try {
++      await once(socket, 'open')
++      for (const invalid of [['a', 'b'], [''], ['x'.repeat(161)], ['line\nbreak'], [1], 'file']) {
++        publish(['src/app.ts'])
++        await vi.waitFor(() =>
++          expect(state).toHaveBeenLastCalledWith({ dirtyCount: 1, dirtyFiles: ['src/app.ts'] })
++        )
++        publish(invalid)
++        await vi.waitFor(() =>
++          expect(state).toHaveBeenLastCalledWith({
++            dirtyCount: null,
++            error: 'The Code extension sent an invalid unsaved file list.'
++          })
++        )
++        await expect(bridge.command({ kind: 'assertClean' })).rejects.toThrow('not ready')
++      }
++      publish(['src/app.ts'])
++      await vi.waitFor(() =>
++        expect(state).toHaveBeenLastCalledWith({ dirtyCount: 1, dirtyFiles: ['src/app.ts'] })
++      )
++      socket.close()
++      await vi.waitFor(() =>
++        expect(state).toHaveBeenLastCalledWith({
++          dirtyCount: null,
++          error: 'The Code extension disconnected. Unsaved state is unknown.'
++        })
++      )
++    } finally {
++      socket.terminate()
++      await bridge.close()
++    }
++  })
++
+   it('reports missing activation without declaring drafts clean, then accepts a late connection', async () => {
+     const state = vi.fn()
+     const bridge = await createCodeExtensionBridge('/project', state, vi.fn())
+--- a/src/main/code-workbench/code-server-session.ts
++++ b/src/main/code-workbench/code-server-session.ts
+@@ -80,6 +80,7 @@
+           this.update({
+             phase: state.dirtyCount === null ? 'unresponsive' : 'ready',
+             dirtyCount: state.dirtyCount,
++            dirtyFiles: state.dirtyFiles,
+             error: state.error
+           })
+         }
+@@ -107,6 +108,7 @@
+         this.update({
+           phase: 'failed',
+           dirtyCount: this.exposed ? null : 0,
++          dirtyFiles: undefined,
+           error: 'The local Code server stopped unexpectedly.'
+         }),
+       this.input.sessionId,
+@@ -156,7 +158,7 @@
+       // Startup may still acquire resources; join it before final release.
+       await this.opened.catch(() => {})
+       await this.releaseResources()
+-      this.update({ phase: 'stopped', dirtyCount: null, error: undefined })
++      this.update({ phase: 'stopped', dirtyCount: null, dirtyFiles: undefined, error: undefined })
+     })()
+     return this.shutdown
+   }
+--- a/src/renderer/src/components/code-mode/code-project-session.ts
++++ b/src/renderer/src/components/code-mode/code-project-session.ts
+@@ -21,6 +21,7 @@
+ import type { RuntimeFileOperationArgs } from '@/runtime/files/runtime-file-client-types'
+ import type { CodeServerState } from '../../../../shared/code-workbench/code-server-api'
+ import type { CodeWorkbenchTheme } from '../../../../shared/code-workbench/code-workbench-theme'
++import { showCodeDraftWarning } from './code-draft-feedback'
+ 
+ export type CodeProjectSession = {
+   id: string
+@@ -37,6 +38,7 @@
+   session: CodeProjectSession | null
+   visible: boolean
+   dirtyCount: number | null
++  dirtyFiles: string[]
+   ready: boolean
+   error: string | null
+   latestPath: string | null
+@@ -53,6 +55,7 @@
+   session: null,
+   visible: false,
+   dirtyCount: 0,
++  dirtyFiles: [],
+   ready: false,
+   error: null,
+   latestPath: null,
+@@ -99,7 +102,13 @@
+     await window.api.codeServer.close(session.id)
+   }
+   if (session && useCodeMode.getState().session?.id === session.id) {
+-    useCodeMode.setState({ session: null, dirtyCount: 0, ready: false, phase: 'stopped' })
++    useCodeMode.setState({
++      session: null,
++      dirtyCount: 0,
++      dirtyFiles: [],
++      ready: false,
++      phase: 'stopped'
++    })
+   }
+ }
+ 
+@@ -137,16 +146,12 @@
+     return true
+   }
+   useCodeMode.setState({ visible: true })
+-  toast.error(
+-    useCodeMode.getState().dirtyCount === null
+-      ? translate(
+-          'codeMode.unknownDrafts',
+-          'Code has not confirmed unsaved files. Keep the editor open; if the connection does not recover, save your edits and use Restart Code above.'
+-        )
+-      : translate(
+-          'codeMode.unsavedSwitch',
+-          'Save or revert your Code mode edits before opening another project.'
+-        )
++  showCodeDraftWarning(
++    useCodeMode.getState(),
++    translate(
++      'codeMode.unsavedSwitch',
++      'Save or revert your Code mode edits before opening another project.'
++    )
+   )
+   return false
+ }
+@@ -284,6 +289,7 @@
+       },
+       visible: true,
+       dirtyCount: null,
++      dirtyFiles: [],
+       ready: false,
+       phase: 'starting',
+       error: null,
+--- a/src/renderer/src/components/code-mode/use-code-server-bridge.ts
++++ b/src/renderer/src/components/code-mode/use-code-server-bridge.ts
+@@ -54,6 +54,7 @@
+     if (!api) {
+       useCodeMode.setState({
+         dirtyCount: 0,
++        dirtyFiles: [],
+         error: translate(
+           'codeMode.desktopRequired',
+           'The full Code workbench requires the desktop app.'
+@@ -71,6 +72,7 @@
+         ready: state.phase === 'ready',
+         phase: state.phase,
+         dirtyCount: state.dirtyCount,
++        dirtyFiles: state.dirtyCount === null ? [] : (state.dirtyFiles ?? []),
+         error: state.error ?? null
+       })
+     })
+--- a/src/renderer/src/components/code-mode/use-code-workbench-bridge.ts
++++ b/src/renderer/src/components/code-mode/use-code-workbench-bridge.ts
+@@ -87,7 +87,7 @@
+           return
+         case 'dirty':
+           if (Number.isSafeInteger(message.count) && message.count >= 0) {
+-            useCodeMode.setState({ dirtyCount: message.count })
++            useCodeMode.setState({ dirtyCount: message.count, dirtyFiles: [] })
+           }
+           return
+         case 'error':
+--- a/src/renderer/src/components/code-mode/use-code-project-guards.ts
++++ b/src/renderer/src/components/code-mode/use-code-project-guards.ts
+@@ -1,9 +1,10 @@
+-import { useEffect } from 'react'
++import { useCallback, useEffect } from 'react'
+ import { toast } from 'sonner'
+ import { useTranslate } from '@/i18n/use-translate'
+ import { useConfirmationDialog } from '@/components/dismiss/confirmation/confirmation-dialog-context'
+ import { registerWindowCloseGuard } from '@/app-shell/shutdown/window-close-request-coordinator'
+ import { useCodeMode, type CodeProjectSession } from './code-project-session'
++import { describeCodeDrafts, showCodeDraftWarning } from './code-draft-feedback'
+ 
+ export function useCodeProjectGuards(
+   session: CodeProjectSession,
+@@ -12,30 +13,73 @@
+ ): () => Promise<void> {
+   const t = useTranslate()
+   const confirm = useConfirmationDialog()
++  const confirmRecovery = useCallback(async () => {
++    if (!recover || useCodeMode.getState().switchingProject) {
++      return
++    }
++    const accepted = await confirm({
++      title: t('codeMode.recoverTitle', 'Restart Code in this folder?'),
++      description: t(
++        'codeMode.recoverDescription',
++        'The editor’s internal connection is unavailable; its save status is unknown. Restarting reopens this folder and saved backups. If you have edited files, save them in the editor first: changes without a backup may be lost.'
++      ),
++      confirmLabel: t('codeMode.recover', 'Restart Code'),
++      initialFocus: 'cancel'
++    })
++    if (accepted && useCodeMode.getState().session?.id === session.id) {
++      await recover()
++    }
++  }, [confirm, recover, session.id, t])
+   useEffect(() => {
+     const protectDraft = (): boolean => {
+       if (useCodeMode.getState().dirtyCount === 0) {
+         return true
+       }
+       useCodeMode.setState({ visible: true })
+-      toast.error(
+-        useCodeMode.getState().dirtyCount === null
+-          ? t(
+-              'codeMode.unknownDrafts',
+-              'Code has not confirmed unsaved files. Keep the editor open; if the connection does not recover, save your edits and use Restart Code above.'
+-            )
+-          : t('codeMode.unsavedClose', 'Save or revert your Code mode edits before closing Tavro.')
++      showCodeDraftWarning(
++        useCodeMode.getState(),
++        t('codeMode.unsavedClose', 'Save or revert your Code mode edits before closing Tavro.'),
++        t
+       )
+       return false
+     }
+     const stop = registerWindowCloseGuard(async () => {
+-      if (!protectDraft()) {
++      if (session.executionHostId !== 'local' || !window.api.codeServer || !url) {
++        return protectDraft()
++      }
++      const state = useCodeMode.getState()
++      if (state.dirtyCount === null) {
++        useCodeMode.setState({ visible: true })
++        if (state.phase === 'unresponsive' || state.phase === 'failed') {
++          await confirmRecovery()
++        } else {
++          toast.error(
++            t(
++              'codeMode.checkingSaveState',
++              'Code is starting. Wait for the editor to report its save status.'
++            )
++          )
++        }
+         return false
+       }
+-      if (session.executionHostId !== 'local' || !window.api.codeServer || !url) {
+-        return true
+-      }
+       try {
++        if (state.dirtyCount > 0) {
++          useCodeMode.setState({ visible: true })
++          const accepted = await confirm({
++            title: t('codeMode.saveBeforeClose', 'Save {{total}} file(s) before closing?', {
++              total: state.dirtyCount
++            }),
++            description: describeCodeDrafts(state, t),
++            descriptionClassName: 'whitespace-pre-line break-all max-h-64 overflow-auto',
++            confirmLabel: t('codeMode.saveAndClose', 'Save all and close'),
++            cancelLabel: t('codeMode.keepEditing', 'Keep editing'),
++            initialFocus: 'cancel'
++          })
++          if (!accepted || useCodeMode.getState().session?.id !== session.id) {
++            return false
++          }
++          await window.api.codeServer.command(session.id, { kind: 'saveAll' })
++        }
+         await window.api.codeServer.command(session.id, { kind: 'assertClean' })
+         return true
+       } catch (error) {
+@@ -55,22 +99,6 @@
+       stop()
+       window.removeEventListener('beforeunload', beforeUnload)
+     }
+-  }, [t, session.id, session.executionHostId, url])
+-  return async () => {
+-    if (!recover || useCodeMode.getState().switchingProject) {
+-      return
+-    }
+-    const accepted = await confirm({
+-      title: t('codeMode.recoverTitle', 'Restart Code in this folder?'),
+-      description: t(
+-        'codeMode.recoverDescription',
+-        'Code is unavailable or disconnected. Save any edits you can before restarting. The same folder and saved backups will reopen; recent edits that were not backed up may be lost.'
+-      ),
+-      confirmLabel: t('codeMode.recover', 'Restart Code'),
+-      initialFocus: 'cancel'
+-    })
+-    if (accepted) {
+-      await recover()
+-    }
+-  }
++  }, [t, confirm, confirmRecovery, session.id, session.executionHostId, url])
++  return confirmRecovery
+ }
+--- a/src/renderer/src/components/code-mode/CodeModeHost.tsx
++++ b/src/renderer/src/components/code-mode/CodeModeHost.tsx
+@@ -5,7 +5,8 @@
+   GitBranch,
+   LoaderCircle,
+   MessageSquare,
+-  RefreshCw
++  RefreshCw,
++  SaveAll
+ } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+ import { useTranslate } from '@/i18n/use-translate'
+@@ -23,6 +24,7 @@
+ import { useCodeProjectGuards } from './use-code-project-guards'
+ import { CodeThemeControls } from './CodeThemeControls'
+ import { CodeConversationPanel } from './CodeConversationPanel'
++import { describeCodeDrafts } from './code-draft-feedback'
+ import { ResizeHandle } from '@/components/pane-resize/PaneSplitResizeHandle'
+ import {
+   codeServerFrameName,
+@@ -57,6 +59,7 @@
+   const visible = useCodeMode((state) => state.visible)
+   const ready = useCodeMode((state) => state.ready)
+   const dirtyCount = useCodeMode((state) => state.dirtyCount)
++  const dirtyFiles = useCodeMode((state) => state.dirtyFiles)
+   const error = useCodeMode((state) => state.error)
+   const latestPath = useCodeMode((state) => state.latestPath)
+   const openingFolder = useCodeMode((state) => state.openingFolder)
+@@ -137,14 +140,33 @@
+             : session.executionHostId}
+         </span>
+         {dirtyCount !== null && dirtyCount > 0 ? (
+-          <span className="text-xs text-muted-foreground">
+-            {t('codeMode.unsaved', 'Unsaved: {{total}}', { total: dirtyCount })}
+-          </span>
++          <Tooltip>
++            <TooltipTrigger asChild>
++              <span className="max-w-48 truncate text-sm text-muted-foreground">
++                {t('codeMode.unsaved', 'Unsaved: {{total}}', { total: dirtyCount })}
++                {dirtyFiles[0] ? ` · ${dirtyFiles[0]}` : ''}
++              </span>
++            </TooltipTrigger>
++            <TooltipContent className="whitespace-pre-line break-all">
++              {describeCodeDrafts({ dirtyCount, dirtyFiles }, t)}
++            </TooltipContent>
++          </Tooltip>
+         ) : null}
+         <div
+           className="ml-auto flex min-w-0 items-center gap-2"
+           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+         >
++          {embedded && dirtyCount !== null && dirtyCount > 0 ? (
++            <Button
++              variant="ghost"
++              size="sm"
++              disabled={commandsDisabled}
++              onClick={() => command({ kind: 'saveAll' })}
++            >
++              <SaveAll className="size-4" />
++              {t('codeMode.saveAll', 'Save all')}
++            </Button>
++          ) : null}
+           {latestPath ? (
+             <Button
+               variant="ghost-muted"
+@@ -206,7 +228,7 @@
+             {phase === 'unresponsive'
+               ? t(
+                   'codeMode.bridgeUnavailable',
+-                  'Code is not connected, so unsaved files cannot be checked. Save your edits in the editor, then restart Code to reconnect.'
++                  'Tavro’s internal editor connection is unavailable. Save status is unknown; no account or network setup is needed. The editor will reconnect automatically. If this persists, restart Code.'
+                 )
+               : error}
+           </span>
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -105,12 +105,18 @@
+     "returnToConversations": "Return to Tavro to choose conversations",
+     "returnToProject": "Show this project’s conversations",
+     "recoverTitle": "Restart Code in this folder?",
+-    "recoverDescription": "Code is unavailable or disconnected. Save any edits you can before restarting. The same folder and saved backups will reopen; recent edits that were not backed up may be lost.",
+-    "bridgeUnavailable": "Code is not connected, so unsaved files cannot be checked. Save your edits in the editor, then restart Code to reconnect.",
++    "recoverDescription": "The editor’s internal connection is unavailable; its save status is unknown. Restarting reopens this folder and saved backups. If you have edited files, save them in the editor first: changes without a backup may be lost.",
++    "bridgeUnavailable": "Tavro’s internal editor connection is unavailable. Save status is unknown; no account or network setup is needed. The editor will reconnect automatically. If this persists, restart Code.",
+     "recover": "Restart Code",
+     "desktopRequired": "The full Code workbench requires the desktop app.",
+     "remoteFilesOnly": "Remote file editing. The full terminal, extensions and debugger are available for local projects.",
+-    "unknownDrafts": "Code has not confirmed unsaved files. Keep the editor open; if the connection does not recover, save your edits and use Restart Code above.",
++    "unknownDrafts": "Tavro cannot read the editor’s save status because its internal connection is unavailable. This does not mean there are unsaved files. No account or network setup is needed.",
++    "checkingSaveState": "Code is starting. Wait for the editor to report its save status.",
++    "moreUnsaved": "{{total}} more unsaved editor(s)",
++    "saveBeforeClose": "Save {{total}} file(s) before closing?",
++    "saveAndClose": "Save all and close",
++    "keepEditing": "Keep editing",
++    "saveAll": "Save all",
+     "collaboration": "Tavro mode",
+     "openFolder": "Open folder…",
+     "currentWorkspace": "Current workspace",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -105,12 +105,18 @@
+     "returnToConversations": "返回 Tavro 选择会话",
+     "returnToProject": "显示此项目的会话",
+     "recoverTitle": "在当前文件夹重启 Code？",
+-    "recoverDescription": "Code 已停止或连接异常。重启前先在编辑器中保存能够保存的修改。重启后会重新打开当前文件夹并读取已保存的备份；尚未备份的最近编辑可能丢失。",
+-    "bridgeUnavailable": "Code 工作台未连接，无法确认未保存文件。请先在编辑器中保存修改，再重启 Code 恢复连接。",
++    "recoverDescription": "编辑器的内部通信异常，目前无法读取保存状态。重启将重新打开当前文件夹及已保存的备份。如果你编辑过文件，请先在编辑器内保存；未备份的修改可能丢失。",
++    "bridgeUnavailable": "Tavro 与编辑器的内部通信异常，暂时无法读取保存状态，无需连接账号或配置网络。正在等待编辑器重新连接；若持续出现，可重启 Code。",
+     "recover": "重启 Code",
+     "desktopRequired": "完整 Code 工作台需要在桌面应用中运行。",
+     "remoteFilesOnly": "当前为远程文件编辑。本机项目可使用完整终端、扩展和调试器。",
+-    "unknownDrafts": "Code 尚未确认未保存文件，请保持编辑器打开；若连接未恢复，先保存修改，再使用上方的“重启 Code”。",
++    "unknownDrafts": "编辑器内部通信异常，Tavro 暂时无法读取保存状态。这不代表存在未保存文件，也无需连接账号或配置网络。",
++    "checkingSaveState": "Code 正在启动，请等待编辑器返回保存状态。",
++    "moreUnsaved": "另有 {{total}} 个未保存的编辑器",
++    "saveBeforeClose": "关闭前保存这 {{total}} 个文件？",
++    "saveAndClose": "保存全部并关闭",
++    "keepEditing": "继续编辑",
++    "saveAll": "保存全部",
+     "collaboration": "Tavro 协作",
+     "openFolder": "打开文件夹…",
+     "currentWorkspace": "当前工作区",
+--- a/src/renderer/src/components/code-mode/code-draft-feedback.ts
++++ b/src/renderer/src/components/code-mode/code-draft-feedback.ts
+@@ -0,0 +1,38 @@
++import { translate } from '@/i18n/i18n'
++import { toast } from 'sonner'
++import type { CodeServerState } from '../../../../shared/code-workbench/code-server-api'
++
++export function showCodeDraftWarning(
++  state: Pick<CodeServerState, 'dirtyCount' | 'dirtyFiles'>,
++  knownDraftMessage: string,
++  t = translate
++): void {
++  const details = describeCodeDrafts(state, t)
++  toast.error(
++    state.dirtyCount === null ? details : knownDraftMessage,
++    state.dirtyCount === null ? undefined : { description: details }
++  )
++}
++
++export function describeCodeDrafts(
++  state: Pick<CodeServerState, 'dirtyCount' | 'dirtyFiles'>,
++  t = translate
++): string {
++  if (state.dirtyCount === null) {
++    return t(
++      'codeMode.unknownDrafts',
++      'Tavro cannot read the editor’s save status because its internal connection is unavailable. This does not mean there are unsaved files. No account or network setup is needed.'
++    )
++  }
++  if (state.dirtyCount === 0) {
++    return ''
++  }
++  const files = state.dirtyFiles ?? []
++  const remaining = state.dirtyCount - files.length
++  return [
++    ...files,
++    ...(remaining > 0
++      ? [t('codeMode.moreUnsaved', '{{total}} more unsaved editor(s)', { total: remaining })]
++      : [])
++  ].join('\n')
++}
+--- a/src/renderer/src/components/code-mode/use-code-project-guards.test.tsx
++++ b/src/renderer/src/components/code-mode/use-code-project-guards.test.tsx
+@@ -0,0 +1,126 @@
++// @vitest-environment happy-dom
++import { cleanup, renderHook } from '@testing-library/react'
++import { afterEach, beforeEach, expect, it, vi } from 'vitest'
++
++const fixture = vi.hoisted(() => ({
++  state: {
++    session: { id: 'code' },
++    dirtyCount: 1 as number | null,
++    dirtyFiles: ['src/example.ts'],
++    phase: 'ready',
++    switchingProject: false
++  },
++  confirm: vi.fn(),
++  command: vi.fn(),
++  recover: vi.fn(),
++  toast: vi.fn(),
++  guard: undefined as undefined | (() => Promise<boolean>)
++}))
++const translate = (_key: string, fallback: string) => fallback
++vi.mock('@/i18n/use-translate', () => ({ useTranslate: () => translate }))
++vi.mock('@/i18n/i18n', () => ({ translate: (_key: string, fallback: string) => fallback }))
++vi.mock('sonner', () => ({ toast: { error: fixture.toast } }))
++vi.mock('@/components/dismiss/confirmation/confirmation-dialog-context', () => ({
++  useConfirmationDialog: () => fixture.confirm
++}))
++vi.mock('@/app-shell/shutdown/window-close-request-coordinator', () => ({
++  registerWindowCloseGuard: (guard: () => Promise<boolean>) => {
++    fixture.guard = guard
++    return () => {
++      fixture.guard = undefined
++    }
++  }
++}))
++vi.mock('./code-project-session', () => ({
++  useCodeMode: {
++    getState: () => fixture.state,
++    setState: (change: object) => Object.assign(fixture.state, change)
++  }
++}))
++import { useCodeProjectGuards } from './use-code-project-guards'
++import type { CodeProjectSession } from './code-project-session'
++const originalApi = window.api
++
++beforeEach(() => {
++  vi.clearAllMocks()
++  fixture.state = {
++    session: { id: 'code' },
++    dirtyCount: 1,
++    dirtyFiles: ['src/example.ts'],
++    phase: 'ready',
++    switchingProject: false
++  }
++  fixture.command.mockReset().mockResolvedValue(undefined)
++  fixture.confirm.mockReset().mockResolvedValue(false)
++  window.api = { codeServer: { command: fixture.command } } as unknown as typeof window.api
++  renderHook(() =>
++    useCodeProjectGuards(
++      { id: 'code', executionHostId: 'local' } as CodeProjectSession,
++      'http://localhost',
++      fixture.recover
++    )
++  )
++})
++afterEach(() => {
++  cleanup()
++  window.api = originalApi
++})
++
++it('lists the actual file and cancellation leaves it open', async () => {
++  expect(await fixture.guard!()).toBe(false)
++  expect(fixture.confirm).toHaveBeenCalledWith(
++    expect.objectContaining({ description: 'src/example.ts', confirmLabel: 'Save all and close' })
++  )
++  expect(fixture.command).not.toHaveBeenCalled()
++})
++
++it('saves then checks current state before permitting close', async () => {
++  fixture.confirm.mockResolvedValue(true)
++  expect(await fixture.guard!()).toBe(true)
++  expect(fixture.command.mock.calls).toEqual([
++    ['code', { kind: 'saveAll' }],
++    ['code', { kind: 'assertClean' }]
++  ])
++})
++
++it('cancelled or failed saves prevent close', async () => {
++  fixture.confirm.mockResolvedValue(true)
++  fixture.command.mockRejectedValue(new Error('Save cancelled'))
++  expect(await fixture.guard!()).toBe(false)
++  expect(fixture.command).toHaveBeenCalledTimes(1)
++  expect(fixture.toast).toHaveBeenCalledWith('Save cancelled')
++})
++
++it('fresh edits detected after save still prevent close', async () => {
++  fixture.confirm.mockResolvedValue(true)
++  fixture.command.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('New draft'))
++  expect(await fixture.guard!()).toBe(false)
++})
++
++it('clean editors close without any save prompt', async () => {
++  fixture.state.dirtyCount = 0
++  expect(await fixture.guard!()).toBe(true)
++  expect(fixture.confirm).not.toHaveBeenCalled()
++  expect(fixture.command).toHaveBeenCalledExactlyOnceWith('code', { kind: 'assertClean' })
++})
++
++it('unknown state offers recovery without asserting unsaved files or closing', async () => {
++  fixture.state.dirtyCount = null
++  fixture.state.phase = 'unresponsive'
++  fixture.confirm.mockResolvedValue(true)
++  expect(await fixture.guard!()).toBe(false)
++  expect(fixture.confirm).toHaveBeenCalledWith(
++    expect.objectContaining({ confirmLabel: 'Restart Code' })
++  )
++  expect(fixture.recover).toHaveBeenCalledTimes(1)
++  expect(fixture.command).not.toHaveBeenCalled()
++})
++
++it('a changed session cannot be saved by an earlier dialog', async () => {
++  fixture.confirm.mockImplementation(async () => {
++    fixture.state.session.id = 'other'
++    return true
++  })
++  expect(await fixture.guard!()).toBe(false)
++  expect(fixture.command).not.toHaveBeenCalled()
++})

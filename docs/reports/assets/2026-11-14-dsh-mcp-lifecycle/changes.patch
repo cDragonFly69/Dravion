@@ -1,0 +1,143 @@
+--- before/platforms/desktop/Sources/RelayCore/Resources/relay-dsh-tools.mjs
++++ platforms/desktop/Sources/RelayCore/Resources/relay-dsh-tools.mjs
+@@ -13,14 +13,23 @@
+       || !['dravion_browser', 'dravion_capabilities', 'dravion_media'].includes(access.serverName)
+       || !Array.isArray(access.names) || !access.names.length) throw new Error('Dravion browser lease is invalid');
+   client ??= await import(pathToFileURL(createRequire(process.argv[1]).resolve('@deepseek-ai/dsh-mcp-client')).href);
+-  await client.apply(ctx, client.Config({
++  const config = client.Config({
+     serverName: access.serverName, transport: 'streamable-http', url: access.endpoint,
+     headers: { Authorization: `Bearer ${access.token}` }, toolCallTimeoutMs: 30_000,
+     failOnStartupError: true, reconnect: { enabled: false },
+-  }));
+-  for (const name of access.names) {
+-    if (!ctx.tools.get(`mcp__${access.serverName}__${name}`)) throw new Error(`Dravion ${access.serverName} did not provide ${name}`);
+-  }
++  });
++  // MCP status and cleanup belong to a Cordis Fiber, not just serverName.
++  // Each lease needs an owned plugin instance; direct apply(ctx) aliases all
++  // servers to the boundary plugin's live connection and poisons the next one.
++  await ctx.plugin({
++    name: `relay-${access.serverName}`, inject: ['tools'],
++    async apply(scope) {
++      await client.apply(scope, config);
++      for (const name of access.names) {
++        if (!scope.tools.get(`mcp__${access.serverName}__${name}`)) throw new Error(`Dravion ${access.serverName} did not provide ${name}`);
++      }
++    },
++  });
+ }
+ 
+ /** DSH headless drops image blocks. Forward only final delivered attachments, never the mutable input path. */
+--- before/platforms/desktop/Tests/relay-dsh-tools.test.mjs
++++ platforms/desktop/Tests/relay-dsh-tools.test.mjs
+@@ -34,12 +34,12 @@
+   } finally { rmSync(root, { recursive: true, force: true }); }
+ });
+ 
+-test('installed headless startup waits for tools, preserves resume and returns actual read_image pixels', {
++test('installed headless startup owns three MCP servers, preserves resume and returns actual read_image pixels', {
+   skip: !process.env.DRAVION_DSH_CLI, timeout: 30_000,
+ }, async () => {
+   const root = mkdtempSync(join(tmpdir(), 'dravion-dsh-startup-'));
+   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAS0lEQVR4nO3PMQ0AMAgAMIRNCfcczMuEoQgLPHxNaqBx/l1V+VaFgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgMBUAxwv/vE+S8y0AAAAAElFTkSuQmCC', 'base64');
+-  let available = true;
++  let unavailableServer;
+   const server = createServer(async (request, response) => {
+     if (request.headers.authorization !== 'Bearer startup-fixture-lease') { response.writeHead(401); response.end(); return; }
+     let data = ''; for await (const chunk of request) data += chunk;
+@@ -47,7 +47,7 @@
+     if (rpc.id === undefined) { response.writeHead(202); response.end(); return; }
+     const result = rpc.method === 'initialize'
+       ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
+-      : rpc.method === 'tools/list' ? { tools: available ? [{ name: 'article', inputSchema: { type: 'object', properties: {} } }] : [] }
++      : rpc.method === 'tools/list' ? { tools: request.url !== `/mcp/${unavailableServer}` ? [{ name: 'article', inputSchema: { type: 'object', properties: {} } }] : [] }
+       : { content: [{ type: 'text', text: 'REAL_LOCAL_ARTICLE' }] };
+     response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+   });
+@@ -62,13 +62,14 @@
+         config: { preset: 'relay-read-only', cwd: root, session: resume ? 'session-dravion-tool-proof' : '', tools: true } }] },
+       { id: 'headless-runner', disabled: true },
+       { insert: [{ id: 'dravion-tools-probe', name: fileURLToPath(new URL('./Fixtures/dsh-tools-probe.mjs', import.meta.url)),
+-        inject: ['headlessStartup', 'relayRoleBoundary', 'agents', 'tools', 'llm', 'attachments', 'permissionPresets'], config: { cwd: root, image, resume } }] },
++        inject: ['headlessStartup', 'relayRoleBoundary', 'agents', 'tools', 'llm', 'attachments', 'permissionPresets'], config: { cwd: root, image, resume,
++          serverNames: ['dravion_browser', 'dravion_capabilities', 'dravion_media'] } }] },
+     ]));
+     const child = spawn('/bin/sh', [process.env.DRAVION_DSH_CLI, '--profile', 'headless', '--patch', overlay, '--json', 'offline tool probe'], {
+       cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+       env: { PATH: process.env.PATH, DSH_HOME: join(root, 'home'), AGENTS_HOME: join(root, 'agents'),
+-        DRAVION_TOOL_ACCESS: JSON.stringify([{ serverName: 'dravion_browser', endpoint: `http://127.0.0.1:${server.address().port}/mcp`,
+-          token: 'startup-fixture-lease', names: ['article'] }]) },
++        DRAVION_TOOL_ACCESS: JSON.stringify(['dravion_browser', 'dravion_capabilities', 'dravion_media'].map(serverName => ({
++          serverName, endpoint: `http://127.0.0.1:${server.address().port}/mcp/${serverName}`, token: 'startup-fixture-lease', names: ['article'] }))) },
+     });
+     let stdout = '', stderr = '';
+     child.stdout.on('data', value => stdout += value); child.stderr.on('data', value => stderr += value);
+@@ -84,17 +85,19 @@
+       assert.equal(result.code, 0, JSON.stringify(result));
+       const rows = result.stdout.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
+       assert.ok(rows.some(row => row.type === 'dravion_probe' && row.resumed === resume && row.noModelCall));
++      assert.deepEqual(rows.find(row => row.type === 'dravion_probe').serverNames, ['dravion_browser', 'dravion_capabilities', 'dravion_media']);
+       const received = rows.find(row => row.type === 'dravion_tool_images');
+       assert.ok(received?.images?.length, result.stdout);
+       assert.equal(received.callId, 'image-1'); assert.equal(received.images[0].width, 64); assert.equal(received.images[0].height, 48);
+       assert.equal(received.images[0].sha256, rows.find(row => row.type === 'dravion_probe').sha256);
+     }
+-    available = false;
+-    const rejected = await run(true);
+-    assert.equal(rejected.code, 1, JSON.stringify(rejected));
+-    assert.equal(rejected.signal, null);
+-    assert.ok(!rejected.stdout.includes('"type":"dravion_probe"'));
+-    assert.match(rejected.stderr, /did not provide article/);
++    for (unavailableServer of ['dravion_browser', 'dravion_capabilities', 'dravion_media']) {
++      const rejected = await run(true);
++      assert.equal(rejected.code, 1, JSON.stringify(rejected));
++      assert.equal(rejected.signal, null);
++      assert.ok(!rejected.stdout.includes('"type":"dravion_probe"'));
++      assert.match(rejected.stderr, new RegExp(`${unavailableServer} did not provide article`));
++    }
+   } finally {
+     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+     rmSync(root, { recursive: true, force: true });
+@@ -103,7 +106,8 @@
+ 
+ test('browser startup requires the advertised tools and propagates connection failure', async () => {
+   const access = { serverName: 'dravion_browser', endpoint: 'http://127.0.0.1:1234/mcp', token: 'test-only', names: ['article', 'learning_status'] };
+-  const ctx = { tools: { get: name => name.endsWith('__article') } };
++  const ctx = { tools: { get: name => name.endsWith('__article') },
++    plugin(plugin) { return plugin.apply({ tools: this.tools }); } };
+   const client = { Config: value => value, apply: async (_ctx, config) => {
+     assert.equal(config.failOnStartupError, true); assert.equal(config.reconnect.enabled, false);
+     assert.equal(config.headers.Authorization, 'Bearer test-only');
+@@ -152,7 +156,7 @@
+     valid = false;
+     await assert.rejects(tool.execute({}, { signal: AbortSignal.timeout(5000) }));
+   } finally {
+-    try { await ctx.fiber.dispose(); }
++    try { await ctx.fiber.dispose(); assert.equal(registry.size, 0, 'all three owned MCP registrations are removed on disposal'); }
+     finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+   }
+ });
+--- before/platforms/desktop/Tests/Fixtures/dsh-tools-probe.mjs
++++ platforms/desktop/Tests/Fixtures/dsh-tools-probe.mjs
+@@ -27,8 +27,10 @@
+     assert.equal(result.isError, false, JSON.stringify(result));
+     return result;
+   };
+-  const article = await run('mcp__dravion_browser__article', {}, 'article-1');
+-  assert.ok(article.content.some(block => block.type === 'text' && block.text.includes('REAL_LOCAL_ARTICLE')));
++  for (const serverName of config.serverNames) {
++    const article = await run(`mcp__${serverName}__article`, {}, `article-${serverName}`);
++    assert.ok(article.content.some(block => block.type === 'text' && block.text.includes('REAL_LOCAL_ARTICLE')));
++  }
+   const result = await run('read_image', { file_path: config.image }, 'image-1');
+   const ref = result.content.find(block => block.type === 'image')?.attachment;
+   assert.ok(ref, 'read_image returned actual durable pixels');
+@@ -37,6 +39,6 @@
+   writeFileSync(config.image, 'original changed after the tool returned');
+   assert.equal(createHash('sha256').update(readFileSync(retained)).digest('hex'), hash);
+   process.stdout.write(JSON.stringify({ type: 'dravion_probe', resumed: config.resume, actualImage: true,
+-    width: ref.width, height: ref.height, sha256: hash, noModelCall: true, leaseRemovedFromEnvironment: true }) + '\n');
++    width: ref.width, height: ref.height, sha256: hash, serverNames: config.serverNames, noModelCall: true, leaseRemovedFromEnvironment: true }) + '\n');
+   ctx.get('appExit')(0);
+ }

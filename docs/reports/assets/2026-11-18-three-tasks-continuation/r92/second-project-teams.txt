@@ -1,0 +1,62 @@
+
+> @dravion/desktop-client@0.1.0 test
+> vitest run --config vitest.config.ts test/workspace-project-teams.test.ts --reporter=verbose
+
+
+ RUN  v5.0.5 /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+
+ ✓ test/workspace-project-teams.test.ts > completes two collaborators and one summary through normal chat and MCP, including replay 290ms
+ ✓ test/workspace-project-teams.test.ts > completes two collaborators and one summary through normal chat and declaration, including replay 145ms
+ ✓ test/workspace-project-teams.test.ts > keeps the original allowlist and count after settings expand; rejects self, private Bot and a third invite 61ms
+ ✓ test/workspace-project-teams.test.ts > keeps the stop gate after group stop even if an active collaborator returns success 88ms
+ ✓ test/workspace-project-teams.test.ts > keeps the stop gate after turn interrupt even if an active collaborator returns success 88ms
+ ✓ test/workspace-project-teams.test.ts > keeps the stop gate after remove invitee even if an active collaborator returns success 86ms
+ ✓ test/workspace-project-teams.test.ts > keeps the stop gate after disable teams even if an active collaborator returns success 84ms
+ ✓ test/workspace-project-teams.test.ts > keeps the stop gate after owner permission even if an active collaborator returns success 1059ms
+ ✓ test/workspace-project-teams.test.ts > keeps the stop gate after group membership even if an active collaborator returns success 1070ms
+ × test/workspace-project-teams.test.ts > retains an unconfirmed external call and the project lock across restart until explicit confirmation 101ms
+   → expected { …(11) } to match object { active: false, …(2) }
+(8 matching properties omitted from actual)
+ ✓ test/workspace-project-teams.test.ts > requires verified read access for invitees and checks it again at launch 76ms
+ ✓ test/workspace-project-teams.test.ts > rejects recursive declarations from members and the summary without creating another group 135ms
+ ✓ test/workspace-project-teams.test.ts > prompts for a project without granting a lease or creating a group from an unbound chat 103ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  test/workspace-project-teams.test.ts > retains an unconfirmed external call and the project lock across restart until explicit confirmation
+AssertionError: expected { …(11) } to match object { active: false, …(2) }
+(8 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  {
+    "active": false,
+    "awaitingConfirmation": false,
+-   "callsUsed": 2,
++   "callsUsed": 1,
+  }
+
+ ❯ test/workspace-project-teams.test.ts:209:23
+    207|   await f.runtime.request("chat.confirmStopped", { assignmentID: membe…
+    208|   expect((await f.agent.call(2)).work.assignmentID).toBe(queued.assign…
+    209|   expect(f.runs()[0]).toMatchObject({ active: false, awaitingConfirmat…
+       |                       ^
+    210| });
+    211|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 12 passed (13)
+   Start at  22:22:43
+   Duration  3.86s (tests 91%, import 6%, transform 3%)
+
+npm error Lifecycle script `test` failed with error:
+npm error code 1
+npm error path /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+npm error workspace @dravion/desktop-client@0.1.0
+npm error location /Users/dragonfly/codeproject/Dravion/apps/desktop-client
+npm error command failed
+npm error command sh -c vitest run --config vitest.config.ts test/workspace-project-teams.test.ts --reporter=verbose

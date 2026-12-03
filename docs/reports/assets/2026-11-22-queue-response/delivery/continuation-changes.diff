@@ -1,0 +1,303 @@
+--- a/apps/desktop-client/scripts/smoke-model-picker.mjs
++++ b/apps/desktop-client/scripts/smoke-model-picker.mjs
+@@ -84,42 +84,45 @@
+     if (checkUsage) await picker.locator("[data-usage-menu]").waitFor();
+   };
+   const metrics = [];
+-  const effort = page.getByRole("button", { name: "选择思考等级", exact: true });
+-  const effortPanel = page.getByRole("dialog", { name: "思考等级", exact: true });
++  const effortPanel = sources.getByRole("group", { name: "推理强度", exact: true });
++  const labels = { default: "默认", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大", ultra: "ultra" };
++  const effort = value => effortPanel.getByRole("button", { name: labels[value], exact: true });
++  const chooseEffort = value => effort(value).click();
+   const waitEffort = value => until(snapshot, state => state.state.roles.find(item => item.id === role.id)?.effort === value, "思考等级保存：" + value);
+-  await effort.click(); await effortPanel.waitFor();
+-  assert.deepEqual(await effortPanel.getByRole("group", { name: "可用思考等级" }).getByRole("button").allTextContents(), ["low", "high"]);
+-  await effortPanel.getByRole("button", { name: "刷新思考等级目录", exact: true }).click();
+-  await until(() => effortPanel.getByRole("group", { name: "可用思考等级" }).getByRole("button").allTextContents(), values => values.length === 6, "原生六档目录刷新");
+-  assert.deepEqual(await effortPanel.getByRole("group", { name: "可用思考等级" }).getByRole("button").allTextContents(), ["low", "medium", "high", "xhigh", "max", "ultra"]);
+-  const slider = effortPanel.getByRole("slider", { name: "思考等级档位" });
+-  await slider.focus(); await slider.press("ArrowRight"); await waitEffort("xhigh");
+-  await slider.press("End"); await waitEffort("ultra");
+-  await effortPanel.getByRole("button", { name: "恢复默认", exact: true }).click(); await waitEffort("default");
+-  assert.match(await effortPanel.innerText(), /由客户端决定/);
+-  await effortPanel.getByRole("button", { name: "max", exact: true }).click(); await waitEffort("max");
+-  await page.screenshot({ path: join(output, "effort-popover-light.png"), animations: "disabled" });
+-  await page.keyboard.press("Escape"); await effortPanel.waitFor({ state: "hidden" });
+-  assert.equal(await effort.evaluate(node => node === document.activeElement), true);
+-  await page.reload(); await effort.waitFor(); assert.match(await effort.innerText(), /max/);
+-  await effort.click(); await effortPanel.waitFor();
+-  assert.equal(await effortPanel.getByRole("button", { name: "max", exact: true }).getAttribute("aria-pressed"), "true");
++  const nativeTrace = async () => (await readFile(nativeFixture.replace(/\.py$/, ".jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
++  await open(); await effortPanel.waitFor();
++  await until(() => effortPanel.getByRole("button").allTextContents(), values => values.length === 7, "原生六档与默认入口");
++  assert.deepEqual(await effortPanel.getByRole("button").allTextContents(), Object.values(labels));
++  const refreshes = (await nativeTrace()).filter(row => row.method === "model/list").length;
++  await sources.getByRole("button", { name: "刷新模型目录", exact: true }).click();
++  await until(async () => (await nativeTrace()).filter(row => row.method === "model/list").length,
++    count => count === refreshes + 1, "统一菜单刷新原生思考等级");
++  await effort("xhigh").focus(); await effort("xhigh").press("Space");
++  assert.equal(await effort("xhigh").getAttribute("aria-pressed"), "true");
++  assert.equal((await snapshot()).state.roles.find(item => item.id === role.id).effort, "high");
++  await apply.click(); await waitEffort("xhigh");
++  await open(); await chooseEffort("default"); await apply.click(); await waitEffort("default");
++  await open(); await chooseEffort("max"); await apply.click(); await waitEffort("max");
++  await page.reload(); await model.waitFor(); assert.match(await model.innerText(), /· Max/);
++  await open();
++  assert.equal(await effort("max").getAttribute("aria-pressed"), "true");
++  await page.screenshot({ path: join(output, "model-effort-light.png"), animations: "disabled" });
+   await page.keyboard.press("Escape");
++  await picker.waitFor({ state: "hidden" });
++  assert.equal(await model.evaluate(node => node === document.activeElement), true);
+   await page.getByRole("button", { name: "应用设置", exact: true }).click();
+   await page.getByRole("radio", { name: "深色", exact: true }).click(); await page.keyboard.press("Escape");
+   await page.setViewportSize({ width: 760, height: 640 });
+-  await effort.click(); await effortPanel.waitFor();
+-  const sliderBox = await slider.boundingBox();
+-  await slider.click({ position: { x: sliderBox.width - 8, y: sliderBox.height / 2 } }); await waitEffort("ultra");
+-  const effortBounds = await effortPanel.boundingBox();
++  await open(); await chooseEffort("ultra");
++  const effortBounds = await picker.boundingBox();
+   assert.ok(effortBounds.x >= 7 && effortBounds.x + effortBounds.width <= 753 && effortBounds.y >= 7 && effortBounds.y + effortBounds.height <= 633);
+-  await page.screenshot({ path: join(output, "effort-popover-dark-narrow.png"), animations: "disabled" });
+-  await effortPanel.getByRole("button", { name: "high", exact: true }).click(); await waitEffort("high");
+-  await page.keyboard.press("Escape");
++  await page.screenshot({ path: join(output, "model-effort-dark-narrow.png"), animations: "disabled" });
++  await apply.click(); await waitEffort("ultra");
++  await open(); await chooseEffort("high"); await apply.click(); await waitEffort("high");
+   await page.getByRole("button", { name: "应用设置", exact: true }).click();
+   await page.getByRole("radio", { name: "浅色", exact: true }).click(); await page.keyboard.press("Escape");
+-  const trace = (await readFile(nativeFixture.replace(/\.py$/, ".jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+-  assert.deepEqual(trace.filter(row => row.method).map(row => row.method), ["initialize", "initialized", "model/list"]);
++  const trace = await nativeTrace();
++  assert.deepEqual(trace.filter(row => row.method).map(row => row.method), Array.from({ length: refreshes + 1 }, () => ["initialize", "initialized", "model/list"]).flat());
+   await writeFile(join(output, "effort-native-refresh.json"), JSON.stringify({ fixture: true, usedRealModel: false, trace }, null, 2) + "\n");
+   const measure = async name => {
+     await picker.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+@@ -129,6 +132,7 @@
+       const button = rect(apply), selected = element.querySelector('[data-source-model][aria-pressed="true"]');
+       return { viewport: { width: innerWidth, height: innerHeight }, menu: rect(element), list: rect(list), footer: rect(footer), button,
+         selected: selected ? rect(selected) : null,
++        modelRowHeight: element.querySelector("[data-source-model]")?.getBoundingClientRect().height ?? 0,
+         scrollHeight: list.scrollHeight, scrollTop: list.scrollTop, applyHit: apply.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2)),
+         horizontalOverflow: element.scrollWidth > element.clientWidth, usage: !!element.querySelector("[data-usage-menu]"), connections: element.querySelector('[aria-label="模型连接"]').options.length };
+     });
+@@ -139,7 +143,9 @@
+     assert.ok(value.menu.x >= 7 && value.menu.right <= value.viewport.width - 7);
+     assert.ok(value.button.bottom <= value.menu.bottom && value.applyHit);
+     assert.equal(value.horizontalOverflow, false);
+-    assert.ok(value.list.height >= (value.viewport.height >= 900 ? 280 : 136), JSON.stringify(value));
++    assert.ok(value.modelRowHeight > 0 && value.list.height >= 136, JSON.stringify(value));
++    const minimumVisibleRows = value.viewport.height >= 900 ? 4 : 2;
++    assert.ok(value.list.height >= minimumVisibleRows * value.modelRowHeight, JSON.stringify(value));
+     assert.ok(value.list.bottom <= value.footer.y + 1, JSON.stringify(value));
+     assert.equal(value.usage, true); assert.ok(value.connections >= 2);
+     if (value.selected) assert.ok(value.selected.y >= value.list.y && value.selected.bottom <= value.list.bottom, JSON.stringify(value));
+@@ -176,14 +182,14 @@
+     await open(); await measure(appearance === "浅色" ? "small-light" : "small-dark");
+     await search.fill("catalog-24"); await search.press("Enter");
+     assert.equal(await last.getAttribute("aria-pressed"), "true");
+-    await sources.getByLabel("思考等级", { exact: true }).selectOption("low");
++    await chooseEffort("low");
+     assert.equal(await apply.isEnabled(), true);
+     await search.press("Escape"); await page.keyboard.press("Escape");
+   }
+   await open();
+   await sources.getByLabel("模型连接", { exact: true }).selectOption("codex-extra");
+   await search.fill("catalog-06"); await search.press("Enter");
+-  await sources.getByLabel("思考等级", { exact: true }).selectOption("low");
++  await chooseEffort("low");
+   await apply.click();
+   await until(snapshot, state => {
+     const selected = state.state.roles.find(item => item.id === role.id);
+@@ -201,7 +207,7 @@
+     "接口新增模型完整显示");
+   await page.screenshot({ path: join(output, "supplier-api-dark.png"), animations: "disabled" });
+   await remote.click();
+-  await sources.getByLabel("思考等级", { exact: true }).selectOption("default");
++  await chooseEffort("default");
+   await apply.click();
+   await until(snapshot, state => {
+     const selected = state.state.roles.find(item => item.id === role.id);
+@@ -221,9 +227,9 @@
+   try { assert.equal(db.prepare("SELECT id FROM providers WHERE app_type = ? AND is_current = ?").get("codex", 1).id, "first"); }
+   finally { db.close(); }
+   const checks = ["usage and multiple connections leave a usable scrollable model list", "last model is reachable by wheel and click; Apply stays visible",
+-    "independent effort popover refreshes native supplier metadata with six reported levels and no model call",
+-    "keyboard, slider click, default reset and reload persist the exact effort; Escape restores focus",
+-    "effort popover stays within light/dark and 760×640 window bounds",
++    "the shared menu refreshes native supplier metadata with six reported levels and no model call",
++    "keyboard stages an effort without saving; explicit Apply, default reset and reload preserve the exact effort; Escape restores focus",
++    "the shared model and effort menu stays within light/dark and 760×640 window bounds",
+     "selected model restores after reload and scrolls into view", "search Enter stages the matching model and explicit Apply persists it",
+     "empty search results cannot apply; Escape clears search before closing", "light/dark and 900×640 windows retain usable model and effort controls",
+     "connection dropdown, model and effort apply together", "CCS global selection remains unchanged"];
+--- a/docs/milestones/U-universal-desktop.md
++++ b/docs/milestones/U-universal-desktop.md
+@@ -1,4 +1,24 @@
+ # U 统一桌面客户端
++
++<a id="manual-chat-response-20261122"></a>
++
++## 2026-11-23 手动聊天队列响应与模型目录续接完成
++
++完成 R29／R78／R82／R96、ADR-074。原故障由员工工作日排班阻挡手动发送，同时队列没有显示宿主已有的等待原因造成。用户发起的聊天、派发及任务对话共用来源判定，在原执行准入中只跳过员工排班；模型时段、身份、权限、并发和未知调用保护继续生效。后台工作继续按排班执行，原记忆、学习与项目上下文保留。队列沿用宿主等待原因，保留编辑、删除及停止后继续。
++
++本地代理补充连接提前关闭的完成处理；原生 SystemHost 将模型目录、刷新、连接探测及脱敏配置的读取边界集中为 connectionConfiguration，仅解码连接配置，避免 Workspace 时段记录与旧业务状态解码冲突。未新增状态真相源或静默替代。
++
++原定向测试为运行时 27 项／4.473 秒、内核 14 项／1.071 秒、队列 UI 20 项／1.165 秒，记忆学习翻译 95 项／6.244 秒，聊天前端 403 项／3.574 秒。原生工作区配置边界 10 项／34.175 秒、代理关闭 7 项／0.858 秒通过；命令和输出见 [交付报告](../reports/2026-11-22-queue-response.md)及其专项回执，各进程组硬超时 60 秒。
++
++用户点击 DeepSeek 原工作“立即工作”后确认“已点击，收到回复”。只读检查同一原工作为 settled／idle／ended／succeeded，一条用户消息、一条有内容的员工回复，未取消或重发；仅保存标识摘要和计数，见 [原消息完成](../reports/assets/2026-11-22-queue-response/original-queued-work-completed.json)。
++
++正式应用 0.1.0／20261123111209 已安装，严格深度签名通过，ASAR 为 `7a90ff14e2564ea71c5ea340017cee2e3d88f5dab17c7d19fb52e717f3e4e07c`，原生宿主为 `26bd4e4fee01255ddd84aa0cb2df2b8b06768d45c452b184d7d59a74542e96b5`。共同安装前后 360 条消息、160 项分工及配置、知识、附件摘要一致，主程序和原生宿主启动通过，见 [共同安装](../reports/assets/2026-11-22-queue-response/delivery/installation-shared.json)和 [本轮身份复核](../reports/assets/2026-11-22-queue-response/delivery/installed-package.json)。
++
++同一受测签名构建的队列窗口 10 项已通过，24.300 秒，无真实模型调用；保留原记录而未重复运行，见 [归档依据](../reports/assets/2026-11-22-queue-response/delivery/queue-evidence-reuse.json)。原排班外连续发送、模型时段限制、浅深色等待原因、重载及同一请求继续均通过。实际原消息的回复证据与合成窗口测试分开保存。
++
++本轮修正过时的独立等级控件验收，改测统一菜单的等级按钮和显式应用。当前安装版完成 18 项窗口检查，16.718 秒：原生六档和默认等级、键盘暂存、应用与重载、25 个模型分页、接口新增模型、带 Workspace 时段记录刷新、连接切换、浅深色与 760×640／900×640 窗口均通过，CCS 全局选择未变，无真实推理。列表按大窗口四行、小窗口两行的可用空间验证，仍检查末项滚动、选中项完整可见、应用按钮可点及无溢出。最初错误文案和旧几何阈值的失败证据保留，见 [最终窗口结果](../reports/assets/2026-11-22-queue-response/delivery/model-picker/result.json)与 [几何测量](../reports/assets/2026-11-22-queue-response/delivery/model-picker/model-picker-geometry.json)。
++
++最终 `npm run verify` 全链通过，127 个测试文件通过、3 个跳过，1,663 项测试通过、10 项跳过，34.472 秒，进程组硬超时 60 秒，见 [最终回执](../reports/assets/2026-11-22-queue-response/delivery/repository-final.json)。安装构建的 4,116 个输入中，本次只更改不入包的 smoke-model-picker.mjs，其余 4,115 个不变，没有再次重装。所有本轮隔离应用正常退出、夹具和调试端口关闭，见 [源码保留](../reports/assets/2026-11-22-queue-response/delivery/source-preservation.json)、[续接差异](../reports/assets/2026-11-22-queue-response/delivery/continuation-changes.diff)和 [清理](../reports/assets/2026-11-22-queue-response/delivery/cleanup-final.json)。
+ 
+ <a id="deepseek-streaming-translation-20261122"></a>
+ 
+@@ -2785,10 +2805,10 @@
+ 
+ 签名包再次以 Workspace、真实 Electron／Swift 和隔离元数据接口完成 17 项窗口检查，源码、脚本和可执行文件指纹在验收期间未变，见 [包内回执](../reports/assets/2026-11-22-provider-model-catalog/packaged-window/result.json)及 [清理](../reports/assets/2026-11-22-provider-model-catalog/packaged-window/fixture-cleanup.json)。
+ 
+-构建前预检为 Workspace、338 条消息、149 项分工、activeOrUnconfirmed=0、databaseQuickCheck=ok。打包期间 02:17 新增一项 queued／idle 分工及 pending effect，安装器因 activeOrUnconfirmed=2 在应用替换前停止，没有写入安装状态或动业务数据。用户随后明确选择保留工作、等结束再安装；现按此授权只读等待。原始 [预检](../reports/assets/2026-11-22-provider-model-catalog/installation-preflight.json)、[安装保护输出](../reports/assets/2026-11-22-provider-model-catalog/installation-run.log)与 [等待](../reports/assets/2026-11-22-provider-model-catalog/installation-wait.jsonl)保留，不将候选构建写成已安装。
++构建前预检为 Workspace、338 条消息、149 项分工、activeOrUnconfirmed=0、databaseQuickCheck=ok。打包期间 02:17 新增一项 queued／idle 分工及 pending effect，安装器因 activeOrUnconfirmed=2 在应用替换前停止，没有写入安装状态或动业务数据。用户随后明确选择保留工作、等结束再安装；当时按此授权只读等待。原始 [预检](../reports/assets/2026-11-22-provider-model-catalog/installation-preflight.json)、[安装保护输出](../reports/assets/2026-11-22-provider-model-catalog/installation-run.log)与 [等待](../reports/assets/2026-11-22-provider-model-catalog/installation-wait.jsonl)保留，旧候选未作为最终交付安装。
+ 
+ 11 月 22 日上午继续时，正式应用已退出，正常打开旧版后原队列仍为 queued／idle。只读检查宿主 work:blocked 记录，并复用 workHoursPermit 计算，确认门控来自员工工作时间：周一至周五 09:00–18:00（Asia/Shanghai），下一次可接单为 2026-11-23 09:00。原工作及排班未改，见 [等待原因回执](../reports/assets/2026-11-22-provider-model-catalog/installation-wait-diagnosis.json)。安装输入的 4,110 个文件再次比对全部一致；最终 [本轮源码差异](../reports/assets/2026-11-22-provider-model-catalog/task-changes.diff)与 [摘要](../reports/assets/2026-11-22-provider-model-catalog/source-change-review.json)已补入两个新增文件及最后的滚动定位／整行断言。
+ 
+-本轮在构建临时目录启动安装续接进程，等待原 installation-ready-preflight.json 成功回执后执行同一 install-verified-macos.py 命令，未修改冻结的产品或 scripts 输入。原只读等待超过 90 秒不更新则显式停止；安装器仍重新检查实时任务、源码、包身份和签名，数据对比及正式进程验证通过后才记录成功。[续接回执](../reports/assets/2026-11-22-provider-model-catalog/installation-continuation.json)保存命令与状态，当前仍等待，不宣称正式安装完成。
+-
+-交付入口为 [供应商模型目录修复报告](../reports/2026-11-22-provider-model-catalog.md)。正式应用替换将在原工作自然结束且安装保护通过后继续；本轮没有取消任务、提交、推送或恢复本地推理模型。
++当时在构建临时目录启动安装续接进程，等待原 installation-ready-preflight.json 成功回执后执行同一 install-verified-macos.py 命令，未修改冻结的产品或 scripts 输入。原只读等待超过 90 秒不更新则显式停止；安装器仍检查实时任务、源码、包身份和签名。[旧续接回执](../reports/assets/2026-11-22-provider-model-catalog/installation-continuation.json)保留当时的命令与等待状态，之后已由队列修复交付流程接替。
++
++11 月 23 日续接完成：原排队消息成功结束，供应商模型目录修复已包含在正式安装的 0.1.0／20261123111209 中。当前安装版 18 项统一菜单验收与最终整库检查通过，安装前后数据摘要一致，完整身份、窗口和来源保留记录见 [手动聊天完成记录](#manual-chat-response-20261122)。交付入口为 [供应商模型目录修复报告](../reports/2026-11-22-provider-model-catalog.md)。没有取消或重发原工作、提交、推送或恢复本地推理模型。
+--- a/docs/reports/2026-11-22-provider-model-catalog.md
++++ b/docs/reports/2026-11-22-provider-model-catalog.md
+@@ -1,11 +1,12 @@
+ # U 供应商模型目录修复报告
+ 
+ 日期：2026-11-22
++续接交付：2026-11-23
+ 范围：R67／R82／R88／R96；macOS 通用桌面的输入框模型菜单。
+ 
+ ## 1. 一句话结论
+ 
+-模型菜单已改为按供应商接口获取目录，签名安装包已通过窗口验收。按你的选择，现有排队工作保留，正式应用等工作结束后再更新。
++模型菜单已按供应商接口获取目录，并随队列响应修复安装。原排队工作已收到回复，当前安装版的统一模型菜单验收通过。
+ 
+ ## 2. 做完了什么
+ 
+@@ -19,11 +20,7 @@
+ 
+ 部分真实供应商尚不能读取完整接口目录。Agent Router 返回 HTTP 401，AI INPUT 返回 HTTP 403，xsj-1000 出现 TLS 连接失败（-1200）；本轮没有改用其他凭据或降低 TLS 校验。需要供应商侧确认模型目录接口的访问条件，或修复对应网络连接后，从菜单刷新。
+ 
+-正式应用尚未替换。打包期间新增的一项排队工作及其 pending 操作使安装保护检查为 2；安装器在替换前停止，应用和数据未动。用户选择保留该工作、等结束再安装，当前继续只读等待，不取消或重发。
+-
+-11 月 22 日上午继续检查时，正式应用已退出，现已正常打开旧版。宿主明确记录等待员工工作时间；该员工设置为周一至周五 09:00–18:00，下一次可接单时间是 11 月 23 日 09:00（Asia/Shanghai）。原队列和排班保持，安装继续等待。
+-
+-续接程序已运行，等待原只读预检通过后调用已有安装器，再次核对实时任务状态、构建输入和签名。检查失败会停止并留回执；通过后替换应用、重新打开并核对业务数据。当前状态见 [安装续接回执](assets/2026-11-22-provider-model-catalog/installation-continuation.json)。
++此前安装保护曾因原排队工作停止替换，用户选择保留工作。之后查明员工排班误挡手动聊天，修复与继续执行见 [队列响应报告](2026-11-22-queue-response.md)。原消息成功结束后，正式应用已通过受控安装；此前候选包和安装等待记录仅作历史证据，不再是当前待办。
+ 
+ ## 4. 证据
+ 
+@@ -36,20 +33,23 @@
+ | 菜单、等级与原控件 | 103 项通过，1.574 秒 | [回执](assets/2026-11-22-provider-model-catalog/ui-release-inputs/result.json) |
+ | 整库 verify 链 | 1,623 项通过，1 项既有跳过 | [完整回执](assets/2026-11-22-provider-model-catalog/repository-final/verification.json) |
+ | 实际窗口 | 开发版与签名包各 17 项通过 | [包内验收](assets/2026-11-22-provider-model-catalog/packaged-window/result.json) |
++| 当前安装版统一菜单 | 18 项通过，16.718 秒 | [续接验收](assets/2026-11-22-queue-response/delivery/model-picker/result.json) |
+ 
+ DeepSeeklglg 接口实测返回 2 个模型，含 1 个配置中没有的新模型；保留 1 个配置模型后，共 3 个有效选择，读取用时 0.162 秒。其他三家接口的失败原因也如实保存，均未改变 CCS 全局选择，见 [DeepSeek 结果](assets/2026-11-22-provider-model-catalog/real-deepseek-final/results.json)及 [Codex 供应商结果](assets/2026-11-22-provider-model-catalog/real-codex-final/results.json)。
+ 
+-安装包为 0.1.0／20261122021754，严格签名通过，4,110 个输入构建前后一致，用时 395.196 秒。归档 SHA-256 为 6e17cf71da538afb98140e720856faa304efd345be7b65cd3fe37b4e923fb0bb，原生宿主为 f0042594e8028917190277dc2b86433ecd3db34d9cbedfb936da3261318756f4；见 [构建回执](assets/2026-11-22-provider-model-catalog/package/build.json)。候选包位于 `.build/releases/provider-model-catalog-20261122/mac-arm64/Dravion.app`，随构建目录清理；永久证据保存在本报告目录。
++此前候选包 0.1.0／20261122021754 的严格签名、4,110 个稳定输入及 395.196 秒构建记录保留在 [历史构建回执](assets/2026-11-22-provider-model-catalog/package/build.json)，该候选没有作为最终交付安装。
+ 
+-以下图像来自签名候选包、真实 Electron 窗口和隔离接口。它们证明没有预填模型的供应商可以读取并保存接口模型，不代表截图中的合成供应商拥有真实账户。
++当前安装为 0.1.0／20261123111209，严格签名与受测包身份核对通过；安装前后 360 条消息、160 项分工、配置、知识库及附件摘要一致，见 [当前包身份](assets/2026-11-22-queue-response/delivery/installed-package.json)和 [共同安装记录](assets/2026-11-22-queue-response/delivery/installation-shared.json)。最新整库检查 1,663 项通过、10 项跳过，见 [续接回执](assets/2026-11-22-queue-response/delivery/repository-final.json)。
+ 
+-![浅色接口模型及保存结果](assets/2026-11-22-provider-model-catalog/packaged-window/supplier-api-light.png)
++以下图像来自当前安装版、真实 Electron 窗口和隔离接口。它们证明没有预填模型的供应商可以读取并保存接口模型，不代表截图中的合成供应商拥有真实账户。
+ 
+-![深色接口模型完整显示](assets/2026-11-22-provider-model-catalog/packaged-window/supplier-api-dark.png)
++![浅色接口模型及保存结果](assets/2026-11-22-queue-response/delivery/model-picker/supplier-api-light.png)
+ 
+-本次所有验收窗口、接口与执行器均关闭，见 [清理回执](assets/2026-11-22-provider-model-catalog/packaged-window/fixture-cleanup.json)。首次窗口脚本错误与架构库存失败记录保留，修正后验收通过。安装等待记录见 [安装输出](assets/2026-11-22-provider-model-catalog/installation-run.log)与 [只读等待](assets/2026-11-22-provider-model-catalog/installation-wait.jsonl)。
++![深色接口模型完整显示](assets/2026-11-22-queue-response/delivery/model-picker/supplier-api-dark.png)
+ 
+-只读复核的排队状态和下一次工作时间见 [等待原因](assets/2026-11-22-provider-model-catalog/installation-wait-diagnosis.json)。[最终代码差异](assets/2026-11-22-provider-model-catalog/task-changes.diff)以本轮开始时的文件快照为基准，包含 21 个已有文件的改动和 2 个新源码文件；[差异摘要](assets/2026-11-22-provider-model-catalog/source-change-review.json)保留对应指纹，排除本轮之前已有的其他工作。
++本次所有验收窗口、接口与执行器均关闭，见 [最终清理核对](assets/2026-11-22-queue-response/delivery/cleanup-final.json)。首次窗口脚本错误与架构库存失败记录保留，修正后验收通过。历史安装保护记录见 [安装输出](assets/2026-11-22-provider-model-catalog/installation-run.log)与 [当时的只读等待](assets/2026-11-22-provider-model-catalog/installation-wait.jsonl)。
++
++当时只读复核的排队状态和下一次工作时间见 [等待原因](assets/2026-11-22-provider-model-catalog/installation-wait-diagnosis.json)，原消息的最终状态见 [成功结束回执](assets/2026-11-22-queue-response/original-queued-work-completed.json)。[原修复代码差异](assets/2026-11-22-provider-model-catalog/task-changes.diff)以当时文件快照为基准，包含 21 个已有文件的改动和 2 个新源码文件；[差异摘要](assets/2026-11-22-provider-model-catalog/source-change-review.json)保留对应指纹。
+ 
+ ## 6. 怎么自己复核
+ 
+--- a/docs/reports/2026-11-22-queue-response.md
++++ b/docs/reports/2026-11-22-queue-response.md
+@@ -1,11 +1,12 @@
+ # U 手动聊天队列响应修复报告
+ 
+ 日期：2026-11-22
++续接交付：2026-11-23
+ 范围：R29／R78／R82／R96；macOS 通用桌面工作区。
+ 
+ ## 1. 一句话结论
+ 
+-手动聊天已改为立即申请执行，排队卡片也能显示具体原因。自动回归已通过，实际窗口和正式安装核对正在进行。
++手动聊天卡在员工排班的问题已修复并安装，确需等待时会显示具体原因。原排队消息已收到回复，模型目录也已完成安装版验收。
+ 
+ ## 2. 做完了什么
+ 
+@@ -15,9 +16,9 @@
+ 
+ 队列直接显示现有宿主的等待原因，保留原删除、编辑及停止后继续的控制。新来源也接回原记忆、学习、项目协作和会话范围，沿用冻结授权与未确认调用保护。
+ 
+-## 3. 没做完什么
++续接还修复了两处边界问题：本地代理在连接提前关闭时明确结束等待；原生模型目录、刷新及连接探测只解码所需的连接配置，避免工作区时段记录与旧业务状态结构不兼容而阻断目录读取。
+ 
+-实际窗口、原排队消息的继续执行和正式安装尚未结束。此前模型目录候选包的自动安装续接已停止，本次会把两项修复一起验收后安装。
++原 DeepSeek 排队工作由用户点击“立即工作”继续，用户随后确认“已点击，收到回复”。只读核对确认同一工作成功结束，保留一条用户消息和一条有内容的员工回复；执行者没有取消或重发原消息。
+ 
+ ## 4. 证据
+ 
+@@ -30,17 +31,37 @@
+ | 队列控件 | 20 项通过，1.165 秒 | [回执](assets/2026-11-22-queue-response/targeted/queue-ui/result.json) |
+ | 记忆、学习与翻译 | 95 项通过，6.244 秒 | [回执](assets/2026-11-22-queue-response/compatibility/memory-learning-translation/result.json) |
+ | 聊天前端回归 | 403 项通过，3.574 秒 | [回执](assets/2026-11-22-queue-response/compatibility/chat-ui/result.json) |
++| 原生连接配置边界 | 10 项通过，34.175 秒 | [回执](assets/2026-11-22-queue-response/native-configuration-regression/result.json) |
++| 代理提前关闭 | 7 项通过，0.858 秒 | [回执](assets/2026-11-22-queue-response/proxy-close-regression/result.json) |
+ 
+ 任务、协作、历史与原生系统管线另行通过，各进程组硬上限 60 秒，见 [工作区回执](assets/2026-11-22-queue-response/workspace-runs/verification.json)。类型检查通过；初次失败记录保存在 [发送](assets/2026-11-22-queue-response/initial/runtime/result.json)及 [队列控件](assets/2026-11-22-queue-response/initial/queue-ui/result.json)。
+ 
++### 安装版与原消息
++
++正式应用为 0.1.0／20261123111209，严格深度签名及归档、原生宿主摘要核对通过，见 [当前包身份](assets/2026-11-22-queue-response/delivery/installed-package.json)。共同安装前后 360 条消息、160 项分工，以及配置、知识库和附件摘要一致，见 [安装回执](assets/2026-11-22-queue-response/delivery/installation-shared.json)。[原工作完成记录](assets/2026-11-22-queue-response/original-queued-work-completed.json)只保留状态、计数和标识摘要，没有复制聊天正文。
++
++同一签名构建的队列窗口验收共 10 项通过，覆盖排班外连续发送、模型时段门控、具体等待原因、重载保留及原请求继续，使用合成回复，没有真实推理调用。已有记录原样归档，未重复运行，见 [窗口结果](assets/2026-11-22-queue-response/delivery/queue-response/result.json)、[请求记录](assets/2026-11-22-queue-response/delivery/queue-response/queue-response-requests.json)和 [复用依据](assets/2026-11-22-queue-response/delivery/queue-evidence-reuse.json)。
++
++![安装包浅色窗口显示具体等待原因](assets/2026-11-22-queue-response/delivery/queue-response/queue-reason-light.png)
++
++本轮直接对已安装应用完成 18 项模型菜单验收，用时 16.718 秒。统一菜单支持原生六档及默认等级、显式应用、重载保存、分页接口和未预填模型的供应商；包含工作区时段记录时仍能刷新。浅深色、760×640 及 900×640 窗口通过，页面、控制台和 API 异常均为零，见 [结果](assets/2026-11-22-queue-response/delivery/model-picker/result.json)、[几何测量](assets/2026-11-22-queue-response/delivery/model-picker/model-picker-geometry.json)和 [接口请求](assets/2026-11-22-queue-response/delivery/model-picker/supplier-api-requests.json)。
++
++验收脚本此前仍寻找已移除的独立等级控件，本轮改为验证现有统一菜单。两次续接失败分别来自错误的 Max 文案断言和旧的 280px 列表阈值，原始回执保留。当前按完整模型行验证可用空间：大窗口至少四行、小窗口至少两行，并保留末项滚动、选中项可见、按钮可点及无溢出的检查，见 [首次断言](assets/2026-11-22-queue-response/delivery/model-picker-initial.json)和 [布局断言](assets/2026-11-22-queue-response/delivery/model-picker-layout-initial.json)。
++
++最终整库 `npm run verify` 通过，127 个测试文件通过、3 个跳过，1,663 项测试通过、10 项跳过，34.472 秒；边界、类型及其余必需检查均通过，进程组硬超时 60 秒，见 [整库回执](assets/2026-11-22-queue-response/delivery/repository-final.json)。签名构建后仅更改不入包的验收脚本，其他 4,115 个输入不变，无需重复安装，见 [源码保留核对](assets/2026-11-22-queue-response/delivery/source-preservation.json)。
++
++本轮验收的隔离应用均正常退出，夹具目录已删除，调试端口已关闭，见 [清理核对](assets/2026-11-22-queue-response/delivery/cleanup-final.json)。本轮源码与文档变更见 [续接差异](assets/2026-11-22-queue-response/delivery/continuation-changes.diff)，不混入仓库原有的其他未提交工作。
++
+ ## 6. 怎么自己复核
+ 
+-需要本仓库的 Node、Xcode 与已解析依赖。以下命令只使用隔离数据；验证目录应当尚不存在。
++需要本仓库的 Node、Xcode、已解析依赖及上述安装版。窗口验收只使用隔离数据；两个输出目录应当尚不存在，不会向真实聊天发消息。
+ 
+ ```sh
+ cd /Users/dragonfly/codeproject/Dravion
+ python3 scripts/verify-dsh-desktop.py --suite workspace-runs --evidence-dir .build/queue-response-check
+-node node_modules/vitest/vitest.mjs run --config apps/desktop-client/renderer/chat-notices.vitest.config.ts
++DRAVION_SMOKE_BINARY=/Applications/Dravion.app/Contents/MacOS/Dravion DRAVION_SMOKE_OUTPUT="$PWD/.build/queue-window-check" node apps/desktop-client/scripts/smoke-electron.mjs --queue-response
++DRAVION_SMOKE_BINARY=/Applications/Dravion.app/Contents/MacOS/Dravion DRAVION_WORKSPACE_FIXTURE=1 DRAVION_SMOKE_OUTPUT="$PWD/.build/model-menu-check" node apps/desktop-client/scripts/smoke-electron.mjs --model-picker
++npm run verify
+ ```
+ 
+ ## 7. 参考

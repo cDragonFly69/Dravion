@@ -1,0 +1,98 @@
+--- before/platforms/desktop/Sources/Relay/RelayAssistantView.swift
++++ after/platforms/desktop/Sources/Relay/RelayAssistantView.swift
+@@ -214,13 +214,14 @@
+                     .accessibilityLabel("和 \(model.assistantName) 聊天").accessibilityIdentifier("assistant-input")
+                     .modifier(RelayInputHistoryModifier(model: model, scope: "assistant", text: $draft, attachments: $attachments, focused: inputFocused,
+                         seed: { try (host?.assistantMessages() ?? []).filter { $0.authorKind == .user }.map { RelayInputDraft(message: $0.text) } }, showsAttachments: true))
++                    .modifier(RelayComposerSubmitModifier(text: $draft, onSend: send))
+                 HStack(alignment: .bottom, spacing: 10) {
+                     ViewThatFits(in: .horizontal) {
+                         HStack(spacing: 8) { employeeMenu; projectMenu }
+                         VStack(alignment: .leading, spacing: 8) { employeeMenu; projectMenu }
+                     }
+                     Spacer(minLength: 8)
+-                    RelaySendButton(enabled: canSend, size: 34, help: "发送消息（⌘ Return）", action: send)
++                    RelaySendButton(enabled: canSend, size: 34, help: "Enter 发送 · Shift+Enter 换行", action: send)
+                         .keyboardShortcut(.return, modifiers: .command)
+                         .accessibilityIdentifier("assistant-send")
+                 }
+@@ -251,7 +252,7 @@
+                         }.padding(18).frame(width: 330)
+                     }.accessibilityIdentifier("assistant-context")
+                 } else {
+-                    Text("⌘ Return 发送").foregroundStyle(.secondary)
++                    Text("Enter 发送 · Shift+Enter 换行").foregroundStyle(.secondary)
+                 }
+             }.font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 4)
+         }
+@@ -318,6 +319,7 @@
+     }
+     private func refreshMemoryCount() { memoryCount = model.knowledge?.cards(type: .memory, limit: 2_000).count ?? 0 }
+     private func send() {
++        guard canSend else { return }
+         do {
+             guard let host else { throw RelayError.invalid("\(model.assistantName) 的数据未打开。") }
+             try host.saveAssistantSettings(.init(employeeID: employeeID, projectID: projectID.isEmpty ? nil : projectID))
+--- before/platforms/desktop/Sources/Relay/RelayMentionPicker.swift
++++ after/platforms/desktop/Sources/Relay/RelayMentionPicker.swift
+@@ -115,24 +115,7 @@
+                 }
+                 .onKeyPress(.downArrow) { move(1) }
+                 .onKeyPress(.upArrow) { move(-1) }
+-                .onKeyPress(.return, phases: [.down, .repeat]) { key in
+-                    switch RelayComposerKeys.returnAction(modifiers: key.modifiers) {
+-                    case .native: return .ignored
+-                    case .newline:
+-                        if key.phase == .repeat { return .handled }
+-                        return RelayComposerKeys.insertNewline() ? .handled : .ignored
+-                    case .send:
+-                        if key.phase == .repeat { return .handled }
+-                        if accept() == .handled { return .handled }
+-                        guard let onSend else { return .ignored }
+-                        let editor = RelayComposerKeys.activeEditor
+-                        onSend()
+-                        if let editor, RelayComposerKeys.activeEditor === editor {
+-                            RelayComposerKeys.synchronizeEditor(text: text, editor: editor)
+-                        }
+-                        return .handled
+-                    }
+-                }
++                .modifier(RelayComposerSubmitModifier(text: $text, acceptSelection: accept, onSend: onSend))
+                 .onKeyPress(.tab) { accept() }
+                 .onKeyPress(.escape) { dismiss() }
+     }
+@@ -171,6 +154,34 @@
+     }
+ }
+ 
++/// Shared by Bot and employee conversations; mention selection stays optional.
++struct RelayComposerSubmitModifier: ViewModifier {
++    @Binding var text: String
++    var acceptSelection: (() -> KeyPress.Result)? = nil
++    var onSend: (() -> Void)?
++
++    func body(content: Content) -> some View {
++        content.onKeyPress(.return, phases: [.down, .repeat]) { key in
++            switch RelayComposerKeys.returnAction(modifiers: key.modifiers) {
++            case .native: return .ignored
++            case .newline:
++                if key.phase == .repeat { return .handled }
++                return RelayComposerKeys.insertNewline() ? .handled : .ignored
++            case .send:
++                if key.phase == .repeat { return .handled }
++                if acceptSelection?() == .handled { return .handled }
++                guard let onSend else { return .ignored }
++                let editor = RelayComposerKeys.activeEditor
++                onSend()
++                if let editor, RelayComposerKeys.activeEditor === editor {
++                    RelayComposerKeys.synchronizeEditor(text: text, editor: editor)
++                }
++                return .handled
++            }
++        }
++    }
++}
++
+ /// Keep the native field's editing, undo, paste and IME behavior; only plain Return submits a message.
+ enum RelayComposerKeys {
+     enum ReturnAction { case send, newline, native }

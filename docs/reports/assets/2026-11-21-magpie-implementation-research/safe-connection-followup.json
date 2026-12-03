@@ -1,0 +1,104 @@
+{
+  "date": "2026-11-21",
+  "scope": "Proposed local Magpie connection; source verification only",
+  "upstreamCommit": "d84f764ac0ca7d72cdcda4f0445b38997bf5f943",
+  "sources": [
+    {
+      "path": "internal/gateway/cors.go",
+      "gitBlobSHA": "693324c74af7c3987401228e74c53cef281894a4",
+      "bytes": 11358
+    },
+    {
+      "path": "internal/gateway/key_limit.go",
+      "gitBlobSHA": "598326d8bae7818963830daa0bc6215a6acdf983",
+      "bytes": 9317
+    },
+    {
+      "path": "internal/settings/settings.go",
+      "gitBlobSHA": "26909a74da89bc96e2878e87b5d06efc70968e5a",
+      "bytes": 157386
+    },
+    {
+      "path": "site/public/docs/zh/integrate.html",
+      "gitBlobSHA": "5acf27ff9ad6a7d9912398c249719acb0de72cb0",
+      "bytes": 24450
+    },
+    {
+      "path": "site/public/docs/zh/privacy.html",
+      "gitBlobSHA": "7dcacbf639e80672b4917b8bc64be6766e5cea63",
+      "bytes": 32107
+    },
+    {
+      "path": "site/public/docs/zh/remote.html",
+      "gitBlobSHA": "6f92ee0b304ce40c025383f41853526b5646a780",
+      "bytes": 29892
+    }
+  ],
+  "localSources": [
+    {
+      "path": "apps/desktop-client/renderer/LocalDSHConnection.tsx",
+      "sha256": "f819bcc2600b362367bbfb82c538072448fed69be14bf6af2865a6a3c6aba6ed"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-runtime.ts",
+      "sha256": "e4850b4b72057a40460969b219356191a50ca82c59b023530d18598e3a129270"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-validation.ts",
+      "sha256": "64584c7a1e5487fb54f1e5e5e40d8bf94e541f4f0730cf00bf6f8ca4e342d5a9"
+    },
+    {
+      "path": "apps/desktop-client/native/Sources/DravionDesktopHost/SystemHost.swift",
+      "sha256": "afbb8eeaf2cbec449cd5550c066f2f4361451e0d7f98300dbdefb66851969a7b"
+    },
+    {
+      "path": "platforms/desktop-windows/electron/core/providers.ts",
+      "sha256": "e2f872e99fb4d5f7d1d249b303d4e4b419e8dd76e54a205e9cf6d485de30dadd"
+    }
+  ],
+  "verification": "Six upstream text responses matched the existing fixed Git tree by Git blob SHA-1. Source read through GitHub connector; no upstream runtime executed.",
+  "findings": [
+    {
+      "source": "site/public/docs/zh/integrate.html",
+      "fact": "Loopback accepts arbitrary key; magpie-application is a caller label, not strict authentication. OpenAI-compatible base URL ends in /v1. hello and models are available."
+    },
+    {
+      "source": "site/public/docs/zh/remote.html",
+      "fact": "Named keys can restrict models, accounts and budgets; admin access is separate. Desktop LAN sharing off keeps the listener local. Local native programs are trusted by default."
+    },
+    {
+      "source": "site/public/docs/zh/privacy.html",
+      "fact": "Request archives and OTLP are opt-in; released builds send daily counts unless disabled. The gateway sends model content to the chosen provider."
+    },
+    {
+      "source": "apps/desktop-client/renderer/LocalDSHConnection.tsx",
+      "fact": "Existing local DSH form accepts manual endpoint, API type, exact model IDs and a secret saved through connection.save."
+    },
+    {
+      "source": "apps/desktop-client/native/Sources/DravionDesktopHost/SystemHost.swift",
+      "fact": "Production system secret storage uses RelayKeychain."
+    }
+  ],
+  "recommendedConfiguration": {
+    "connectionName": "Magpie · WorkBuddy",
+    "transport": "dshLocal",
+    "apiKind": "openai-compatible",
+    "baseURL": "http://127.0.0.1:3425/v1",
+    "endpointNote": "Use actual configured loopback port; no remote URL or proxy endpoint suffix.",
+    "credential": "Dedicated restricted gateway key entered into existing password field; no credential value in this artifact.",
+    "models": "Exact IDs from the gateway model catalog; whitelist a bounded selection after account login.",
+    "routing": "Fixed WorkBuddy account initially; explicit selection and no automatic cross-provider failover.",
+    "network": "Loopback only, no LAN sharing or public port exposure.",
+    "privacy": "No request-body archive, S3 sync or OTLP export; opt out of daily telemetry.",
+    "concurrency": "Start with one active request, for resource control only; no anti-ban claim."
+  },
+  "remaining": "Application installation, browser sign-in, named key creation, connection configuration, restriction enforcement checks and live model request are not performed.",
+  "installationInventory": {
+    "checked": [
+      "/Applications",
+      "/Users/dragonfly/Applications"
+    ],
+    "magpieAppFound": false,
+    "limitation": "Does not rule out a CLI installation or a nonstandard application path."
+  }
+}

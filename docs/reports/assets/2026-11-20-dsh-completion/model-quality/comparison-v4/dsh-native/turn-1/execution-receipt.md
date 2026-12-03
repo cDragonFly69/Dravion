@@ -1,0 +1,1 @@
+{"status":"failed","exit_code":1,"failed_tests":["test_all_null","test_empty","test_null_and_zero"],"capability_note":"Skill 'Synthetic quality protocol' revision 1 was read successfully; diagnosis only, no files edited."}

@@ -1,0 +1,61 @@
+Desktop unit tests
+> @dravion/desktop-client@0.1.0 test
+> vitest run --config vitest.config.ts
+ Test Files  33 passed | 4 skipped (37)
+      Tests  453 passed | 9 skipped (462)
+   Start at  10:54:36
+   Duration  15.76s (tests 82%, transform 9%, import 8%)
+exit: 0
+
+Renderer and store regression
+> @dravion/desktop-client@0.1.0 test:notices
+> vitest run --config renderer/chat-notices.vitest.config.ts
+ Test Files  18 passed (18)
+      Tests  351 passed (351)
+   Start at  11:00:23
+   Duration  3.19s (transform 36%, environment 31%, tests 17%, import 16%)
+exit: 0
+
+Desktop typecheck
+> @dravion/desktop-client@0.1.0 typecheck
+> tsc --noEmit -p tsconfig.json
+
+exit: 0
+
+Repository verify
+> verify
+> npm run check:boundaries && npm run check:licenses && npm run check:architecture && npm run test:architecture-audit && npm run test:integration-setup && npm run test:cleanup && npm run typecheck && npm test
+
+
+> check:boundaries
+> node scripts/check-boundaries.mjs
+
+boundaries ok (2 packs checked)
+
+> check:licenses
+> node scripts/check-licenses.mjs
+
+licenses ok (53 registered sources, 3 restricted, 3 authorized)
+
+> check:architecture
+> node scripts/architecture-audit.mjs --check
+
+architecture inventory is stale: docs/architecture/evidence/p0-source-inventory.json; run npm run architecture:snapshot
+
+Boundary and license checks after source registration
+boundaries ok (2 packs checked)
+licenses ok (53 registered sources, 3 restricted, 3 authorized)
+exit: 0
+
+Before-fix reproduction
+Projection: earlier text appeared after video_frame.
+Completed tools: [read, progress, frame-failed, frame, other, save, answer] became [read, frame, save, progress, frame-failed, other, answer].
+Stream reducer: 4 failed / 2 passed; stale final-answer candidate and duplicate group text observed.
+Browser: temporary overlays must not revoke the shared-link reading lease: false != true.
+Original logs are temporary; assertions and regression cases remain in source.
+
+Packaged UI smoke
+execution-notices: passed, packaged=true, fixture=true, usedRealModel=false; 9 checks including cleanup.
+browser-overlays: passed, packaged=true, fixture=true, usedRealModel=false; 6 checks including cleanup.
+Two intermediate smoke assertions failed because the test selected a host-notice row and then reloaded into the private conversation; selectors and explicit group navigation were corrected before final pass.
+All debugging ports from intermediate and final runs are closed; see cleanup.json.

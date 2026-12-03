@@ -1,0 +1,162 @@
+FredTalk compatibility verification — durable excerpts
+Recorded: 2026-11-14T11:17:40.649040+00:00
+These excerpts preserve test/build/smoke outcomes; complete temporary logs and their SHA-256 values are in verification.json.
+
+TaskChatTests (build followed by test process group with 60-second limit):
+Build complete! (14.59秒)
+✔ Test taskChatCarriesAcceptanceWithOriginalTaskIdentity(direct:) with 2 test cases passed after 0.412 seconds.
+✔ Test oldPassedAcceptanceCannotVerifyAFailingFollowup() passed after 0.389 seconds.
+✔ Test effortChangeDoesNotRewriteTaskThatFinishedDuringPreflight() passed after 0.009 seconds.
+✔ Test completedTaskChatUsesCurrentEffortWithoutChangingItsHistory() passed after 0.322 seconds.
+✔ Test liveTaskEffortUsesItsConfigurationAndCanSyncTheEmployeeDefault() passed after 0.075 seconds.
+✔ Test secondSeatEffortSyncsItsBaseEmployeeWithoutChangingOtherSeats() passed after 0.011 seconds.
+✔ Test incompatibleEmployeeDefaultPreventsPartialTaskEffortUpdate() passed after 0.009 seconds.
+✔ Test completedTaskMentionExecutesInPlaceAndKeepsHistory() passed after 0.388 seconds.
+✔ Test disabledEmployeeBlocksSnapshotSecondSeatAndQueuedMessages() passed after 0.047 seconds.
+✔ Test directMessageWaitsForExistingWriterAndHoldsWorkspaceAgainstRuns() passed after 0.326 seconds.
+✔ Test unconfirmedDirectCallRetainsWorkspaceAcrossRestartUntilConfirmed() passed after 0.781 seconds.
+✔ Test idlePlannerActuallyAnswersWhileExecutorRunsInBoundProject() passed after 0.041 seconds.
+✔ Test messagesQueueReuseSessionAndDoNotDuplicateCommands() passed after 0.078 seconds.
+✔ Test actualReassignmentsAddCodexAndLetPlannerExecuteWithoutAnotherRun() passed after 0.043 seconds.
+✔ Test runningCompletedAndStaleOwnerCannotBeReassigned() passed after 0.043 seconds.
+✔ Test stateIsRecheckedAfterAwaitingPreflight() passed after 0.010 seconds.
+✔ Test malformedReplyFailsVisiblyAndDoesNotCreateNewTask() passed after 0.073 seconds.
+✔ Test policyAndConnectionCapacityKeepTheMessageQueued() passed after 0.046 seconds.
+✔ Test restartKeepsInterruptedCallVisibleAndDoesNotReplayIt() passed after 0.052 seconds.
+✔ Test invalidRecipientAndPendingQuestionKeepChatEmpty() passed after 0.012 seconds.
+✔ Test additionsAndInstructionsAreAppliedOnceToTheExistingRun() passed after 0.040 seconds.
+✔ Test shutdownDoesNotStartTheNextQueuedMessage() passed after 0.026 seconds.
+✔ Test businessFailureRemainsFailedAfterAddingTaskChatStatus() passed after 0.042 seconds.
+✔ Test failedAnswerInAFinishedTaskChatIsRetryableOnceTheLevelIsCleared() passed after 0.885 seconds.
+✔ Test structuredQuestionIsVisibleAndDoesNotResumePausedRun() passed after 0.041 seconds.
+✔ Suite TaskChatTests passed after 4.214 seconds.
+✔ Test run with 25 tests in 1 suite passed after 4.214 seconds.
+
+Native host Debug/test build and plugin tests:
+Build complete! (33.81秒)
+✔ Test packagesExportImportPersistAndUninstallWithoutRestoringDefaults() passed after 0.035 seconds.
+✔ Test modifiedUnknownRemoteAndOversizedPackagesAreRejectedBeforeWriting() passed after 0.011 seconds.
+✔ Test disablingReenablingAndUninstallingNeverReviveOldCalls() passed after 0.009 seconds.
+✔ Test toolListFollowsPluginRevocationWithoutRevivingOldLeases() passed after 0.065 seconds.
+✔ Test toolAllowlistsAndReadOnlyTurnsDoNotGainWriteAccess() passed after 0.010 seconds.
+✔ Suite LocalPluginCatalogTests passed after 0.067 seconds.
+✔ Test closingLocalLeaseRemovesItsToolsFromSharedDiscovery() passed after 0.002 seconds.
+✔ Test officialMCPClientExecutesEveryLocalToolAndVerifiesOriginalHostResults() passed after 0.409 seconds.
+✔ Test closeCancelsPendingLocalCallAndDiscardsLateSuccess() passed after 0.002 seconds.
+✔ Suite LocalPluginMCPTests passed after 0.480 seconds.
+✔ Test run with 8 tests in 2 suites passed after 0.480 seconds.
+
+Native build/test wrapper result:
+{
+  "scope": "LocalPluginMCPTests|LocalPluginCatalogTests",
+  "used_real_model": false,
+  "unit_test_timeout_seconds": 60,
+  "build": {
+    "exit_code": 0,
+    "seconds": 36.788
+  },
+  "tests": {
+    "exit_code": 0,
+    "timed_out": false,
+    "seconds": 1.902
+  }
+}
+
+Native smoke command/result:
+{
+  "command": "node --import tsx apps/desktop-client/scripts/test-native.mjs",
+  "exit_code": 0,
+  "timed_out": false,
+  "seconds": 5.111,
+  "mode": "isolated native fixture",
+  "used_real_model": false,
+  "first_attempt": "Plain node lacked the TypeScript loader and failed before host startup; rerun uses the existing tsx dependency."
+}
+{
+  "result": "passed",
+  "mode": "isolated native fixture",
+  "checks": [
+    "startup",
+    "no refresh loop",
+    "same receipt",
+    "stream-to-persist identity",
+    "stale stop",
+    "confirmed stop",
+    "HTTP authorization"
+  ],
+  "userMessages": 1,
+  "finalReplies": 1,
+  "usedRealModel": false
+}
+
+Repository verify completed prerequisite output:
+> verify
+> npm run check:boundaries && npm run check:licenses && npm run check:architecture && npm run test:architecture-audit && npm run test:integration-setup && npm run typecheck && npm test
+
+
+> check:boundaries
+> node scripts/check-boundaries.mjs
+
+boundaries ok (2 packs checked)
+
+> check:licenses
+> node scripts/check-licenses.mjs
+
+licenses ok (51 registered sources, 3 restricted, 3 authorized)
+
+> check:architecture
+> node scripts/architecture-audit.mjs --check
+
+architecture inventory ok (60 routes, 88 Zod schemas)
+
+> test:architecture-audit
+> node --test scripts/architecture-audit.test.mjs
+
+✔ extractProtocolCommands reads only the command switch (5.50725ms)
+✔ extractSqlTables accepts Postgres and SQLite forms (0.261166ms)
+✔ extractZodExports ignores constants and type aliases (0.12875ms)
+✔ extractTypeScriptExports finds public types (0.116917ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 102.262417
+
+> test:integration-setup
+> node --test scripts/integration-setup.test.mjs
+
+✔ explicit process configuration does not load the project environment file (123.313958ms)
+✔ explicit process configuration works without a project environment file (118.845917ms)
+✔ missing process configuration cannot fall back to the project environment file (119.701375ms)
+✔ unknown environment sources are rejected (116.132916ms)
+✔ ordinary integration tests retain explicit project environment loading (115.620541ms)
+✔ isolated verification rejects broad or escaping filters before invoking Docker (614.85525ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1306.271208
+
+> typecheck
+> tsc -b
+
+
+> test
+> vitest run
+
+Repository verify wrapper result (NOT full-suite pass):
+{
+  "command": "npm run verify",
+  "exit_code": 124,
+  "timed_out": true,
+  "hard_timeout_seconds": 60,
+  "seconds": 60.012
+}
+
+Source patch consistency: git apply --reverse --check succeeded for both saved patches. No mutation performed.

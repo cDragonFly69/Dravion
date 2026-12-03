@@ -1,0 +1,892 @@
+--- apps/desktop-client/host/workspace-conversations.ts (before)
++++ apps/desktop-client/host/workspace-conversations.ts
+@@ -28,6 +28,26 @@
+ 
+ export class WorkspaceConversations {
+   constructor(private readonly data: WorkspaceDesktopData, private readonly now: () => Date = () => new Date()) {}
++
++  createProject(input: unknown): NativeChannel {
++    const { projectID, employeeID } = z.object({ projectID: ownerID, employeeID: ownerID.optional() }).strict().parse(input);
++    const state = this.data.state();
++    if (!state.projects.some(project => project.id === projectID)) throw new HostError("项目不存在。", 404);
++    const conversations = this.data.objects<NativeChannel>("channel").filter(channel => channel.projectConversationOwnerID === projectID);
++    const previous = conversations.filter(channel => !channel.archivedAt).at(-1);
++    const run = state.runs.filter(run => run.project.id === projectID && !run.archivedAt).at(-1);
++    const selectedID = employeeID ?? previous?.leadID ?? run?.input.directRoleID ?? run?.roles[0]?.id
++      ?? state.groups?.find(group => group.projectID === projectID)?.plannerID;
++    const role = state.roles.find(role => role.id === selectedID && role.enabled && !role.personalAssistant);
++    if (!role) throw new HostError("请先为项目选择一位可用的执行员工。", 409);
++    const at = this.now().toISOString();
++    const channel: NativeChannel = { id: "ch-" + randomUUID(), name: "新会话 " + (conversations.length + 1), purpose: "项目会话",
++      leadID: role.id, memberIDs: [role.id], projectID, projectConversationOwnerID: projectID, createdAt: at };
++    this.data.putObject("channel", channel.id, channel);
++    this.data.setUI("selected:project:" + projectID, channel.id);
++    this.data.database.appendEvent("conversation.created", channel.id, at, { projectID, employeeID: role.id });
++    return channel;
++  }
+ 
+   importLegacy(): void {
+     const ui = this.data.ui(), entries = Object.entries(ui).filter(([key]) => key.startsWith("threads:"));
+--- apps/desktop-client/host/workspace-configuration.ts (before)
++++ apps/desktop-client/host/workspace-configuration.ts
+@@ -20,6 +20,7 @@
+   requireAvailable(kind: Kind, id: string): void {
+     if (this.retired(kind, id)) throw new HostError("此身份已删除，不能重新使用；请创建新身份，原历史仍保留。", 409);
+   }
++  requireProjectIdle(id: string): void { this.requireIdle("project", id); }
+   private retire(kind: Kind, id: string, value: unknown): void {
+     const at = this.now().toISOString();
+     this.data.database.put("work:retired-config", `${kind}:${id}`, { kind, id, at, value });
+--- apps/desktop-client/host/workspace-runtime.ts (before)
++++ apps/desktop-client/host/workspace-runtime.ts
+@@ -1040,6 +1040,7 @@
+         this.data.setUI(key, z.string().max(100_000).parse(p.value)); break;
+       }
+       case "conversation.create": return this.conversations.create(p);
++      case "project.conversation.create": return this.conversations.createProject(p);
+       case "assistant.name": {
+         const name = z.string().trim().max(20).parse(p.name) || "Bot";
+         this.data.putObject("assistant-settings", "name", { name }); return { name };
+@@ -1068,7 +1069,19 @@
+         const previous = this.data.state().projects.find(project => project.id === p.id);
+         const project = validateProject({ ...previous, ...p }, previous);
+         this.configuration.requireAvailable("project", project.id);
++        if (previous && previous.path !== project.path) this.configuration.requireProjectIdle(project.id);
+         this.data.updateState(state => ({ ...state, projects: [...state.projects.filter(value => value.id !== project.id), project] })); return project;
++      }
++      case "project.create": {
++        const { employeeID, ...fields } = p;
++        const project = validateProject(fields);
++        this.configuration.requireAvailable("project", project.id);
++        return this.data.database.command("project-create:" + project.id, p, () => {
++          if (this.data.state().projects.some(value => value.id === project.id)) throw new HostError("项目标识已经存在。", 409);
++          this.data.updateState(state => ({ ...state, projects: [...state.projects, project] }));
++          this.conversations.createProject({ projectID: project.id, employeeID: identity.parse(employeeID) });
++          return project;
++        });
+       }
+       case "policy.save": {
+         const policy = z.object({ connectionID: identity, model: z.string(), restrictHours: z.boolean() }).passthrough().parse(p);
+--- apps/desktop-client/host/server.ts (before)
++++ apps/desktop-client/host/server.ts
+@@ -312,6 +312,10 @@
+       json(response, await (input.method === "turn.changes" || input.method === "run.trajectory" || input.method === "run.longTaskPlan" || input.method.startsWith("artifacts.") || ["specifications.context", "specifications.file"].includes(input.method)
+         ? runtime.request(input.method, input.params) : command(input.method, input.params))); return;
+     }
++    if (path === "/api/projects" && method === "POST") {
++      const project = await command<{ id: string }>("project.create", await body(request));
++      json(response, { group: selected("groups", "project:" + project.id).entity }); return;
++    }
+     if (path === "/api/bots" && method === "GET") { json(response, projectSnapshot(raw)); return; }
+     if (path === "/api/bot-defaults") {
+       const instance = projectInstances(raw)[0];
+@@ -400,6 +404,15 @@
+         const p = z.object({ threadId: z.string().min(1).optional() }).strict().parse(await body(request));
+         const { thread } = selected(kind!, id, p.threadId);
+         await saveUI(`read:${thread}`, Date.now()); json(response, { ok: true }); return;
++      }
++      if (suffix === "tasks" && method === "POST" && kind === "groups" && id.startsWith("project:")) {
++        z.object({}).strict().parse(await body(request));
++        const group = await changeSelection(`${kind}:${id}`, async () => {
++          selected(kind, id);
++          await command("project.conversation.create", { projectID: id.slice("project:".length) });
++          return selected(kind, id).entity;
++        });
++        json(response, { group }); return;
+       }
+       if (suffix === "tasks" && method === "POST" && kind === "bots") {
+         z.object({}).strict().parse(await body(request));
+--- apps/desktop-client/host/projection.ts (before)
++++ apps/desktop-client/host/projection.ts
+@@ -446,7 +446,7 @@
+ }
+ function projectGroups(raw: NativeSnapshot): ProjectedGroup[] {
+   const sideIDs = new Set(Object.keys(raw.ui).filter(key => key.startsWith("threads:")).flatMap(key => sideThreads(key.slice("threads:".length), raw).map(thread => thread.channelID)));
+-  const channels = raw.channels.filter(channel => !channel.archivedAt && !sideIDs.has(channel.id)).map(channel => {
++  const channels = raw.channels.filter(channel => !channel.archivedAt && !channel.projectConversationOwnerID && !sideIDs.has(channel.id)).map(channel => {
+     const task = groupTask(channel.id, channel.name, timestamp(channel.createdAt), raw);
+     const project = raw.state.projects.find(project => project.id === channel.projectID);
+     return groupMessages({ id: channel.id, threadId: channel.id, name: channel.name, memberIds: channel.memberIDs.map(id => projectEmployeeID(id, raw)),
+@@ -457,11 +457,15 @@
+   const projects = raw.state.projects.map(project => {
+     const id = `project:${project.id}`;
+     const runs = raw.state.runs.filter(run => run.project.id === project.id && !run.archivedAt).toSorted((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt));
+-    const tasks = runs.map(run => ({ ...groupTask(`task:${run.id}`, run.input.title, timestamp(run.createdAt), raw), pinnedCwd: run.project.path }));
++    const conversations = raw.channels.filter(channel => !channel.archivedAt && channel.projectConversationOwnerID === project.id);
++    const tasks = [...runs.map(run => ({ ...groupTask(`task:${run.id}`, run.input.title, timestamp(run.createdAt), raw), pinnedCwd: run.project.path })),
++      ...conversations.map(channel => groupTask(channel.id, channel.name, timestamp(channel.createdAt), raw))]
++      .toSorted((a, b) => b.createdAt - a.createdAt);
+     const teams = (raw.state.groups ?? []).filter(group => group.projectID === project.id);
+-    const memberIds = [...new Set([...teams.flatMap(team => [team.plannerID, ...team.executorIDs, team.testerID, team.reviewerID]), ...runs.flatMap(run => run.roles.map(role => role.id))].filter(Boolean))];
++    const memberIds = [...new Set([...teams.flatMap(team => [team.plannerID, ...team.executorIDs, team.testerID, team.reviewerID]),
++      ...runs.flatMap(run => run.roles.map(role => role.id)), ...conversations.flatMap(channel => channel.memberIDs)].filter(Boolean))];
+     const threadId = selectedThread(id, tasks.length ? tasks.map(task => task.threadId) : [id], raw);
+-    const lead = teams.find(team => team.plannerID)?.plannerID;
++    const lead = conversations.find(channel => channel.id === threadId)?.leadID ?? teams.find(team => team.plannerID)?.plannerID;
+     return groupMessages({ id, threadId, name: project.name, memberIds, defaultResponder: lead ? { kind: "member", botId: lead } : { kind: "mentions" },
+       bulletin: "", unread: false, createdAt: runs.length ? timestamp(runs.at(-1)!.createdAt) : UNKNOWN_CREATED_AT,
+       working: false, tasks, cwd: project.path, section: "项目" }, raw);
+--- apps/desktop-client/shared/native-snapshot.ts (before)
++++ apps/desktop-client/shared/native-snapshot.ts
+@@ -60,6 +60,7 @@
+   id: nativeIDSchema, name: z.string(), purpose: z.string(), leadID: z.string(), memberIDs: stringListSchema,
+   projectID: z.string().optional(), createdAt: nativeDateSchema, archivedAt: nativeDateSchema.optional(), projectTeamRootID: z.string().optional(),
+   conversationOwnerID: nativeIDSchema.optional(),
++  projectConversationOwnerID: nativeIDSchema.optional(),
+   conversationTitle: z.string().optional(),
+ }).passthrough();
+ export const nativeImageGenerationSchema = z.object({
+--- apps/desktop-client/shared/dravion-workspace.ts (before)
++++ apps/desktop-client/shared/dravion-workspace.ts
+@@ -21,18 +21,15 @@
+ export type WorkspaceNavigationTarget = "projects" | "new-task" | "workflows" | "inbox";
+ 
+ /**
+- * Old host links keep a deterministic destination while authoring moves back into chat.
++ * Host project links open explicit creation; task authoring continues in project chat.
+  * Workflow and inbox links both land on the account-level 自动化 page: the built-in automation
+  * modules are what this app runs, and the workflow steps and the approval inbox no longer have a page.
+  */
+ export function workspaceRouteForNavigation(target: WorkspaceNavigationTarget):
+-  | { kind: "assistant"; notice: string }
++  | { kind: "project" }
+   | { kind: "automations" } {
+   if (target === "projects" || target === "new-task") {
+-    return {
+-      kind: "assistant",
+-      notice: "项目与任务不再从管理页手工创建。请在私人助手聊天中说明目标；自动建项能力尚未接入。",
+-    };
++    return { kind: "project" };
+   }
+   return { kind: "automations" };
+ }
+--- apps/desktop-client/renderer/DravionExtension.tsx (before)
++++ apps/desktop-client/renderer/DravionExtension.tsx
+@@ -26,6 +26,8 @@
+ import { turnChangesOf } from "../shared/turn-changes";
+ import { ConnectedAppsPanel as RemoteConnectedAppsPanel } from "./connected-apps";
+ import { LocalPluginsPanel } from "./local-plugins";
++import { NewProjectDialog } from "./project-workspace";
++export { openProjectCreator } from "./project-workspace";
+ export function ConnectedAppsPanel() {
+   const { state } = useStore();
+   return state.pluginsSurface === "mcp" ? <LocalPluginsPanel /> : <RemoteConnectedAppsPanel />;
+@@ -78,6 +80,12 @@
+   const { snapshot, error } = useDesktopSnapshot();
+   const { state, dispatch } = useStore();
+   const [page, setPage] = useState<Page | null>(null);
++  const [newProject, setNewProject] = useState(false);
++  useEffect(() => {
++    const open = () => { setPage(null); setNewProject(true); };
++    window.addEventListener("dravion:new-project", open);
++    return () => window.removeEventListener("dravion:new-project", open);
++  }, []);
+   const [browserOpen, setBrowserOpen] = useState(false);
+   const [browserScope, setBrowserScope] = useState<string>();
+   const [quotaAccount, setQuotaAccount] = useState<{ id: string | null }>();
+@@ -247,15 +255,14 @@
+       else setOperationError("这段会话已不存在。");
+     } else if (["projects", "new-task", "workflows", "inbox"].includes(event.target)) {
+       const route = workspaceRouteForNavigation(event.target as "projects" | "new-task" | "workflows" | "inbox");
+-      if (route.kind === "assistant") {
+-        chat("assistant");
+-        setOperationError(route.notice);
+-      } else showAccountAutomations();
++      if (route.kind === "project") { setPage(null); setNewProject(true); }
++      else showAccountAutomations();
+     } else if (isWorkspacePageID(event.target)) setPage(event.target);
+     else setOperationError("这个 Dravion 入口已调整或不存在。");
+     });
+   }, [!!snapshot]);
+   return <>
++    {newProject && <NewProjectDialog close={() => setNewProject(false)} />}
+     {error && <div className="dv-connection-error" role="alert">{error}</div>}
+     {snapshot?.fixture && <div className="dv-fixture-label" title="独立临时数据目录，没有调用真实模型">隔离预览</div>}
+     <dialog ref={dialog} className="dv-dialog" aria-label="Dravion 功能" onCancel={event => { event.preventDefault(); setPage(null); }}>
+--- apps/desktop-client/renderer/chat-tools.tsx (before)
++++ apps/desktop-client/renderer/chat-tools.tsx
+@@ -13,6 +13,7 @@
+ import "./desktop-api";
+ export { EmployeeConversationWorkspace } from "./EmployeeConversations";
+ export { ProjectTeamControls } from "./ProjectTeamControls";
++export { ProjectWorkspaceControl } from "./project-workspace";
+ export { EffortRepairNotice } from "./effort-repair";
+ export { PublicProgressRow } from "./chat-progress";
+ export { TurnChangesCard, latestTurnChangeMessage } from "./turn-changes";
+--- apps/desktop-client/renderer/sidebar-workspace.test.tsx (before)
++++ apps/desktop-client/renderer/sidebar-workspace.test.tsx
+@@ -11,11 +11,12 @@
+ const fixture = vi.hoisted(() => ({
+   advanced: false,
+   density: "comfortable" as "comfortable" | "icons",
++  createProject: vi.fn(),
+   api: vi.fn(async (_path: string) => ({ hits: [] })),
+   fetch: vi.fn(async (input: RequestInfo | URL) => { throw new Error(`Unexpected sidebar fixture fetch: ${String(input)}`); }),
+ }));
+ vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: fixture.api }));
+-vi.mock("@dravion/desktop-extension", () => ({ DravionNavigation: () => null, DravionKnowledgeNavigation: () => null }));
++vi.mock("@dravion/desktop-extension", () => ({ DravionNavigation: () => null, DravionKnowledgeNavigation: () => null, openProjectCreator: fixture.createProject }));
+ vi.mock("./EmployeeActivity", () => ({ EmployeeActivity: ({ children }: { children: React.ReactNode }) => children }));
+ vi.mock("@/lib/interface-mode", async (original) => ({ ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => fixture.advanced }));
+ vi.mock("@/lib/thread-preferences", async (original) => ({ ...await original<typeof import("@/lib/thread-preferences")>(), useShowThreads: () => false }));
+@@ -91,6 +92,7 @@
+   fixture.advanced = false;
+   fixture.density = "comfortable";
+   fixture.api.mockClear();
++  fixture.createProject.mockClear();
+   fixture.fetch.mockClear();
+   actions.length = 0;
+   localStorage.clear();
+@@ -317,6 +319,17 @@
+   });
+ });
+ 
++it("offers project creation only in the project workspace without changing the selected chat", async () => {
++  await draw();
++  expect(container.querySelector('[aria-label="新建项目"]')).toBeNull();
++  await click(tab("项目群聊"));
++  await click(container.querySelector<HTMLButtonElement>('[aria-label="新建项目"]')!);
++  expect(fixture.createProject).toHaveBeenCalledOnce();
++  expect(currentState.selectedId).toBe("engineer");
++  await click(tab("员工"));
++  expect(container.querySelector('[aria-label="新建项目"]')).toBeNull();
++});
++
+ describe("project card disclosure", () => {
+   const card = () => container.querySelector<HTMLButtonElement>('[data-sidebar-group-row="project:alpha"]')!;
+ 
+--- apps/desktop-client/renderer/sidebar-workspace.vitest.config.ts (before)
++++ apps/desktop-client/renderer/sidebar-workspace.vitest.config.ts
+@@ -8,7 +8,7 @@
+   define: desktopConfig.define,
+   esbuild: { jsx: "automatic" },
+   test: {
+-    include: ["apps/desktop-client/renderer/sidebar-workspace.test.tsx", "apps/desktop-client/renderer/model-sources.test.tsx"],
++    include: ["apps/desktop-client/renderer/sidebar-workspace.test.tsx", "apps/desktop-client/renderer/model-sources.test.tsx", "apps/desktop-client/renderer/project-workspace.test.tsx"],
+     environment: "happy-dom",
+     css: { include: [/sidebar-workspace\.css/] },
+     testTimeout: 10_000,
+--- third_party/openmausbot-ui/src/components/Composer.tsx (before)
++++ third_party/openmausbot-ui/src/components/Composer.tsx
+@@ -1,5 +1,5 @@
+-// Modified by Dravion, 2026-11-19: shared Orb feedback, model controls and task isolation in the existing draft.
+-import { TaskIsolationChoice, TaskLongRunChoice } from "@dravion/chat-tools";
++// Modified by Dravion, 2026-11-20: shared Orb feedback, model controls, project workspace and task isolation in the existing draft.
++import { ProjectWorkspaceControl, TaskIsolationChoice, TaskLongRunChoice } from "@dravion/chat-tools";
+ import { ComposerTranslation } from "@dravion/desktop-extension";
+ import { directMessageSent, roomMessageSent } from "@/lib/product-events";
+ import { useComposerDictation } from "@/lib/use-composer-dictation";
+@@ -826,6 +826,7 @@
+               {/* Simple mode shows a mode's chip only while it is on, so a choice made in the + menu or the bot panel stays in view. */}
+               {goal && (advanced || goal.on) && <GoalToggle {...goal} compact={simpleDock} />}
+               {(advanced || simpleDock) && approvalChoice && <ApprovalChip choice={approvalChoice} />}
++              {group?.id.startsWith("project:") && <ProjectWorkspaceControl groupID={group.id} threadID={threadId} />}
+               {modeBot && !remoteClient && advanced && (
+                 <PlaceChip
+                   bot={modeBot}
+@@ -982,6 +983,7 @@
+           )}
+           </div>
+         </div>
++        {!locked && singleRow && group?.id.startsWith("project:") && <ProjectWorkspaceControl groupID={group.id} threadID={threadId} />}
+         </div>
+         </div>
+         </div>
+--- third_party/openmausbot-ui/src/components/Sidebar.tsx (before)
++++ third_party/openmausbot-ui/src/components/Sidebar.tsx
+@@ -1,6 +1,6 @@
+ /* Modified by Dravion, 2026-11-11. See DRAVION-PATCHES.md; original Apache-2.0 license retained. */
+ import { OrganizationIdentity } from "./OrganizationIdentity";
+-import { DravionKnowledgeNavigation, DravionNavigation } from "@dravion/desktop-extension";
++import { DravionKnowledgeNavigation, DravionNavigation, openProjectCreator } from "@dravion/desktop-extension";
+ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type Dispatch } from "react";
+ import { createPortal } from "react-dom";
+ import { Archive, Bot as BotIcon, Check, ChevronRight, ClipboardCopy, Crown, FolderPlus, LayoutTemplate, Loader2, MessageSquarePlus, MoreHorizontal, Pencil, Phone, Pin, Plus, Search, SquarePen, TextQuote, Trash2, Users, X } from "lucide-react";
+@@ -1253,6 +1253,9 @@
+           >
+             <Users size={16} className="text-ink-secondary" />{t("sidebar.newChannel.title")}
+           </button>
++          {workspace === "projects" && <button role="menuitem" className={plusItem} onClick={() => { setPlusOpen(false); openProjectCreator(); }}>
++            <FolderPlus size={16} className="text-ink-secondary" />新建项目
++          </button>}
+           {advanced && !remoteClient && teamSettingsAllowed !== false && <button
+             onClick={() => { setPlusOpen(false); setNewTeam(true); }}
+             role="menuitem"
+@@ -1394,6 +1397,9 @@
+       <GlassScroller id={workspacePanelId} role="tabpanel" aria-labelledby={`${workspacePanelId}-${workspace}`} tabIndex={0}
+         className={cn("dv-sidebar-workspace-panel", rail ? "[scrollbar-gutter:stable_both-edges]" : simpleDesk ? "px-3" : "px-2")}>
+         <div className={cn("flex flex-col", simpleDesk ? cn("gap-0.5 pb-2", !tiles && "pt-2") : advanced ? "gap-0.5" : "gap-1 pb-2 pt-2")}>
++          {workspace === "projects" && <button type="button" className="dv-sidebar-new-project" aria-label="新建项目" onClick={openProjectCreator}>
++            <FolderPlus size={16} />{density !== "icons" && <span>新建项目</span>}
++          </button>}
+           {density !== "icons" && (searchShown || q) && <div className="dv-sidebar-workspace-search">
+             <p aria-live="polite">搜索范围：{workspaceLabel}</p>
+             {q.length >= MIN_QUERY && <button type="button" aria-expanded={globalSearchOpen} aria-controls={`${workspacePanelId}-global-search`}
+--- apps/desktop-client/test/dravion-workspace.test.ts (before)
++++ apps/desktop-client/test/dravion-workspace.test.ts
+@@ -28,10 +28,9 @@
+     expect(workspaceRouteForNavigation("inbox")).toEqual({ kind: "automations" });
+   });
+ 
+-  it("returns old project and new-task links to the assistant without pretending a task was created", () => {
++  it("opens explicit project creation for project and new-task links", () => {
+     expect(workspaceRouteForNavigation("projects")).toEqual({
+-      kind: "assistant",
+-      notice: "项目与任务不再从管理页手工创建。请在私人助手聊天中说明目标；自动建项能力尚未接入。",
++      kind: "project",
+     });
+     expect(workspaceRouteForNavigation("new-task")).toEqual(workspaceRouteForNavigation("projects"));
+   });
+--- apps/desktop-client/renderer/work.tsx (before)
++++ apps/desktop-client/renderer/work.tsx
+@@ -1,99 +1,3 @@
+-import { useEffect, useState } from "react";
+-import type { NativeProject, NativeRun, NativeSnapshot } from "../shared/native-snapshot";
+-import { command, label, rows, type RecordValue } from "./api";
+-import { Action, DateText, Empty, Field, Form, ItemList, Notice, button, numeric, value, useAction } from "./controls";
+-import { EmployeeOptions } from "./people";
+-import { RunningBorder, ShimmerLabel } from "./interaction-effects";
+-import { compactHomePath } from "./path-display";
+-import { ProjectMark } from "./ProjectMark";
+-import { DutyWork } from "./duty-work";
+-export { DutyWork } from "./duty-work";
+-
+-type Props = { snapshot: NativeSnapshot; chat: (id: string, thread?: string) => void };
+ export const statuses: Record<string, string> = { queued: "排队中", running: "运行中", planning: "规划中", executing: "执行中", testing: "测试中", reviewing: "复审中",
+   succeeded: "已完成", completed: "已完成", done: "已完成", stopped: "已停止", skipped: "已跳过", failed: "失败", cancelled: "已停止", interrupted: "已中断", paused: "已暂停", waiting: "等待中", pending: "待处理", budget_exceeded: "预算用完",
+   submitted: "待验收", accepted: "已接受", rejected: "已退回", superseded: "已替代", proposed: "待分流", pendingApproval: "等你批准", approved: "已批准", timeoutRejected: "已过期", approval: "等待确认" };
+-export function ProjectsPage({ snapshot, chat, newTaskRequest = 0 }: Props & { newTaskRequest?: number }) {
+-  const [selected, select] = useState(snapshot.state.projects[0]?.id ?? "new");
+-  const project = snapshot.state.projects.find(item => item.id === selected);
+-  useEffect(() => {
+-    if (!newTaskRequest) return;
+-    (document.querySelector<HTMLInputElement>(".dv-task-form input[name=title]") ?? document.querySelector<HTMLInputElement>(".dv-page input[name=name]"))?.focus();
+-  }, [newTaskRequest]);
+-  return <div className="dv-page"><header className="dv-heading"><div><h2>项目与任务</h2><p>项目目录、任务状态和执行记录来自原来的 Dravion。</p></div><button className={button} onClick={() => select("new")}>添加项目</button></header>
+-    <div className="dv-master-detail"><ItemList selected={selected} select={select} items={snapshot.state.projects.map(item => ({ id: item.id, name: item.name, detail: compactHomePath(item.path), detailTitle: item.path,
+-      avatar: <ProjectMark name={item.name} size={30} /> }))} />
+-      <div><ProjectEditor key={selected} project={project} created={select} />
+-        {project && <><DutyWork snapshot={snapshot} projectID={project.id} openRun={(id, projectID) => chat("project:" + projectID, "task:" + id)} />
+-          <h3>派发任务</h3><div className="dv-task-form"><TaskForm key={project.id} snapshot={snapshot} project={project} /></div>
+-          <h3>项目任务</h3>{snapshot.state.runs.filter(run => run.project.id === project.id).toReversed().map(run => <RunCard key={run.id} run={run} native={snapshot.platform === "darwin"} chat={() => chat("project:" + project.id, "task:" + run.id)} />)}
+-          {!snapshot.state.runs.some(run => run.project.id === project.id) && <Empty>还没有任务。在上方填写目标即可派发。</Empty>}</>}
+-      </div></div>
+-  </div>;
+-}
+-function ProjectEditor({ project, created }: { project?: NativeProject; created: (id: string) => void }) {
+-  const [path, setPath] = useState(project?.path ?? "");
+-  const choose = useAction();
+-  return <details open={!project}><summary>{project ? "项目设置" : "添加项目"}</summary><Form submit={async data => {
+-    const id = project?.id ?? crypto.randomUUID();
+-    await command("project.save", { ...project, id, name: value(data, "name"), path, expectedBranch: value(data, "branch"),
+-      testCommand: value(data, "testCommand"), testTimeoutSeconds: numeric(data, "timeout") }); created(id);
+-  }}>
+-    <Field title="项目名称"><input name="name" required defaultValue={project?.name ?? ""} /></Field>
+-    <Field title="项目目录"><div className="dv-actions"><input required value={path} onChange={event => setPath(event.target.value)} />
+-      {window.dravionDesktop && <button type="button" className={button} onClick={() => { void choose.act(async () => { const chosen = await window.dravionDesktop!.chooseDirectory(); if (chosen) setPath(chosen); }, ""); }}>选择目录</button>}</div></Field>{choose.status}
+-    <div className="dv-grid"><Field title="预期分支"><input name="branch" defaultValue={project?.expectedBranch ?? ""} /></Field>
+-      <Field title="测试命令"><input name="testCommand" defaultValue={project?.testCommand ?? ""} placeholder="项目实际使用的测试命令" /></Field>
+-      <Field title="测试超时（秒）"><input name="timeout" type="number" required min={1} max={60} defaultValue={project?.testTimeoutSeconds ?? 60} /></Field></div>
+-  </Form></details>;
+-}
+-function TaskForm({ snapshot, project }: { snapshot: NativeSnapshot; project: NativeProject }) {
+-  const [direct, setDirect] = useState(snapshot.platform === "darwin");
+-  const firstRole = (stage: string) => snapshot.employees.find(item => item.role.stage === stage)?.role.id ?? "";
+-  return <Form label="派发任务" submit={data => {
+-    const common = { title: value(data, "title"), goal: value(data, "goal"), projectID: project.id,
+-      plannerID: direct ? "" : value(data, "plannerID"), executorIDs: direct ? [] : data.getAll("executorIDs").map(String),
+-      testerID: direct ? "" : value(data, "testerID"), reviewerID: direct ? "" : value(data, "reviewerID"),
+-      budgetMinutes: numeric(data, "budget"), reworkLimit: 1 };
+-    return command("run.create", snapshot.platform === "darwin" ? { ...common, attachments: [], selectedSessions: {},
+-      ...(direct ? { directRoleID: value(data, "directRoleID"), goalMode: data.get("goalMode") === "on", goalMaxSteps: 12 } : { staged: data.get("staged") === "on" }) } : common);
+-  }}>
+-    <Field title="任务名称"><input name="title" required maxLength={160} /></Field>
+-    <Field title="任务目标"><textarea name="goal" required rows={4} placeholder="描述需要完成的工作和验收标准" /></Field>
+-    {snapshot.platform === "darwin" && <Field title="执行方式"><select value={direct ? "direct" : "team"} onChange={event => setDirect(event.target.value === "direct")}><option value="direct">直接交给一位员工</option><option value="team">规划、执行、测试、复审</option></select></Field>}
+-    {direct ? <><Field title="执行员工"><select required name="directRoleID" defaultValue={firstRole("executor")}><EmployeeOptions snapshot={snapshot} /></select></Field>
+-      <label><input name="goalMode" type="checkbox" /> 员工持续推进目标（最多 12 步）</label></> : <div className="dv-grid">
+-      {["plannerID", "testerID", "reviewerID"].map((key, i) => <Field key={key} title={["规划员工", "测试员工", "复审员工"][i]!}><select required name={key} defaultValue={firstRole(["planner", "tester", "reviewer"][i]!)}><EmployeeOptions snapshot={snapshot} /></select></Field>)}
+-      <Field title="执行员工（可多选）"><select required multiple name="executorIDs" defaultValue={snapshot.employees.filter(item => item.role.stage === "executor").slice(0, 1).map(item => item.role.id)}><EmployeeOptions snapshot={snapshot} /></select></Field>
+-      {snapshot.platform === "darwin" && <label><input name="staged" type="checkbox" defaultChecked /> 每个里程碑完成后等我确认</label>}
+-    </div>}
+-    <Field title="有效运行预算（分钟）"><input required name="budget" type="number" min={snapshot.platform === "darwin" ? 0 : 1} max={180} defaultValue={30} /></Field>
+-  </Form>;
+-}
+-function RunCard({ run, native, chat }: { run: NativeRun; native: boolean; chat: () => void }) {
+-  const active = ["queued", "planning", "executing", "testing", "reviewing"].includes(run.status);
+-  const [events, setEvents] = useState<RecordValue[]>();
+-  const loader = useAction();
+-  const working = ["planning", "executing", "testing", "reviewing"].includes(run.status) && !run.externalTurnUnconfirmed;
+-  return <article className="dv-card"><RunningBorder active={working} /><div className="dv-heading"><h4>{run.input.title}</h4>{working ? <ShimmerLabel>{statuses[run.status]}</ShimmerLabel> : <span>{statuses[run.status] ?? run.status}</span>}</div>
+-    <p>{label(run.pause?.message) || label(run.error) || label(run.input.goal)}</p><small><DateText value={run.createdAt} /></small>
+-    <div className="dv-actions"><button className={button} onClick={chat}>打开任务聊天</button>
+-      {native && <button className={button} onClick={() => { chat(); window.dispatchEvent(new CustomEvent("dravion:trajectory-toggle", { detail: { runID: run.id, open: true } })); }}>任务轨迹</button>}
+-      {active && <>{native && <Action method="run.pause" params={{ id: run.id }}>暂停</Action>}<Action method="run.stop" params={{ id: run.id }}>停止</Action></>}
+-      {native && run.status === "paused" && <Action method="run.resume" params={{ id: run.id }}>恢复</Action>}
+-      {["failed", "interrupted", "cancelled", "budget_exceeded"].includes(run.status) && <Action method="run.retry" params={{ id: run.id }}>重新执行</Action>}
+-      <button className={button} disabled={loader.pending} onClick={() => { void loader.act(async () => setEvents(rows(await command("run.events", { id: run.id }))), ""); }}>查看过程</button></div>{loader.status}
+-    {run.pendingQuestion && <><h4>{label(run.pendingQuestion.question)}</h4>
+-      {label(run.pendingQuestion.context) && <p>{label(run.pendingQuestion.context)}</p>}
+-      {Array.isArray(run.pendingQuestion.options) && <div className="dv-actions">{run.pendingQuestion.options.map((option, index) =>
+-        <Action key={String(option)} method="run.answer" params={{ id: run.id, questionID: run.pendingQuestion?.id, text: option }}
+-          title={Array.isArray(run.pendingQuestion?.optionDescriptions) ? String(run.pendingQuestion.optionDescriptions[index] ?? "") : undefined}>{String(option)}</Action>)}</div>}
+-      <Form label="回答并继续" submit={data => command("run.answer", { id: run.id, questionID: run.pendingQuestion?.id, text: value(data, "answer") })}>
+-        <Field title="补充回答"><textarea required name="answer" rows={3} /></Field></Form></>}
+-    {native && run.pause?.reason === "milestone" && <Form label="确认下一阶段" submit={data => command("run.confirmMilestone", { id: run.id, goal: value(data, "goal") })}>
+-      <Field title="下一阶段目标"><textarea name="goal" rows={3} /></Field></Form>}
+-    {native && run.pause?.reason === "budget" && <Action method="run.extend" params={{ id: run.id, minutes: 30 }}>增加 30 分钟</Action>}
+-    {native && run.externalTurnUnconfirmed && <details><summary>外部客户端调用待确认</summary><Notice>先在原客户端确认这一轮已经停止，再解除保护。</Notice><Action method="run.confirmStopped" params={{ id: run.id }}>我已确认外部调用停止</Action></details>}
+-    {events && <div className="dv-event-list">{events.length ? events.map((event, i) => <article key={label(event.id) || i}><small>{label(event.roleName)} · {label(event.kind)} · <DateText value={event.date ?? event.time} /></small><p>{label(event.text ?? event.message)}</p></article>) : <Empty>还没有执行记录。</Empty>}</div>}
+-  </article>;
+-}
+--- apps/desktop-client/scripts/smoke-window-lifecycle.mjs (before)
++++ apps/desktop-client/scripts/smoke-window-lifecycle.mjs
+@@ -8,15 +8,18 @@
+ import electron from "electron";
+ import { chromium } from "playwright";
+ import { smokeChatBottom } from "./smoke-chat-bottom.mjs";
++import { smokeProjectWorkspace } from "./smoke-project-workspace.mjs";
+ 
+ assert.equal(process.platform, "darwin", "Window activation smoke requires macOS.");
+ const root = fileURLToPath(new URL("..", import.meta.url));
+ const output = resolve(process.env.DRAVION_SMOKE_OUTPUT ?? join(root, ".build/window-lifecycle-smoke"));
+ const boundsOnly = process.argv.includes("--bounds");
+ const chatLayout = process.argv.includes("--chat-layout");
+-assert.ok(!(boundsOnly && chatLayout), "Select one window verification suite.");
++const projectWorkspace = process.argv.includes("--project-workspace");
++assert.ok([boundsOnly, chatLayout, projectWorkspace].filter(Boolean).length <= 1, "Select one window verification suite.");
+ await mkdir(output, { recursive: true });
+ const env = { ...process.env, DRAVION_FIXTURE: "1" };
++if (projectWorkspace) env.DRAVION_WORKSPACE_FIXTURE = "1";
+ delete env.ELECTRON_RUN_AS_NODE;
+ delete env.DRAVION_DEV_URL;
+ const binary = process.env.DRAVION_SMOKE_BINARY ?? electron;
+@@ -47,7 +50,7 @@
+   const id = ++nextID;
+   const result = new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+   inspector.send(JSON.stringify({ id, method: "Runtime.evaluate", params: {
+-    expression: `(async () => { const {app, BrowserWindow, screen} = process.getBuiltinModule('module').createRequire(process.execPath)('electron'); const win = BrowserWindow.getAllWindows()[0]; ${body} })()`,
++    expression: `(async () => { const {app, BrowserWindow, screen, dialog} = process.getBuiltinModule('module').createRequire(process.execPath)('electron'); const win = BrowserWindow.getAllWindows()[0]; ${body} })()`,
+     awaitPromise: true, returnByValue: true,
+   } }));
+   const response = await result;
+@@ -82,7 +85,7 @@
+   await until(() => evaluate("return win.webContents.executeJavaScript(\"document.body.textContent.includes('隔离预览')\");"), Boolean, "fixture renderer");
+   const initial = await state();
+   const checks = [];
+-  if (chatLayout) {
++  if (chatLayout || projectWorkspace) {
+     browser = await chromium.connectOverCDP(origin);
+     const page = browser.contexts().flatMap(context => context.pages()).find(page => page.url().startsWith("http://127.0.0.1:"));
+     assert.ok(page);
+@@ -103,7 +106,9 @@
+       const png = await evaluate("return (await win.webContents.capturePage()).toPNG().toString('base64');");
+       await writeFile(join(output, name), Buffer.from(png, "base64"));
+     };
+-    for (const label of await smokeChatBottom({ page, snapshot, until, output, resizeWindow, capture })) checks.push({ label, passed: true });
++    const labels = projectWorkspace ? await smokeProjectWorkspace({ page, snapshot, until, output, evaluate })
++      : await smokeChatBottom({ page, snapshot, until, output, resizeWindow, capture });
++    for (const label of labels) checks.push({ label, passed: true });
+     checks.push({ label: "no renderer exceptions", passed: pageErrors.length === 0, errors: pageErrors });
+   } else if (boundsOnly) {
+     const measure = () => evaluate("const bounds=win.getBounds(); return {bounds,workArea:screen.getDisplayMatching(bounds).workArea};");
+--- /dev/null
++++ apps/desktop-client/renderer/project-workspace.tsx
+@@ -0,0 +1,86 @@
++import { useEffect, useRef, useState } from "react";
++import { ChevronDown, Folder, Loader2 } from "lucide-react";
++import { useStore, type Group } from "@/state/store";
++import { command, request, useDesktopSnapshot } from "./api";
++import { Field, Form, button, useAction, value } from "./controls";
++import { EmployeeDialog } from "./EmployeeDialog";
++import { compactHomePath } from "./path-display";
++import "./desktop-api";
++import "./project-workspace.css";
++
++export function openProjectCreator() {
++  window.dispatchEvent(new Event("dravion:new-project"));
++}
++
++export function NewProjectDialog({ close }: { close: () => void }) {
++  const { snapshot } = useDesktopSnapshot();
++  const { dispatch } = useStore();
++  const [id] = useState(() => crypto.randomUUID());
++  const [path, setPath] = useState("");
++  const choose = useAction();
++  const mounted = useRef(true);
++  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
++  const employees = snapshot?.employees.filter(employee => employee.role.enabled && !employee.role.personalAssistant) ?? [];
++  return <EmployeeDialog title="新建项目" close={close}>
++    <div className="dv-employee-dialog-content dv-new-project">
++      <p>把本地文件夹设为工作空间，项目中的会话会在这里工作。</p>
++      <Form label="创建项目" disabled={choose.pending || !employees.length} submit={async data => {
++        const { group } = await request<{ group: Group }>("/api/projects", { method: "POST", body: JSON.stringify({
++          id, name: value(data, "name"), path, employeeID: value(data, "employeeID"),
++          expectedBranch: "", testCommand: "", testTimeoutSeconds: 60,
++        }) });
++        if (!mounted.current) return;
++        dispatch({ type: "groupPatched", group });
++        dispatch({ type: "select", id: group.id });
++        close();
++      }}>
++        <Field title="项目名称"><input name="name" required autoFocus maxLength={200} placeholder="例如：网站改版" /></Field>
++        <Field title="工作空间"><div className="dv-project-directory-field">
++          <input required aria-label="工作空间文件夹" value={path} onChange={event => setPath(event.target.value)} placeholder="选择本地文件夹" />
++          {window.dravionDesktop && <button type="button" className={button} disabled={choose.pending} onClick={() => {
++            void choose.act(async () => { const chosen = await window.dravionDesktop!.chooseDirectory(); if (chosen && mounted.current) setPath(chosen); }, "");
++          }}><Folder size={15} />选择文件夹</button>}
++        </div></Field>
++        {choose.status}
++        <Field title="执行员工"><select name="employeeID" required defaultValue=""><option value="" disabled>选择一位员工</option>
++          {employees.map(employee => <option key={employee.role.id} value={employee.role.id}>{employee.role.name}</option>)}
++        </select></Field>
++      </Form>
++      {snapshot && !employees.length && <p role="status">请先在员工管理中添加或启用一位员工。</p>}
++    </div>
++  </EmployeeDialog>;
++}
++
++export function ProjectWorkspaceControl({ groupID, threadID }: { groupID: string; threadID: string }) {
++  const { snapshot, refresh } = useDesktopSnapshot();
++  const project = groupID.startsWith("project:") ? snapshot?.state.projects.find(project => groupID === "project:" + project.id) : undefined;
++  if (!project) return null;
++  const run = snapshot?.state.runs.find(run => threadID === "task:" + run.id && run.project.id === project.id);
++  return <WorkspaceFolder key={`${groupID}:${threadID}`} projectID={project.id} path={run?.project.path ?? project.path} frozen={!!run} refresh={refresh} />;
++}
++
++function WorkspaceFolder({ projectID, path, frozen, refresh }: { projectID: string; path: string; frozen: boolean; refresh: () => Promise<void> }) {
++  const action = useAction();
++  const alive = useRef(true), choosing = useRef(false);
++  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
++  const name = path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || path;
++  const choose = () => {
++    if (choosing.current) return;
++    choosing.current = true;
++    void action.act(async () => {
++      if (!window.dravionDesktop) throw new Error("请在 Dravion 桌面客户端中选择文件夹。");
++      const chosen = await window.dravionDesktop.chooseDirectory();
++      if (!chosen || chosen === path || !alive.current) return;
++      await command("project.save", { id: projectID, path: chosen });
++      await refresh();
++    }, "").finally(() => { choosing.current = false; });
++  };
++  return <div className="dv-project-workspace" data-project-workspace={projectID}>
++    <button type="button" data-project-directory={path} disabled={frozen || action.pending} onClick={choose}
++      aria-label={`工作空间：${name}`} title={`${compactHomePath(path)}\n${frozen ? "此任务保留创建时的目录。新建项目会话后可选择工作空间。" : "选择项目工作空间"}`}>
++      {action.pending ? <Loader2 size={14} className="animate-spin" /> : <Folder size={14} />}
++      <span>{name}</span>{!frozen && <ChevronDown size={12} />}
++    </button>
++    {action.status}
++  </div>;
++}
+--- /dev/null
++++ apps/desktop-client/renderer/project-workspace.css
+@@ -0,0 +1,15 @@
++.dv-project-workspace { min-width: 0; max-width: 100%; }
++.dv-project-workspace > button { display: flex; align-items: center; gap: 6px; max-width: 190px; height: 28px; padding: 0 7px; border-radius: 7px; color: var(--color-ink-secondary); font-size: 12px; }
++.dv-project-workspace > button > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
++.dv-project-workspace svg { flex-shrink: 0; }
++.dv-project-workspace > button:hover:not(:disabled) { background: var(--color-control); color: var(--color-ink); }
++.dv-project-workspace > button:focus-visible { outline: 2px solid var(--color-ink-secondary); outline-offset: 2px; }
++.dv-project-workspace > button:disabled { cursor: default; }
++.dv-project-workspace .dv-error { max-width: 320px; margin: 4px 7px; font-size: 12px; overflow-wrap: anywhere; }
++.dv-new-project > p { margin: 0 0 18px; color: var(--color-ink-secondary); line-height: 1.6; }
++.dv-project-directory-field { display: flex; align-items: center; gap: 8px; }
++.dv-project-directory-field > input { min-width: 0; flex: 1; }
++.dv-project-directory-field > button { flex-shrink: 0; white-space: nowrap; }
++.dv-sidebar-new-project { display: flex; align-items: center; gap: 8px; margin: 5px 0; padding: 9px 12px; border-radius: 9px; color: var(--color-ink-secondary); font-size: 13px; }
++.dv-sidebar-new-project:hover { color: var(--color-ink); background: var(--color-control); }
++.dv-sidebar-new-project:focus-visible { outline: 2px solid var(--color-ink-secondary); outline-offset: -2px; }
+--- /dev/null
++++ apps/desktop-client/renderer/project-workspace.test.tsx
+@@ -0,0 +1,86 @@
++import { act } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import type { NativeSnapshot } from "../shared/native-snapshot";
++
++const fixture = vi.hoisted(() => ({ snapshot: undefined as NativeSnapshot | undefined, refresh: vi.fn(async () => {}),
++  command: vi.fn(async (_method: string, _params: unknown) => {}), request: vi.fn(), choose: vi.fn(), dispatch: vi.fn() }));
++vi.mock("./api", () => ({ useDesktopSnapshot: () => ({ snapshot: fixture.snapshot, refresh: fixture.refresh }),
++  command: fixture.command, request: fixture.request }));
++vi.mock("@/state/store", () => ({ useStore: () => ({ dispatch: fixture.dispatch }) }));
++import { NewProjectDialog, ProjectWorkspaceControl } from "./project-workspace";
++
++let root: Root, container: HTMLDivElement;
++const project = (id: string) => ({ id, name: id, path: "/projects/" + id, expectedBranch: "main", testCommand: "npm test", testTimeoutSeconds: 60 });
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.clearAllMocks();
++  fixture.command.mockReset(); fixture.command.mockResolvedValue(); fixture.choose.mockReset(); fixture.choose.mockResolvedValue(null); fixture.request.mockReset();
++  fixture.snapshot = { state: { projects: [project("alpha"), project("beta")], runs: [] },
++    employees: [{ role: { id: "employee", name: "工程师", enabled: true } }, { role: { id: "bot", personalAssistant: true, enabled: true } }] } as unknown as NativeSnapshot;
++  Object.defineProperty(window, "dravionDesktop", { configurable: true, value: { chooseDirectory: fixture.choose } });
++  vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (this: HTMLDialogElement) { this.open = true; });
++  vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) { this.open = false; });
++  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
++});
++afterEach(async () => { await act(async () => root.unmount()); container.remove(); Reflect.deleteProperty(window, "dravionDesktop"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
++const draw = async (groupID = "project:alpha", threadID = "ch-alpha") => act(async () => root.render(<ProjectWorkspaceControl groupID={groupID} threadID={threadID} />));
++const trigger = () => container.querySelector<HTMLButtonElement>("[data-project-directory]")!;
++const click = (element: HTMLElement) => act(async () => element.click());
++const fill = async (selector: string, text: string) => {
++  const element = document.querySelector<HTMLInputElement>(selector)!;
++  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, text); element.dispatchEvent(new Event("input", { bubbles: true })); });
++};
++
++it.each(["employee", "assistant", "ordinary-group", "project:missing"])("hides folder controls outside a real project: %s", async groupID => {
++  await draw(groupID); expect(container.textContent).toBe("");
++});
++it("saves only the selected project's folder and renders the authoritative refreshed value", async () => {
++  await draw(); fixture.choose.mockResolvedValue("/projects/new");
++  fixture.command.mockImplementation(async () => { fixture.snapshot!.state.projects[0]!.path = "/projects/new"; });
++  await click(trigger());
++  expect(fixture.command).toHaveBeenCalledExactlyOnceWith("project.save", { id: "alpha", path: "/projects/new" });
++  await draw();
++  expect(fixture.refresh).toHaveBeenCalledOnce(); expect(trigger().textContent).toBe("new");
++  await draw("project:beta", "ch-beta"); expect(trigger().textContent).toBe("beta");
++});
++it("leaves the folder unchanged on cancel and shows a failed save without optimistic state", async () => {
++  await draw(); await click(trigger()); expect(fixture.command).not.toHaveBeenCalled();
++  fixture.choose.mockResolvedValue("/projects/new"); fixture.command.mockRejectedValue(new Error("配置仍被执行中的工作使用"));
++  await click(trigger()); expect(trigger().getAttribute("data-project-directory")).toBe("/projects/alpha");
++  expect(container.querySelector('[role="alert"]')?.textContent).toContain("执行中的工作"); expect(fixture.refresh).not.toHaveBeenCalled();
++});
++it("ignores a late directory selection after switching projects and suppresses duplicate clicks", async () => {
++  let finish!: (path: string) => void; fixture.choose.mockImplementation(() => new Promise<string>(done => { finish = done; }));
++  await draw(); await act(async () => { trigger().click(); trigger().click(); }); expect(fixture.choose).toHaveBeenCalledOnce();
++  await draw("project:beta", "ch-beta"); await act(async () => finish("/projects/late"));
++  expect(fixture.command).not.toHaveBeenCalled(); expect(trigger().textContent).toBe("beta");
++});
++it("shows the frozen task's actual folder and prevents changing historical execution context", async () => {
++  fixture.snapshot!.state.runs = [{ id: "old", project: { ...project("alpha"), path: "/projects/old" } }] as NativeSnapshot["state"]["runs"];
++  await draw("project:alpha", "task:old"); expect(trigger().textContent).toBe("old"); expect(trigger().disabled).toBe(true);
++  expect(trigger().title).toContain("创建时的目录");
++});
++it("creates from an explicit folder and employee, then enters the returned project conversation", async () => {
++  const close = vi.fn(); fixture.request.mockResolvedValue({ group: { id: "project:created", threadId: "ch-created" } });
++  await act(async () => root.render(<NewProjectDialog close={close} />));
++  await fill('input[name="name"]', "项目甲"); await fill('input[aria-label="工作空间文件夹"]', "/projects/new");
++  const employee = document.querySelector<HTMLSelectElement>('select[name="employeeID"]')!;
++  expect([...employee.options].map(item => item.value)).toEqual(["", "employee"]);
++  await act(async () => { employee.value = "employee"; employee.dispatchEvent(new Event("change", { bubbles: true })); });
++  await act(async () => document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
++  const [path, options] = fixture.request.mock.calls[0]!;
++  expect(path).toBe("/api/projects"); expect(JSON.parse(options.body)).toMatchObject({ name: "项目甲", path: "/projects/new", employeeID: "employee" });
++  expect(fixture.dispatch.mock.calls.map(call => call[0])).toEqual([
++    { type: "groupPatched", group: { id: "project:created", threadId: "ch-created" } }, { type: "select", id: "project:created" },
++  ]); expect(close).toHaveBeenCalledOnce();
++});
++it("preserves the creation form and its request identity after a failed save", async () => {
++  const close = vi.fn(); fixture.request.mockRejectedValue(new Error("目录不存在"));
++  await act(async () => root.render(<NewProjectDialog close={close} />));
++  await fill('input[name="name"]', "保留草稿");
++  for (let i = 0; i < 2; i++) await act(async () => document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
++  expect(document.querySelector<HTMLInputElement>('input[name="name"]')!.value).toBe("保留草稿");
++  expect(document.querySelector('[role="alert"]')?.textContent).toBe("目录不存在");
++  expect(JSON.parse(fixture.request.mock.calls[0]![1].body).id).toBe(JSON.parse(fixture.request.mock.calls[1]![1].body).id);
++  expect(close).not.toHaveBeenCalled(); expect(fixture.dispatch).not.toHaveBeenCalled();
++});
+--- /dev/null
++++ apps/desktop-client/test/workspace-project-conversations.test.ts
+@@ -0,0 +1,97 @@
++import { mkdir, realpath } from "node:fs/promises";
++import { join } from "node:path";
++import { afterEach, expect, it, vi } from "vitest";
++import { skillsFixture } from "./workspace-skills.fixture";
++import { startHostServer } from "../host/server";
++import { projectSnapshot } from "../host/projection";
++import type { NativeChannel, NativeRun } from "../shared/native-snapshot";
++
++const cleanup: (() => Promise<unknown>)[] = [];
++afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanup.splice(0).reverse()) await close(); });
++async function fixture() {
++  const f = await skillsFixture(cleanup); f.agent.supported = false;
++  const path = join(await realpath(f.root), "first"), next = join(await realpath(f.root), "second");
++  await mkdir(path); await mkdir(next);
++  const input = { id: "project", name: "网站改版", path, expectedBranch: "", testCommand: "", testTimeoutSeconds: 60, employeeID: "employee" };
++  return { ...f, path, next, input, create: () => f.runtime.request("project.create", input) };
++}
++
++it("creates a project and its first conversation atomically and retries without duplicates", async () => {
++  const f = await fixture();
++  await expect(f.runtime.request("project.create", { ...f.input, employeeID: "missing" })).rejects.toThrow("执行员工");
++  expect(f.runtime.snapshot().state.projects).toHaveLength(0); expect(f.runtime.snapshot().channels).toHaveLength(0);
++  const append = vi.spyOn(f.runtime.data.database, "appendEvent").mockImplementationOnce(() => { throw new Error("持久化失败"); });
++  await expect(f.create()).rejects.toThrow("持久化失败"); append.mockRestore();
++  expect(f.runtime.snapshot().state.projects).toHaveLength(0);
++  await f.create(); await f.create();
++  expect(f.runtime.snapshot().state.projects).toHaveLength(1); expect(f.runtime.snapshot().channels).toHaveLength(1);
++  const group = projectSnapshot(f.runtime.snapshot()).groups;
++  expect(group).toHaveLength(1);
++  expect(group[0]).toMatchObject({ id: "project:project", cwd: f.path, memberIds: ["employee"], tasks: [{ title: "新会话 1" }] });
++  expect(group[0]?.threadId).toBe(f.runtime.snapshot().channels[0]?.id);
++  expect(f.agent.calls).toHaveLength(0);
++});
++
++it("creates and switches project conversations through HTTP while rejecting foreign threads", async () => {
++  const f = await fixture(), server = await startHostServer({ runtime: f.runtime, root: f.root, renderer: f.root, token: "synthetic-project" });
++  cleanup.push(() => server.close());
++  const post = (path: string, value = {}) => fetch(server.origin + path, { method: "POST", headers: {
++    Authorization: "Bearer synthetic-project", "Content-Type": "application/json" }, body: JSON.stringify(value) });
++  const created = await post("/api/projects", f.input); expect(created.status).toBe(200);
++  const first = (await created.json()).group;
++  const added = await post("/api/groups/project:project/tasks"); expect(added.status).toBe(200);
++  const second = (await added.json()).group; expect(second.tasks).toHaveLength(2); expect(second.threadId).not.toBe(first.threadId);
++  expect((await post("/api/groups/project:project/tasks/" + first.threadId)).status).toBe(200);
++  expect((await post("/api/groups/project:project/tasks/dm:employee")).status).toBe(409);
++  expect((await post("/api/bots/other/messages", { threadId: second.threadId, sendId: "foreign", text: "禁止串项目" })).status).toBe(409);
++  const sent = await post("/api/groups/project:project/messages", { threadId: first.threadId, sendId: "first", text: "检查项目目录" });
++  expect(sent.status).toBe(200);
++  await expect.poll(() => f.agent.calls.length).toBe(1);
++  expect(f.agent.calls[0]?.work.binding.workspaceDirectory).toBe(f.path);
++  f.agent.finish();
++});
++
++it("persists directory changes, preserves unrelated settings and starts a fresh session in the selected folder", async () => {
++  const f = await skillsFixture(cleanup); f.agent.supported = false;
++  const path = await realpath(f.root), next = join(path, "new-folder"); await mkdir(next);
++  await f.runtime.request("project.create", { id: "project", name: "项目", path, employeeID: "employee", expectedBranch: "", testCommand: "printf test", testTimeoutSeconds: 17 });
++  const channel = f.runtime.snapshot().channels[0]!;
++  const send = (sendID: string) => f.runtime.request("message.send", { channelID: channel.id, sendID, text: "检查目录" });
++  await send("first"); await expect.poll(() => f.agent.calls.length).toBe(1); f.agent.finish();
++  await expect.poll(() => f.runtime.host.engine.works()[0]?.state).toBe("settled");
++  await expect(f.runtime.request("project.save", { id: "project", path: next + "/missing" })).rejects.toThrow("已存在");
++  expect(f.runtime.data.state().projects[0]?.path).toBe(path);
++  await f.runtime.request("project.save", { id: "project", path: next }); await f.reopen();
++  expect(f.runtime.data.state().projects[0]).toMatchObject({ path: next, name: "项目", testCommand: "printf test", testTimeoutSeconds: 17 });
++  expect(projectSnapshot(f.runtime.snapshot()).groups[0]?.threadId).toBe(channel.id);
++  await send("second"); await expect.poll(() => f.agent.calls.length).toBe(2);
++  expect(f.agent.calls[0]?.work.binding.workspaceDirectory).toBe(path);
++  expect(f.agent.calls[1]?.work.binding.workspaceDirectory).toBe(next);
++  expect(f.agent.calls[1]?.session).toBeUndefined(); f.agent.finish();
++});
++
++it.each(["queued", "running", "unconfirmed", "receipt"])("rejects directory changes while project work is %s", async phase => {
++  const f = await fixture(); await f.create(); const channel = f.runtime.snapshot().channels[0]!;
++  if (phase === "queued") await f.runtime.request("role.paused", { id: "employee", paused: true });
++  if (phase === "receipt") {
++    f.runtime.host.engine.post({ commandID: "receipt", channelID: channel.id, employeeID: "employee", text: "验收", completionPolicy: "receipt" });
++    f.runtime.host.refreshAdmission();
++  } else await f.runtime.request("message.send", { channelID: channel.id, sendID: "one", text: "执行" });
++  if (phase !== "queued") await expect.poll(() => f.agent.calls.length).toBe(1);
++  if (phase === "unconfirmed") { f.agent.finish("interrupted"); await expect.poll(() => f.runtime.host.engine.works()[0]?.callState).toBe("unconfirmed"); }
++  if (phase === "receipt") { f.agent.finish(); await expect.poll(() => f.runtime.host.engine.works()[0]?.result.outcome).toBe("awaiting_receipt"); }
++  await expect(f.runtime.request("project.save", { id: "project", path: f.next })).rejects.toThrow("配置仍被");
++  expect(f.runtime.data.state().projects[0]?.path).toBe(f.path);
++});
++
++it("leaves historical task directories frozen when changing a project's default directory", async () => {
++  const f = await fixture(); await f.create();
++  const run = await f.runtime.request<NativeRun>("run.create", { title: "旧任务", goal: "", projectID: "project", directRoleID: "employee" });
++  await f.runtime.request("run.stop", { id: run.id });
++  await f.runtime.request("project.save", { id: "project", path: f.next });
++  const channel = await f.runtime.request<NativeChannel>("project.conversation.create", { projectID: "project" });
++  const projected = projectSnapshot(f.runtime.snapshot()).groups[0]!;
++  expect(projected.cwd).toBe(f.next); expect(projected.threadId).toBe(channel.id);
++  expect(projected.tasks?.find(task => task.threadId === "task:" + run.id)?.pinnedCwd).toBe(f.path);
++  expect(f.runtime.data.state().runs[0]?.project.path).toBe(f.path);
++});
+--- /dev/null
++++ apps/desktop-client/scripts/smoke-project-workspace.mjs
+@@ -0,0 +1,101 @@
++import assert from "node:assert/strict";
++import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
++import { existsSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { setTimeout as delay } from "node:timers/promises";
++
++export async function smokeProjectWorkspace({ page, snapshot, until, output, evaluate }) {
++  const temporary = await realpath(await mkdtemp(join(tmpdir(), "dravion-project-folders-")));
++  const first = join(temporary, "website"), second = join(temporary, "workspace-with-a-long-folder-name-for-layout-check"), other = join(temporary, "documents");
++  await Promise.all([mkdir(first), mkdir(second), mkdir(other)]);
++  const checks = [], errors = [];
++  page.on("pageerror", error => errors.push(error.message));
++  try {
++  await page.locator('[data-sidebar-bot-row="engineer"]').waitFor();
++  assert.equal((await snapshot()).authority, "workspace"); assert.equal((await snapshot()).fixture, true);
++  await evaluate(`
++    globalThis.directoryResults = [];
++    globalThis.directoryRequests = [];
++    dialog.showOpenDialog = async (_window, options) => {
++      globalThis.directoryRequests.push(options);
++      if (!globalThis.directoryResults.length) throw new Error("缺少隔离目录选择回执");
++      const path = globalThis.directoryResults.shift();
++      return { canceled: path === null, filePaths: path === null ? [] : [path] };
++    };\n`);
++  const directory = path => evaluate(`globalThis.directoryResults.push(${JSON.stringify(path)});`);
++  const projected = () => page.evaluate(async () => (await fetch("/api/bots")).json());
++  const create = async (name, path) => {
++    await page.getByRole("tab", { name: "项目群聊", exact: true }).click();
++    await page.getByRole("button", { name: "新建项目", exact: true }).click();
++    const dialog = page.getByRole("dialog", { name: "新建项目", exact: true }); await dialog.waitFor();
++    await dialog.getByRole("textbox", { name: "项目名称", exact: true }).fill(name);
++    await directory(path); await dialog.getByRole("button", { name: "选择文件夹", exact: true }).click();
++    await until(() => dialog.getByRole("textbox", { name: "工作空间文件夹", exact: true }).inputValue(), value => value === path, "项目文件夹");
++    await dialog.getByRole("combobox", { name: "执行员工", exact: true }).selectOption("engineer");
++    await dialog.screenshot({ path: join(output, "create-project.png"), animations: "disabled" });
++    await dialog.getByRole("button", { name: "创建项目", exact: true }).click();
++    await dialog.waitFor({ state: "detached" });
++    const state = await until(snapshot, state => state.state.projects.some(project => project.name === name), "项目保存");
++    const project = state.state.projects.find(project => project.name === name);
++    await page.locator(`[data-project-workspace="${project.id}"]`).waitFor();
++    return project;
++  };
++  await page.locator('[data-sidebar-bot-row="engineer"]').click();
++  assert.equal(await page.locator("[data-project-workspace]").count(), 0);
++  const project = await create("网站改版", first);
++  checks.push("项目分类提供显式创建入口；原生 IPC 返回的目录与执行员工一并保存，创建后进入真实项目会话");
++  const control = page.locator(`[data-project-workspace="${project.id}"] > button`);
++  const folder = () => control.getAttribute("data-project-directory");
++  await directory(null); await control.click(); assert.equal(await folder(), first);
++  await directory(join(temporary, "missing")); await control.click();
++  await page.locator(".dv-project-workspace [role=alert]").waitFor(); assert.equal(await folder(), first);
++  await directory(second); await control.click(); await until(folder, path => path === second, "新目录显示");
++  assert.equal((await snapshot()).state.projects.find(value => value.id === project.id).path, second);
++  checks.push("取消无副作用，非法目录明确报错，保存成功显示宿主中的新目录");
++
++  for (const [theme, name] of [["light", "浅色"], ["dark", "深色"]]) {
++    await page.getByRole("button", { name: "应用设置", exact: true }).click();
++    await page.getByRole("radio", { name, exact: true }).click(); await page.keyboard.press("Escape");
++    await page.screenshot({ path: join(output, `project-${theme}.png`), animations: "disabled" });
++  }
++  await evaluate("win.setSize(900, 640);"); await delay(150);
++  assert.ok(await control.evaluate(node => node.getBoundingClientRect().width <= 190));
++  assert.ok(await page.locator("[data-composer-row]").evaluate(node => node.scrollWidth <= node.clientWidth + 1));
++  await page.screenshot({ path: join(output, "project-narrow.png"), animations: "disabled" });
++  await evaluate("win.setSize(1440, 960);");
++  checks.push("浅深色与 900×640 窗口中的长目录名不挤占输入或发送控件");
++
++  const text = page.locator("[data-composer-row] textarea"); await text.fill("这个项目的未发送草稿");
++  const oldThread = (await projected()).groups.find(group => group.id === "project:" + project.id).threadId;
++  const card = page.locator(`[data-sidebar-group-row="project:${project.id}"]`);
++  await card.hover(); await card.locator("..").locator("button[title]").last().click();
++  await until(projected, state => state.groups.find(group => group.id === "project:" + project.id).threadId !== oldThread, "新建项目会话");
++  await until(() => text.inputValue(), value => value === "", "新会话草稿");
++  assert.equal(await folder(), second);
++  const firstThread = page.locator(`[data-sidebar-thread-row="${oldThread}"]`); await firstThread.click();
++  await until(() => text.inputValue(), value => value === "这个项目的未发送草稿", "原会话草稿");
++  checks.push("项目新会话接口可用，继承目录；切回原会话保留草稿");
++  const secondProject = await create("资料整理", other);
++  assert.equal(await page.locator(`[data-project-workspace="${secondProject.id}"] > button`).getAttribute("data-project-directory"), other);
++  await card.click(); await control.waitFor(); assert.equal(await folder(), second);
++  await page.getByRole("tab", { name: "员工", exact: true }).click(); await page.locator('[data-sidebar-bot-row="engineer"]').click();
++  assert.equal(await page.locator("[data-project-workspace]").count(), 0);
++  await page.screenshot({ path: join(output, "employee-without-workspace.png"), animations: "disabled" });
++  await page.getByRole("tab", { name: "项目群聊", exact: true }).click(); await card.click();
++  await page.reload(); await card.waitFor(); await card.click(); await control.waitFor(); assert.equal(await folder(), second);
++  checks.push("两个项目独立绑定文件夹；员工聊天隐藏入口；页面重开保留项目与目录");
++  const requests = await evaluate("return globalThis.directoryRequests;");
++  assert.ok(requests.length >= 5 && requests.every(request => JSON.stringify(request.properties) === '["openDirectory"]'));
++  assert.deepEqual(errors, []);
++  const result = { result: "passed", fixture: true, usedRealModel: false, nativeDialog: "通过真实 preload / IPC 调用，以夹具替代系统对话框返回值", checks, directoryRequests: requests, errors };
++    await writeFile(join(output, "project-workspace-checks.json"), JSON.stringify(result, null, 2) + "\n");
++    return checks;
++  } catch (error) {
++    await page.screenshot({ path: join(output, "failure.png") });
++    throw error;
++  } finally {
++    await rm(temporary, { recursive: true, force: true });
++    await writeFile(join(output, "directory-cleanup.json"), JSON.stringify({ temporaryRemoved: !existsSync(temporary) }) + "\n");
++  }
++}

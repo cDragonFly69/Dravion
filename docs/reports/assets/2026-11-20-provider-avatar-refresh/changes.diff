@@ -1,0 +1,276 @@
+--- before/apps/desktop-client/shared/brand-avatars.ts
++++ after/apps/desktop-client/shared/brand-avatars.ts
+@@ -1,8 +1,8 @@
+-export const BRAND_AVATAR_IDS = ["dravion", "claude", "openai", "deepseek", "workbuddy"] as const;
++export const BRAND_AVATAR_IDS = ["dravion", "claude", "openai", "deepseek", "doubao", "workbuddy"] as const;
+ export type BrandAvatarId = typeof BRAND_AVATAR_IDS[number];
+ 
+ export const BRAND_AVATAR_LABELS: Record<BrandAvatarId, string> = {
+-  dravion: "Dravion 助手", claude: "Claude Code", openai: "GPT / OpenAI", deepseek: "DeepSeek", workbuddy: "WorkBuddy",
++  dravion: "Dravion 助手", claude: "Claude Code", openai: "GPT / OpenAI", deepseek: "DeepSeek", doubao: "豆包", workbuddy: "WorkBuddy",
+ };
+ 
+ export function isBrandAvatar(value: unknown): value is BrandAvatarId {
+@@ -13,13 +13,14 @@
+ export function providerAvatar(connection: { kind: string; baseURL?: string } | undefined, model = ""): BrandAvatarId | null {
+   if (!connection) return null;
+   const clients: Record<string, BrandAvatarId> = {
+-    "claude-cli": "claude", "codex-cli": "openai", "deepseek-harness": "deepseek", workbuddy: "workbuddy",
++    "claude-cli": "claude", "codex-cli": "openai", "deepseek-harness": "deepseek", "doubao-app": "doubao", workbuddy: "workbuddy",
+   };
+   if (clients[connection.kind]) return clients[connection.kind]!;
+   const name = model.toLowerCase().split("/").at(-1) ?? "";
+   if (/^claude(?:-|$)/.test(name)) return "claude";
+   if (/^(?:gpt-|chatgpt-|codex(?:-|$)|o[134](?:-|$))/.test(name)) return "openai";
+   if (/^deepseek(?:-|$)/.test(name)) return "deepseek";
++  if (/^doubao(?:-|$)/.test(name)) return "doubao";
+   if (!connection.baseURL || !URL.canParse(connection.baseURL)) return null;
+   const host = new URL(connection.baseURL).hostname;
+   if (host === "api.openai.com") return "openai";
+--- before/apps/desktop-client/renderer/BrandAvatar.tsx
++++ after/apps/desktop-client/renderer/BrandAvatar.tsx
+@@ -6,10 +6,16 @@
+ import claudeIcon from "../../../assets/brand/providers/claude-clawd.svg";
+ import openaiIcon from "../../../assets/brand/providers/openai-blossom.svg";
+ import deepseekIcon from "../../../assets/brand/providers/deepseek.png";
++import doubaoIcon from "../../../assets/brand/providers/doubao.png";
+ import workbuddyIcon from "../../../assets/brand/providers/workbuddy.svg";
+ import "./brand-avatars.css";
+ 
+-const providerIcons = { claude: claudeIcon, openai: openaiIcon, deepseek: deepseekIcon, workbuddy: workbuddyIcon };
++const providerIcons: Record<Exclude<BrandAvatarId, "dravion">, string> = {
++  claude: claudeIcon, openai: openaiIcon, deepseek: deepseekIcon, doubao: doubaoIcon, workbuddy: workbuddyIcon,
++};
++const pickerLabels: Record<BrandAvatarId, string> = {
++  dravion: "助手", claude: "Claude", openai: "GPT", deepseek: "DeepSeek", doubao: "豆包", workbuddy: "Buddy",
++};
+ 
+ export { isBrandAvatar };
+ export { CharacterAvatar, CharacterAvatarPicker, characterBody } from "./CharacterAvatar";
+@@ -41,7 +47,7 @@
+     <div className="dv-brand-picker-label">品牌与助手头像<button type="button" disabled={disabled} onClick={() => onPatch({ brandAvatar: null })}>使用自定义头像</button></div>
+     <div className="dv-brand-picker-options">{BRAND_AVATAR_IDS.map(id => <button key={id} type="button" disabled={disabled}
+       title={BRAND_AVATAR_LABELS[id]} aria-label={`使用${BRAND_AVATAR_LABELS[id]}头像`} aria-pressed={selected === id} onClick={() => onPatch({ brandAvatar: id })}>
+-      <BrandAvatar brand={id} size={38} animated={false} /><span>{id === "openai" ? "GPT" : id === "dravion" ? "助手" : id === "workbuddy" ? "Buddy" : id === "deepseek" ? "DeepSeek" : "Claude"}</span>
++      <BrandAvatar brand={id} size={38} animated={false} /><span>{pickerLabels[id]}</span>
+     </button>)}</div>
+   </div>;
+ }
+--- before/apps/desktop-client/renderer/brand-avatars.css
++++ after/apps/desktop-client/renderer/brand-avatars.css
+@@ -24,15 +24,18 @@
+ .dv-brand-dravion { --dv-avatar-tint: #baad9c; }
+ .dv-ball-stage:not(:empty) + image { display: none; }
+ .dv-brand-claude { --dv-avatar-tint: #d77757; }
++.dv-brand-claude .dv-brand-icon { width: 92%; height: 92%; }
+ .dv-brand-openai { --dv-avatar-tint: #6c8579; }
+ .dv-brand-deepseek { --dv-avatar-tint: #4d6bfe; }
++.dv-brand-doubao { --dv-avatar-tint: #87b9e7; }
++.dv-brand-doubao .dv-brand-icon { width: 100%; height: 100%; }
+ .dv-brand-workbuddy { --dv-avatar-tint: #00b98a; }
+ .dv-dravion-mascot { display: block; flex: none; overflow: visible; }
+ .dv-brand-picker { margin: 0 0 14px; padding-bottom: 14px; border-bottom: 1px solid var(--color-hairline); }
+ .dv-brand-picker-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 9px; font-size: 12px; color: var(--color-ink-secondary); }
+ .dv-brand-picker-label button { padding: 4px 6px; border-radius: 6px; }
+ .dv-brand-picker-label button:hover { background: var(--color-control); color: var(--color-ink); }
+-.dv-brand-picker-options { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 5px; }
++.dv-brand-picker-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(58px,1fr)); gap: 5px; }
+ .dv-brand-picker-options button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 65px; border-radius: 10px; font-size: 10px; color: var(--color-ink-secondary); }
+ .dv-brand-picker-options button:hover { background: var(--color-control); }
+ .dv-brand-picker-options button[aria-pressed=true] { background: var(--color-control); box-shadow: inset 0 0 0 1.5px var(--color-accent-border); color: var(--color-ink); }
+--- before/apps/desktop-client/scripts/preview-avatars.mjs
++++ after/apps/desktop-client/scripts/preview-avatars.mjs
+@@ -51,7 +51,7 @@
+   h2 { margin: 0 0 14px; font-size: 14px; font-weight: 600; } p { margin: 0; color: #78837c; line-height: 1.6; }
+   header { margin-bottom: 24px; } section { padding: 24px; margin-top: 16px; border-radius: 20px; background: #fff; --color-app: #fcfcfc; --code-color-scheme: light; }
+   .dark { background: #121212; color: #eaf1ed; --color-app: #121212; --code-color-scheme: dark; } .dark figcaption, .dark .brand-label { color: #c2cbc6; }
+-  .avatars { display: grid; grid-template-columns: repeat(${values.characters ? 6 : 5}, minmax(0, 1fr)); gap: 14px; }
++  .avatars { display: grid; grid-template-columns: repeat(${values.characters ? 6 : avatars.length}, minmax(0, 1fr)); gap: 14px; }
+   figure { display: flex; flex-direction: column; align-items: center; justify-content: end; gap: 14px; margin: 0; }
+   figcaption { font-size: 12px; color: #5e6a62; text-align: center; }
+   .matrix { display: grid; grid-template-columns: 150px repeat(6, 1fr); align-items: center; gap: 14px 12px; }
+@@ -76,8 +76,8 @@
+   <section class="after dark compact"><h2>深色界面 · 44 px</h2>${row(44)}</section>
+   <section class="after compact"><h2>小尺寸 · 24 px</h2>${row(24)}</section>`));
+ const expressionLabels = ["待机", "思考", "工作", "开心", "休息", "惊讶"];
+-await writeFile(resolve(output, "expressions.html"), page(`<header><h1>官方头像与工作状态</h1><p>Clawd · GPT · DeepSeek · WorkBuddy</p></header>
+-  <section class="after">${expressions.map((row, index) => `<div style="display:grid;grid-template-columns:80px repeat(4,1fr);align-items:center;padding:8px 0"><span>${expressionLabels[index]}</span>${row.portraits.join("")}</div>`).join("")}</section>`));
++await writeFile(resolve(output, "expressions.html"), page(`<header><h1>官方头像与工作状态</h1></header>
++  <section class="after">${expressions.map((row, index) => `<div style="display:grid;grid-template-columns:80px repeat(${row.portraits.length},1fr);align-items:center;padding:8px 0"><span>${expressionLabels[index]}</span>${row.portraits.join("")}</div>`).join("")}</section>`));
+ await build({
+   stdin: { contents: `import React, { useEffect, useState } from "react";
+     import { createRoot } from "react-dom/client";
+--- before/apps/desktop-client/scripts/verify-provider-avatars.mjs
++++ after/apps/desktop-client/scripts/verify-provider-avatars.mjs
+@@ -13,13 +13,15 @@
+ const page = await browser.newPage({ viewport: { width: 1040, height: 1020 }, deviceScaleFactor: 2 });
+ page.setDefaultTimeout(6000);
+ const errors = [], checks = [];
++const providers = ["claude", "openai", "deepseek", "doubao", "workbuddy"];
+ page.on("pageerror", error => errors.push(error.message));
+ const open = file => page.goto(pathToFileURL(resolve(values.preview, file)).href);
+ const record = (name, evidence) => checks.push({ name, evidence });
+ try {
+   await open("lineup.html");
+   const icons = page.locator("[data-provider-icon]");
+-  assert.equal(await icons.count(), 12);
++  assert.equal(await icons.count(), providers.length * 3);
++  assert.deepEqual(await icons.evaluateAll(images => [...new Set(images.map(image => image.dataset.providerIcon))]), providers);
+   assert.ok(await icons.evaluateAll(images => images.every(image => image.complete && image.naturalWidth > 0)));
+   assert.equal(await page.locator("[data-brand-avatar] [data-provider-character], [data-brand-avatar] [data-portrait-eye]").count(), 0);
+   await page.screenshot({ path: resolve(output, "provider-lineup.png"), fullPage: true });
+@@ -45,11 +47,11 @@
+   await page.waitForFunction(() => document.documentElement.dataset.dvMotion === "running");
+   const row = page.locator("section").first();
+   const avatars = row.locator('[data-brand-avatar]:not([data-brand-avatar="dravion"])');
+-  assert.equal(await avatars.count(), 4);
++  assert.equal(await avatars.count(), providers.length);
+   const sources = await avatars.locator("[data-provider-icon]").evaluateAll(images => images.map(image => image.src));
+   for (const state of ["idle", "thinking", "working", "happy", "sleeping"]) {
+     await page.locator(`[data-demo-state="${state}"]`).click();
+-    assert.deepEqual(await avatars.evaluateAll(elements => elements.map(element => element.getAttribute("data-portrait-activity"))), Array(4).fill(state));
++    assert.deepEqual(await avatars.evaluateAll(elements => elements.map(element => element.getAttribute("data-portrait-activity"))), Array(providers.length).fill(state));
+     assert.deepEqual(await avatars.locator("[data-provider-icon]").evaluateAll(images => images.map(image => image.src)), sources);
+     const visible = await avatars.evaluateAll(elements => elements.map(element => ({
+       ring: getComputedStyle(element, "::after").content, outline: getComputedStyle(element).boxShadow,
+@@ -79,7 +81,7 @@
+   await page.locator('[data-demo-state="idle"]').click();
+   await page.locator('[data-demo-greeting]').click();
+   assert.equal(await avatars.locator('[data-avatar-part="body"]').evaluateAll(elements => elements.filter(element =>
+-    element.getAnimations().some(animation => !(animation instanceof CSSAnimation))).length), 4);
++    element.getAnimations().some(animation => !(animation instanceof CSSAnimation))).length), providers.length);
+   await page.waitForFunction(() => document.querySelectorAll("[data-avatar-greeting]").length === 0);
+   record("A finite greeting moves each complete official icon without adding facial tracks");
+   await page.locator('[data-demo-state="working"]').click();
+--- before/apps/desktop-client/scripts/smoke-character-avatars.mjs
++++ after/apps/desktop-client/scripts/smoke-character-avatars.mjs
+@@ -14,6 +14,21 @@
+   };
+   await page.bringToFront();
+   await openEditor();
++  const brands = page.locator("[data-panel-avatar-editor] .dv-brand-picker-options");
++  assert.equal(await brands.getByRole("button").count(), 6);
++  for (const [brand, label] of [["doubao", "豆包"], ["claude", "Claude Code"]]) {
++    await brands.getByRole("button", { name: `使用${label}头像`, exact: true }).click();
++    await until(snapshot, state => saved(state).some(value => value.brandAvatar === brand), `${label}官方头像保存`);
++    await page.reload();
++    await page.getByText("隔离预览", { exact: true }).waitFor();
++    const icon = page.locator(`[data-chathead-pill] [data-provider-icon="${brand}"]`);
++    await icon.waitFor();
++    assert.ok(await icon.evaluate(image => image.complete && image.naturalWidth > 0));
++    await openEditor();
++    assert.equal(await brands.getByRole("button", { name: `使用${label}头像`, exact: true }).getAttribute("aria-pressed"), "true");
++  }
++  await page.screenshot({ path: join(output, "electron-official-avatar-picker-light.png") });
++  checks.push("Doubao and Claude official choices persist through the real host and reload with bundled images");
+   const picker = page.locator("[data-panel-avatar-editor] .dv-character-picker-options");
+   assert.equal(await picker.getByRole("button").count(), 12);
+   for (const [body, character] of Object.entries(catalog)) {
+@@ -47,10 +62,16 @@
+   await page.getByRole("radio", { name: "深色", exact: true }).click();
+   await page.keyboard.press("Escape");
+   await openEditor();
++  await page.screenshot({ path: join(output, "electron-official-avatar-picker-dark.png") });
+   await usePortrait("ggbond").click();
+   await until(snapshot, state => saved(state).some(value => value.mascotBody === "ggbond"), `${catalog.ggbond.name}保存`);
+   await page.screenshot({ path: join(output, "electron-avatar-picker-dark.png") });
+   await page.setViewportSize({ width: 800, height: 640 });
++  for (const label of ["豆包", "Claude Code"]) {
++    const choice = brands.getByRole("button", { name: `使用${label}头像`, exact: true });
++    await choice.scrollIntoViewIfNeeded();
++    await choice.click({ trial: true });
++  }
+   const narrowBounds = await picker.getByRole("button").evaluateAll(buttons => buttons.map(button => {
+     const bounds = button.getBoundingClientRect();
+     return { label: button.getAttribute("aria-label"), left: bounds.left, right: bounds.right, width: innerWidth };
+--- before/apps/desktop-client/test/brand-avatars.test.ts
++++ after/apps/desktop-client/test/brand-avatars.test.ts
+@@ -5,11 +5,11 @@
+ 
+ describe("client brand identity", () => {
+   it.each([
+-    ["claude-cli", "claude"], ["codex-cli", "openai"], ["deepseek-harness", "deepseek"], ["workbuddy", "workbuddy"],
++    ["claude-cli", "claude"], ["codex-cli", "openai"], ["deepseek-harness", "deepseek"], ["doubao-app", "doubao"], ["workbuddy", "workbuddy"],
+   ])("uses the %s client identity independently of the routed model", (kind, expected) => {
+     expect(providerAvatar({ kind }, "deepseek-chat")).toBe(expected);
+   });
+-  it.each([["gpt-6", "openai"], ["openai/gpt-5", "openai"], ["deepseek-reasoner", "deepseek"], ["claude-opus", "claude"]])("recognizes the API model %s", (model, expected) => {
++  it.each([["gpt-6", "openai"], ["openai/gpt-5", "openai"], ["deepseek-reasoner", "deepseek"], ["claude-opus", "claude"], ["doubao-seed-1-6", "doubao"], ["volcengine/doubao-seed-1-6", "doubao"]])("recognizes the API model %s", (model, expected) => {
+     expect(providerAvatar({ kind: "api" }, model)).toBe(expected);
+   });
+   it("does not infer a brand from an unrecognized model or a lookalike host", () => {
+--- before/apps/desktop-client/test/brand-avatar-rendering.spec.ts
++++ after/apps/desktop-client/test/brand-avatar-rendering.spec.ts
+@@ -14,8 +14,8 @@
+ import { projectSnapshot } from "../host/projection";
+ import { workbenchFixture } from "./employee-workbench.fixture";
+ 
+-const PROVIDERS = ["claude", "openai", "deepseek", "workbuddy"] as const;
+-const PROVIDER_ASSETS = { claude: "claude-clawd.svg", openai: "openai-blossom.svg", deepseek: "deepseek.png", workbuddy: "workbuddy.svg" };
++const PROVIDERS = ["claude", "openai", "deepseek", "doubao", "workbuddy"] as const;
++const PROVIDER_ASSETS = { claude: "claude-clawd.svg", openai: "openai-blossom.svg", deepseek: "deepseek.png", doubao: "doubao.png", workbuddy: "workbuddy.svg" };
+ const CLIENT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+ const selections: { name: string; profile: Pick<BotAvatarProps["bot"], "brandAvatar" | "mascotBody"> }[] = [
+   ...CHARACTER_BODY_IDS.map(body => ({ name: `saved ${body}`, profile: { mascotBody: body } })),
+@@ -100,7 +100,7 @@
+   });
+ 
+   it.each([
+-    ["claude-cli", "claude"], ["codex-cli", "openai"], ["deepseek-harness", "deepseek"], ["workbuddy", "workbuddy"],
++    ["claude-cli", "claude"], ["codex-cli", "openai"], ["deepseek-harness", "deepseek"], ["doubao-app", "doubao"], ["workbuddy", "workbuddy"],
+   ] as const)("updates an existing %s employee from its projected default without rewriting preferences", (kind, brand) => {
+     const raw = workbenchFixture();
+     raw.state.connections[0]!.kind = kind;
+--- before/assets/brand/providers/claude-clawd.svg
++++ after/assets/brand/providers/claude-clawd.svg
+@@ -1 +1,5 @@
+-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 12 208 148" width="208" height="148" shape-rendering="crispEdges" role="img"><title>Claude Code — Clawd</title><g xmlns="http://www.w3.org/2000/svg"><path fill="#d77757" d="M32 56h104v8h-104zM32 64h104v8h-104zM32 72h104v8h-104zM32 80h104v8h-104zM16 88h120v8h-120zM16 96h120v8h-120zM32 104h104v8h-104zM32 112h104v8h-104zM32 120h8v8h-8zM48 120h8v8h-8zM112 120h8v8h-8zM128 120h8v8h-8zM32 128h8v8h-8zM48 128h8v8h-8zM112 128h8v8h-8zM128 128h8v8h-8z" /><rect x="56" y="72" width="8" height="16" fill="#141414" /><rect x="120" y="72" width="8" height="16" fill="#141414" /><g><rect x="136" y="80" width="16" height="8" fill="#d77757" /><rect x="136" y="72" width="16" height="8" fill="#d77757" /><rect x="144" y="72" width="16" height="8" fill="#d77757" /><rect x="144" y="64" width="16" height="8" fill="#d77757" /><rect x="152" y="64" width="16" height="8" fill="#d77757" /><rect x="152" y="56" width="16" height="8" fill="#d77757" /><rect x="160" y="56" width="16" height="8" fill="#d77757" /><rect x="160" y="48" width="16" height="8" fill="#d77757" /><rect x="168" y="48" width="16" height="8" fill="#d77757" /><rect x="168" y="40" width="16" height="8" fill="#d77757" /><rect x="176" y="40" width="16" height="8" fill="#d77757" /><rect x="176" y="32" width="16" height="8" fill="#d77757" /></g></g></svg>
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="-0.5 -5 20 20" width="160" height="160" shape-rendering="crispEdges" role="img">
++  <title>Claude Code — Clawd</title>
++  <path fill="#d77757" d="M3 0h1v2h-1zM3 2h1v2h-1zM4 0h1v2h-1zM5 0h1v2h-1zM4 2h1v2h-1zM6 0h1v2h-1zM7 0h1v2h-1zM6 2h1v2h-1zM7 2h1v2h-1zM8 0h1v2h-1zM9 0h1v2h-1zM8 2h1v2h-1zM9 2h1v2h-1zM10 0h1v2h-1zM11 0h1v2h-1zM10 2h1v2h-1zM11 2h1v2h-1zM12 0h1v2h-1zM13 0h1v2h-1zM12 2h1v2h-1zM14 0h1v2h-1zM15 0h1v2h-1zM14 2h1v2h-1zM15 2h1v2h-1zM1 4h1v2h-1zM2 4h1v2h-1zM3 4h1v2h-1zM3 6h1v2h-1zM4 4h1v2h-1zM5 4h1v2h-1zM4 6h1v2h-1zM5 6h1v2h-1zM6 4h1v2h-1zM7 4h1v2h-1zM6 6h1v2h-1zM7 6h1v2h-1zM8 4h1v2h-1zM9 4h1v2h-1zM8 6h1v2h-1zM9 6h1v2h-1zM10 4h1v2h-1zM11 4h1v2h-1zM10 6h1v2h-1zM11 6h1v2h-1zM12 4h1v2h-1zM13 4h1v2h-1zM12 6h1v2h-1zM13 6h1v2h-1zM14 4h1v2h-1zM15 4h1v2h-1zM14 6h1v2h-1zM15 6h1v2h-1zM16 4h1v2h-1zM17 4h1v2h-1zM3 8h1v2h-1zM5 8h1v2h-1zM13 8h1v2h-1zM15 8h1v2h-1z"/>
++  <path fill="#141414" d="M5 2h1v2h-1zM13 2h1v2h-1z"/>
++</svg>
+--- before/assets/brand/providers/NOTICE.md
++++ after/assets/brand/providers/NOTICE.md
+@@ -1,12 +1,13 @@
+ # Dravion 客户端的品牌头像
+ 
+-核对与导入日期为 2026-11-11。2026-11-19 员工默认头像改为以下现有官方资源，用于识别所连接客户端或模型，不增加 Q 版五官。品牌名称与标志归各自权利人所有，不表示其对 Dravion 的赞助或背书。这份记录不把品牌素材当作 OpenMausBot 的 Apache-2.0 源码授权。
++首次核对与导入日期为 2026-11-11，2026-11-20 补充豆包并调整 Clawd。2026-11-19 员工默认头像改为以下官方资源，用于识别所连接客户端或模型，不增加 Q 版五官。品牌名称与标志归各自权利人所有，不表示其对 Dravion 的赞助或背书。这份记录不把品牌素材当作 OpenMausBot 的 Apache-2.0 源码授权。
+ 
+ | 头像 | 官方来源与版本 | 本仓文件及处理 |
+ | --- | --- | --- |
+-| Claude Code / Clawd | https://claude.com/product/claude-code；本机官方 npm 包 @anthropic-ai/claude-code 2.1.319 的 bin/claude.exe | 原 SVG 的 title 为 Clawd stirs a steaming pot，保留于 sources/claude-code-clawd.svg；claude-clawd.svg 只提取其中完整角色组并调整画布边界，没有复制 CLI 运行时代码。包内原许可保留于 sources/Claude-Code-LICENSE.md。 |
++| Claude Code / Clawd | https://claude.com/product/claude-code；本机官方 npm 包 @anthropic-ai/claude-code 2.1.319 的 bin/claude.exe | claude-clawd.svg 按官方终端的 default 姿势（睁眼、双手下垂、双脚着地）将 Unicode 方块转为 SVG 矩形，使用 1:2 终端字格比例及官方橙色，正方形画布居中；字符素材保存在 sources/claude-code-default-pose.json。先前使用的烹饪场景原 SVG 继续保留于 sources/claude-code-clawd.svg。没有复制 CLI 运行时代码；包内原许可保留于 sources/Claude-Code-LICENSE.md。 |
+ | GPT / Codex / OpenAI | https://openai.com/brand/；https://images.ctfassets.net/kftzwdyauwt9/3hUGLn3ypllZ0oa01qOYVq/28e8188e6f11b84c3e876569d492734f/Blossom_Light.svg | 官网提供的原留白示意图保留于 sources/openai-blossom-spacing.svg；openai-blossom.svg 取其中原始黑色 Blossom 路径，素材路径、比例与颜色保持不变；界面在深色模式下反色呈现，以保持可见。 |
+ | DeepSeek | https://www.deepseek.com/；https://www.deepseek.com/favicon.ico | deepseek.png 由官方 225×225 图标转为 PNG，保留蓝色鲸鱼图案。 |
++| 豆包 | 本机已签名 Doubao.app 2.36.8，com.bot.pc.doubao；Contents/Resources/app.icns | sources/doubao-app-icon.png 用 macOS sips 从原 ICNS 转出 1024×1024 PNG；doubao.png 裁掉系统图标外侧透明留白（100,100 至 924,924），等比缩至 512×512。保留官方短发女孩、蓝色圆底及白色边框，不重绘五官。原 ICNS 哈希与签名来源见本轮报告 asset-origin.json。 |
+ | WorkBuddy | https://www.codebuddy.cn/work/（现跳转 https://www.workbuddy.cn/）；https://assets.workbuddy.cn/web/workbuddy/5611ca0b566ae70e862617fecf6f3c8b05e5515a/assets/logo.svg | workbuddy.svg 原样保存官方绿色角色。 |
+ 
+ 官方页面和文件的哈希核对记录见 source-manifest.json。标志选择依据真实连接类型；API 连接再按模型名称或精确官方主机名识别，未知来源保留原自定义头像。
+--- before/assets/brand/providers/source-manifest.json
++++ after/assets/brand/providers/source-manifest.json
+@@ -4,14 +4,19 @@
+   "sourceNotes": "NOTICE.md",
+   "claudeCodeVersion": "2.1.319",
+   "files": {
+-    "NOTICE.md": "75e457abcd9dc7458742205b53dc5d05bad12abb5d8903674b9f3f0a3c8395bb",
+-    "claude-clawd.svg": "e6a978fe2e01212be3b43d1a6f0454cd40c2a15de163e00814dc76db78c21053",
++    "NOTICE.md": "031d93b32ae3cceac09665efef780fd65cc6a6925c1fde6a3ef23a26cae25d8b",
++    "claude-clawd.svg": "7f479353220fd23698696422495ddc3fb82ed3ccac4465a7ca7605383ffe131e",
+     "deepseek.png": "cba0168e484cf74016847e09aff47c839f4198000a52f19e76f44a73dafe24e4",
+     "openai-blossom.svg": "15cf3a9496228d068c2079ef133a760906af1a19ca2ab3440d88ecb1950609b2",
+     "sources/Claude-Code-LICENSE.md": "8ce94b9478bb9868f9641f818e06cd722fbe55d4c22e2d2ed11971b20146173a",
+     "sources/claude-code-clawd.svg": "bcb41c9fe2bd144b017b9f5fb0ca7857862d3c30985df0e8e4906c8edb61ede0",
+     "sources/openai-blossom-spacing.svg": "01485e70cea6df8422f5abc643fbbd3c153442cc41da0e7d8e7451801ebf26e2",
+-    "workbuddy.svg": "10ccbc099e7bc3d5ff12c315c4edd7b21386aa7166c1ec19997b3d55010d5c7d"
++    "workbuddy.svg": "10ccbc099e7bc3d5ff12c315c4edd7b21386aa7166c1ec19997b3d55010d5c7d",
++    "doubao.png": "9f62440aa4a37f9342f3e472eb064286b377a6be67e6e600fab1054874f5647f",
++    "sources/doubao-app-icon.png": "c16e4c4ced26aaf24dbf21fa8ecc54fe0c2dafa062a9a3203fa4d25ec469ba8f",
++    "sources/claude-code-default-pose.json": "3c45c710086545dbf7e21571e9434c406487d215758f5ade45c349cea4c9affb"
+   },
+-  "originalDravionLogoSHA256": "61602fd9c297472627f3a892ff302d58eeaf6c41b8324e711b9310b0bdb2d439"
++  "originalDravionLogoSHA256": "61602fd9c297472627f3a892ff302d58eeaf6c41b8324e711b9310b0bdb2d439",
++  "updatedOn": "2026-11-20",
++  "doubaoAppVersion": "2.36.8"
+ }

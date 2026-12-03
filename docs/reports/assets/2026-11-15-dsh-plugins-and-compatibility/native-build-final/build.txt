@@ -1,0 +1,163 @@
+Building for debugging...
+[Using on-disk description]
+[7 / 29] RelayWidgetShared
+[10 / 33] SwiftTerm
+[25 / 64] RelayWidgetShared
+[28 / 64] SwiftTerm
+[32 / 64] RelayCore
+[35 / 64] RelayCore
+[36 / 64] RelayCore
+[38 / 64] RelayCore
+[39 / 64] SwiftTerm
+[43 / 66] RelayCore
+[43 / 66] SwiftTerm
+/Users/dragonfly/codeproject/Dravion/third_party/swiftterm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift:1908:22: warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+1906 |                 return nil
+1907 |             }
+1908 |             vertices.withUnsafeBytes { raw in
+     |                      `- warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+1909 |                 memcpy(buffer.contents(), raw.baseAddress!, byteCount)
+1910 |             }
+
+/Users/dragonfly/codeproject/Dravion/third_party/swiftterm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift:2132:18: warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+2130 |             return (nil, 0)
+2131 |         }
+2132 |         vertices.withUnsafeBytes { raw in
+     |                  `- warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+2133 |             memcpy(buffer.contents(), raw.baseAddress!, byteCount)
+2134 |         }
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[46 / 66] RelayCore
+[47 / 66] SwiftTerm
+[48 / 66]
+[50 / 66] SwiftTerm
+[50 / 66] RelayCore
+[54 / 70] DravionKit
+[57 / 73] RelayCore
+[60 / 75] DravionKit
+[61 / 78] DravionKit
+[62 / 78] RelayCore
+[62 / 78] Relay
+[72 / 100] Relay
+[74 / 100] Relay
+[75 / 100] Relay
+[76 / 100] Relay
+[78 / 100] Relay
+[79 / 100] Relay
+[80 / 100] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceDatabase.swift:271:17: warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+269 |         try run("UPDATE receipt_batches SET body = ?, wake = ?, delivered_at = ? WHERE batch_id = ?",
+270 |                 String(decoding: try RelayJSON.encoder().encode(record), as: UTF8.self), wake.rawValue,
+271 |                 record.deliveredAt?.timeIntervalSince1970, id)
+    |                 |                   |- note: provide a default value to avoid this warning
+    |                 |                   |- note: force-unwrap the value to avoid this warning
+    |                 |                   `- note: explicitly cast to 'Any' with 'as Any' to silence this warning
+    |                 `- warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+272 |     }
+273 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:342:17: warning: result of 'try?' is unused [#NoUsage]
+ 340 |             let last = try? database.get(Date.self, "heartbeat", role.id)
+ 341 |             guard let previous = last else {
+ 342 |                 try? database.put("heartbeat", role.id, now)
+     |                 `- warning: result of 'try?' is unused [#NoUsage]
+ 343 |                 continue
+ 344 |             }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:349:13: warning: result of 'try?' is unused [#NoUsage]
+ 347 |             guard scheduled <= now else { continue }
+ 348 |             // Record the attempt even when skipped: the user asked for no catch-up queue.
+ 349 |             try? database.put("heartbeat", role.id, now)
+     |             `- warning: result of 'try?' is unused [#NoUsage]
+ 350 |             // QR6：周期身份由员工、日程版本与规范化后的计划时间决定，重启或重复 tick 都算同一个周期。
+ 351 |             // 先过不在岗、当日预算、模型时段这些便宜判断，再认领周期：被挡下的心跳不该白白消耗一个槽位。
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:545:9: warning: result of 'try?' is unused [#NoUsage]
+ 543 |             .flatMap { try? RelayInitiative.transition($0, to: .failed) } ?? .failed
+ 544 |         current.reason = reason; current.decidedAt = Date()
+ 545 |         try? database.put("initiative", current.id, current)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+ 546 |         revision += 1
+ 547 |     }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:1989:9: warning: result of 'try?' is unused [#NoUsage]
+1987 |         if result.usageReported { budget.tokens = budget.tokens.adding(result.usage) } else { budget.usageUnreported = true }
+1988 |         budget.updatedAt = now
+1989 |         try? database.put("duty-budget", key, budget)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+1990 |     }
+1991 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[81 / 100] RelayCore
+[83 / 100] Relay
+[84 / 100] Relay
+[85 / 100] Relay
+[85 / 100]
+[86 / 100] RelayCore
+[87 / 100] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/Status/ServiceStatus+IncidentIO.swift:25:35: warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 23 | 
+ 24 |         async let summary = fetch(url)
+ 25 |         async let impacts = fetch(history?.url)
+    |                                   `- warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 26 |         guard let feed = await summary.flatMap(incidentIOSummary) else { return nil }
+ 27 |         var components = feed.components.filter(rule.matches)
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:224:96: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+222 | 
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+    |                                                                                                `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+226 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:225:94: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+    |                                                                                              `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+226 | 
+227 |         let (codingResult, agentResult) = await (coding, agent)
+
+[#SendableClosureCaptures]: <https://docs.swift.org/compiler/documentation/diagnostics/sendable-closure-captures>
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[92 / 104] DravionDesktopHost
+[95 / 105] DravionDesktopHost-product
+[97 / 108] DravionDesktopHost
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/Browser/RelayBrowserWorkspace.swift:46:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 44 |         let identity = page.id
+ 45 |         if starting == nil {
+ 46 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 47 |                 guard let self else { return ["unauthorized": true] }
+ 48 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler/documentation/diagnostics/implicit-strong-capture>
+[99 / 111] Relay
+[100 / 111]
+[101 / 111] Relay
+[102 / 110] DravionDesktopHost-product
+[103 / 112] DravionDesktopHost-product
+[105 / 110] DesktopHostTests-product
+[108 / 111] DesktopHostTests-product
+[112 / 114] DesktopHostTests-product
+Build complete! (32.09秒)
+Native host: /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Products/Debug/DravionDesktopHost

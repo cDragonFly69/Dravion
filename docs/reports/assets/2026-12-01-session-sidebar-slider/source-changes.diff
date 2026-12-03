@@ -1,0 +1,342 @@
+diff --git a/src/renderer/src/components/ui/effort-slider.tsx b/src/renderer/src/components/ui/effort-slider.tsx
+index f285710a5..ffebc9f32 100644
+--- a/src/renderer/src/components/ui/effort-slider.tsx
++++ b/src/renderer/src/components/ui/effort-slider.tsx
+@@ -4,11 +4,11 @@ import * as SliderPrimitive from 'radix-ui/slider'
+ import { cn } from '@/lib/class-names'
+ import { useEffortSliderMotion } from './use-effort-slider-motion'
+ import styles from './effort-slider.module.css'
++import { EFFORT_SLIDER_THUMB_WIDTH as THUMB_WIDTH } from './effort-slider-trail'
+ 
+ type EffortSliderLevel = { value: string; label: string; shortLabel?: string }
+ type EffortSliderCopy = { faster: string; smarter: string; help: string; note: string }
+ type EffortSliderStyle = CSSProperties & Partial<Record<`--effort-${string}`, string | number>>
+-const THUMB_WIDTH = 16
+ const TRACK_PAD = THUMB_WIDTH / 2
+ const defaultCopy: EffortSliderCopy = {
+   faster: 'Faster',
+@@ -256,7 +256,7 @@ export function EffortSlider({
+           >
+             <canvas
+               ref={canvas}
+-              className="pointer-events-none absolute inset-0 size-full rounded-lg"
++              className="pointer-events-none absolute inset-0 size-full rounded-full"
+             />
+             {levels.map((level, index) => (
+               <span
+diff --git a/src/renderer/src/components/ui/effort-slider.module.css b/src/renderer/src/components/ui/effort-slider.module.css
+index b872d0f5f..33917933f 100644
+--- a/src/renderer/src/components/ui/effort-slider.module.css
++++ b/src/renderer/src/components/ui/effort-slider.module.css
+@@ -97,14 +97,15 @@
+ 
+ .stop::before {
+   content: '';
+-  width: 2px;
+-  height: 6px;
+-  border-radius: 1px;
++  width: 3px;
++  height: 3px;
++  border-radius: 50%;
+   background: color-mix(in srgb, var(--foreground) 24%, transparent);
+ }
+ 
+ .stop[data-default]::before {
+-  height: 10px;
++  width: 4px;
++  height: 4px;
+   background: color-mix(in srgb, var(--foreground) 48%, transparent);
+ }
+ 
+@@ -112,6 +113,20 @@
+   opacity: 0.45;
+ }
+ 
++.track {
++  border-radius: 9999px;
++}
++
++.track::before {
++  content: '';
++  position: absolute;
++  inset: 0 auto 0 0;
++  width: var(--effort-fill-width, 0px);
++  border-radius: inherit;
++  background: color-mix(in srgb, var(--lumesec) 24%, transparent);
++  pointer-events: none;
++}
++
+ .effects {
+   pointer-events: none;
+   position: absolute;
+@@ -127,7 +142,7 @@
+   left: 0;
+   inset-block: 0;
+   z-index: 2;
+-  width: 16px;
++  width: 24px;
+   pointer-events: none;
+   will-change: transform;
+ }
+@@ -135,7 +150,7 @@
+ .knobSurface {
+   position: absolute;
+   inset: 0;
+-  border-radius: var(--radius-md);
++  border-radius: 50%;
+   background: var(--brand-mark);
+   box-shadow:
+     0 1px 2px rgb(0 0 0 / 28%),
+@@ -164,7 +179,7 @@
+ .ring {
+   position: absolute;
+   inset: 0;
+-  border-radius: 7px;
++  border-radius: 50%;
+   border: 2px solid var(--lumesec);
+   opacity: 0;
+ }
+diff --git a/src/renderer/src/components/ui/effort-slider-trail.ts b/src/renderer/src/components/ui/effort-slider-trail.ts
+index f3553a2e4..b5c9073a1 100644
+--- a/src/renderer/src/components/ui/effort-slider-trail.ts
++++ b/src/renderer/src/components/ui/effort-slider-trail.ts
+@@ -1,7 +1,7 @@
+ // Drawing adapted from the user-supplied EffortSlider; provenance is recorded in docs/source-provenance.md.
+ type RGB = readonly [number, number, number]
+ const TAU = Math.PI * 2
+-const THUMB_WIDTH = 16
++export const EFFORT_SLIDER_THUMB_WIDTH = 24
+ const DOT_PITCH = 3.5
+ const DOT_SIZE = 1.5
+ const TRAIL_LENGTH = 0.75
+@@ -157,7 +157,7 @@ export function drawTrail(
+   const growth = state.growing ? easeOutCubic(state.ultra) : state.ultra // shoots out, then settles
+   const { dot, accent, glint } = colors
+   const t = now / 1000
+-  const start = thumbX - THUMB_WIDTH / 2 // the trail starts at the thumb's left edge
++  const start = thumbX - EFFORT_SLIDER_THUMB_WIDTH / 2 // the trail starts at the thumb's left edge
+   const length = width * TRAIL_LENGTH // and reaches three quarters of the track
+ 
+   // soft violet bloom behind the trail, strongest at the thumb
+diff --git a/src/renderer/src/components/ui/use-effort-slider-motion.ts b/src/renderer/src/components/ui/use-effort-slider-motion.ts
+index 9e504f907..ef412358c 100644
+--- a/src/renderer/src/components/ui/use-effort-slider-motion.ts
++++ b/src/renderer/src/components/ui/use-effort-slider-motion.ts
+@@ -9,11 +9,12 @@ import {
+   drawTrail,
+   FX_X,
+   FX_Y,
++  EFFORT_SLIDER_THUMB_WIDTH,
+   readTrailColors,
+   type TrailMotion
+ } from './effort-slider-trail'
+ 
+-const THUMB_HALF = 8
++const THUMB_HALF = EFFORT_SLIDER_THUMB_WIDTH / 2
+ const RESPONSE = 0.19
+ const DAMPING = 0.86
+ const GROW_SECONDS = 0.6
+@@ -121,6 +122,7 @@ export function useEffortSliderMotion({
+       }
+       const x = THUMB_HALF + clamp(position, 0, 1) * Math.max(0, layout.width - THUMB_HALF * 2)
+       knobNode!.style.transform = `translate3d(${x - THUMB_HALF}px,0,0)`
++      trackNode!.style.setProperty('--effort-fill-width', `${x}px`)
+       if (!ultra) {
+         landed = false
+       }
+diff --git a/src/renderer/src/components/sidebar/workspace-card/activity/WorktreeCardAgents.tsx b/src/renderer/src/components/sidebar/workspace-card/activity/WorktreeCardAgents.tsx
+index 2a00f8115..fe82cafbb 100644
+--- a/src/renderer/src/components/sidebar/workspace-card/activity/WorktreeCardAgents.tsx
++++ b/src/renderer/src/components/sidebar/workspace-card/activity/WorktreeCardAgents.tsx
+@@ -39,18 +39,16 @@ type Props = {
+   /** The card's host; local and remote copies can share a workspace ID, so activation must name it. */
+   executionHostId?: ExecutionHostId
+   className?: string
++  sessionList?: boolean
+ }
+ 
+ export default React.memo(function WorktreeCardAgents({
+   worktreeId,
+   executionHostId,
+-  className
++  className,
++  sessionList
+ }: Props) {
+-  const allRoots = useAgentPresentation(
+-    `roots\0${worktreeId}`,
+-    useCallback((p) => p.display.roots(worktreeId), [worktreeId])
+-  )
+-  const roots = useHostRootKeys(worktreeId, executionHostId, allRoots)
++  const { roots, allRoots } = useWorktreeCardAgentRoots(worktreeId, executionHostId)
+   return roots.length ? (
+     <WorktreeCardAgentsBody
+       worktreeId={worktreeId}
+@@ -58,16 +56,27 @@ export default React.memo(function WorktreeCardAgents({
+       roots={roots}
+       hostFiltered={roots !== allRoots}
+       className={className}
++      sessionList={sessionList}
+     />
+   ) : null
+ })
+ 
++export function useWorktreeCardAgentRoots(worktreeId: string, executionHostId?: ExecutionHostId) {
++  const allRoots = useAgentPresentation(
++    `roots\0${worktreeId}`,
++    useCallback((p) => p.display.roots(worktreeId), [worktreeId])
++  )
++  const roots = useHostRootKeys(worktreeId, executionHostId, allRoots)
++  return { roots, allRoots }
++}
++
+ function WorktreeCardAgentsBody({
+   worktreeId,
+   executionHostId,
+   roots,
+   hostFiltered,
+-  className
++  className,
++  sessionList
+ }: Props & { roots: readonly string[]; hostFiltered: boolean }) {
+   const t = useTranslate(),
+     languageRevision = useUiLanguageRevision()
+@@ -150,7 +159,7 @@ function WorktreeCardAgentsBody({
+     ]
+   )
+   const compact = display.agentActivityDisplayMode === 'compact',
+-    summary = compact && roots.length > 1 && !targets
++    summary = compact && roots.length > 1 && !targets && !sessionList
+   const rootRef = useRef<HTMLDivElement | null>(null),
+     previousExpanded = useRef(expansion.compactRootListExpanded)
+   useLayoutEffect(() => {
+diff --git a/src/renderer/src/components/sidebar/workspace-card/surface/worktree-card-surface.tsx b/src/renderer/src/components/sidebar/workspace-card/surface/worktree-card-surface.tsx
+index 5fda99b1c..2839b4924 100644
+--- a/src/renderer/src/components/sidebar/workspace-card/surface/worktree-card-surface.tsx
++++ b/src/renderer/src/components/sidebar/workspace-card/surface/worktree-card-surface.tsx
+@@ -9,6 +9,7 @@ import type { WorktreeCardController } from '../controller/use-worktree-card-con
+ import { DEFAULT_WORKSPACE_CARD_TEMPLATE } from '../template/default-workspace-card'
+ import { renderWorkspaceCardTemplate } from '../template/render-workspace-card-template'
+ import { WorktreeCardTitleStatusProvider } from './worktree-card-title-status'
++import WorktreeCardAgents, { useWorktreeCardAgentRoots } from '../activity/WorktreeCardAgents'
+ 
+ /** Shape, inset and transitions every sidebar card row shares; inactive rows add `worktree-sidebar-card-hover`. */
+ export const WORKTREE_CARD_SURFACE_CLASS_NAME =
+@@ -47,6 +48,24 @@ export function WorktreeCardSurface({ card }: { card: WorktreeCardController }):
+     contentIndent
+   } = card
+   const isSleeping = useIsSleepingWorktree(worktree.id)
++  const { roots } = useWorktreeCardAgentRoots(worktree.id, worktree.hostId)
++  const sessionsOnly =
++    card.hideRepoBadge &&
++    !card.inPinnedSection &&
++    !card.compactLine &&
++    !card.compactCards &&
++    card.cardProps.includes('inline-agents') &&
++    roots.length > 0 &&
++    !titleRenaming &&
++    !isDeleting &&
++    !isQueuedForDeletion &&
++    !isRuntimeDisconnected &&
++    !card.remoteBranchConflict &&
++    !card.conflictOperation &&
++    !worktree.removalError &&
++    !card.lineageChildCount &&
++    !lineageChildren &&
++    !isLineageDropTarget
+   const geometryFor = (statusLane: boolean) =>
+     getWorktreeCardFrameGeometry({ flushSurface, contentIndent, statusLane })
+   const { content: templateContent, frame } = renderWorkspaceCardTemplate(
+@@ -59,7 +78,9 @@ export function WorktreeCardSurface({ card }: { card: WorktreeCardController }):
+         : undefined
+     }
+   )
+-  const parentCardContent = newCardStyle ? (
++  const parentCardContent = sessionsOnly ? (
++    <WorktreeCardAgents worktreeId={worktree.id} executionHostId={worktree.hostId} sessionList />
++  ) : newCardStyle ? (
+     // One roll-up per card feeds the status lane, the title and the title's right-hand slot.
+     <WorktreeCardTitleStatusProvider card={card}>{templateContent}</WorktreeCardTitleStatusProvider>
+   ) : (
+@@ -91,9 +112,12 @@ export function WorktreeCardSurface({ card }: { card: WorktreeCardController }):
+         isRuntimeDisconnected && !isDeleting && 'opacity-60'
+       )}
+       data-worktree-card-surface="true"
++      data-worktree-card-sessions-only={sessionsOnly || undefined}
++      aria-label={sessionsOnly ? card.visibleCardTitle : undefined}
++      title={sessionsOnly ? `${card.visibleCardTitle}\n${worktree.path}` : undefined}
+       data-worktree-card-single-line={titleOnlyCard || undefined}
+       data-worktree-card-active={
+-        isActiveSurface && !isLineageDropTarget ? activeSurfaceVariant : undefined
++        isActiveSurface && !isLineageDropTarget && !sessionsOnly ? activeSurfaceVariant : undefined
+       }
+       data-worktree-card-selected={
+         (isMultiSelected && !isActiveSurface && !isLineageDropTarget) || undefined
+diff --git a/src/renderer/src/components/sidebar/ProjectSessions.fixture.tsx b/src/renderer/src/components/sidebar/ProjectSessions.fixture.tsx
+new file mode 100644
+index 000000000..fa154dbb9
+--- /dev/null
++++ b/src/renderer/src/components/sidebar/ProjectSessions.fixture.tsx
+@@ -0,0 +1,63 @@
++import { defineFixture } from '@/component-fixtures/component-fixture'
++import WorktreeCard from './workspace-card/surface/WorktreeCard'
++import {
++  FIXTURE_REPO,
++  makeWorktree,
++  seedWorkspaces,
++  type WorkspaceSeed
++} from './worktree-card-slot-fixture-seeds'
++
++const now = 1_796_140_000_000
++const seeds: WorkspaceSeed[] = [
++  {
++    id: 'desktop',
++    name: 'desktop/scheduler-visuals',
++    agents: [
++      {
++        agentType: 'codex',
++        state: 'working',
++        minutesAgo: 2,
++        prompt: 'Optimize the model menu',
++        toolName: 'Edit'
++      },
++      { agentType: 'claude', state: 'done', minutesAgo: 5, prompt: 'Review the sidebar layout' }
++    ]
++  },
++  {
++    id: 'mola',
++    name: 'mola',
++    agents: [
++      {
++        agentType: 'antigravity',
++        state: 'done',
++        minutesAgo: 3,
++        prompt: 'Hello',
++        message: 'Verification Required',
++        failed: true
++      }
++    ]
++  },
++  { id: 'empty', name: 'new-workspace', agents: [] }
++]
++
++export const grouped = defineFixture({
++  width: 320,
++  setup: () => seedWorkspaces(seeds, now),
++  render: () => (
++    <div className="bg-worktree-sidebar p-2 text-worktree-sidebar-foreground">
++      <div className="px-3 py-2 text-sm font-semibold">Tavro</div>
++      {seeds.map((seed) => (
++        <WorktreeCard
++          key={seed.id}
++          worktree={makeWorktree(seed, now)}
++          repo={FIXTURE_REPO}
++          isActive={seed.id === 'mola'}
++          hideRepoBadge
++          flushSurface
++          contentIndent={20}
++          nativeDragEnabled={false}
++        />
++      ))}
++    </div>
++  )
++})

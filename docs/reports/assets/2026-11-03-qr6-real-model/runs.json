@@ -1,0 +1,102 @@
+{
+  "recorded_at": "2026-11-03T18:40+08:00",
+  "environment": {
+    "machine": "dragonfly 的 Mac",
+    "timezone": "Asia/Shanghai",
+    "isolated_dirs": [
+      "/tmp/qr-duty-dsh",
+      "/tmp/qr-duty-codex",
+      "/tmp/qr-eval-dsh",
+      "/tmp/qr-eval-codex"
+    ]
+  },
+  "command": "RelaySmoke client|probe-client|duty|run|duty-run <临时目录> .sidecars <codex-cli|deepseek-harness> \"\"",
+  "clients": {
+    "codex": "codex-cli 0.166.0（/opt/homebrew/bin/codex；App Server 握手成功，模型目录 1 项，命令行保底开启）",
+    "deepseek-harness": "dsh 0.2.1-rc.5（/Applications/DeepSeek Harness.app 自带）"
+  },
+  "results": {
+    "client_smoke": {
+      "codex": "两轮真实调用 + 续接同一会话 01a19fe9-b557-7411-bb88-3fab919e2038，回复 RELAY_NATIVE_OK / RELAY_RESUME_OK",
+      "dsh": "两轮真实调用 + 续接同一会话 session-5248425e-7921-4ad7-965c-f161fe39d9a9，回复同前"
+    },
+    "duty_cycle": {
+      "dsh": {
+        "calls": 1,
+        "elapsedSeconds": 16,
+        "tokens": 6104,
+        "initiatives": 1,
+        "status": "pendingApproval",
+        "occurrence": "duty:engineer:v608007346:2026-11-03T12:00:00+08:00"
+      },
+      "codex": {
+        "calls": 1,
+        "elapsedSeconds": 101,
+        "tokens": 46683,
+        "initiatives": 1,
+        "status": "pendingApproval",
+        "occurrence": "duty:engineer:v608007346:2026-11-03T12:00:00+08:00"
+      }
+    },
+    "end_to_end_run": {
+      "dsh": {
+        "status": "succeeded",
+        "elapsedSeconds": 6,
+        "tokens": 2515,
+        "readmeMarker": true,
+        "note": "模型自己读了 README、用 od -c 看了尾部字节、再 edit 追加一行，然后复述改了哪个文件。"
+      },
+      "codex": {
+        "status": "succeeded",
+        "elapsedSeconds": 166,
+        "tokens": 20792,
+        "readmeMarker": true,
+        "note": "同样的固定任务，Codex 用 166 秒、20792 token（含缓存读取 113362 不重复计）完成。"
+      }
+    },
+    "duty_to_run": {
+      "dsh": {
+        "initiative": "补齐最小可运行的测试入口与 README 本地测试说明",
+        "intent": "linked",
+        "attempts": 1,
+        "run": "succeeded",
+        "runTokens": 36266,
+        "elapsedSeconds": 120,
+        "note": "完全自主：心跳只读思考 6468 token 提出倡议，派发意图一次尝试即 linked，任务真的建出来并跑完，README 里补了本地测试小节与 tests/smoke.sh 说明。"
+      },
+      "codex": {
+        "initiative": "补齐 README 的本地测试说明",
+        "intent": "linked",
+        "attempts": 1,
+        "run": "paused",
+        "runTokens": 8673,
+        "heartbeatTokens": 80021,
+        "elapsedSeconds": 555,
+        "pauseReason": "rate limit exceeded: Your requests to gpt-6-astra for gpt-6-astra in eastus2 have exceeded token rate limit.",
+        "resumeAt": "2026-11-03T06:00:20Z",
+        "note": "Codex 在真实限流下被停下：错误原样保留、用量照记（131317 token，其中缓存读取 122644）、暂停原因与恢复时间都可读；不是产品缺陷，是真实上游限制。"
+      },
+      "codex_retry": {
+        "initiative": "补齐 README 的本地测试说明",
+        "intent": "linked",
+        "attempts": 1,
+        "run": "succeeded",
+        "runTokens": 38125,
+        "heartbeatTokens": 81931,
+        "elapsedSeconds": 396,
+        "note": "额度恢复后重跑，全链路跑通：派发意图一次尝试 linked，任务 38125 token 完成，README 里补了「测试证据要记录什么」的模板（执行目录、命令、退出码、关键输出、未执行时怎么写原因）。",
+        "quotaNote": "上一轮（14:00 前）撞到 token rate limit，报告里记为暂停并给出恢复时间；这一轮证明恢复后能自己跑完。"
+      }
+    },
+    "capability_audit": "state-extracts.json：每次调用记录带 adapterVersion（relay-adapters/2.5.0）、transport、快照 ID 与真实用量；QR1 的审计字段在真实运行里确实写进去了。",
+    "transfer_records": "真实任务的结束路径写了一条摘要移交（mode=summary，省略项：完整对话历史／工具输出原文／附件正文），consumedAt 为空——新会话还没收到它。"
+  },
+  "issues_found_by_running": [
+    "DSH 边界插件遍历机器上所有会话：别的目录里的会话会让整次运行被拒（Relay refuses a session outside the selected workspace）。已限定为只对本次续接的会话判越界，并跳过别的目录的会话。",
+    "边界插件比较 cwd 时 /tmp 与 /private/tmp 不相等（macOS 符号链接）：Swift 侧改用 realpath(3)，插件侧两边都 realpath 后再比。"
+  ],
+  "notes": [
+    "真实模型调用花了约 6.1k（DSH）与 46.7k（Codex）token，用量由既有预算记录，没有另造统计。",
+    "两次值班都没有真正执行任务：倡议停在 pendingApproval，等待用户批准，符合 approvalForAll 的语义。"
+  ]
+}

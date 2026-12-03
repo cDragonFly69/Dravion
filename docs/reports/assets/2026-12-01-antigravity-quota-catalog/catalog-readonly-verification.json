@@ -1,0 +1,26 @@
+{
+  "scope": "Read-only source, installed archive, and safe model-cache audit",
+  "existingVerifier": {
+    "command": "node docs/reports/assets/2026-12-01-model-catalog-stability/verify-frozen-content.mjs /Applications/Tavro.app",
+    "exitCode": 1,
+    "expectedFailure": true,
+    "result": "Packaged file differs from frozen build: out/main/main-runtime.js",
+    "installedSha256": "1bb4179bd534701aa98486590b1ecadad4fc0e200e41dbd7beadd19b249e1748",
+    "fixedBuildSha256": "c341b085dd8f054ef3a9297b63d7fca6780adc1763d983ad929b4360023f2d33"
+  },
+  "targetedTests": {
+    "command": "TAVRO_BACKGROUND_LAUNCH=1 timeout 60 pnpm test src/main/cc-switch/cc-switch-brand-catalogs.test.ts src/main/cc-switch/cc-switch-official-catalog-cache.test.ts src/renderer/src/hooks/official-model-catalog-store.test.ts --maxWorkers=2",
+    "exitCode": 0,
+    "filesPassed": 3,
+    "testsPassed": 10,
+    "vitestDurationMs": 175,
+    "covers": ["Google declaration parser and safe official source parsing", "Persistent catalog round-trip and empty failed cache seeding", "Offline update failures retain models", "Startup hydration restores cached revisions without fetching"],
+    "doesNotProve": "An installed-app cold start or current live official network reachability. The existing cache seeding test uses OpenAI/Anthropic; generic Google wiring is confirmed by read-only source inspection."
+  },
+  "nextVerification": [
+    "Include this repaired source in the final signed application package, then verify its installed archive matches that build.",
+    "When application-launch approval is available, reuse verify-offline-restart.mts with an isolated profile containing empty failed Google/OpenAI caches; verify all nine catalogs before first render and across two full restarts.",
+    "Confirm the Gemini menu remains populated when official refresh fails and provider selection remains independent."
+  ],
+  "actionsNotTaken": ["No browser or Electron launch", "No installed application modification", "No actual cache edits", "No account/credential reads", "No repeated approval escalation"]
+}

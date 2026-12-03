@@ -1,0 +1,69 @@
+复核时间：2026-11-30 17:15 Asia/Shanghai
+项目：/Users/dragonfly/codeproject/Dravion
+
+安装包状态
+- /Applications/Tavro.app 版本：1.4.214-local.1796024419925.c276d0b22a8a
+- Bundle ID：com.stablyai.tavro
+- app.asar SHA-256：badd976f4fda4a8636190d971690eebd1dac7eba41f2f387197b35ef34aa045b
+- app.asar 指纹与 install-result.json 一致。
+- 对 /Applications/Tavro.app 执行 `codesign --verify --deep --strict`：退出码 1；输出 `invalid signature (code or signature have been modified)`，架构 arm64。
+- 对 dist/mac-arm64/Tavro.app 执行同一校验：退出码 1；输出相同。
+- `security find-identity -v -p codesigning`：`0 valid identities found`。
+
+测试复核
+- 既有成功回执见 test-results.txt：1 个文件、2 项测试通过，Vitest 用时 349 ms。
+- 本轮执行 `timeout 60 env PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" pnpm test src/main/updater/lifecycle/updater-automatic-install-activity.test.ts --maxWorkers=2`，在 60 秒超时后退出 124，未启动测试。
+- 本轮 `pnpm --version` 无法切换到 pnpm 12.18.0：所需 CLI 缺失，pnpm 返回 `spawnSync .../pnpm/12.18.0/bin/pnpm ENOEXEC`。
+- 测试尝试读取 registry.npmmirror.com 时 DNS 解析失败；没有因测试断言失败而退出。
+- 安装脚本增加了重试安装的备份保护：原回滚副本已存在时另选不冲突的副本路径；旧安装签名无效时会记录为未验证副本，不冒充有效回滚版本。候选包本身仍必须先通过严格签名校验。
+- `python3 docs/reports/assets/2026-11-30-background-update-restart/test_install.py`：2 项安全测试通过，用时 0.002 秒，覆盖不覆盖原回滚副本及版本字符串不能逃逸备份目录。
+- 因候选包签名校验失败，未执行安装脚本的替换步骤，没有改动 `/Applications/Tavro.app`。
+
+代码审阅
+- 只读审阅确认自动安装门控检查本机 Agent 与 PTY 活动；延迟重试会复核下载版本仍有效且自动更新仍开启。
+- 审阅未发现行为遗漏。手动安装不受活动门控、重新启用自动更新后恢复重试，由现有代码接线保证，但没有单独回归测试覆盖。
+
+续查时间：2026-11-30 18:32 Asia/Shanghai
+
+工具链与测试复核
+- 仓库内 Node 可执行文件 `.dravion/orca-toolchain/node_modules/node/bin/node --version` 返回 `v24.22.3`；仓库内 pnpm 绝对路径 `.../.dravion/orca-toolchain/node_modules/.bin/pnpm --version` 返回 `12.18.0`。
+- 系统默认 `node --version` 返回 `v26.12.1`；系统 pnpm 启动器仍报告它需要的 pnpm 12.18.0 CLI 文件缺失。后续测试通过仓库内绝对路径显式启动，避免系统启动器。
+- 执行 `timeout 60 env PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH" "$PWD/.dravion/orca-toolchain/node_modules/.bin/pnpm" test src/main/updater/lifecycle/updater-automatic-install-activity.test.ts --maxWorkers=2`：pnpm 进入 5 个 workspace 的依赖核验和下载阶段，`registry.npmmirror.com` DNS 解析失败；60 秒超时退出 124，Vitest 未启动，没有测试断言结果。当前根目录没有 `node_modules/.pnpm`。
+- 再次执行 `PYTHONDONTWRITEBYTECODE=1 python3 docs/reports/assets/2026-11-30-background-update-restart/test_install.py`：2 项安装脚本安全测试通过，用时 0.002 秒。
+- 对候选包和 `/Applications/Tavro.app` 的严格签名结果仍为失败；签名身份仍为 0。未运行安装替换步骤，没有改动正式安装。
+
+最终验收复核：2026-11-30 18:43 Asia/Shanghai
+
+- `/usr/bin/codesign --verify --deep --strict --verbose=4 dist/mac-arm64/Tavro.app` 与同命令对 `/Applications/Tavro.app` 均退出 1，输出 `invalid signature (code or signature have been modified)`，架构 arm64。`security find-identity -v -p codesigning` 仍为 `0 valid identities found`。本机固定签名 pin 指向 SHA-1 `A77F94A409470DB39D17639678DDAC3DB1BE6FDE`、Team ID `GLW4LC32UW` 和 Apple Development 身份；钥匙串未提供匹配的有效身份。
+- 仓库内 Node `v24.22.3` 和 pnpm `12.18.0` 可启动；依赖目录 `node_modules/.pnpm` 不存在。使用仓库内 pnpm 路径运行 updater 定向测试，在依赖获取时遇到 registry DNS 错误并由 `timeout 60` 以 124 终止；Vitest 没有启动。
+- 使用 Node 内置 TS strip 功能直接导入生产模块的补充尝试失败：Node strip-only 模式不支持源文件的 TypeScript parameter property。该方式不能替代项目测试工具，因此不作为产品测试结果。
+- `PYTHONDONTWRITEBYTECODE=1 python3 docs/reports/assets/2026-11-30-background-update-restart/test_install.py` 退出 0，2 项安装脚本路径安全测试通过。
+- 因签名身份与测试依赖均不可用，本轮未构建、替换或启动 App；`/Applications/Tavro.app` 保持未改动。
+
+续办时间：2026-11-30 19:11 Asia/Shanghai
+
+活动门控补全
+- 代码审计发现组织强制自动重启此前只在智能体活动时最多延迟两小时，且普通自动更新与组织策略重启的等待状态没有共用同一活动判断。
+- 现在两条自动安装路径都检查本机智能体及 PTY 活动；组织策略重启在倒计时结束后持续每 30 秒复查，直到空闲，不再越过活动状态强制安装。用户手动安装仍走原流程。
+- 倒计时结束且仍有活动时状态为 `waiting-for-activity`，更新卡提示等待本机智能体和终端工作结束。
+
+源码验证
+- `PATH="$PWD/.dravion/orca-toolchain/node_modules/node/bin:$PATH" ./node_modules/.bin/oxfmt --write ...`：7 个改动文件格式化通过。
+- `PATH="$PWD/.dravion/orca-toolchain/node_modules/node/bin:$PATH" ./node_modules/.bin/oxlint <7 个改动文件>`：退出 0，无诊断。
+- `PATH="$PWD/.dravion/orca-toolchain/node_modules/node/bin:$PATH" timeout 60 ./node_modules/.bin/vitest run src/main/updater/lifecycle/team-update-restart.test.ts src/main/updater/lifecycle/updater-automatic-install-activity.test.ts --maxWorkers=2`：16 个测试文件、48 项测试通过，用时 1.80 秒。新增用例确认活动超过两小时仍不会触发强制安装，空闲后一次重试；另有手动安装不受自动门控影响的回归用例。
+- `node config/scripts/typecheck/project-execution/run-typecheck-projects-in-parallel.mjs --project=config/tsconfig.node.json`：退出 1，工作区已有类型错误；错误涉及缺失构建插件、遥测事件类型、自动化工作流文案和其他既有文件，未报告本轮更新器文件错误。
+- 对 `config/tsconfig.tc.web.json` 的项目 runner 无法启动：`ERR_MODULE_NOT_FOUND: Cannot find package '@tavro/process-host'`。直接 `pnpm exec` 会尝试补齐缺失 workspace 依赖，包镜像 `registry.npmmirror.com` DNS 失败。
+
+包与安装复核
+- 候选包 `dist/mac-arm64/Tavro.app` 和已安装 `/Applications/Tavro.app` 的 `codesign --verify --deep --strict` 仍退出 1，报告 `invalid signature (code or signature have been modified)`。
+- 固定身份 SHA-1 为 `A77F94A409470DB39D17639678DDAC3DB1BE6FDE`、Team ID 为 `GLW4LC32UW`；本机 `security find-identity -v -p codesigning` 返回 `0 valid identities found`。
+- 本轮没有运行安装脚本、构建、替换或启动 App。当前候选包是在本轮活动门控补全之前构建的，不能代表这些新改动；恢复固定证书及私钥后仍须重建、严格签名复核，再按已授权安装流程替换。
+- 增量门禁发现 `updates.teamRequired.waiting` 的 fallback 与英文目录文案不一致；现已更新英文及另外 10 种语言目录。直接执行 `verify-localization-extraction.mjs` 后，inline defaults mismatch 为 0；该检查仍因 3 个既有未引用目录键退出 1：`dravionTools.tools`、`modelRoute.noBrandSource`、`modelRoute.browseOtherSources`。
+- `protected-copy-keys.json` 验证仍报告清单过期；`updates.teamRequired.waiting` 已存在于清单。本轮没有重写整个受保护文案清单，以免把工作区其他源文件的迁入差异一并写入。
+- 本轮门禁在修复文案同步之前于 68.4 秒中止，记录在 `changed-gate-followup.txt`。中止前格式、`:has()` 范围、设计系统死类及导入边界通过；待修复的 inline mismatch 已消除，完整门禁需在本地化修正后重跑。
+
+增量门禁最终复核：2026-11-30 19:37 Asia/Shanghai
+- `pnpm check:changed --base=HEAD` 选择 83,732 个差异路径及 54 项检查。格式、全仓 lint、多项 ratchet、类型检查、受保护文案清单和本地化目录检查均报告失败；输出详见 `changed-gate-final.txt`。
+- 门禁确认本轮更新提示与英文目录文案一致（0 个 inline default mismatch），但全仓本地化检查仍因 3 个未引用目录键失败；`protected-copy-keys.json` 也仍为过期状态。格式与 lint 失败指向迁入工作区的其他未跟踪报告／源码，不是本轮 updater 目标文件；定向 7 文件 lint 与 18 文件格式检查已单独通过。
+- 关联单测阶段运行超过 660 秒仍无总结。本轮于 666 秒手动中止，进程退出码 143；因此完整门禁不通过且关联全量测试无结论。本轮 updater 定向命令的 16 个文件、48 项测试通过。
+- 门禁日志未列出本轮 updater、状态类型、更新卡或 11 个语言目录文件的直接诊断。Node 类型检查错误涉及工作区其他缺失插件、Tavro/Orca 类型和既有测试错误；Web 类型检查缺少 `@tavro/process-host`。

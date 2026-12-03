@@ -1,0 +1,201 @@
+import { execFile } from 'node:child_process'
+import { isIP } from 'node:net'
+import { networkInterfaces } from 'node:os'
+import { promisify } from 'node:util'
+import type {
+  ClaudeLeakHealthCheckItem,
+  ClaudeLeakHealthReport,
+  ManagedNetworkSettings
+} from '../../../shared/network/managed-network'
+import { loopbackHost, privateLanHost } from './network-policy'
+import { checkTcpReachable } from './system-proxy-probe'
+
+const execFileAsync = promisify(execFile)
+const CMD_TIMEOUT_MS = 3_000
+
+async function checkTunStatus(): Promise<ClaudeLeakHealthCheckItem> {
+  if (process.platform !== 'darwin') {
+    return {
+      id: 'tun',
+      status: 'warn',
+      summary: '当前平台需手动确认 VPN／TUN 状态',
+      detail: 'Tavro 仅在 macOS 上自动检查虚拟网卡路由。'
+    }
+  }
+  try {
+    const { stdout } = await execFileAsync('/usr/sbin/netstat', ['-rn'], {
+      timeout: CMD_TIMEOUT_MS
+    })
+    const hasFakeIpOrTunDefault =
+      /^(?:198\.18|0\/1|128\.0\/1)\s+\S+\s+\S+\s+utun\d+/m.test(stdout) ||
+      /^default\s+\S+\s+\S+\s+utun\d+/m.test(stdout)
+    if (hasFakeIpOrTunDefault) {
+      return {
+        id: 'tun',
+        status: 'ok',
+        summary: '已检测到 TUN 虚拟网卡路由',
+        detail: '系统级 TCP／UDP 流量已由 utun 接口接管。'
+      }
+    }
+    return {
+      id: 'tun',
+      status: 'warn',
+      summary: '未开启系统级 TUN（仅系统代理）',
+      detail:
+        'Tavro 内置保护已覆盖 Claude 会话，但外部 CLI 或浏览器 UDP 仍可能绕过系统代理。请在 FlClash／Clash 客户端中开启 TUN 模式与严格路由。'
+    }
+  } catch {
+    return {
+      id: 'tun',
+      status: 'warn',
+      summary: '无法读取路由表',
+      detail: '请手动确认代理客户端是否已开启 TUN 模式。'
+    }
+  }
+}
+
+async function checkSystemDns(): Promise<ClaudeLeakHealthCheckItem> {
+  if (process.platform !== 'darwin') {
+    return {
+      id: 'dns',
+      status: 'ok',
+      summary: '受管会话走远端 CONNECT 解析',
+      detail: 'Tavro 托管 Claude 流量不经本机 DNS；非 macOS 系统 DNS 需手动核对。'
+    }
+  }
+  try {
+    const { stdout } = await execFileAsync('/usr/sbin/scutil', ['--dns'], {
+      timeout: CMD_TIMEOUT_MS
+    })
+    const firstBlock = stdout.split(/resolver #2/)[0] ?? stdout
+    const servers = [...firstBlock.matchAll(/nameserver\[\d+\]\s*:\s*(\S+)/g)]
+      .map((match) => match[1]!)
+      .slice(0, 6)
+    const hasFakeIpDns = servers.some((s) => s.startsWith('198.18.') || s === '127.0.0.1')
+    if (hasFakeIpDns) {
+      return {
+        id: 'dns',
+        status: 'ok',
+        summary: '系统 DNS 已进入代理接管',
+        detail: `当前解析器：${servers.join(', ')}`
+      }
+    }
+    const localOrIsp = servers.filter(
+      (s) =>
+        !s.startsWith('198.18.') && (privateLanHost(s.split('%')[0]!) || isIP(s.split('%')[0]!) > 0)
+    )
+    return {
+      id: 'dns',
+      status: 'warn',
+      summary: '系统 DNS 仍指向路由器或运营商',
+      detail:
+        localOrIsp.length > 0
+          ? `当前解析器：${localOrIsp.join(', ')}。Tavro 托管的 Claude 流量走远端解析，但外部进程查询系统 DNS 仍可能泄漏，建议开启代理客户端 TUN 与 DNS 劫持。`
+          : '未检测到本地接管 DNS。'
+    }
+  } catch {
+    return { id: 'dns', status: 'warn', summary: '无法读取系统 DNS 配置' }
+  }
+}
+
+function checkGlobalIpv6(): ClaudeLeakHealthCheckItem {
+  const ifaces = networkInterfaces()
+  const publicV6: string[] = []
+  for (const [name, entries] of Object.entries(ifaces)) {
+    if (
+      !entries ||
+      name.startsWith('lo') ||
+      name.startsWith('utun') ||
+      name.startsWith('awdl') ||
+      name.startsWith('llw')
+    ) {
+      continue
+    }
+    for (const entry of entries) {
+      if (
+        entry.family === 'IPv6' &&
+        !entry.internal &&
+        !loopbackHost(entry.address) &&
+        !privateLanHost(entry.address)
+      ) {
+        publicV6.push(`${name}: ${entry.address}`)
+      }
+    }
+  }
+  if (publicV6.length === 0) {
+    return { id: 'ipv6', status: 'ok', summary: '未发现暴露的公网 IPv6 地址' }
+  }
+  return {
+    id: 'ipv6',
+    status: 'warn',
+    summary: `检测到 ${publicV6.length} 个公网 IPv6 地址`,
+    detail: `物理网卡存在公网 IPv6（如 ${publicV6[0]}）。若代理不支持 IPv6，外部应用可能经 IPv6 直连泄漏。`,
+    fixCommand: process.platform === 'darwin' ? 'sudo networksetup -setv6off "Wi-Fi"' : undefined
+  }
+}
+
+export async function checkNetworkServiceClaudeHealth(input: {
+  settings: ManagedNetworkSettings
+  protectionActive: boolean
+  refreshAuto: () => Promise<{
+    url: string | null
+    source: 'manual' | 'system' | 'cached' | 'none'
+  }>
+}): Promise<ClaudeLeakHealthReport> {
+  const { mode, url } = input.settings.claudeProxy
+  const resolved =
+    mode === 'auto'
+      ? await input.refreshAuto()
+      : {
+          url: mode === 'proxy' ? url || null : null,
+          source: (mode === 'proxy' && url ? 'manual' : 'none') as 'manual' | 'none'
+        }
+  const proxyReachable = resolved.url ? await checkTcpReachable(resolved.url) : false
+  const proxyItem: ClaudeLeakHealthCheckItem =
+    mode === 'inherit' || mode === 'direct'
+      ? {
+          id: 'proxy',
+          status: 'warn',
+          summary: 'Claude 防泄漏保护当前已关闭',
+          detail:
+            '开启「仅 Claude 自动保护」后，Claude 会话将强制走远端解析代理并在断线时阻断直连。'
+        }
+      : !resolved.url
+        ? {
+            id: 'proxy',
+            status: 'error',
+            summary: '未检测到可用上游代理（已阻断直连）',
+            detail: '请启动 FlClash／Clash 等代理客户端并开启系统代理，或在设置中手动指定代理地址。'
+          }
+        : proxyReachable
+          ? {
+              id: 'proxy',
+              status: 'ok',
+              summary: `上游代理连通正常（${resolved.url}）`,
+              detail:
+                resolved.source === 'manual'
+                  ? '来源：手动配置。所有 Claude 外部域名均经 HTTP CONNECT 远端解析，局域网 Kernex 自动直连。'
+                  : '来源：自动检测系统代理。断线时将阻断发送，不静默回退直连。'
+            }
+          : {
+              id: 'proxy',
+              status: 'error',
+              summary: `上游代理不可达（${resolved.url}）`,
+              detail:
+                '代理已离线或端口未监听，Tavro 已按断线阻断策略拒绝 Claude 直连。请检查代理客户端。'
+            }
+
+  return {
+    checkedAt: Date.now(),
+    mode,
+    strictProxy: input.settings.strictProxy,
+    protectionActive: input.protectionActive,
+    resolvedProxy: resolved.url,
+    proxySource: resolved.source,
+    items: [
+      proxyItem,
+      ...(await Promise.all([checkTunStatus(), checkSystemDns()])),
+      checkGlobalIpv6()
+    ]
+  }
+}

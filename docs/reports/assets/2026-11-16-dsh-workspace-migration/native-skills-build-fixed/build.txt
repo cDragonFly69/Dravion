@@ -1,0 +1,117 @@
+Building for debugging...
+[Using on-disk description]
+[1 / 32]
+[2 / 27] RelayCore
+[5 / 30] RelayCore
+[18 / 44] RelayCore
+[19 / 44] RelayCore
+[27 / 58] RelayCore
+[28 / 58] RelayCore
+[29 / 58] RelayCore
+[30 / 58] RelayCore
+[31 / 58] RelayCore
+[33 / 58] RelayCore
+[37 / 56] RelayCore
+[38 / 63] RelayCore
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:342:17: warning: result of 'try?' is unused [#NoUsage]
+ 340 |             let last = try? database.get(Date.self, "heartbeat", role.id)
+ 341 |             guard let previous = last else {
+ 342 |                 try? database.put("heartbeat", role.id, now)
+     |                 `- warning: result of 'try?' is unused [#NoUsage]
+ 343 |                 continue
+ 344 |             }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:349:13: warning: result of 'try?' is unused [#NoUsage]
+ 347 |             guard scheduled <= now else { continue }
+ 348 |             // Record the attempt even when skipped: the user asked for no catch-up queue.
+ 349 |             try? database.put("heartbeat", role.id, now)
+     |             `- warning: result of 'try?' is unused [#NoUsage]
+ 350 |             // QR6：周期身份由员工、日程版本与规范化后的计划时间决定，重启或重复 tick 都算同一个周期。
+ 351 |             // 先过不在岗、当日预算、模型时段这些便宜判断，再认领周期：被挡下的心跳不该白白消耗一个槽位。
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:545:9: warning: result of 'try?' is unused [#NoUsage]
+ 543 |             .flatMap { try? RelayInitiative.transition($0, to: .failed) } ?? .failed
+ 544 |         current.reason = reason; current.decidedAt = Date()
+ 545 |         try? database.put("initiative", current.id, current)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+ 546 |         revision += 1
+ 547 |     }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:1989:9: warning: result of 'try?' is unused [#NoUsage]
+1987 |         if result.usageReported { budget.tokens = budget.tokens.adding(result.usage) } else { budget.usageUnreported = true }
+1988 |         budget.updatedAt = now
+1989 |         try? database.put("duty-budget", key, budget)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+1990 |     }
+1991 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[40 / 65] DravionKit
+[43 / 68] DravionKit
+[44 / 68] RelayCore
+[44 / 68] Relay
+[58 / 83] Relay
+[60 / 83]
+[61 / 83] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/Browser/RelayBrowserWorkspace.swift:46:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 44 |         let identity = page.id
+ 45 |         if starting == nil {
+ 46 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 47 |                 guard let self else { return ["unauthorized": true] }
+ 48 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler/documentation/diagnostics/implicit-strong-capture>
+[61 / 82] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[66 / 79] Relay
+[66 / 79]
+[81 / 109] DravionDesktopHost-product
+[86 / 109] DravionDesktopHost-product
+[92 / 109] DravionDesktopHost-product
+[94 / 109] DravionDesktopHost-product
+[97 / 109] DravionDesktopHost-product
+[101 / 114] DravionDesktopHost-product
+/Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Sources/DravionDesktopHost/DesktopBrowser.swift:92:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 90 |         guard result["readOnly"] as? Bool == readOnly else { throw RelayError.invalid("浏览器返回的权限与原生调用不一致。") }
+ 91 |         if starting == nil {
+ 92 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 93 |                 guard let self else { return ["unauthorized": true] }
+ 94 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler/documentation/diagnostics/implicit-strong-capture>
+/Users/dragonfly/codeproject/Dravion/apps/desktop-client/native/Sources/DravionDesktopHost/DesktopBrowser.swift:92:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 90 |         guard result["readOnly"] as? Bool == readOnly else { throw RelayError.invalid("浏览器返回的权限与原生调用不一致。") }
+ 91 |         if starting == nil {
+ 92 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 93 |                 guard let self else { return ["unauthorized": true] }
+ 94 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler[103 / 116] DravionDesktopHost
+/documentation/diagnostics/implicit-strong-capture>
+[105 / 116] DravionDesktopHost-product
+[106 / 116] DravionDesktopHost-product
+[108 / 113] DesktopHostTests-product
+[123 / 128] DesktopHostTests-product
+[125 / 128] DesktopHostTests-product
+[127 / 128] DesktopHostTests-product
+[129 / 129] DesktopHostTests-product
+Build complete! (23.89秒)
+Native host: /Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Products/Debug/DravionDesktopHost

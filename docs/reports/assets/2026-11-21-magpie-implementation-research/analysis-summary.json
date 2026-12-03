@@ -1,0 +1,368 @@
+{
+  "date": "2026-11-21",
+  "timezone": "Asia/Shanghai",
+  "repository": "https://github.com/yetone/magpie",
+  "commit": "d84f764ac0ca7d72cdcda4f0445b38997bf5f943",
+  "scope": "selected-source static implementation research; no target code executed",
+  "sourceFiles": 50,
+  "sourceBytes": 4564341,
+  "license": "MIT",
+  "tools": [
+    {
+      "name": "REA",
+      "version": "6.8.0",
+      "operation": "import-reference-source",
+      "receipt": "rea-source-command.json",
+      "coverage": "partial",
+      "files": 50,
+      "hashed": 50,
+      "entries": 57,
+      "relationships": 73
+    },
+    {
+      "name": "Craft Anything",
+      "version": "0.6.1",
+      "operation": "app-source-import",
+      "receipt": "craft-source-command.json",
+      "coverage": {
+        "examined": 50,
+        "status": "complete"
+      },
+      "scopeNote": "complete only within the selected 50-file input; Go entries are inventory/hash, not a complete call graph"
+    },
+    {
+      "name": "REA",
+      "version": "6.8.0",
+      "operation": "analyze-javascript-application",
+      "receipt": "rea-ui-command.json",
+      "coverage": "partial",
+      "truncated": false,
+      "selection": {
+        "requested_paths": [
+          "kernel.js",
+          "signsheets.js",
+          "quotaall.js",
+          "agentsmanager.js",
+          "theme.js"
+        ],
+        "unselected_files": 7
+      },
+      "statistics": {
+        "relevant_files": 12,
+        "nested_asar_containers": 0,
+        "text_bytes_read": 29113,
+        "invalid_utf8_files": 0,
+        "parsed_javascript_files": 5,
+        "skipped_javascript_files": 0,
+        "visited_ast_nodes": 4634,
+        "findings": 1,
+        "modules": 0,
+        "parse_failures": 0
+      },
+      "semantic": {
+        "nodes": 3479,
+        "relations": 2751,
+        "unknowns": 1292
+      }
+    },
+    {
+      "name": "Craft Anything",
+      "version": "0.6.1",
+      "operation": "js-app-map",
+      "receipt": "craft-ui-command.json",
+      "coverage": {
+        "examined": 12,
+        "status": "partial",
+        "total": 13
+      },
+      "statistics": {
+        "api_operations": 0,
+        "bundle_modules": 0,
+        "edges": 7649,
+        "endpoints": 23,
+        "files": 12,
+        "functions": 2415,
+        "ipc_channels": 0,
+        "listed": 13,
+        "modules": 12,
+        "nodes": 2882,
+        "paired_channels": 0
+      },
+      "scopeNote": "23 endpoint observations include ordinary URL literals; summary reports 6. Neither is a full Go HTTP route count. Zero Electron IPC/windows does not imply absent Wails native interaction."
+    }
+  ],
+  "findings": [
+    {
+      "id": "architecture",
+      "conclusion": "Go + Wails v3 desktop host, embedded HTML/CSS/JavaScript and local Go API/gateway. This is not an Electron application.",
+      "sources": [
+        {
+          "path": "go.mod",
+          "startLine": 1,
+          "endLine": 25
+        },
+        {
+          "path": "internal/gui/app.go",
+          "startLine": 424,
+          "endLine": 460
+        },
+        {
+          "path": "internal/gui/backend.go",
+          "startLine": 45,
+          "endLine": 95
+        },
+        {
+          "path": "internal/gui/api.go",
+          "startLine": 1219,
+          "endLine": 1238
+        },
+        {
+          "path": "internal/gui/api.go",
+          "startLine": 1379,
+          "endLine": 1405
+        }
+      ]
+    },
+    {
+      "id": "account-state",
+      "conclusion": "Current native sign-in, gateway eligibility, paused, lapsed, returning and special token states have separate meanings. savedLogin stores a credential blob.",
+      "sources": [
+        {
+          "path": "internal/provider/logins.go",
+          "startLine": 44,
+          "endLine": 120
+        },
+        {
+          "path": "internal/provider/logins.go",
+          "startLine": 1451,
+          "endLine": 1585
+        },
+        {
+          "path": "internal/provider/session_identity.go",
+          "startLine": 21,
+          "endLine": 52
+        }
+      ]
+    },
+    {
+      "id": "account-ui",
+      "conclusion": "Account rows show identity, plan, current/first state and primary action; secondary controls expand on demand. Sign-in-only and gateway routing modes differ.",
+      "sources": [
+        {
+          "path": "internal/gui/assets/app.js",
+          "startLine": 1627,
+          "endLine": 1698
+        },
+        {
+          "path": "internal/gui/assets/app.js",
+          "startLine": 13676,
+          "endLine": 13820
+        },
+        {
+          "path": "internal/gui/assets/app.js",
+          "startLine": 13955,
+          "endLine": 14005
+        },
+        {
+          "path": "internal/gui/assets/app.js",
+          "startLine": 15064,
+          "endLine": 15107
+        },
+        {
+          "path": "internal/gui/assets/signsheets.js",
+          "startLine": 1,
+          "endLine": 60
+        }
+      ]
+    },
+    {
+      "id": "sign-in",
+      "conclusion": "Claude launches official auth login in an isolated config directory. The selected Codex implementation includes custom PKCE/loopback OAuth and device flow, not only an app-server login wrapper.",
+      "sources": [
+        {
+          "path": "internal/provider/claude_signin.go",
+          "startLine": 151,
+          "endLine": 220
+        },
+        {
+          "path": "internal/provider/signin.go",
+          "startLine": 335,
+          "endLine": 386
+        },
+        {
+          "path": "internal/provider/signin.go",
+          "startLine": 844,
+          "endLine": 878
+        }
+      ]
+    },
+    {
+      "id": "execution",
+      "conclusion": "The verified Claude headless gateway branch keeps an official CLI process and bridges caller tools via MCP. Codex backend routes native models to official backend and Magpie models via its gateway; app-server management is a separate concern.",
+      "sources": [
+        {
+          "path": "internal/gateway/claude_subscription.go",
+          "startLine": 1,
+          "endLine": 28
+        },
+        {
+          "path": "internal/gateway/claude_subscription.go",
+          "startLine": 3990,
+          "endLine": 4025
+        },
+        {
+          "path": "internal/gateway/codex_backend.go",
+          "startLine": 37,
+          "endLine": 112
+        },
+        {
+          "path": "internal/provider/codex_app_server.go",
+          "startLine": 1,
+          "endLine": 85
+        }
+      ]
+    },
+    {
+      "id": "protocol",
+      "conclusion": "IR normalizes four request protocols and represents text, images, files, tool events, usage, thinking and sealed payloads. Sealed reasoning is not visible reasoning text.",
+      "sources": [
+        {
+          "path": "internal/gateway/ir.go",
+          "startLine": 1,
+          "endLine": 95
+        },
+        {
+          "path": "internal/gateway/ir.go",
+          "startLine": 183,
+          "endLine": 217
+        },
+        {
+          "path": "internal/gateway/ir.go",
+          "startLine": 465,
+          "endLine": 534
+        }
+      ]
+    },
+    {
+      "id": "fallback",
+      "conclusion": "Retryable failures span multiple HTTP statuses and server errors; context-limit errors are excluded. Queue wait can send SSE keepalives. This is not equivalent to Dravion image-generation quota-only account fallback.",
+      "sources": [
+        {
+          "path": "internal/gateway/fallback.go",
+          "startLine": 2057,
+          "endLine": 2088
+        },
+        {
+          "path": "internal/gateway/fallback.go",
+          "startLine": 3768,
+          "endLine": 3815
+        }
+      ]
+    },
+    {
+      "id": "refresh",
+      "conclusion": "Version-bound last-state snapshot, background refresh, in-flight request coalescing and per-card sequence handling reduce unnecessary work and stale overwrites; no latency benchmark was run.",
+      "sources": [
+        {
+          "path": "internal/gui/laststate.go",
+          "startLine": 16,
+          "endLine": 27
+        },
+        {
+          "path": "internal/gui/laststate.go",
+          "startLine": 61,
+          "endLine": 136
+        },
+        {
+          "path": "internal/gui/assets/app.js",
+          "startLine": 16253,
+          "endLine": 16298
+        },
+        {
+          "path": "internal/gui/assets/app.js",
+          "startLine": 24499,
+          "endLine": 24542
+        },
+        {
+          "path": "internal/provider/quota_refresh.go",
+          "startLine": 28,
+          "endLine": 55
+        },
+        {
+          "path": "internal/provider/quota_refresh.go",
+          "startLine": 192,
+          "endLine": 242
+        }
+      ]
+    },
+    {
+      "id": "configuration",
+      "conclusion": "Client connection edits target selected fields, track applied values for drift, and can preview Disconnect against a temporary copy. Unsupported preview paths return errors.",
+      "sources": [
+        {
+          "path": "internal/agent/claude.go",
+          "startLine": 27,
+          "endLine": 35
+        },
+        {
+          "path": "internal/agent/codex.go",
+          "startLine": 40,
+          "endLine": 72
+        },
+        {
+          "path": "internal/agent/applied.go",
+          "startLine": 24,
+          "endLine": 40
+        },
+        {
+          "path": "internal/agent/preview.go",
+          "startLine": 25,
+          "endLine": 34
+        },
+        {
+          "path": "internal/agent/preview.go",
+          "startLine": 90,
+          "endLine": 145
+        }
+      ]
+    },
+    {
+      "id": "visual-design",
+      "conclusion": "Compact rows, progressive disclosure, neutral selection marks and pre-paint theme initialization are useful references. The upstream palette still has indigo accents; Dravion should retain its user-approved Claude warm-paper/charcoal/terracotta palette.",
+      "sources": [
+        {
+          "path": "internal/gui/assets/app.css",
+          "startLine": 1,
+          "endLine": 110
+        },
+        {
+          "path": "internal/gui/assets/theme.js",
+          "startLine": 1,
+          "endLine": 29
+        },
+        {
+          "path": "internal/gui/assets/agentsmanager.js",
+          "startLine": 1,
+          "endLine": 35
+        }
+      ]
+    }
+  ],
+  "dravionComparison": "dravion-comparison-manifest.json",
+  "recommendations": [
+    "Unify account rows and state descriptions while keeping existing Workspace account bindings and official CLI credential ownership.",
+    "Coalesce state/quota refreshes and reject old responses using the existing readVersion cache; do not create a second business database.",
+    "Consider explicit config-change preview and drift reporting only for approved client integrations.",
+    "Evaluate a standalone gateway only if cross-client routing is required; preserve Workspace scheduling, authorization and concurrency rules."
+  ],
+  "notVerified": [
+    "Installed Magpie build identity: no application bundle found in the inspected standard local application directories; WebKit directory presence alone proves neither installation nor version.",
+    "Real login, token refresh, account failover, subscription/model access, end-to-end latency and rendered UI were not exercised.",
+    "The selection is not a full repository clone, and static JavaScript graphs are partial. Go control flow was checked by direct source reading."
+  ],
+  "productChanges": false,
+  "realAccountAccess": false,
+  "targetExecution": false,
+  "newAgentSessions": 0,
+  "crossChatMessagesSent": 0
+}

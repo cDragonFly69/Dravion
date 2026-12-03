@@ -1,0 +1,89 @@
+{
+  "date": "2026-11-20",
+  "result": "6 Swift Testing functions in 2 suites passed, including both requested regressions; compact switch case covers two arguments",
+  "sources": {
+    "platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchShared.swift": {
+      "before": "382c5f72a190e620dd7de7558baa352e6643f357bed5b5baab78a9d2d51ea9d1",
+      "after": "8a9c9014109e5caf6dae5c21a312dafefa6b7864a8131b7c4711eb61568c120e"
+    },
+    "platforms/desktop/Tests/RelaySessionTests/RelayFollowBottomTests.swift": {
+      "before": "937f903083f39ee2c56fe008411fa92c14501c65a555885f32294764c69ea7fb",
+      "after": "fb5ee765f2eeb6a0096ec6a360e2b088d394937d822c533ac8b4c15965fc51c3"
+    },
+    "platforms/desktop/Tests/RelaySessionTests/RelayConversationSwitchTests.swift": {
+      "before": "60f0849b310634ee92465260f83ebfa76c693f81cd449914bab2cece4fbd0350",
+      "after": "7c6bc713934fa5b8574b8e98c34e0eca9b20e1872789f7270573b5b85b3749dd"
+    }
+  },
+  "commands": [
+    {
+      "phase": "build",
+      "command": [
+        "swift",
+        "build",
+        "--build-tests",
+        "--disable-automatic-resolution"
+      ],
+      "durationSeconds": 11.675,
+      "exitCode": 0,
+      "hardDeadlineSeconds": 600
+    },
+    {
+      "phase": "tests",
+      "command": [
+        "swift",
+        "test",
+        "--skip-build",
+        "--disable-automatic-resolution",
+        "--filter",
+        "RelayFollowBottomTests|RelayConversationSwitchTests"
+      ],
+      "durationSeconds": 6.657,
+      "exitCode": 0,
+      "hardDeadlineSeconds": 60
+    }
+  ],
+  "rootCause": "The initialOffset bottom anchor remained active after following was disabled; a subsequent content-size change reapplied it and moved history to the bottom. Only make the initialOffset anchor conditional on atBottom.",
+  "observations": {
+    "lazyViewBefore": [
+      120,
+      1849
+    ],
+    "lazyViewAfter": [
+      120,
+      120
+    ],
+    "conversationBefore": [
+      0,
+      9449
+    ],
+    "conversationAfter": [
+      0,
+      0
+    ]
+  },
+  "testInput": "Unbound CGEvent delivery did not move the native view, including an isolated plain NSScrollView. Tests now drive the actual NSClipView using public scroll/constrain/reflect APIs; follow state is updated only by the production modifier. Existing <2-point and accessibility-text assertions retained; actual movement is now required and resumed content growth explicitly verified.",
+  "limitations": [
+    "No physical mouse/trackpad or macOS 14 validation. Tested current local macOS native NSHostingView geometry and accessibility.",
+    "The existing test runner killed the timed-out SwiftPM parent process group, but swiftpm-testing-helper for nativeScrollInputProbe detached into PGID 7889 and survived. It was identified and killed; this diagnostic violated the whole-tree 60s limit and is not a successful test. Final suites completed in 6.657s with no lingering processes.",
+    "A standalone swift interpreter diagnostic was manually stopped without producing output; it is not validation evidence."
+  ],
+  "buildLock": "released; no owned Swift build or testing helper remains",
+  "allLogs": [
+    "baseline.log",
+    "final-build.log",
+    "final-tests.log",
+    "gesture-probe.log",
+    "initial-anchor.log",
+    "line-input-probe.log",
+    "location-probe.log",
+    "native-action-probe.log",
+    "native-input-matrix.log",
+    "native-input-probe.log",
+    "nil-anchor.log",
+    "probe.log",
+    "viewport-baseline.log",
+    "viewport-geometry-probe.log",
+    "viewport-tests.log"
+  ]
+}

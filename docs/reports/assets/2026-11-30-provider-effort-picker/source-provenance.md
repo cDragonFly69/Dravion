@@ -1,0 +1,1 @@
+复用仓内原有 Codex app-server options、CC Switch 型号目录、会话设置保存、Button、Popover、Command、Radix Slider 和 Fast/serviceTier 执行路径。DeepSeek、Z.ai、Qwen、Kimi、Mistral 图标来自本机 Dravion-oss 项目 `Sources/Relay/APIUse/Resources`，许可为 MIT，随包保留 LICENSE 与 NOTICE。用户提供的滑动器 React 源码作为界面和操作参考；由于原稿依赖未随附的 canvas/motion 工具，本地以 Radix Slider 和 CSS 实现，没有引入依赖。完整来源登记见 `docs/source-provenance.md`。

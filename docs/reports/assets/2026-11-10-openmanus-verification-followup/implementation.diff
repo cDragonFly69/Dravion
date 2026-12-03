@@ -1,0 +1,224 @@
+--- a/.gitignore
++++ b/.gitignore
+@@ -15,5 +15,5 @@
+ .playwright-cli/
+ output/playwright/
+ 
+-# OpenMausBot reference checkout (vendored source, 3.1G with node_modules)
++# Keep the former research checkout path untracked; the independent repository now lives at ~/codeproject/OpenMausBot.
+ third_party/openmausbot/
+--- /dev/null
++++ b/platforms/desktop/Sources/RelayCore/FileLock.swift
+@@ -0,0 +1,27 @@
++import Darwin
++import Foundation
++
++/// Owns an acquired lock until release. Failed initialization never gives a closed descriptor to deinit.
++final class RelayFileLock: Sendable {
++    enum Failure: Error {
++        case open(Int32)
++        case acquire(Int32)
++    }
++
++    private let descriptor: Int32
++
++    init(_ url: URL, noFollow: Bool = false) throws {
++        let flags = O_CREAT | O_RDWR | O_CLOEXEC | (noFollow ? O_NOFOLLOW : 0)
++        let candidate = Darwin.open(url.path, flags, S_IRUSR | S_IWUSR)
++        guard candidate >= 0 else { throw Failure.open(errno) }
++        guard flock(candidate, LOCK_EX | LOCK_NB) == 0 else {
++            let code = errno
++            Darwin.close(candidate)
++            throw Failure.acquire(code)
++        }
++        descriptor = candidate
++    }
++
++    // Closing the sole descriptor releases flock; O_CLOEXEC prevents a child from retaining that lease.
++    deinit { Darwin.close(descriptor) }
++}
+--- a/platforms/desktop/Sources/RelayCore/Workforce/WorkforceDatabase.swift
++++ b/platforms/desktop/Sources/RelayCore/Workforce/WorkforceDatabase.swift
+@@ -17,13 +17,13 @@
+         }
+     }
+     private var db: OpaquePointer?
+-    private let lock: Int32
++    private let writerLock: RelayFileLock
+     private var depth = 0
+ 
+     public init(directory: URL) throws {
+         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+-        lock = open(directory.appendingPathComponent("workforce.lock").path, O_CREAT | O_RDWR, 0o600)
+-        guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else { if lock >= 0 { close(lock) }; throw Failure.locked }
++        do { writerLock = try RelayFileLock(directory.appendingPathComponent("workforce.lock")) }
++        catch is RelayFileLock.Failure { throw Failure.locked }
+         let path = directory.appendingPathComponent("workforce.sqlite").path
+         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
+             throw Failure.sqlite(String(cString: sqlite3_errmsg(db)))
+@@ -59,7 +59,7 @@
+         let version = try scalar("SELECT value FROM meta WHERE key = 'schemaVersion'").flatMap(Int.init) ?? 0
+         guard version <= RelayWorkforce.schemaVersion else { throw Failure.sqlite("SCHEMA_UPGRADE_REQUIRED：数据来自更新的 Dravion 版本，此版本只读不写。") }
+     }
+-    deinit { sqlite3_close(db); flock(lock, LOCK_UN); close(lock) }
++    deinit { sqlite3_close(db) }
+ 
+     /// One transaction; nested calls join the outer one. A throw rolls everything back.
+     public func transaction<T>(_ body: () throws -> T) throws -> T {
+--- a/platforms/desktop/Sources/RelayCore/Knowledge/KnowledgeStore.swift
++++ b/platforms/desktop/Sources/RelayCore/Knowledge/KnowledgeStore.swift
+@@ -39,7 +39,7 @@
+     public private(set) var changeCount = 0
+     public var onChange: (() -> Void)?
+     private let index: RelayKnowledgeIndex
+-    private let lockFD: Int32
++    private let writerLock: RelayFileLock
+     private let lock = NSRecursiveLock()
+     private let redactor: (String) -> String
+     private let now: () -> Date
+@@ -60,12 +60,10 @@
+                                         attributes: [.posixPermissions: 0o700])
+         }
+         chmod(directory.path, 0o700)
+-        lockFD = open(directory.appendingPathComponent("knowledge.lock").path, O_CREAT | O_RDWR, 0o600)
+-        guard lockFD >= 0, flock(lockFD, LOCK_EX | LOCK_NB) == 0 else { if lockFD >= 0 { close(lockFD) }; throw Failure.locked }
+-        do { index = try RelayKnowledgeIndex(path: directory.appendingPathComponent("index.sqlite").path) }
+-        catch { flock(lockFD, LOCK_UN); close(lockFD); throw error }
+-    }
+-    deinit { flock(lockFD, LOCK_UN); close(lockFD) }
++        do { writerLock = try RelayFileLock(directory.appendingPathComponent("knowledge.lock")) }
++        catch is RelayFileLock.Failure { throw Failure.locked }
++        index = try RelayKnowledgeIndex(path: directory.appendingPathComponent("index.sqlite").path)
++    }
+ 
+     private func locked<T>(_ body: () throws -> T) rethrows -> T { lock.lock(); defer { lock.unlock() }; return try body() }
+     private func changed() { changeCount += 1; onChange?() }
+--- a/platforms/desktop/Sources/RelayCore/Media/MediaEvidence.swift
++++ b/platforms/desktop/Sources/RelayCore/Media/MediaEvidence.swift
+@@ -199,14 +199,14 @@
+ 
+ /// Same-source calls, refreshes and cancelled runs may overlap. A filesystem lease serializes cache writes.
+ final class RelayMediaCacheLock {
+-    private let fd: Int32
++    private let lease: RelayFileLock
+     init(_ folder: URL) throws {
+         try RelayMediaFiles.directory(folder)
+-        fd = open(folder.appendingPathComponent(".lock").path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
+-        guard fd >= 0 else { throw RelayError.invalid("E_CACHE_LOCK：无法打开媒体缓存锁。") }
+-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+-            close(fd); throw RelayError.invalid("E_CACHE_BUSY：同一来源仍在处理，请稍后再试。")
+-        }
+-    }
+-    deinit { flock(fd, LOCK_UN); close(fd) }
+-}
++        do { lease = try RelayFileLock(folder.appendingPathComponent(".lock"), noFollow: true) }
++        catch RelayFileLock.Failure.open(_) {
++            throw RelayError.invalid("E_CACHE_LOCK：无法打开媒体缓存锁。")
++        } catch RelayFileLock.Failure.acquire(_) {
++            throw RelayError.invalid("E_CACHE_BUSY：同一来源仍在处理，请稍后再试。")
++        }
++    }
++}
+--- /dev/null
++++ b/platforms/desktop/Tests/RelayCoreTests/FileLockLifetimeTests.swift
+@@ -0,0 +1,100 @@
++import Darwin
++import Foundation
++import Testing
++@testable import RelayCore
++
++@Suite(.serialized)
++struct FileLockLifetimeTests {
++    enum StoreKind: String, CaseIterable, Sendable {
++        case workforce, knowledge, media
++
++        func open(_ directory: URL) throws -> AnyObject {
++            switch self {
++            case .workforce: try RelayWorkforceDatabase(directory: directory)
++            case .knowledge: try RelayKnowledgeStore(root: directory)
++            case .media: try RelayMediaCacheLock(directory)
++            }
++        }
++
++        func isBusy(_ error: any Error) -> Bool {
++            switch self {
++            case .workforce: (error as? RelayWorkforceDatabase.Failure) == .locked
++            case .knowledge: (error as? RelayKnowledgeStore.Failure) == .locked
++            case .media: error.localizedDescription.hasPrefix("E_CACHE_BUSY：")
++            }
++        }
++    }
++
++    @Test(arguments: StoreKind.allCases)
++    func rejectedWritersCannotCloseOtherThreadsDescriptors(_ kind: StoreKind) async throws {
++        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dravion-lock-lifetime-\(UUID().uuidString)")
++        defer { try? FileManager.default.removeItem(at: root) }
++        var owner: AnyObject? = try kind.open(root)
++        let rejectedOpenAttempts = 4_000
++        let descriptorWorkers = 4
++        let descriptorChecksPerWorker = 20_000
++        let failures = await withTaskGroup(of: Int.self, returning: Int.self) { group in
++            group.addTask {
++                var failures = 0
++                for _ in 0..<rejectedOpenAttempts {
++                    do { _ = try kind.open(root); failures += 1 }
++                    catch { if !kind.isBusy(error) { failures += 1 } }
++                }
++                return failures
++            }
++            for _ in 0..<descriptorWorkers {
++                group.addTask {
++                    var failures = 0
++                    for _ in 0..<descriptorChecksPerWorker {
++                        let descriptor = Darwin.open("/dev/null", O_RDONLY | O_CLOEXEC)
++                        if descriptor < 0 { failures += 1; continue }
++                        if fcntl(descriptor, F_GETFD) < 0 { failures += 1 }
++                        if Darwin.close(descriptor) != 0 { failures += 1 }
++                    }
++                    return failures
++                }
++            }
++            var total = 0
++            for await failures in group { total += failures }
++            return total
++        }
++        withExtendedLifetime(owner) {}
++        #expect(failures == 0, "Rejecting another writer must neither acquire its lock nor close unrelated descriptors.")
++        owner = nil
++        let replacement = try kind.open(root)
++        withExtendedLifetime(replacement) {}
++    }
++
++    @Test func aFailedDatabaseOpenReleasesItsWriterLease() throws {
++        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dravion-lock-open-failure-\(UUID().uuidString)")
++        let databasePath = root.appendingPathComponent("workforce.sqlite")
++        try FileManager.default.createDirectory(at: databasePath, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: root) }
++        #expect(throws: RelayWorkforceDatabase.Failure.self) { try RelayWorkforceDatabase(directory: root) }
++        try FileManager.default.removeItem(at: databasePath)
++        let reopened = try RelayWorkforceDatabase(directory: root)
++        #expect(try reopened.claimCommand("after-open-failure", kind: "test"))
++    }
++
++    @Test func aFailedKnowledgeIndexOpenReleasesItsWriterLease() throws {
++        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dravion-lock-index-failure-\(UUID().uuidString)")
++        let databasePath = RelayKnowledge.directory(root: root, account: RelayKnowledge.localAccount).appendingPathComponent("index.sqlite")
++        try FileManager.default.createDirectory(at: databasePath, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: root) }
++        #expect(throws: (any Error).self) { try RelayKnowledgeStore(root: root) }
++        try FileManager.default.removeItem(at: databasePath)
++        let reopened = try RelayKnowledgeStore(root: root)
++        #expect(reopened.cardCount == 0)
++    }
++
++    @Test func mediaLockCannotFollowASymlink() throws {
++        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dravion-lock-symlink-\(UUID().uuidString)")
++        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: root) }
++        let target = root.appendingPathComponent("target")
++        try Data("unchanged".utf8).write(to: target)
++        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent(".lock"), withDestinationURL: target)
++        #expect(throws: RelayError.self) { try RelayMediaCacheLock(root) }
++        #expect(try String(contentsOf: target, encoding: .utf8) == "unchanged")
++    }
++}

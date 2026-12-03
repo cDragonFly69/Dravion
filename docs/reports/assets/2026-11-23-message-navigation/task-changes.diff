@@ -1,0 +1,745 @@
+--- /dev/null
++++ b/apps/desktop-client/renderer/message-navigation.tsx
+@@ -0,0 +1,241 @@
++import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
++import { createPortal } from "react-dom";
++import { Bookmark, MoreHorizontal } from "lucide-react";
++import { useStore, type Message } from "@/state/store";
++import { citationPreviewText } from "@/lib/citations";
++import { splitTranscriptAttachments } from "@/lib/composer-attachments";
++import { peerLine } from "@/lib/peer-message";
++import { loadThroughMessage } from "@/lib/focus-message";
++import { MAX_MESSAGE_BOOKMARKS } from "../../../third_party/openmausbot-ui/shared/message-bookmarks";
++import { isPureLeakedSystemHarnessMessage, stripLeakedSystemHarnessMessages } from "../../../third_party/openmausbot-ui/shared/system-message-guard";
++import "./message-navigation.css";
++
++const PREVIEW_LENGTH = 240;
++const CLOSE_DELAY = 150;
++const EMPTY_BOOKMARKS: string[] = [];
++
++export interface MessageNavigationEntry { id: string; title: string; preview: string }
++
++function previewText(message: Message): string {
++  const text = message.role === "bot" ? stripLeakedSystemHarnessMessages(message.text ?? "") : message.text ?? "";
++  const attached = splitTranscriptAttachments(citationPreviewText(text));
++  return (attached.display || message.attachments?.map(file => "name" in file ? file.name : "语音消息").join("、") ||
++    [...attached.images, ...attached.files].map(file => file.name).join("、") || "附件消息")
++    .replace(/\s+/g, " ").trim().slice(0, PREVIEW_LENGTH);
++}
++
++export function messageNavigationEntries(messages: readonly Message[]) {
++  const entries: MessageNavigationEntry[] = [];
++  const owners = new Map<string, string>();
++  for (const message of messages) {
++    if (message.role === "user" && message.kind === "text" && !message.reaction &&
++      !message.id.startsWith("optimistic-") && !peerLine(message)) {
++      const text = previewText(message);
++      entries.push({ id: message.id, title: text, preview: "" });
++    }
++    const entry = entries.at(-1);
++    if (!entry) continue;
++    owners.set(message.id, entry.id);
++    if (!entry.preview && message.role === "bot" && message.kind === "text" && message.text?.trim() && !isPureLeakedSystemHarnessMessage(message.text)) {
++      entry.preview = previewText(message);
++    }
++  }
++  return { entries, owners };
++}
++
++export function MessageNavigation({ threadId, messages, scrollRef, bookmarks = EMPTY_BOOKMARKS, onBookmarksChange, hasMore = false, onLoadOlder }: {
++  threadId: string;
++  messages: Message[];
++  scrollRef: RefObject<HTMLDivElement | null>;
++  bookmarks?: string[];
++  onBookmarksChange?: (ids: string[]) => void;
++  hasMore?: boolean;
++  onLoadOlder?: () => void;
++}) {
++  const { state, dispatch } = useStore();
++  const { entries, owners } = useMemo(() => messageNavigationEntries(messages), [messages]);
++  const [onlyBookmarks, setOnlyBookmarks] = useState(false);
++  const [activeId, setActiveId] = useState("");
++  const [preview, setPreview] = useState<{ id: string; left: number; top: number } | null>(null);
++  const [loading, setLoading] = useState(false);
++  const [error, setError] = useState("");
++  const railRef = useRef<HTMLDivElement>(null);
++  const filterRef = useRef<HTMLButtonElement>(null);
++  const cardRef = useRef<HTMLDivElement>(null);
++  const pendingJump = useRef<AbortController | null>(null);
++  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const alive = useRef(true);
++  const knownIds = useMemo(() => new Set(entries.map(entry => entry.id)), [entries]);
++  const shown = onlyBookmarks ? [
++    ...bookmarks.filter(id => !knownIds.has(id)).map(id => ({ id, title: "较早的书签", preview: "点击加载并跳转到原消息" })),
++    ...entries.filter(entry => bookmarks.includes(entry.id)),
++  ] : entries;
++  const selected = shown.find(entry => entry.id === preview?.id);
++
++  const keepPreview = () => { if (closeTimer.current) clearTimeout(closeTimer.current); };
++  const closePreview = () => {
++    keepPreview();
++    closeTimer.current = setTimeout(() => setPreview(null), CLOSE_DELAY);
++  };
++  useEffect(() => {
++    alive.current = true;
++    return () => {
++      alive.current = false;
++      pendingJump.current?.abort();
++      if (closeTimer.current) clearTimeout(closeTimer.current);
++    };
++  }, []);
++
++  useEffect(() => {
++    const scroller = scrollRef.current;
++    if (!scroller) return;
++    let frame = 0;
++    const measure = () => {
++      frame = 0;
++      const top = scroller.getBoundingClientRect().top +
++        (parseFloat(getComputedStyle(scroller).getPropertyValue("--glass-top")) || 0) + 16;
++      let current = "";
++      for (const wrapper of scroller.querySelectorAll<HTMLElement>("[data-mid]")) {
++        const owner = owners.get(wrapper.dataset.mid ?? "");
++        const row = wrapper.lastElementChild;
++        if (!owner || !row) continue;
++        const bounds = row.getBoundingClientRect();
++        if (bounds.height === 0) continue;
++        current = owner;
++        if (bounds.bottom > top) break;
++      }
++      if (current) setActiveId(current);
++    };
++    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
++    scroller.addEventListener("scroll", schedule, { passive: true });
++    const resize = new ResizeObserver(schedule);
++    resize.observe(scroller);
++    const transcript = scroller.querySelector('[role="log"]');
++    if (transcript) resize.observe(transcript);
++    const mutations = new MutationObserver(schedule);
++    mutations.observe(scroller, { childList: true, subtree: true });
++    schedule();
++    return () => {
++      scroller.removeEventListener("scroll", schedule);
++      resize.disconnect(); mutations.disconnect(); cancelAnimationFrame(frame);
++    };
++  }, [owners, scrollRef]);
++
++  useEffect(() => {
++    const rail = railRef.current;
++    const tick = rail?.querySelector<HTMLElement>('[aria-current="location"]');
++    if (!rail || !tick || preview) return;
++    if (tick.offsetTop < rail.scrollTop || tick.offsetTop + tick.offsetHeight > rail.scrollTop + rail.clientHeight) {
++      rail.scrollTop = tick.offsetTop - rail.clientHeight / 2;
++    }
++  }, [activeId, onlyBookmarks, preview]);
++
++  useEffect(() => {
++    const dismiss = () => setPreview(null);
++    window.addEventListener("resize", dismiss);
++    window.addEventListener("blur", dismiss);
++    return () => { window.removeEventListener("resize", dismiss); window.removeEventListener("blur", dismiss); };
++  }, []);
++
++  const reveal = (entry: MessageNavigationEntry, button: HTMLElement) => {
++    keepPreview();
++    const bounds = button.getBoundingClientRect();
++    setPreview({ id: entry.id, left: Math.min(bounds.right + 6, window.innerWidth - 280),
++      top: Math.max(8, Math.min(bounds.top - 12, window.innerHeight - 180)) });
++  };
++  const jump = async (id: string) => {
++    setPreview(null); setError("");
++    if (pendingJump.current) return;
++    setLoading(true);
++    const controller = new AbortController();
++    pendingJump.current = controller;
++    try {
++      const found = await loadThroughMessage({ threadId, messages, hasMore }, id,
++        state.transcriptGeneration[threadId] ?? 0, dispatch, controller.signal);
++      if (!alive.current) return;
++      if (!found) throw new Error("原消息已不可用，请取消此书签。");
++      dispatch({ type: "focusMessage", threadId, messageId: id });
++    } catch (cause) {
++      if (alive.current) setError(cause instanceof Error ? cause.message : String(cause));
++    } finally {
++      if (pendingJump.current === controller) pendingJump.current = null;
++      if (alive.current) setLoading(false);
++    }
++  };
++  const moveFocus = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
++    if (event.key === "ArrowRight") {
++      event.preventDefault(); event.stopPropagation();
++      cardRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
++      return;
++    }
++    const next = event.key === "Home" ? 0 : event.key === "End" ? shown.length - 1 :
++      event.key === "ArrowDown" ? Math.min(shown.length - 1, index + 1) : event.key === "ArrowUp" ? Math.max(0, index - 1) : null;
++    if (next === null) return;
++    event.preventDefault(); event.stopPropagation();
++    const button = railRef.current?.querySelectorAll<HTMLButtonElement>("[data-message-tick]")[next];
++    button?.focus();
++    if (button && railRef.current) railRef.current.scrollTop = button.offsetTop - railRef.current.clientHeight / 2;
++  };
++  const dismissOnEscape = (event: KeyboardEvent) => {
++    if (event.key !== "Escape") return;
++    event.preventDefault(); event.stopPropagation();
++    const id = preview?.id;
++    const tick = [...(railRef.current?.querySelectorAll<HTMLButtonElement>("[data-message-tick]") ?? [])]
++      .find(button => button.dataset.messageTick === id);
++    tick?.focus(); keepPreview(); setPreview(null);
++  };
++  const toggleBookmark = (id: string) => {
++    const removing = bookmarks.includes(id);
++    if (!removing && bookmarks.length >= MAX_MESSAGE_BOOKMARKS) {
++      setError(`每个会话最多保存 ${MAX_MESSAGE_BOOKMARKS} 个书签，请先取消已有书签。`);
++      return;
++    }
++    setError("");
++    if (removing && onlyBookmarks && cardRef.current?.contains(document.activeElement)) {
++      const index = shown.findIndex(entry => entry.id === id);
++      const next = shown[index + 1] ?? shown[index - 1];
++      const tick = [...(railRef.current?.querySelectorAll<HTMLButtonElement>("[data-message-tick]") ?? [])]
++        .find(button => button.dataset.messageTick === next?.id);
++      if (tick) tick.focus();
++      else { filterRef.current?.focus(); setPreview(null); }
++    }
++    onBookmarksChange?.(removing ? bookmarks.filter(value => value !== id) : [...bookmarks, id]);
++  };
++
++  if (entries.length === 0 && bookmarks.length === 0 && !hasMore) return null;
++  return <nav className="dv-message-navigation" aria-label="消息导航" onKeyDown={dismissOnEscape}>
++    <button ref={filterRef} type="button" className="dv-message-nav-filter" aria-label="只看书签" aria-pressed={onlyBookmarks}
++      onClick={() => { setOnlyBookmarks(value => !value); setPreview(null); }}>
++      <Bookmark size={13} fill={onlyBookmarks ? "currentColor" : "none"} />
++    </button>
++    {hasMore && !onlyBookmarks && <button type="button" className="dv-message-nav-filter" aria-label="加载更早的消息"
++      disabled={state.loadingOlder[threadId]} onClick={onLoadOlder}><MoreHorizontal size={15} /></button>}
++    <div className="dv-message-nav-ticks" ref={railRef} onWheel={() => setPreview(null)}>
++      {shown.map((entry, index) => <button key={entry.id} type="button" data-message-tick={entry.id}
++        className="dv-message-nav-tick" data-bookmarked={bookmarks.includes(entry.id) || undefined}
++        aria-label={`跳到消息：${entry.title}`} aria-current={activeId === entry.id ? "location" : undefined}
++        tabIndex={index === Math.max(0, shown.findIndex(item => item.id === activeId)) ? 0 : -1}
++        aria-expanded={preview?.id === entry.id} aria-controls={preview?.id === entry.id ? "message-navigation-preview" : undefined}
++        onMouseEnter={event => reveal(entry, event.currentTarget)} onMouseLeave={closePreview}
++        onFocus={event => reveal(entry, event.currentTarget)}
++        onBlur={event => { if (!cardRef.current?.contains(event.relatedTarget as Node)) closePreview(); }}
++        onKeyDown={event => moveFocus(event, index)} onClick={() => void jump(entry.id)}><span /></button>)}
++    </div>
++    {onlyBookmarks && !shown.length && <span className="dv-message-nav-empty" role="status">暂无书签</span>}
++    {loading && <span className="dv-message-nav-status" role="status">正在定位消息…</span>}
++    {error && <button type="button" className="dv-message-nav-error" role="alert" onClick={() => setError("")}>{error}</button>}
++    {selected && preview && createPortal(<div ref={cardRef} id="message-navigation-preview" role="group" aria-label="消息预览"
++      className="dv-message-nav-preview" style={{ left: preview.left, top: preview.top }}
++      onMouseEnter={keepPreview} onMouseLeave={closePreview} onKeyDown={dismissOnEscape}
++      onFocus={keepPreview} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) closePreview(); }}>
++      <button type="button" className="dv-message-nav-preview-text" onClick={() => void jump(selected.id)}>
++        <strong>{selected.title}</strong><span>{selected.preview || selected.title}</span>
++      </button>
++      {onBookmarksChange && <button type="button" className="dv-message-nav-bookmark"
++        aria-label={bookmarks.includes(selected.id) ? "取消书签" : "添加书签"} aria-pressed={bookmarks.includes(selected.id)}
++        onClick={() => toggleBookmark(selected.id)}>
++        <Bookmark size={15} fill={bookmarks.includes(selected.id) ? "currentColor" : "none"} />
++      </button>}
++    </div>, document.body)}
++  </nav>;
++}
+--- /dev/null
++++ b/apps/desktop-client/renderer/message-navigation.css
+@@ -0,0 +1,37 @@
++.dv-message-navigation {
++  position: absolute;
++  z-index: 8;
++  top: calc(var(--glass-top, 64px) + 18px);
++  bottom: calc(var(--glass-bottom, 120px) + 18px);
++  left: 6px;
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  justify-content: center;
++  width: 28px;
++  pointer-events: none;
++  -webkit-app-region: no-drag;
++}
++.dv-message-navigation button { cursor: pointer; pointer-events: auto; }
++.dv-message-nav-filter { display: grid; place-items: center; flex: none; width: 28px; height: 26px; color: var(--color-ink-tertiary); border-radius: 6px; }
++.dv-message-nav-filter:hover, .dv-message-nav-filter[aria-pressed=true] { color: var(--color-ink); background: var(--color-raised); }
++.dv-message-nav-filter:disabled { opacity: .4; cursor: wait; }
++.dv-message-nav-ticks { position: relative; max-height: 260px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; pointer-events: auto; }
++.dv-message-nav-ticks::-webkit-scrollbar { display: none; }
++.dv-message-nav-tick { display: flex; align-items: center; width: 28px; height: 14px; padding: 0 5px; border-radius: 3px; }
++.dv-message-nav-tick span { display: block; width: 7px; height: 2px; border-radius: 2px; background: var(--color-ink-tertiary); opacity: .4; transition: width 140ms ease, opacity 140ms ease; }
++.dv-message-nav-tick[data-bookmarked] span { width: 13px; background: var(--color-accent); opacity: .8; }
++.dv-message-nav-tick:hover span, .dv-message-nav-tick:focus-visible span { width: 17px; opacity: 1; }
++.dv-message-nav-tick[aria-current=location] span { width: 21px; background: var(--color-ink); opacity: 1; }
++.dv-message-navigation button:focus-visible, .dv-message-nav-preview button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
++.dv-message-nav-empty, .dv-message-nav-status, .dv-message-nav-error { position: absolute; left: 35px; width: max-content; max-width: 240px; padding: 8px 12px; border-radius: 9px; background: var(--color-panel); color: var(--color-ink-secondary); font-size: 12px; box-shadow: 0 4px 20px #0001; }
++.dv-message-nav-preview { position: fixed; z-index: 65; display: flex; align-items: flex-start; width: min(320px, calc(100vw - 60px)); padding: 11px 10px 12px 13px; border: 1px solid color-mix(in srgb, var(--color-hairline) 65%, transparent); border-radius: 14px; color: var(--color-ink); background: var(--color-panel); box-shadow: 0 7px 22px #00000012, 0 1px 3px #00000008; -webkit-app-region: no-drag; animation: dv-message-preview-in 120ms ease-out; }
++.dv-message-nav-preview-text { min-width: 0; flex: 1; text-align: left; cursor: pointer; }
++.dv-message-nav-preview strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; font-size: 13px; font-weight: 600; line-height: 1.6; overflow-wrap: anywhere; }
++.dv-message-nav-preview-text > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; margin-top: 3px; font-size: 12px; line-height: 1.75; color: var(--color-ink-secondary); overflow-wrap: anywhere; }
++.dv-message-nav-bookmark { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin: -2px -2px 0 5px; border-radius: 5px; color: var(--color-ink-tertiary); cursor: pointer; }
++.dv-message-nav-bookmark:hover, .dv-message-nav-bookmark[aria-pressed=true] { color: var(--color-accent); background: var(--color-raised); }
++/* Reserve the slim rail inside the transcript's existing horizontal padding. */
++[data-glass-frame]:has(> .dv-message-navigation) > .glass-scroller { padding-left: 40px; }
++@keyframes dv-message-preview-in { from { opacity: 0; transform: translateX(-3px); } to { opacity: 1; transform: translateX(0); } }
++@media (prefers-reduced-motion: reduce) { .dv-message-nav-tick span { transition: none; } .dv-message-nav-preview { animation: none; } }
+--- a/apps/desktop-client/renderer/chat-tools.tsx
++++ b/apps/desktop-client/renderer/chat-tools.tsx
+@@ -1,4 +1,5 @@
+ import { Monitor, PanelRight } from "lucide-react";
++import { createPortal } from "react-dom";
+ import { useStore } from "@/state/store";
+ import { closeRightPanel, toggleRightPanel, useRightPanel } from "./right-panel-state";
+ import { isolationChoices, setTaskIsolation } from "../shared/task-isolation";
+@@ -12,6 +13,7 @@
+ export { EmployeeConversationWorkspace } from "./EmployeeConversations";
+ export { ProjectTeamControls } from "./ProjectTeamControls";
+ export { ProjectWorkspaceControl } from "./project-workspace";
++export { ComposerWorkspaceToolbar } from "./composer-workspace";
+ export { EffortRepairNotice } from "./effort-repair";
+ export { PublicProgressRow } from "./chat-progress";
+ export { TurnChangesCard, latestTurnChangeMessage } from "./turn-changes";
+@@ -19,6 +21,7 @@
+ export { KnowledgeReceiptCard } from "./knowledge-receipt";
+ export { splitKnowledgeReceipt } from "../shared/knowledge-receipts";
+ export { MessageFilePreview, hasMessageFilePreview } from "./message-file-preview";
++export { MessageNavigation } from "./message-navigation";
+ 
+ export function TaskIsolationChoice({ text, onChange }: { text: string; onChange: (text: string) => void }) {
+   const { snapshot } = useDesktopSnapshot();
+@@ -49,8 +52,9 @@
+ 
+ export function DravionChatTools(_props: { threadID: string; directory?: string }) {
+   const panel = useRightPanel();
+-  return <button type="button" className="dv-chat-tool" data-right-panel-trigger aria-label="会话侧栏" title={panel.open ? "收起侧栏" : "展开侧栏"}
+-    aria-expanded={panel.open} aria-controls="dravion-right-panel" onClick={toggleRightPanel}><PanelRight size={18} strokeWidth={1.65} /></button>;
++  // Share the panel's top-level stacking context so the fixed toggle stays clickable.
++  return createPortal(<button type="button" className="dv-chat-tool" data-right-panel-trigger aria-label="会话侧栏" title={panel.open ? "收起侧栏" : "展开侧栏"}
++    aria-expanded={panel.open} aria-controls="dravion-right-panel" onClick={toggleRightPanel}><PanelRight size={18} strokeWidth={1.65} /></button>, document.body);
+ }
+ 
+ export function ConversationTools({ threadID }: { threadID: string }) {
+--- a/third_party/openmausbot-ui/src/lib/focus-message.ts
++++ b/third_party/openmausbot-ui/src/lib/focus-message.ts
+@@ -6,28 +6,39 @@
+ 
+ const FLASH_CLASSES = ["ring-2", "ring-accent/70", "rounded-2xl", "transition-shadow"];
+ 
+-async function loadThroughMessage(
++export async function loadThroughMessage(
+   owner: { threadId: string; messages: Message[]; hasMore?: boolean },
+   messageId: string,
+   generation: number,
+   dispatch: React.Dispatch<Action>,
+-): Promise<void> {
+-  if (!owner.hasMore || owner.messages.some((message) => message.id === messageId)) return;
++  signal?: AbortSignal,
++): Promise<boolean> {
++  signal?.throwIfAborted();
++  if (owner.messages.some((message) => message.id === messageId)) return true;
++  if (!owner.hasMore) return false;
+   const older: Message[] = [];
+   let before = owner.messages[0]?.id;
+   let hasMore = true;
+   let found = false;
++  const cursors = new Set<string>();
+   while (before && hasMore && !found) {
++    signal?.throwIfAborted();
++    if (cursors.has(before)) throw new Error("消息历史分页游标重复，请重新加载会话。");
++    cursors.add(before);
+     const page = await api<{ messages?: Message[]; hasMore?: boolean }>(
+       `/api/threads/${owner.threadId}/messages?limit=${MESSAGE_PAGE_SIZE}&before=${encodeURIComponent(before)}`,
++      { signal },
+     );
++    signal?.throwIfAborted();
+     const messages = page.messages ?? [];
+     older.unshift(...messages);
+     found = messages.some((message) => message.id === messageId);
+     hasMore = Boolean(page.hasMore) && messages.length > 0;
+     before = messages[0]?.id;
+   }
++  signal?.throwIfAborted();
+   if (older.length) dispatch({ type: "olderMessages", threadId: owner.threadId, generation, messages: older, hasMore });
++  return found;
+ }
+ 
+ export async function landOnSearchHit(
+--- a/third_party/openmausbot-ui/src/components/ChatView.tsx
++++ b/third_party/openmausbot-ui/src/components/ChatView.tsx
+@@ -1,6 +1,6 @@
+ // Modified by Dravion, 2026-11-21: one session sidebar entry and model controls in the composer; see DRAVION-PATCHES.md.
+ import { createContext, memo, use, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode } from "react";
+-import { DravionChatTools, EffortRepairNotice, EmployeeConversationWorkspace, PublicProgressRow, TurnChangesCard, latestTurnChangeMessage } from "@dravion/chat-tools";
++import { DravionChatTools, EffortRepairNotice, EmployeeConversationWorkspace, MessageNavigation, PublicProgressRow, TurnChangesCard, latestTurnChangeMessage } from "@dravion/chat-tools";
+ import { useAdvancedMode } from "@/lib/interface-mode";
+ import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
+ import { ThreadLinkContext } from "@/components/ThreadLinkMenu";
+@@ -895,6 +895,7 @@
+     hiddenCount,
+     laterCount,
+     olderPending,
++    loadOlder,
+     showLater,
+     jumpToLatest,
+     scrollHandlers,
+@@ -1170,6 +1171,10 @@
+ 
+       </GlassBar>
+ 
++      <MessageNavigation key={bot.threadId} threadId={bot.threadId} messages={messages} scrollRef={scrollRef}
++        hasMore={bot.hasMore} onLoadOlder={loadOlder} bookmarks={bot.bookmarkMessageIds}
++        onBookmarksChange={remoteClient || canWrite === false ? undefined : ids =>
++          dispatch({ type: "updateTask", botId: bot.id, threadId: bot.threadId, patch: { bookmarkMessageIds: ids } })} />
+       <div
+         ref={scrollRef}
+         className="glass-scroller min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-5 [overflow-anchor:none]"
+--- a/third_party/openmausbot-ui/src/components/GroupView.tsx
++++ b/third_party/openmausbot-ui/src/components/GroupView.tsx
+@@ -1,7 +1,7 @@
+ // Modified by Dravion, 2026-11-21: shared conversation tools and translation; terminal lives in the session sidebar.
+ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+ import { ReplyTranslation, SentTranslation } from "@dravion/desktop-extension";
+-import { ProjectTeamControls, EffortRepairNotice, PublicProgressRow, TurnChangesCard, latestTurnChangeMessage } from "@dravion/chat-tools";
++import { ProjectTeamControls, EffortRepairNotice, MessageNavigation, PublicProgressRow, TurnChangesCard, latestTurnChangeMessage } from "@dravion/chat-tools";
+ import { formattedReplyWidth, isFormattedReply, splitReplyBlocks } from "@/lib/formatted-reply";
+ import { activeLocale, intlLocale, t } from "@/lib/i18n";
+ import { useShowThreads } from "@/lib/thread-preferences";
+@@ -1003,6 +1003,7 @@
+     hiddenCount,
+     laterCount,
+     olderPending,
++    loadOlder,
+     showLater,
+     jumpToLatest,
+     scrollHandlers,
+@@ -1107,6 +1108,10 @@
+       })()}
+       </GlassBar>
+ 
++      {!setupPending && <MessageNavigation key={group.threadId} threadId={group.threadId} messages={group.messages} scrollRef={scrollRef}
++        hasMore={group.hasMore} onLoadOlder={loadOlder} bookmarks={group.bookmarkMessageIds}
++        onBookmarksChange={remoteClient ? undefined : ids =>
++          dispatch({ type: "patchGroup", groupId: group.id, patch: { bookmarkMessageIds: ids } })} />}
+       <div
+         ref={scrollRef}
+         className="glass-scroller min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-5 [overflow-anchor:none]"
+--- /dev/null
++++ b/apps/desktop-client/renderer/message-navigation.test.tsx
+@@ -0,0 +1,156 @@
++import { act, createRef } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { initialState, StoreContext, type Message } from "@/state/store";
++import { messageNavigationEntries, MessageNavigation } from "./message-navigation";
++import { loadThroughMessage } from "@/lib/focus-message";
++
++const message = (id: string, role: "user" | "bot", text: string, extra: Partial<Message> = {}): Message => ({ id, role, text, kind: "text", at: 1, ...extra });
++const messages = [message("u1", "user", "核对登录状态"), message("b1", "bot", "已检查账号与额度"),
++  message("u2", "user", "继续完善界面"), message("b2", "bot", "正在处理浅色和深色布局")];
++let root: Root, container: HTMLDivElement;
++const dispatch = vi.fn(), bookmarksChange = vi.fn();
++const refresh = async () => {};
++const scrollRef = createRef<HTMLDivElement>();
++const buttons = () => [...container.querySelectorAll<HTMLButtonElement>("[data-message-tick]")];
++const card = () => document.querySelector<HTMLElement>('[aria-label="消息预览"]');
++const click = async (element: HTMLElement) => act(async () => element.click());
++async function render(bookmarks: string[] = [], rows = messages, thread = "one", hasMore = false) {
++  await act(async () => root.render(<StoreContext.Provider value={{ state: initialState, dispatch, flushBotPatches: async () => null, refreshInstances: refresh, refreshModels: refresh }}>
++    <MessageNavigation key={thread} threadId={thread} messages={rows} scrollRef={scrollRef} bookmarks={bookmarks} onBookmarksChange={bookmarksChange} hasMore={hasMore} />
++  </StoreContext.Provider>));
++}
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
++  dispatch.mockClear(); bookmarksChange.mockClear();
++});
++afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
++
++describe("message navigation", () => {
++  it("derives one tick per saved human prompt and uses that turn's response", () => {
++    const result = messageNavigationEntries([...messages, message("tool", "bot", "内部过程", { kind: "activity" }),
++      message("optimistic-a", "user", "尚未保存"), message("reaction", "user", "赞", { reaction: "👍" })]);
++    expect(result.entries).toEqual([{ id: "u1", title: "核对登录状态", preview: "已检查账号与额度" },
++      { id: "u2", title: "继续完善界面", preview: "正在处理浅色和深色布局" }]);
++    expect(result.owners.get("b2")).toBe("u2");
++  });
++  it("skips internal notifications when choosing a turn preview", () => {
++    const result = messageNavigationEntries([message("u", "user", "检查工作"),
++      message("internal", "bot", "<SYSTEM_MESSAGE>内部通知</SYSTEM_MESSAGE>"),
++      message("answer", "bot", "检查完成")]);
++    expect(result.entries[0]?.preview).toBe("检查完成");
++  });
++  it("loads older pages in chronological order and preserves the transcript generation", async () => {
++    const middle = message("middle", "user", "中间消息");
++    const oldest = message("oldest", "user", "原消息");
++    const fetch = vi.fn()
++      .mockResolvedValueOnce(Response.json({ messages: [middle], hasMore: true }))
++      .mockResolvedValueOnce(Response.json({ messages: [oldest], hasMore: false }));
++    vi.stubGlobal("fetch", fetch);
++    await expect(loadThroughMessage({ threadId: "one", messages, hasMore: true }, "oldest", 7, dispatch)).resolves.toBe(true);
++    expect(fetch.mock.calls.map(call => call[0])).toEqual([
++      "/api/threads/one/messages?limit=200&before=u1", "/api/threads/one/messages?limit=200&before=middle",
++    ]);
++    expect(dispatch).toHaveBeenCalledWith({ type: "olderMessages", threadId: "one", generation: 7,
++      messages: [oldest, middle], hasMore: false });
++  });
++  it("rejects a repeating history cursor without publishing duplicated messages", async () => {
++    const fetch = vi.fn().mockResolvedValue(Response.json({ messages: [messages[0]], hasMore: true }));
++    vi.stubGlobal("fetch", fetch);
++    await expect(loadThroughMessage({ threadId: "one", messages, hasMore: true }, "missing", 0, dispatch))
++      .rejects.toThrow("分页游标重复");
++    expect(fetch).toHaveBeenCalledTimes(1);
++    expect(dispatch).not.toHaveBeenCalled();
++  });
++  it("cancels history loading before requesting the next page or publishing results", async () => {
++    const controller = new AbortController();
++    const fetch = vi.fn().mockImplementation(async () => {
++      controller.abort();
++      return Response.json({ messages: [message("older", "user", "较早消息")], hasMore: true });
++    });
++    vi.stubGlobal("fetch", fetch);
++    await expect(loadThroughMessage({ threadId: "one", messages, hasMore: true }, "missing", 0, dispatch, controller.signal))
++      .rejects.toMatchObject({ name: "AbortError" });
++    expect(fetch).toHaveBeenCalledTimes(1);
++    expect(fetch.mock.calls[0]![1].signal).toBe(controller.signal);
++    expect(dispatch).not.toHaveBeenCalled();
++  });
++  it("aborts the previous conversation's pending bookmark load on switch", async () => {
++    let resolvePage!: (response: Response) => void;
++    const fetch = vi.fn().mockReturnValue(new Promise<Response>(resolve => { resolvePage = resolve; }));
++    vi.stubGlobal("fetch", fetch);
++    await render(["older"], messages, "one", true);
++    await click(container.querySelector('[aria-label="只看书签"]')!);
++    await click(buttons()[0]!);
++    const signal = fetch.mock.calls[0]![1].signal as AbortSignal;
++    expect(signal.aborted).toBe(false);
++    await render([], [message("other", "user", "另一会话")], "two");
++    expect(signal.aborted).toBe(true);
++    await act(async () => resolvePage(Response.json({ messages: [message("older", "user", "旧消息")], hasMore: false })));
++    expect(dispatch).not.toHaveBeenCalled();
++    expect(container.querySelector('[role="alert"]')).toBeNull();
++  });
++  it("opens a portaled preview, bookmarks the message, and jumps through the existing focus action", async () => {
++    await render();
++    await act(async () => buttons()[0]!.focus());
++    expect(card()?.parentElement).toBe(document.body);
++    expect(card()?.textContent).toContain("已检查账号与额度");
++    await click(card()!.querySelector<HTMLButtonElement>('[aria-label="添加书签"]')!);
++    expect(bookmarksChange).toHaveBeenCalledWith(["u1"]);
++    await click(buttons()[0]!);
++    expect(dispatch).toHaveBeenCalledWith({ type: "focusMessage", threadId: "one", messageId: "u1" });
++    expect(card()).toBeNull();
++  });
++  it("supports arrow navigation, entering the preview and Escape returning focus", async () => {
++    await render();
++    await act(async () => buttons()[0]!.focus());
++    await act(async () => buttons()[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
++    expect(document.activeElement).toBe(buttons()[1]);
++    expect(card()?.textContent).toContain("正在处理浅色和深色布局");
++    await act(async () => buttons()[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
++    expect(card()?.contains(document.activeElement)).toBe(true);
++    await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
++    expect(document.activeElement).toBe(buttons()[1]); expect(card()).toBeNull();
++  });
++  it("shows saved bookmarks including older unloaded IDs and clears preview/filter on conversation change", async () => {
++    await render(["earlier", "u2"]);
++    await click(container.querySelector('[aria-label="只看书签"]')!);
++    expect(buttons().map(button => button.dataset.messageTick)).toEqual(["earlier", "u2"]);
++    await act(async () => buttons()[0]!.focus());
++    await click(card()!.querySelector<HTMLButtonElement>('[aria-label="取消书签"]')!);
++    expect(bookmarksChange).toHaveBeenCalledWith(["u2"]);
++    await render([], [message("other", "user", "另一会话")], "two");
++    expect(card()).toBeNull();
++    expect(container.querySelector('[aria-label="只看书签"]')!.getAttribute("aria-pressed")).toBe("false");
++    expect(buttons().map(button => button.dataset.messageTick)).toEqual(["other"]);
++  });
++  it("reports an unavailable saved message and leaves the existing chat focus intact", async () => {
++    await render(["missing"]);
++    await click(container.querySelector('[aria-label="只看书签"]')!);
++    await click(buttons()[0]!);
++    expect(container.querySelector('[role="alert"]')?.textContent).toContain("原消息已不可用");
++    expect(dispatch).not.toHaveBeenCalled();
++  });
++  it("keeps keyboard focus usable after removing filtered bookmarks", async () => {
++    await render(["u1", "u2"]);
++    await click(container.querySelector('[aria-label="只看书签"]')!);
++    await act(async () => buttons()[0]!.focus());
++    let remove = card()!.querySelector<HTMLButtonElement>('[aria-label="取消书签"]')!;
++    await act(async () => remove.focus());
++    await click(remove);
++    await render(["u2"]);
++    expect(document.activeElement).toBe(buttons()[0]);
++    expect(card()?.textContent).toContain("继续完善界面");
++    remove = card()!.querySelector<HTMLButtonElement>('[aria-label="取消书签"]')!;
++    await act(async () => remove.focus());
++    await click(remove);
++    await render([]);
++    expect(document.activeElement).toBe(container.querySelector('[aria-label="只看书签"]'));
++    expect(card()).toBeNull();
++  });
++  it("renders no rail for an empty conversation", async () => {
++    await render([], []);
++    expect(container.querySelector("nav")).toBeNull();
++  });
++});
+--- a/apps/desktop-client/renderer/chat-notices.vitest.config.ts
++++ b/apps/desktop-client/renderer/chat-notices.vitest.config.ts
+@@ -9,6 +9,7 @@
+   esbuild: { jsx: "automatic" },
+   test: {
+     include: ["apps/desktop-client/renderer/employee-conversations.test.tsx",
++      "apps/desktop-client/renderer/message-navigation.test.tsx",
+       "apps/desktop-client/renderer/employee-conversation-restore.test.tsx",
+       "apps/desktop-client/renderer/effort-repair.test.tsx",
+       "apps/desktop-client/renderer/artifact-preview.test.tsx",
+--- /dev/null
++++ b/apps/desktop-client/scripts/smoke-message-navigation.ts
+@@ -0,0 +1,149 @@
++import assert from "node:assert/strict";
++import { randomBytes } from "node:crypto";
++import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { join, resolve } from "node:path";
++import { setTimeout as delay } from "node:timers/promises";
++import { chromium, type Browser, type Page } from "playwright";
++import type { WorkspaceAgent } from "@dravion/runtime-host";
++import { WorkspaceRuntime } from "../host/workspace-runtime";
++import { startHostServer } from "../host/server";
++import type { NativeChannel } from "../shared/native-snapshot";
++
++const repository = resolve(import.meta.dirname, "../../..");
++const renderer = resolve(process.env.DRAVION_SMOKE_RENDERER ?? join(repository, "apps/desktop-client/dist/renderer"));
++const output = resolve(process.env.DRAVION_SMOKE_OUTPUT ?? join(repository, "docs/reports/assets/2026-11-23-message-navigation/browser"));
++const root = await realpath(await mkdtemp(join(tmpdir(), "dravion-message-navigation-")));
++const checks: string[] = [], pageErrors: string[] = [], blockedRequests: string[] = [], geometry: unknown[] = [];
++let calls = 0;
++const agent: WorkspaceAgent = {
++  async run(_work, _session, emit) {
++    calls++;
++    emit({ type: "started", nativeSessionID: "isolated-navigation-session" });
++    return { state: "ended", text: `第 ${calls} 轮检查完成。页面中的项目、服务策略、API Key 都以数据库返回结果为准，再检查工作空间隔离和关键操作的失败路径。`, usage: null };
++  }, async cancel() { throw new Error("No active fixture work"); },
++};
++const runtime = new WorkspaceRuntime({ root, agents: new Map([["codex-cli", agent]]), fixture: true, initialState: {
++  version: 2, connections: [{ id: "fixture", name: "隔离连接", kind: "codex-cli", models: ["fixture"], apiKind: "openai-compatible",
++    baseURL: "", keyEnvironment: "", binaryPath: "", requiresAuth: false, hasSecret: false }],
++  roles: [{ id: "bot", name: "Bot", stage: "executor", connectionID: "fixture", model: "fixture", prompt: "检查工作进度", personalAssistant: true,
++    enabled: true, color: "blue", effort: "default", contextLimit: 200000, outputLimit: 16000 }],
++  projects: [], runs: [], routing: {}, modelPolicies: [], modelAvailability: [],
++} });
++let browser: Browser | undefined, page: Page | undefined, server: Awaited<ReturnType<typeof startHostServer>> | undefined;
++const until = async (check: () => boolean | Promise<boolean>, label: string) => {
++  for (let i = 0; i < 300; i++) { if (await check()) return; await delay(20); }
++  throw new Error("等待超时：" + label);
++};
++await mkdir(output, { recursive: true });
++try {
++  await runtime.request("assistant.settings", { employeeID: "bot" });
++  let oldest = "";
++  for (let i = 1; i <= 125; i++) {
++    await runtime.request("message.send", { channelID: "assistant:personal", sendID: "navigation-" + i, text: `继续检查第 ${i} 项工作` });
++    await until(() => runtime.host.engine.works().every(work => work.callState === "idle"), "隔离工作完成");
++    if (i === 1) oldest = runtime.snapshot().messages["assistant:personal"]![0]!.id;
++  }
++  const token = randomBytes(24).toString("hex");
++  server = await startHostServer({ runtime, root, renderer, token });
++  browser = await chromium.launch({ channel: "chrome", headless: true });
++  const context = await browser.newContext({ viewport: { width: 1280, height: 840 }, extraHTTPHeaders: { Authorization: "Bearer " + token } });
++  await context.addInitScript(() => localStorage.setItem("omb-skin", "system"));
++  await context.route("**/*", route => {
++    if ([server!.origin, "null"].includes(new URL(route.request().url()).origin)) return route.continue();
++    blockedRequests.push(new URL(route.request().url()).origin); return route.abort();
++  });
++  page = await context.newPage(); page.setDefaultTimeout(8000); page.on("pageerror", error => pageErrors.push(error.message));
++  await page.goto(server.origin);
++  await page.locator('[data-sidebar-bot-row="assistant"]').first().click();
++  const settingsClose = page.getByRole("button", { name: "关闭设置", exact: true });
++  if (await settingsClose.isVisible()) await settingsClose.click();
++  const nav = page.getByRole("navigation", { name: "消息导航", exact: true });
++  await nav.waitFor();
++  const tick = nav.locator("[data-message-tick]").last();
++  await tick.hover();
++  const preview = page.getByRole("group", { name: "消息预览", exact: true });
++  await preview.waitFor();
++  assert.match(await preview.innerText(), /第 125 轮检查完成/);
++  await preview.getByRole("button", { name: "添加书签", exact: true }).click();
++  const lastID = await tick.getAttribute("data-message-tick");
++  await until(() => JSON.parse(runtime.snapshot().ui["thread:assistant:personal"] ?? "{}").bookmarkMessageIds?.includes(lastID), "书签持久化");
++  checks.push("悬停预览来自当前消息与回复，添加书签实际保存到工作区");
++
++  for (const [theme, width, height] of [["light", 1280, 840], ["dark", 1280, 840], ["dark", 800, 640]] as const) {
++    await page.emulateMedia({ colorScheme: theme }); await page.setViewportSize({ width, height });
++    await tick.hover(); await preview.waitFor();
++    const measured = await preview.evaluate(element => {
++      const rect = element.getBoundingClientRect(), button = element.querySelector('[aria-label="取消书签"]')!;
++      const control = button.getBoundingClientRect();
++      return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: innerWidth, height: innerHeight,
++        bookmarkHit: button.contains(document.elementFromPoint(control.x + control.width / 2, control.y + control.height / 2)),
++        background: getComputedStyle(element).backgroundColor, color: getComputedStyle(element).color };
++    });
++    assert.ok(measured.left >= 0 && measured.right <= width && measured.top >= 0 && measured.bottom <= height);
++    assert.equal(measured.bookmarkHit, true);
++    geometry.push({ theme, ...measured });
++    await page.screenshot({ path: join(output, `navigation-${theme}-${width}.png`), animations: "disabled" });
++  }
++  checks.push("浅色、深色与 800×640 窗口的预览和书签均在可视区域，可实际点击");
++
++  await page.reload(); await nav.waitFor();
++  await nav.getByRole("button", { name: "只看书签", exact: true }).click();
++  assert.equal(await nav.locator("[data-message-tick]").count(), 1);
++  assert.equal(await nav.locator("[data-message-tick]").getAttribute("data-message-tick"), lastID);
++  await nav.locator("[data-message-tick]").hover(); await preview.getByRole("button", { name: "取消书签", exact: true }).click();
++  await nav.getByRole("status").getByText("暂无书签", { exact: true }).waitFor();
++  checks.push("刷新后书签保留，筛选和取消书签有效");
++
++  const saved = await page.evaluate(async id => {
++    const response = await fetch("/api/bots/assistant/tasks/assistant%3Apersonal", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bookmarkMessageIds: [id] }) });
++    return { status: response.status, text: await response.text() };
++  }, oldest);
++  assert.equal(saved.status, 200, saved.text);
++  await page.reload(); await nav.waitFor();
++  assert.equal(await page.locator(`[data-mid="${oldest}"]`).count(), 0);
++  await nav.getByRole("button", { name: "只看书签", exact: true }).click();
++  await nav.locator("[data-message-tick]").click();
++  const oldRow = page.locator(`[data-mid="${oldest}"] > *`).last(); await oldRow.waitFor();
++  await until(async () => {
++    const bounds = await oldRow.boundingBox();
++    return Boolean(bounds && bounds.y >= 40 && bounds.y < 500);
++  }, "较早消息进入可视区域");
++  const draft = page.locator('[data-tour="composer"] textarea').first();
++  await draft.fill("这条草稿保持未发送");
++  await page.screenshot({ path: join(output, "navigation-older-bookmark.png"), animations: "disabled" });
++  assert.equal(await draft.inputValue(), "这条草稿保持未发送");
++  checks.push("初始 200 条历史页之外的书签加载原消息并通过虚拟列表定位，草稿保持");
++
++  await nav.getByRole("button", { name: "只看书签", exact: true }).click();
++  await nav.locator("[data-message-tick]").first().focus();
++  await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowRight");
++  assert.equal(await preview.evaluate(element => element.contains(document.activeElement)), true);
++  await page.keyboard.press("Escape"); await preview.waitFor({ state: "hidden" });
++  assert.equal(await nav.locator("[data-message-tick]").evaluateAll(elements => elements.some(element => element === document.activeElement)), true);
++  await page.emulateMedia({ reducedMotion: "reduce" });
++  await nav.locator("[data-message-tick]").first().hover(); await preview.waitFor();
++  assert.equal(await preview.evaluate(element => getComputedStyle(element).animationName), "none");
++  checks.push("键盘上下选择、右键进入预览、Esc 恢复焦点及减少动态生效");
++
++  const group = await runtime.request<NativeChannel>("channel.create", { name: "隔离导航群", purpose: "验证群聊导航", leadID: "bot", memberIDs: ["bot"] });
++  await runtime.request("message.send", { channelID: group.id, sendID: "group-navigation", text: "检查群聊中的原始消息" });
++  await until(() => runtime.host.engine.works().every(work => work.callState === "idle"), "群聊完成");
++  await page.getByRole("tab", { name: "项目群聊", exact: true }).click();
++  await page.locator(`[data-sidebar-group-row="${group.id}"]`).click();
++  await preview.waitFor({ state: "hidden" });
++  await until(async () => (await nav.locator("[data-message-tick]").count()) === 1, "切换群聊");
++  await nav.locator("[data-message-tick]").hover(); await preview.getByRole("button", { name: "添加书签", exact: true }).click();
++  await until(() => JSON.parse(runtime.snapshot().ui[`thread:${group.id}`] ?? "{}").bookmarkMessageIds?.length === 1, "群聊书签保存");
++  assert.deepEqual(JSON.parse(runtime.snapshot().ui["thread:assistant:personal"]!).bookmarkMessageIds, [oldest]);
++  checks.push("群聊共用导航和书签功能，切换会话关闭旧预览，各会话书签独立");
++  assert.deepEqual(pageErrors, []); assert.deepEqual(blockedRequests, []);
++  await writeFile(join(output, "checks.json"), JSON.stringify({ fixture: true, usedRealModel: false, calls, checks, geometry, pageErrors, blockedRequests }, null, 2) + "\n");
++  console.log(JSON.stringify({ checks, calls }));
++} catch (error) {
++  await page?.screenshot({ path: join(output, "failure.png"), animations: "disabled" });
++  console.error({ checks, pageErrors }); throw error;
++} finally {
++  await browser?.close(); await server?.close(); await runtime.close(); await rm(root, { recursive: true, force: true });
++  await writeFile(join(output, "cleanup.json"), JSON.stringify({ browserClosed: !browser?.isConnected(), serverClosed: true, temporaryWorkspaceRemoved: true }) + "\n");
++}

@@ -1,0 +1,151 @@
+import { useTranslate } from '@/i18n/use-translate'
+import { EffortSlider } from '@/components/ui/effort-slider'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/class-names'
+import type {
+  SessionOptionDescriptor,
+  SessionOptionValue
+} from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+import { orderEffortLevels } from '../../../../../../../shared/agent-session/options/view/effort-level-order'
+import {
+  nativeChatSessionChoiceLabel,
+  nativeChatSessionChoiceShortLabel,
+  nativeChatSessionOptionDisabledReason
+} from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
+import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
+import { NativeChatSessionOptionRows } from './NativeChatSessionOptionRows'
+
+export function NativeChatReasoningCard(props: {
+  effort?: SessionOptionDescriptor
+  leading?: React.ReactNode
+  trailing?: React.ReactNode
+  options: readonly SessionOptionDescriptor[]
+  pendingIds: ReadonlySet<string>
+  compact?: boolean
+  disabled?: boolean
+  disabledReason?: string | null
+  error?: string | null
+  availabilityMessage?: string | null
+  onRefreshCatalog?: () => void
+  onSet: (descriptor: SessionOptionDescriptor, value: SessionOptionValue) => void
+  onAction: (descriptor: SessionOptionDescriptor) => void
+}): React.JSX.Element {
+  const t = useTranslate()
+  const { effort } = props
+  const available = effort?.kind.type === 'select' ? effort.kind.choices : []
+  const choices = orderEffortLevels(available.filter((choice) => choice.value !== 'default'))
+  const current = effort?.kind.type === 'select' ? effort.kind.currentValue : undefined
+  const disabled =
+    props.disabled || !effort?.settable || props.pendingIds.has('effort') || choices.length < 2
+  const disabledReason =
+    props.disabledReason ??
+    nativeChatSessionOptionDisabledReason(effort?.disabledReason, say) ??
+    (choices.length < 2
+      ? t('modelRoute.noEffort', 'This provider has no adjustable reasoning level')
+      : undefined)
+  const hasAdjustableEffort = choices.length >= 2
+  const availabilityMessage = props.availabilityMessage ?? disabledReason
+  const levels = choices.map((choice) => ({
+    value: choice.value,
+    label: nativeChatSessionChoiceLabel(choice, say, 'effort'),
+    shortLabel:
+      choices.length > 5 ? nativeChatSessionChoiceShortLabel(choice, say, 'effort') : undefined
+  }))
+  const onValueChange = (value: string) => {
+    if (effort) {
+      props.onSet(effort, value)
+    }
+  }
+  const label = t('components.native-chat.composer.thinking', 'Thinking')
+  const slider = (
+    <EffortSlider
+      key={JSON.stringify(choices.map((choice) => choice.value))}
+      levels={levels}
+      value={current}
+      disabled={disabled}
+      disabledReason={disabledReason}
+      label={label}
+      copy={{
+        faster: t('modelRoute.effortFaster', 'Faster'),
+        smarter: t('modelRoute.effortSmarter', 'Smarter'),
+        help: t('modelRoute.effortHelp', 'About thinking levels'),
+        note: t('modelRoute.effortHelpNote', 'Higher thinking levels can take longer.')
+      }}
+      layout={props.compact ? 'embedded' : 'card'}
+      onValueChange={onValueChange}
+    />
+  )
+  return (
+    <div className="w-full min-w-0">
+      <div className="space-y-2">
+        <div
+          className={
+            props.leading || props.trailing ? 'flex min-w-0 items-stretch gap-3.5' : undefined
+          }
+        >
+          {props.leading}
+          {props.leading ? <div aria-hidden className="w-px shrink-0 bg-border/70" /> : null}
+          <div
+            data-option-id="effort"
+            className={cn(
+              (props.leading || props.trailing) && 'min-w-0 flex-1',
+              props.compact && 'flex justify-center'
+            )}
+          >
+            {props.compact && !hasAdjustableEffort ? (
+              <div className="flex min-h-12 min-w-0 items-center justify-between gap-2 px-3 py-2">
+                <p
+                  role={props.availabilityMessage ? 'status' : 'note'}
+                  className="min-w-0 text-xs text-muted-foreground"
+                >
+                  {availabilityMessage ??
+                    t('modelRoute.noEffort', 'This provider has no adjustable reasoning level')}
+                </p>
+                {props.onRefreshCatalog ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="shrink-0"
+                    onClick={props.onRefreshCatalog}
+                  >
+                    {t('modelRoute.retryProviderModels', 'Retry model catalog')}
+                  </Button>
+                ) : null}
+              </div>
+            ) : (
+              slider
+            )}
+          </div>
+          {props.trailing ? <div aria-hidden className="w-px shrink-0 bg-border/70" /> : null}
+          {props.trailing ? (
+            <div className="flex shrink-0 items-center">{props.trailing}</div>
+          ) : null}
+        </div>
+        {props.error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {props.error}
+          </p>
+        ) : null}
+        {props.compact && props.onRefreshCatalog && hasAdjustableEffort ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="ml-auto"
+            onClick={props.onRefreshCatalog}
+          >
+            {t('modelRoute.retryProviderModels', 'Retry model catalog')}
+          </Button>
+        ) : null}
+      </div>
+      <NativeChatSessionOptionRows
+        options={props.options}
+        shownReason={null}
+        pendingIds={props.pendingIds}
+        onSet={props.onSet}
+        onAction={props.onAction}
+      />
+    </div>
+  )
+}

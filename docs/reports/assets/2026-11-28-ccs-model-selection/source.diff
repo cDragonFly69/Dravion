@@ -1,0 +1,1127 @@
+--- a/src/main/cc-switch/cc-switch-claude-launch.ts
++++ b/src/main/cc-switch/cc-switch-claude-launch.ts
+@@ -1,18 +1,15 @@
+ import type { CcSwitchRouteBinding } from '../../shared/cc-switch/cc-switch-types'
+ import { auditClaudeLaunchSettings } from '../network/managed/claude-network-environment'
+ import { resolveBoundCcSwitchCliRoute } from './cc-switch-session-route'
++import { CC_SWITCH_CLAUDE_MODEL_ENV } from './cc-switch-settings'
+ 
+ const CLAUDE_ROUTE_ENV = new Set([
+   'ANTHROPIC_API_KEY',
+   'ANTHROPIC_AUTH_TOKEN',
+   'ANTHROPIC_BASE_URL',
+   'ANTHROPIC_CUSTOM_HEADERS',
+-  'ANTHROPIC_MODEL',
+-  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+-  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+-  'ANTHROPIC_DEFAULT_OPUS_MODEL',
++  ...CC_SWITCH_CLAUDE_MODEL_ENV,
+   'CLAUDE_CONFIG_DIR',
+-  'CLAUDE_CODE_SUBAGENT_MODEL',
+   'CLAUDE_CODE_OAUTH_TOKEN',
+   'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
+   'CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR',
+@@ -29,7 +26,10 @@
+   launch: Parameters<typeof auditClaudeLaunchSettings>[1]
+ ): Record<string, string> {
+   const provider = resolveBoundCcSwitchCliRoute(binding)
+-  if (provider.app !== 'claude' || provider.protocol !== 'anthropic') {
++  if (
++    provider.app !== 'claude' ||
++    (provider.authentication === 'api' && provider.protocol !== 'anthropic')
++  ) {
+     throw new Error('The Claude CLI requires a CC Switch provider with the Anthropic Messages API.')
+   }
+   auditClaudeLaunchSettings(env, launch, (settings, configuredEnv) => {
+@@ -49,8 +49,17 @@
+         key.toUpperCase() === 'CLAUDE_CONFIG_DIR' || !CLAUDE_ROUTE_ENV.has(key.toUpperCase())
+     )
+   )
++  if (provider.authentication === 'official') {
++    return {
++      ...clean,
++      ...provider.claudeModelEnvironment,
++      ANTHROPIC_MODEL: provider.model,
++      ...(binding.route.effort ? { CLAUDE_CODE_EFFORT_LEVEL: binding.route.effort } : {})
++    }
++  }
+   return {
+     ...clean,
++    ...provider.claudeModelEnvironment,
+     ANTHROPIC_BASE_URL: provider.baseURL,
+     ANTHROPIC_MODEL: provider.model,
+     [provider.bearer ? 'ANTHROPIC_AUTH_TOKEN' : 'ANTHROPIC_API_KEY']: provider.key,
+--- a/src/main/cc-switch/cc-switch-codex-launch.ts
++++ b/src/main/cc-switch/cc-switch-codex-launch.ts
+@@ -19,14 +19,21 @@
+     throw new Error('Codex local-provider arguments conflict with this CC Switch API route.')
+   }
+   const provider = resolveBoundCcSwitchCliRoute(binding)
+-  if (provider.app !== 'codex' || provider.protocol !== 'responses') {
++  if (
++    provider.app !== 'codex' ||
++    (provider.authentication === 'api' && provider.protocol !== 'responses')
++  ) {
+     throw new Error('The Codex CLI requires a CC Switch provider with the Responses API.')
+   }
+   const args = [
+     '-c',
+-    `model_provider=${JSON.stringify(CC_SWITCH_CODEX_PROVIDER_ID)}`,
+-    '-c',
+-    `model_providers.${CC_SWITCH_CODEX_PROVIDER_ID}={ name="CC Switch", base_url=${JSON.stringify(provider.baseURL)}, wire_api="responses", env_key="${AUTH_ENV}", requires_openai_auth=false }`,
++    `model_provider=${JSON.stringify(provider.authentication === 'official' ? 'openai' : CC_SWITCH_CODEX_PROVIDER_ID)}`,
++    ...(provider.authentication === 'official'
++      ? ['-c', 'forced_login_method="chatgpt"']
++      : [
++          '-c',
++          `model_providers.${CC_SWITCH_CODEX_PROVIDER_ID}={ name="CC Switch", base_url=${JSON.stringify(provider.baseURL)}, wire_api="responses", env_key="${AUTH_ENV}", requires_openai_auth=false }`
++        ]),
+     '-c',
+     `model=${JSON.stringify(provider.model)}`
+   ]
+@@ -40,8 +47,11 @@
+   )
+   const endpoint = protectedProxyEndpoint('executor')
+   return {
+-    env: { ...(endpoint ? managedProxyEnvironment(env, endpoint) : env), [AUTH_ENV]: provider.key },
++    env: {
++      ...(endpoint ? managedProxyEnvironment(env, endpoint) : env),
++      ...(provider.authentication === 'api' ? { [AUTH_ENV]: provider.key } : {})
++    },
+     args,
+-    modelProvider: CC_SWITCH_CODEX_PROVIDER_ID
++    modelProvider: provider.authentication === 'official' ? 'openai' : CC_SWITCH_CODEX_PROVIDER_ID
+   }
+ }
+--- a/src/main/cc-switch/cc-switch-provider.test.ts
++++ b/src/main/cc-switch/cc-switch-provider.test.ts
+@@ -3,7 +3,11 @@
+ import { join } from 'node:path'
+ import { expect, test } from 'vitest'
+ import SyncDatabase from '../sqlite/sync-database'
+-import { listCcSwitchProviders, resolveCcSwitchProvider } from './cc-switch-provider'
++import {
++  listCcSwitchProviders,
++  resolveCcSwitchProvider,
++  resolveCcSwitchCliProvider
++} from './cc-switch-provider'
+ 
+ test('CC Switch resolves only the chosen client, provider and model without editing the source', async () => {
+   const root = await mkdtemp(join(tmpdir(), 'orca-cc-switch-'))
+@@ -12,9 +16,11 @@
+     const database = new SyncDatabase(path)
+     database.exec(`CREATE TABLE providers (
+       id TEXT, app_type TEXT, name TEXT, is_current INTEGER, sort_index INTEGER,
+-      created_at INTEGER, settings_config TEXT, PRIMARY KEY(id, app_type)
++      created_at INTEGER, settings_config TEXT, category TEXT, PRIMARY KEY(id, app_type)
+     )`)
+-    const insert = database.prepare('INSERT INTO providers VALUES(?,?,?,?,?,?,?)')
++    const insert = database.prepare(
++      'INSERT INTO providers(id, app_type, name, is_current, sort_index, created_at, settings_config) VALUES(?,?,?,?,?,?,?)'
++    )
+     insert.run(
+       'same',
+       'claude',
+@@ -114,3 +120,88 @@
+     await rm(root, { recursive: true, force: true })
+   }
+ })
++
++test('official logins stay selectable without becoming API credentials and custom Claude models retain their names', async () => {
++  const root = await mkdtemp(join(tmpdir(), 'orca-cc-switch-official-'))
++  const path = join(root, 'cc-switch.db')
++  try {
++    const database = new SyncDatabase(path)
++    database.exec(`CREATE TABLE providers (
++      id TEXT, app_type TEXT, name TEXT, is_current INTEGER, sort_index INTEGER,
++      created_at INTEGER, settings_config TEXT, category TEXT, PRIMARY KEY(id, app_type)
++    )`)
++    const insert = database.prepare('INSERT INTO providers VALUES(?,?,?,?,?,?,?,?)')
++    insert.run('official', 'claude', 'Claude Official', 1, 0, 1, '{"env":{}}', 'official')
++    insert.run(
++      'official',
++      'codex',
++      'OpenAI Official',
++      0,
++      0,
++      1,
++      '{"auth":{},"config":""}',
++      'official'
++    )
++    insert.run(
++      'custom',
++      'claude',
++      'Custom API',
++      0,
++      1,
++      2,
++      JSON.stringify({
++        env: {
++          ANTHROPIC_BASE_URL: 'https://models.synthetic.invalid',
++          ANTHROPIC_AUTH_TOKEN: 'fixture-private-credential',
++          ANTHROPIC_DEFAULT_FABLE_MODEL: 'custom-fable',
++          ANTHROPIC_DEFAULT_FABLE_MODEL_NAME: 'Custom Fable',
++          ANTHROPIC_REASONING_MODEL: 'custom-thinking'
++        }
++      }),
++      null
++    )
++    insert.run('invalid', 'claude', 'Incomplete API', 0, 2, 3, '{"env":{}}', null)
++    database.close()
++    const before = await readFile(path)
++    for (const app of ['claude', 'codex'] as const) {
++      const official = listCcSwitchProviders(app, path).find(
++        (provider) => provider.authentication === 'official'
++      )!
++      expect(official.name).toBe(app === 'claude' ? 'Claude Official' : 'OpenAI Official')
++      expect(official.unavailableReason).toBeUndefined()
++      expect(official.models.length).toBeGreaterThan(0)
++      const request = { app, providerId: official.id, model: app === 'claude' ? 'opus' : 'gpt-5.5' }
++      const resolved = resolveCcSwitchCliProvider(request, path)
++      expect(resolved.authentication).toBe('official')
++      expect(resolved).not.toHaveProperty('key')
++      expect(resolved).not.toHaveProperty('baseURL')
++      expect(() => resolveCcSwitchProvider(request, path)).toThrow('must use their CLI login')
++    }
++    const providers = listCcSwitchProviders('claude', path)
++    expect(providers).toHaveLength(3)
++    expect(providers[1]!.models).toContainEqual({
++      id: 'custom-fable',
++      label: 'Custom Fable',
++      reasoningLevels: []
++    })
++    expect(providers[1]!.models).toContainEqual({
++      id: 'custom-thinking',
++      label: 'custom-thinking',
++      reasoningLevels: []
++    })
++    expect(
++      resolveCcSwitchCliProvider(
++        { app: 'claude', providerId: providers[1]!.id, model: 'custom-fable' },
++        path
++      ).claudeModelEnvironment
++    ).toEqual({
++      ANTHROPIC_DEFAULT_FABLE_MODEL: 'custom-fable',
++      ANTHROPIC_REASONING_MODEL: 'custom-thinking'
++    })
++    expect(providers[2]!.unavailableReason).toContain('HTTPS API address')
++    expect(JSON.stringify(providers)).not.toMatch(/fixture-private-credential|synthetic\.invalid/)
++    expect(await readFile(path)).toEqual(before)
++  } finally {
++    await rm(root, { recursive: true, force: true })
++  }
++})
+--- a/src/main/cc-switch/cc-switch-provider.ts
++++ b/src/main/cc-switch/cc-switch-provider.ts
+@@ -19,6 +19,7 @@
+   'This provider uses Chat Completions. The Codex CLI requires Responses.'
+ 
+ export type ResolvedCcSwitchProvider = {
++  authentication: 'api'
+   app: CcSwitchApp
+   providerId: string
+   name: string
+@@ -30,7 +31,24 @@
+   identity: string
+   endpointIdentity: string
+   reasoningLevels: string[]
+-}
++  claudeModelEnvironment?: Record<string, string>
++}
++
++export type ResolvedCcSwitchOfficialProvider = Pick<
++  ResolvedCcSwitchProvider,
++  | 'app'
++  | 'providerId'
++  | 'name'
++  | 'model'
++  | 'identity'
++  | 'endpointIdentity'
++  | 'reasoningLevels'
++  | 'claudeModelEnvironment'
++> & { authentication: 'official' }
++
++export type ResolvedCcSwitchCliProvider =
++  | ResolvedCcSwitchProvider
++  | ResolvedCcSwitchOfficialProvider
+ 
+ function hash(value: string): string {
+   return createHash('sha256').update(value).digest('hex')
+@@ -96,8 +114,12 @@
+     if (typeof row.settings_config !== 'string') {
+       throw new Error('This provider’s configuration is missing or too large.')
+     }
+-    const parsed = parseCcSwitchSettings(app, row.settings_config)
++    const parsed = parseCcSwitchSettings(app, row.settings_config, row.category)
++    if (parsed.authentication === 'official') {
++      return { ...safe, authentication: 'official', models: parsed.models }
++    }
+     const configured = parsed.configuration()
++    safe.authentication = 'api'
+     safe.name = providerName(row.name, configured.key)
+     safe.models = parsed.models.filter(
+       ({ id, label }) => !exposesKey(id, configured.key) && !exposesKey(label, configured.key)
+@@ -123,7 +145,7 @@
+     const output: CcSwitchProvider[] = []
+     const rows = db
+       .prepare(`
+-      SELECT id, name, is_current,
++      SELECT id, name, is_current, category,
+              CASE WHEN length(CAST(settings_config AS BLOB)) <= ? THEN settings_config END AS settings_config
+       FROM providers
+       WHERE app_type = ?
+@@ -148,6 +170,17 @@
+   request: Pick<CcSwitchRoute, 'app' | 'providerId' | 'model'>,
+   path = databasePath()
+ ): ResolvedCcSwitchProvider {
++  const provider = resolveCcSwitchCliProvider(request, path)
++  if (provider.authentication !== 'api') {
++    throw new Error('Official subscriptions must use their CLI login, not an API key.')
++  }
++  return provider
++}
++
++export function resolveCcSwitchCliProvider(
++  request: Pick<CcSwitchRoute, 'app' | 'providerId' | 'model'>,
++  path = databasePath()
++): ResolvedCcSwitchCliProvider {
+   if (!isCcSwitchRoute(request)) {
+     throw new Error('Invalid CC Switch provider or model selection.')
+   }
+@@ -167,7 +200,7 @@
+     }
+     const row = db
+       .prepare(`
+-      SELECT name, CASE WHEN length(CAST(settings_config AS BLOB)) <= ? THEN settings_config END AS settings_config
++      SELECT name, category, CASE WHEN length(CAST(settings_config AS BLOB)) <= ? THEN settings_config END AS settings_config
+       FROM providers WHERE app_type = ? AND id = ?
+     `)
+       .get(MAX_SETTINGS_BYTES, app, id)
+@@ -177,23 +210,41 @@
+       )
+     }
+     try {
+-      const parsed = parseCcSwitchSettings(app, row.settings_config)
+-      const configuration = parsed.configuration()
++      const parsed = parseCcSwitchSettings(app, row.settings_config, row.category)
+       const configuredModel = parsed.models.find((entry) => entry.id === model)
+-      if (exposesKey(model, configuration.key) || !configuredModel) {
++      if (!configuredModel) {
+         throw new Error('The selected model is absent from this provider’s configuration.')
+       }
+-      return {
++      const common = {
+         app,
+         providerId,
+         model,
++        identity: hash(JSON.stringify([app, providerId, row.settings_config, model])),
++        reasoningLevels: configuredModel.reasoningLevels,
++        ...(parsed.claudeModelEnvironment
++          ? { claudeModelEnvironment: parsed.claudeModelEnvironment }
++          : {})
++      }
++      if (parsed.authentication === 'official') {
++        return {
++          ...common,
++          authentication: 'official',
++          name: providerName(row.name),
++          endpointIdentity: hash(JSON.stringify([app, providerId, 'official']))
++        }
++      }
++      const configuration = parsed.configuration()
++      if (exposesKey(model, configuration.key)) {
++        throw new Error('The selected model is absent from this provider’s configuration.')
++      }
++      return {
++        ...common,
++        authentication: 'api',
+         name: providerName(row.name, configuration.key),
+         ...configuration,
+-        identity: hash(JSON.stringify([app, providerId, row.settings_config, model])),
+         endpointIdentity: hash(
+           JSON.stringify([app, providerId, configuration.baseURL, configuration.protocol])
+-        ),
+-        reasoningLevels: configuredModel.reasoningLevels
++        )
+       }
+     } catch (error) {
+       throw new CcSwitchSelectionError(
+--- a/src/main/cc-switch/cc-switch-session-change.test.ts
++++ b/src/main/cc-switch/cc-switch-session-change.test.ts
+@@ -116,6 +116,38 @@
+   const restored = await select(current, null, 'client-model')
+   expect(restored.ccSwitch).toBeUndefined()
+   expect(restored.options?.model).toBe('client-model')
++})
++
++test('a saved official Codex route survives encoding and refuses a different authentication source', async () => {
++  const current = await chat('codex', false)
++  const official: CcSwitchRouteBinding = { ...binding('codex'), source: 'official' }
++  const selected = await select(current, official)
++  const encoded = encodeAgentSessionRecord(selected)
++  expect(encoded.ccSwitch).toEqual(official)
++  expect(isPersistedAgentSessionObservationRecord(encoded)).toBe(true)
++  expect(
++    isPersistedAgentSessionObservationRecord({
++      ...encoded,
++      ccSwitch: { ...official, source: 'unknown' }
++    })
++  ).toBe(false)
++  await current.settleAccepted(await current.workingSend(), 'official-first')
++  await eventually(() =>
++    expect(current.host.collaboratorsForTests().conversationDelivery.loop.isRunning(SESSION)).toBe(
++      false
++    )
++  )
++  const before = current.store.requireWritableRecord(SESSION)
++  const session = await current.host.conversation(SESSION)
++  expect(await readCcSwitchSessionSelection(before, false, session.journal.reads)).toMatchObject({
++    sourceRestriction: 'official'
++  })
++  for (const next of [binding('codex', 'b'), null]) {
++    await expect(select(current, next)).rejects.toThrow(CODEX_SAVED_SOURCE_LOCKED)
++    expect(current.store.requireWritableRecord(SESSION).ccSwitch).toEqual(official)
++  }
++  const retained = await select(current, { ...binding('codex', 'b'), source: 'official' })
++  expect(retained.providerHandleChain).toEqual(before.providerHandleChain)
+ })
+ 
+ test('a prewarmed chat can select an API and return to client configuration without discarding its handle', async () => {
+--- a/src/main/cc-switch/cc-switch-session-route.ts
++++ b/src/main/cc-switch/cc-switch-session-route.ts
+@@ -1,9 +1,9 @@
+ import type { CcSwitchRoute, CcSwitchRouteBinding } from '../../shared/cc-switch/cc-switch-types'
+-import { resolveCcSwitchProvider, type ResolvedCcSwitchProvider } from './cc-switch-provider'
++import { resolveCcSwitchCliProvider, type ResolvedCcSwitchCliProvider } from './cc-switch-provider'
+ 
+-export function resolveCcSwitchCliRoute(route: CcSwitchRoute): ResolvedCcSwitchProvider {
+-  const provider = resolveCcSwitchProvider(route)
+-  if (provider.protocol === 'chat-completions') {
++export function resolveCcSwitchCliRoute(route: CcSwitchRoute): ResolvedCcSwitchCliProvider {
++  const provider = resolveCcSwitchCliProvider(route)
++  if (provider.authentication === 'api' && provider.protocol === 'chat-completions') {
+     throw new Error('The Codex CLI requires a CC Switch provider with the Responses API.')
+   }
+   if (route.effort && !provider.reasoningLevels.includes(route.effort)) {
+@@ -14,14 +14,21 @@
+ 
+ export function bindCcSwitchCliRoute(route: CcSwitchRoute): CcSwitchRouteBinding {
+   const provider = resolveCcSwitchCliRoute(route)
+-  return { route: { ...route }, endpointIdentity: provider.endpointIdentity }
++  return {
++    route: { ...route },
++    endpointIdentity: provider.endpointIdentity,
++    ...(provider.authentication === 'official' ? { source: 'official' } : {})
++  }
+ }
+ 
+ export function resolveBoundCcSwitchCliRoute(
+   binding: CcSwitchRouteBinding
+-): ResolvedCcSwitchProvider {
++): ResolvedCcSwitchCliProvider {
+   const provider = resolveCcSwitchCliRoute(binding.route)
+-  if (provider.endpointIdentity !== binding.endpointIdentity) {
++  if (
++    provider.endpointIdentity !== binding.endpointIdentity ||
++    (provider.authentication === 'official') !== (binding.source === 'official')
++  ) {
+     throw new Error(
+       'The selected CC Switch API address or protocol changed. Select it again in a new chat.'
+     )
+--- a/src/main/cc-switch/cc-switch-session-selection.ts
++++ b/src/main/cc-switch/cc-switch-session-selection.ts
+@@ -9,7 +9,7 @@
+ import { sessionCcSwitchSelection } from './cc-switch-session-policy'
+ 
+ export const CODEX_SAVED_SOURCE_LOCKED =
+-  'Codex requires a new chat to switch between client configuration and CC Switch after a conversation has been saved.'
++  'Codex requires a new chat to switch between client configuration, official login and a CC Switch API after a conversation has been saved.'
+ 
+ /** Codex permits new endpoints under one provider ID, but saved threads cannot change that ID. */
+ export async function readCcSwitchSessionSelection(
+@@ -32,7 +32,10 @@
+     ))
+   return unsaved
+     ? selection
+-    : { ...selection, sourceRestriction: record.ccSwitch ? 'cc-switch' : 'native' }
++    : {
++        ...selection,
++        sourceRestriction: record.ccSwitch?.source ?? (record.ccSwitch ? 'cc-switch' : 'native')
++      }
+ }
+ 
+ export async function changeCcSwitchSessionRoute(
+@@ -49,10 +52,8 @@
+       false,
+       session.journal.reads
+     )
+-    if (
+-      (selection.sourceRestriction === 'native' && binding) ||
+-      (selection.sourceRestriction === 'cc-switch' && !binding)
+-    ) {
++    const nextSource = binding?.source ?? (binding ? 'cc-switch' : 'native')
++    if (selection.sourceRestriction && selection.sourceRestriction !== nextSource) {
+       throw new Error(CODEX_SAVED_SOURCE_LOCKED)
+     }
+     const next = await store.updateRecord(
+--- a/src/main/cc-switch/cc-switch-settings.ts
++++ b/src/main/cc-switch/cc-switch-settings.ts
+@@ -13,11 +13,13 @@
+   bearer: boolean
+ }
+ 
+-const CLAUDE_MODELS = [
++export const CC_SWITCH_CLAUDE_MODEL_ENV = [
+   'ANTHROPIC_MODEL',
+   'ANTHROPIC_DEFAULT_OPUS_MODEL',
+   'ANTHROPIC_DEFAULT_SONNET_MODEL',
+   'ANTHROPIC_DEFAULT_HAIKU_MODEL',
++  'ANTHROPIC_DEFAULT_FABLE_MODEL',
++  'ANTHROPIC_REASONING_MODEL',
+   'CLAUDE_CODE_SUBAGENT_MODEL'
+ ] as const
+ const MAX_CATALOG_MODELS = 2048
+@@ -128,9 +130,12 @@
+ /** Adapt the Dravion RelayCCSwitchConfiguration reader to Orca's TOML parser. */
+ export function parseCcSwitchSettings(
+   app: CcSwitchApp,
+-  json: string
++  json: string,
++  category?: unknown
+ ): {
+   models: CcSwitchModel[]
++  authentication: 'api' | 'official'
++  claudeModelEnvironment?: Record<string, string>
+   configuration: () => ApiConfiguration
+ } {
+   let settings: Record<string, unknown>
+@@ -145,12 +150,35 @@
+   }
+   const env = object(settings.env)
+   if (app === 'claude') {
++    const official =
++      category === 'official' &&
++      !nonempty(env.ANTHROPIC_BASE_URL) &&
++      !nonempty(env.ANTHROPIC_AUTH_TOKEN) &&
++      !nonempty(env.ANTHROPIC_API_KEY)
++    const models = modelsFrom(app, settings, [
++      settings.model,
++      ...CC_SWITCH_CLAUDE_MODEL_ENV.map((key) => env[key])
++    ])
+     return {
+-      models: modelsFrom(app, settings, [settings.model, ...CLAUDE_MODELS.map((key) => env[key])]),
++      authentication: official ? 'official' : 'api',
++      claudeModelEnvironment: Object.fromEntries(
++        CC_SWITCH_CLAUDE_MODEL_ENV.flatMap((key) => {
++          const value = nonempty(env[key])
++          return value ? [[key, value]] : []
++        })
++      ),
++      models: models.map((model) => {
++        const field = CC_SWITCH_CLAUDE_MODEL_ENV.find((key) => nonempty(env[key]) === model.id)
++        const label = field && nonempty(env[`${field}_NAME`])
++        return label && label.length <= 512 && !/\p{Cc}/u.test(label) ? { ...model, label } : model
++      }),
+       configuration() {
+         const bearer = Boolean(nonempty(env.ANTHROPIC_AUTH_TOKEN))
+         return {
+-          baseURL: endpoint(env.ANTHROPIC_BASE_URL),
++          baseURL: endpoint(
++            env.ANTHROPIC_BASE_URL ??
++              (category === 'official' ? 'https://api.anthropic.com' : undefined)
++          ),
+           protocol: 'anthropic',
+           key: secret(bearer ? env.ANTHROPIC_AUTH_TOKEN : env.ANTHROPIC_API_KEY),
+           bearer
+@@ -159,7 +187,13 @@
+     }
+   }
+   const config = readCcSwitchCodexConfig(settings.config)
++  const official =
++    category === 'official' &&
++    !config.baseURL &&
++    !nonempty(object(settings.auth).OPENAI_API_KEY) &&
++    !config.bearerToken
+   return {
++    authentication: official ? 'official' : 'api',
+     models: modelsFrom(app, settings, [config.model, settings.model]),
+     configuration() {
+       const wire = config.wire ?? 'responses'
+@@ -167,7 +201,9 @@
+         throw new Error('This provider uses an unsupported Codex API protocol.')
+       }
+       return {
+-        baseURL: endpoint(config.baseURL),
++        baseURL: endpoint(
++          config.baseURL ?? (category === 'official' ? 'https://api.openai.com/v1' : undefined)
++        ),
+         protocol: wire === 'responses' ? 'responses' : 'chat-completions',
+         key: secret(nonempty(object(settings.auth).OPENAI_API_KEY) ?? config.bearerToken),
+         bearer: true
+--- a/src/main/codex/structured/launch/codex-structured-launch-resolution.ts
++++ b/src/main/codex/structured/launch/codex-structured-launch-resolution.ts
+@@ -164,9 +164,10 @@
+     const model = record.ccSwitch?.route.model ?? record.options?.model
+     const visuals = await basis.visuals()
+     const launchDirectory = await basis.launchDirectory()
+-    const selectedHome = record.ccSwitch
+-      ? null
+-      : await deps.prepareLaunchAccountHome?.(record, launchDirectory)
++    const selectedHome =
++      record.ccSwitch && record.ccSwitch.source !== 'official'
++        ? null
++        : await deps.prepareLaunchAccountHome?.(record, launchDirectory)
+     const accountHome = selectedHome
+       ? requireLegacyAgentSessionAccountHome(selectedHome)
+       : recordHome
+--- a/src/main/dravion-tools/translation/translation-ipc.ts
++++ b/src/main/dravion-tools/translation/translation-ipc.ts
+@@ -97,13 +97,18 @@
+   })
+   handle('providers', (_event, raw): TranslationProviderOption[] => {
+     const app = z.enum(['codex', 'claude']).parse(raw)
+-    return listCcSwitchProviders(app).map(({ id, name, models, unavailableReason }) => ({
+-      app,
+-      id,
+-      name,
+-      models: models.map((model) => model.id),
+-      unavailableReason
+-    }))
++    return listCcSwitchProviders(app).map(
++      ({ id, name, models, unavailableReason, authentication }) => ({
++        app,
++        id,
++        name,
++        models: models.map((model) => model.id),
++        unavailableReason:
++          authentication === 'official'
++            ? 'Official subscriptions must use their CLI login, not an API key.'
++            : unavailableReason
++      })
++    )
+   })
+   handle('saveProfile', async (_event, raw) => {
+     const translation = await service()
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+@@ -1,6 +1,6 @@
+ import { useState } from 'react'
+ import { useTranslate } from '@/i18n/use-translate'
+-import { Check, Layers, Sparkles } from 'lucide-react'
++import { Check, Layers, RefreshCw, Sparkles } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+ import { ClaudeIcon, OpenAIIcon } from '@/components/status-bar/accounts/provider-icons'
+@@ -27,6 +27,8 @@
+   sourceRestriction?: CcSwitchSelection['sourceRestriction']
+   readOnlyReason: string | null
+   sourceError?: string | null
++  catalogFallback?: boolean
++  onRefresh?: () => void
+   busy: boolean
+   cliUpdate?: SessionOptionsCliUpdate
+   onSelect: (model: string, provider?: CcSwitchProvider) => Promise<void>
+@@ -52,8 +54,8 @@
+   }
+   const matchesBrand = (model: string, selected = brand): boolean =>
+     selected === 'all' || nativeChatModelBrand(model) === selected
+-  const suppliers = props.providers.filter((provider) =>
+-    provider.models.some((entry) => matchesBrand(entry.id))
++  const suppliers = props.providers.filter(
++    (provider) => brand === 'all' || provider.models.some((entry) => matchesBrand(entry.id))
+   )
+   const nativeChoices = props.choices.filter((choice) => matchesBrand(choice.value))
+   const provider = props.providers.find((entry) => entry.id === providerId)
+@@ -64,16 +66,16 @@
+       : []
+   const listed = providerChoices.filter((entry) => matchesBrand(entry.value))
+   const selected = providerId === undefined || provider !== undefined
+-  const sourceRestricted = provider
+-    ? props.sourceRestriction === 'native'
+-    : props.sourceRestriction === 'cc-switch'
++  const source =
++    provider?.authentication === 'official' ? 'official' : provider ? 'cc-switch' : 'native'
++  const sourceRestricted = props.sourceRestriction && props.sourceRestriction !== source
+   const unavailableReason =
+     provider?.unavailableReason ??
+     provider?.cliUnavailableReason ??
+     (sourceRestricted
+       ? t(
+           'modelRoute.codexSavedSource',
+-          'Start a new Codex chat to switch between client configuration and CC Switch. This chat keeps its history and can use another model or API provider within its current source.'
++          'Start a new Codex chat to switch between client configuration, official login and a CC Switch API. This chat keeps its history and can use another model or provider within its current source.'
+         )
+       : undefined)
+   const canSelect = provider ? props.canChangeRoute : props.canUseNative
+@@ -120,7 +122,6 @@
+                     aria-label={entry.label}
+                     aria-pressed={brand === entry.id}
+                     data-current={brand === entry.id || undefined}
+-                    disabled={busy}
+                     onClick={() => {
+                       setBrand(entry.id)
+                       setError(null)
+@@ -159,15 +160,12 @@
+               className="h-auto min-h-8 w-full justify-start whitespace-normal text-left"
+               data-current={providerId === undefined || undefined}
+               aria-pressed={providerId === undefined}
+-              disabled={busy}
+               onClick={() => {
+                 setProviderId(undefined)
+                 setError(null)
+               }}
+             >
+-              <span className="flex-1">
+-                {t('modelRoute.nativeSource', 'Official / client configuration')}
+-              </span>
++              <span className="flex-1">{t('modelRoute.nativeSource', 'Client configuration')}</span>
+               {!props.currentProvider ? <Check className="size-3.5 shrink-0" /> : null}
+             </Button>
+           ) : null}
+@@ -179,7 +177,6 @@
+                 className="h-auto min-h-8 w-full justify-start whitespace-normal break-words text-left"
+                 data-current={providerId === provider.id || undefined}
+                 aria-pressed={providerId === provider.id}
+-                disabled={busy}
+                 onClick={() => {
+                   setProviderId(provider.id)
+                   setError(null)
+@@ -205,7 +202,7 @@
+               choices={listed}
+               currentValue={providerId === props.currentProvider ? props.currentValue : undefined}
+               readOnly={busy || !canSelect || Boolean(unavailableReason)}
+-              readOnlyReason={unavailableReason ?? null}
++              readOnlyReason={unavailableReason ?? (!canSelect ? props.readOnlyReason : null)}
+               busy={busy}
+               onSelect={(model) => void choose(model)}
+               cliUpdate={providerId === undefined ? props.cliUpdate : undefined}
+@@ -217,6 +214,25 @@
+           )}
+         </div>
+       </div>
++      {props.catalogFallback || props.onRefresh ? (
++        <div className="flex items-center justify-between gap-3 border-t border-border px-3 py-1 text-xs text-muted-foreground">
++          <span>
++            {providerId === undefined && props.catalogFallback
++              ? t('modelRoute.builtinCatalog', 'Built-in client models')
++              : t('ccSwitchAccounts.title', 'CC Switch')}
++          </span>
++          {props.onRefresh ? (
++            <Button
++              variant="ghost"
++              size="icon-xs"
++              aria-label={t('modelRoute.refreshSources', 'Refresh model sources')}
++              onClick={props.onRefresh}
++            >
++              <RefreshCw />
++            </Button>
++          ) : null}
++        </div>
++      ) : null}
+       {props.readOnlyReason || props.sourceError || error ? (
+         <div className="space-y-1 border-t border-border px-3 py-2 text-xs text-muted-foreground">
+           {props.readOnlyReason ? <p>{props.readOnlyReason}</p> : null}
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+@@ -28,6 +28,7 @@
+ import { NativeChatSessionOptionRows } from './NativeChatSessionOptionRows'
+ import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWriteGroup'
+ import { NativeChatPickerTrigger } from './NativeChatPickerTrigger'
++import { getAgentSessionOptionLaunchCatalog } from '../../../../../../../shared/agent-session/options/agent-session-option-catalog'
+ 
+ // Keep visible value text inside the accessible name for voice control (WCAG 2.5.3).
+ function pillAccessibleName(title: string, value: string, t: Translate = translate): string {
+@@ -56,6 +57,12 @@
+   const t = useTranslate()
+   const { model, options, pendingIds, ccSwitch } = props
+   const route = ccSwitch.selection?.route
++  const localModels = ccSwitch.app
++    ? (getAgentSessionOptionLaunchCatalog(ccSwitch.app)?.models.map(({ id, label }) => ({
++        value: id,
++        label
++      })) ?? [])
++    : []
+   const canOpen =
+     Boolean(route || ccSwitch.selection?.canChange) ||
+     [model, ...options].some(
+@@ -256,15 +263,19 @@
+         ) : model.kind.type === 'select' && !model.action ? (
+           <NativeChatModelRoutePicker
+             key={route?.providerId ?? 'native'}
+-            choices={model.kind.choices}
++            choices={model.kind.choices.length > 0 ? model.kind.choices : localModels}
+             currentValue={route?.model ?? model.fallbackModel ?? model.kind.currentValue}
+             currentProvider={route?.providerId}
+             providers={ccSwitch.providers}
+-            canUseNative={model.settable && (!route || ccSwitch.selection?.canChange === true)}
++            canUseNative={
++              ccSwitch.available ? ccSwitch.selection?.canChange === true : model.settable
++            }
+             canChangeRoute={ccSwitch.selection?.canChange === true}
+             sourceRestriction={ccSwitch.selection?.sourceRestriction}
+-            readOnlyReason={ccSwitch.selection?.reason ?? modelReason}
++            readOnlyReason={ccSwitch.available ? (ccSwitch.selection?.reason ?? null) : modelReason}
+             sourceError={ccSwitch.error}
++            catalogFallback={model.kind.choices.length === 0 && localModels.length > 0}
++            onRefresh={ccSwitch.available ? ccSwitch.refresh : undefined}
+             busy={pendingIds.has(model.id) || ccSwitch.busy}
+             onSelect={async (value, supplier) => {
+               const currentValue = route?.model ?? model.fallbackModel ?? model.kind.currentValue
+@@ -289,7 +300,7 @@
+                     : {})
+                 })
+               } else {
+-                await (route ? ccSwitch.select(null, value) : props.onPickModel(value))
++                await (ccSwitch.available ? ccSwitch.select(null, value) : props.onPickModel(value))
+               }
+               focusReturn.notePick()
+               setView('reasoning')
+--- a/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts
++++ b/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts
+@@ -1,36 +1,33 @@
+ import { useCallback, useEffect, useRef, useState } from 'react'
++import { useCcSwitchProviders } from '@/hooks/use-cc-switch-providers'
+ import {
+   isCcSwitchApp,
+-  type CcSwitchProvider,
+   type CcSwitchRoute,
+   type CcSwitchSelection
+ } from '../../../../../../../shared/cc-switch/cc-switch-types'
+ 
+-const catalogs = new Map<string, CcSwitchProvider[]>()
+-
+ export function useNativeChatCcSwitch(sessionId: string | undefined, agent: string | undefined) {
+-  const app = isCcSwitchApp(agent) ? agent : undefined
++  const app = sessionId && isCcSwitchApp(agent) ? agent : undefined
+   const api = sessionId && app ? window.api?.ccSwitch : undefined
+-  const [providers, setProviders] = useState<CcSwitchProvider[]>(
+-    () => catalogs.get(app ?? '') ?? []
+-  )
++  const catalog = useCcSwitchProviders(app)
+   const [selection, setSelection] = useState<CcSwitchSelection | null>(null)
+   const [selectionError, setSelectionError] = useState<string | null>(null)
+-  const [catalogError, setCatalogError] = useState<string | null>(null)
+   const [busy, setBusy] = useState(false)
+   const current = useRef(sessionId)
+   const writing = useRef(false)
+   const revision = useRef(0)
+   const refreshCurrent = useRef<() => void>(() => {})
+-  const refresh = useCallback(() => refreshCurrent.current(), [])
++  const refreshCatalog = catalog.refresh
++  const refresh = useCallback(() => {
++    refreshCurrent.current()
++    refreshCatalog()
++  }, [refreshCatalog])
+ 
+   useEffect(() => {
+     let disposed = false
+     current.current = sessionId
+     setSelection(null)
+-    setProviders(catalogs.get(app ?? '') ?? [])
+     setSelectionError(null)
+-    setCatalogError(null)
+     if (!api || !app || !sessionId) {
+       return
+     }
+@@ -50,20 +47,6 @@
+         .catch((cause: unknown) => {
+           if (!disposed && requestedRevision === revision.current) {
+             setSelectionError(message(cause))
+-          }
+-        })
+-      void api
+-        .list(app)
+-        .then((next) => {
+-          catalogs.set(app, next)
+-          if (!disposed && requestedRevision === revision.current) {
+-            setProviders(next)
+-            setCatalogError(null)
+-          }
+-        })
+-        .catch((cause: unknown) => {
+-          if (!disposed && requestedRevision === revision.current) {
+-            setCatalogError(message(cause))
+           }
+         })
+     }
+@@ -109,9 +92,9 @@
+   return {
+     app,
+     available: Boolean(api),
+-    providers,
++    providers: api ? catalog.providers : [],
+     selection,
+-    error: selectionError ?? catalogError,
++    error: selectionError ?? catalog.error,
+     busy,
+     refresh,
+     select
+--- /dev/null
++++ b/src/renderer/src/components/settings/accounts/CcSwitchAccountsSection.tsx
+@@ -0,0 +1,61 @@
++import { RefreshCw } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import { useCcSwitchProviders } from '@/hooks/use-cc-switch-providers'
++import { useTranslate } from '@/i18n/use-translate'
++import type { CcSwitchApp } from '../../../../../shared/cc-switch/cc-switch-types'
++import { SettingsGroup } from '../section-layout/SettingsGroup'
++
++export function CcSwitchAccountsSection({ app }: { app: CcSwitchApp }): React.JSX.Element {
++  const t = useTranslate()
++  const { providers, error, loading, refresh } = useCcSwitchProviders(app)
++  return (
++    <SettingsGroup
++      title={t('ccSwitchAccounts.title', 'CC Switch')}
++      description={t(
++        'ccSwitchAccounts.description',
++        'Use these sources in the chat model menu. Configuration is read from CC Switch without changing its active provider.'
++      )}
++    >
++      <div className="flex items-center justify-between py-2">
++        <span className="text-sm">
++          {t('ccSwitchAccounts.count', '{{count}} configured sources', { count: providers.length })}
++        </span>
++        <Button
++          size="icon-sm"
++          variant="ghost"
++          aria-label={t('ccSwitchAccounts.refresh', 'Refresh CC Switch sources')}
++          onClick={refresh}
++          disabled={loading}
++        >
++          <RefreshCw className={loading ? 'animate-spin' : undefined} />
++        </Button>
++      </div>
++      {error ? (
++        <p role="alert" className="py-2 text-xs text-destructive">
++          {error}
++        </p>
++      ) : null}
++      {providers.map((provider) => (
++        <div key={provider.id} className="flex min-h-11 items-center justify-between gap-3 py-2">
++          <div className="min-w-0">
++            <div className="break-words text-sm">{provider.name}</div>
++            <p className="text-xs text-muted-foreground">
++              {provider.unavailableReason ??
++                provider.cliUnavailableReason ??
++                (provider.authentication === 'official'
++                  ? t('ccSwitchAccounts.official', 'Official login · uses the selected CLI account')
++                  : t('ccSwitchAccounts.api', 'API configuration · {{count}} model entries', {
++                      count: provider.models.length
++                    }))}
++            </p>
++          </div>
++          {provider.current ? (
++            <span className="shrink-0 text-xs text-muted-foreground">
++              {t('ccSwitchAccounts.current', 'Active in CC Switch')}
++            </span>
++          ) : null}
++        </div>
++      ))}
++    </SettingsGroup>
++  )
++}
+--- a/src/renderer/src/components/settings/accounts/account-provider-views.tsx
++++ b/src/renderer/src/components/settings/accounts/account-provider-views.tsx
+@@ -26,6 +26,7 @@
+ import { ManagedDataAccountsSection } from './providers/ManagedDataAccountsSection'
+ import type { UsageHostSettingsModel } from './usage/use-usage-host-settings'
+ import type { UsageCredentialHost } from './usage/usage-credential-host'
++import { CcSwitchAccountsSection } from './CcSwitchAccountsSection'
+ 
+ export function createAccountProviderViews({
+   model,
+@@ -64,14 +65,28 @@
+       label: t('accounts.providers.names.claude', 'Claude'),
+       icon: <AccountProviderIcon id="claude" />,
+       matchesSearch: claudeSectionShown,
+-      content: renderClaudeAccountsSection(model, t, intlLocale)
++      content: (
++        <>
++          {renderClaudeAccountsSection(model, t, intlLocale)}
++          {!isRemoteAccountScope && accountRuntime.runtime === 'host' && window.api?.ccSwitch ? (
++            <CcSwitchAccountsSection app="claude" />
++          ) : null}
++        </>
++      )
+     },
+     {
+       id: 'codex',
+       label: t('accounts.providers.names.codex', 'Codex'),
+       icon: <AccountProviderIcon id="codex" />,
+       matchesSearch: codexSectionShown,
+-      content: renderCodexAccountsSection(model, t, intlLocale)
++      content: (
++        <>
++          {renderCodexAccountsSection(model, t, intlLocale)}
++          {!isRemoteAccountScope && accountRuntime.runtime === 'host' && window.api?.ccSwitch ? (
++            <CcSwitchAccountsSection app="codex" />
++          ) : null}
++        </>
++      )
+     },
+     {
+       id: 'antigravity',
+--- /dev/null
++++ b/src/renderer/src/hooks/use-cc-switch-providers.ts
+@@ -0,0 +1,62 @@
++import { useCallback, useEffect, useRef, useState } from 'react'
++import type { CcSwitchApp, CcSwitchProvider } from '../../../shared/cc-switch/cc-switch-types'
++
++const catalogs = new Map<CcSwitchApp, CcSwitchProvider[]>()
++
++export function useCcSwitchProviders(app: CcSwitchApp | undefined) {
++  const api = app ? window.api?.ccSwitch : undefined
++  const [providers, setProviders] = useState<CcSwitchProvider[]>(() =>
++    app ? (catalogs.get(app) ?? []) : []
++  )
++  const [error, setError] = useState<string | null>(null)
++  const [loading, setLoading] = useState(false)
++  const refreshCurrent = useRef<() => void>(() => {})
++  const revision = useRef(0)
++  const refresh = useCallback(() => refreshCurrent.current(), [])
++  useEffect(() => {
++    let disposed = false
++    setProviders(app ? (catalogs.get(app) ?? []) : [])
++    setError(null)
++    setLoading(false)
++    if (!api || !app) {
++      return
++    }
++    const read = () => {
++      const request = ++revision.current
++      setLoading(true)
++      void api
++        .list(app)
++        .then((next) => {
++          if (!disposed && request === revision.current) {
++            catalogs.set(app, next)
++            setProviders(next)
++            setError(null)
++          }
++        })
++        .catch((cause: unknown) => {
++          if (!disposed && request === revision.current) {
++            setError(
++              (cause instanceof Error ? cause.message : String(cause)).replace(
++                /^Error invoking remote method '[^']+': Error: /,
++                ''
++              )
++            )
++          }
++        })
++        .finally(() => {
++          if (!disposed && request === revision.current) {
++            setLoading(false)
++          }
++        })
++    }
++    refreshCurrent.current = read
++    read()
++    window.addEventListener('focus', read)
++    return () => {
++      disposed = true
++      refreshCurrent.current = () => {}
++      window.removeEventListener('focus', read)
++    }
++  }, [api, app])
++  return { providers, error, loading, refresh }
++}
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -119,15 +119,26 @@
+     "catalogLabel": "Models and API providers",
+     "brands": "AI providers",
+     "suppliers": "API providers",
+-    "nativeSource": "Official / client configuration",
++    "nativeSource": "Client configuration",
++    "builtinCatalog": "Built-in client models",
++    "refreshSources": "Refresh model sources",
+     "chooseProvider": "Choose an API provider",
+-    "codexSavedSource": "Start a new Codex chat to switch between client configuration and CC Switch. This chat keeps its history and can use another model or API provider within its current source.",
++    "codexSavedSource": "Start a new Codex chat to switch between client configuration, official login and a CC Switch API. This chat keeps its history and can use another model or provider within its current source.",
+     "noSupplier": "No API provider is configured",
+     "sourceError": "CC Switch: {{error}}",
+     "defaultEffort": "Default",
+     "modelSettings": "Model settings",
+     "reasoning": "Reasoning level",
+     "noEffort": "This provider has no adjustable reasoning level"
++  },
++  "ccSwitchAccounts": {
++    "title": "CC Switch",
++    "description": "Use these sources in the chat model menu. Configuration is read from CC Switch without changing its active provider.",
++    "count": "{{count}} configured sources",
++    "refresh": "Refresh CC Switch sources",
++    "official": "Official login · uses the selected CLI account",
++    "api": "API configuration · {{count}} model entries",
++    "current": "Active in CC Switch"
+   },
+   "chatTranslation": {
+     "ccSwitchModelLabel": "CC Switch · {{model}}",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -119,15 +119,26 @@
+     "catalogLabel": "模型和 API 供应商",
+     "brands": "AI 提供商",
+     "suppliers": "API 供应商",
+-    "nativeSource": "官方／客户端配置",
++    "nativeSource": "客户端当前配置",
++    "builtinCatalog": "客户端内置模型",
++    "refreshSources": "刷新模型来源",
+     "chooseProvider": "选择 API 供应商",
+-    "codexSavedSource": "已有历史的 Codex 会话需要新建会话，才能在客户端配置与 CC Switch 之间切换。当前历史会保留，仍可选择同一来源下的其他模型或 API 供应商。",
++    "codexSavedSource": "已有历史的 Codex 会话需要新建会话，才能在客户端配置、官方登录和 CC Switch API 之间切换。当前历史会保留，仍可选择同类来源下的其他模型或供应商。",
+     "noSupplier": "没有已配置的 API 来源",
+     "sourceError": "CC Switch：{{error}}",
+     "defaultEffort": "默认",
+     "modelSettings": "模型设置",
+     "reasoning": "推理等级",
+     "noEffort": "此来源未提供可调的推理等级"
++  },
++  "ccSwitchAccounts": {
++    "title": "CC Switch",
++    "description": "在聊天模型菜单中选择这些来源。配置直接读取 CC Switch，不改变它当前启用的提供商。",
++    "count": "{{count}} 个已配置来源",
++    "refresh": "刷新 CC Switch 来源",
++    "official": "官方登录 · 使用当前选定的 CLI 账户",
++    "api": "API 配置 · {{count}} 个模型条目",
++    "current": "CC Switch 当前启用"
+   },
+   "chatTranslation": {
+     "ccSwitchModelLabel": "CC Switch · {{model}}",
+--- a/src/shared/cc-switch/cc-switch-types.ts
++++ b/src/shared/cc-switch/cc-switch-types.ts
+@@ -10,6 +10,7 @@
+   id: string
+   name: string
+   current: boolean
++  authentication?: 'api' | 'official'
+   models: CcSwitchModel[]
+   unavailableReason?: string
+   cliUnavailableReason?: string
+@@ -25,6 +26,7 @@
+ export type CcSwitchRouteBinding = {
+   route: CcSwitchRoute
+   endpointIdentity: string
++  source?: 'official'
+ }
+ 
+ export type CcSwitchSelection = {
+@@ -32,7 +34,7 @@
+   canChange: boolean
+   reason?: string
+   /** Saved Codex threads retain their provider ID; CC Switch endpoints share one ID. */
+-  sourceRestriction?: 'native' | 'cc-switch'
++  sourceRestriction?: 'native' | 'cc-switch' | 'official'
+ }
+ 
+ export type CcSwitchApi = {
+@@ -98,7 +100,8 @@
+     'endpointIdentity' in value &&
+     typeof value.endpointIdentity === 'string' &&
+     /^[a-f0-9]{64}$/.test(value.endpointIdentity) &&
+-    Object.keys(value).length === 2
++    (!('source' in value) || value.source === 'official') &&
++    Object.keys(value).every((key) => ['route', 'endpointIdentity', 'source'].includes(key))
+   )
+ }
+ 

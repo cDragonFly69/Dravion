@@ -1,0 +1,255 @@
+--- /dev/null
++++ b/src/main/network/managed/system-network.test.ts
+@@ -0,0 +1,30 @@
++import { expect, test } from 'vitest'
++import { MAX_NETWORK_ENTRIES } from './network-monitor'
++import { SystemNetworkMonitor } from './system-network'
++
++test('system sampling keeps addressed connections ahead of sockets without a remote peer', async () => {
++  const rows = [',interface,state,bytes_in,bytes_out', 'airportd.42']
++  for (let index = 0; index < MAX_NETWORK_ENTRIES; index += 1) {
++    rows.push(`udp4 10.0.0.2:${5000 + index}<->*:*,en0,Active,0,0`)
++  }
++  rows.push('api-client.99', 'tcp4 10.0.0.2:61000<->203.0.113.9:443,en0,Established,12,34')
++
++  const nettop = rows.join('\n')
++  const monitor = new SystemNetworkMonitor({
++    platform: 'darwin',
++    now: () => 1000,
++    run: async (program) => (program === '/usr/bin/nettop' ? nettop : '42 airportd\n99 api-client')
++  })
++
++  const snapshot = await monitor.snapshot()
++  monitor.close()
++
++  expect(snapshot.totalEntries).toBe(MAX_NETWORK_ENTRIES + 1)
++  expect(snapshot.entries).toHaveLength(MAX_NETWORK_ENTRIES)
++  expect(snapshot.entries[0]).toMatchObject({
++    host: '203.0.113.9',
++    port: '443',
++    processName: 'api-client'
++  })
++  expect(snapshot.entries.some((entry) => entry.host === '*')).toBe(true)
++})
+--- a/src/main/network/managed/system-network.ts
++++ b/src/main/network/managed/system-network.ts
+@@ -1,7 +1,11 @@
+ import { runProcess } from '@tavro/process-host'
+ import { createHash } from 'node:crypto'
+ import { basename } from 'node:path'
+-import type { NetworkEntry, NetworkSnapshot } from '../../../shared/network/managed-network'
++import {
++  NETWORK_NO_FIXED_REMOTE_HOST,
++  type NetworkEntry,
++  type NetworkSnapshot
++} from '../../../shared/network/managed-network'
+ import { MAX_NETWORK_ENTRIES } from './network-monitor'
+ 
+ const SAMPLE_TIMEOUT = 5000
+@@ -234,12 +238,17 @@
+     }
+     // Keep active connections only. Absence between samples does not prove the exact close time.
+     const entries = [...next.values()]
+-      .sort(
+-        (a, b) =>
++      .sort((a, b) => {
++        const remotePeerOrder =
++          Number(a.host === NETWORK_NO_FIXED_REMOTE_HOST) -
++          Number(b.host === NETWORK_NO_FIXED_REMOTE_HOST)
++        return (
++          remotePeerOrder ||
+           a.processName!.localeCompare(b.processName!) ||
+           a.pid! - b.pid! ||
+           a.id.localeCompare(b.id)
+-      )
++        )
++      })
+       .slice(0, MAX_NETWORK_ENTRIES)
+     this.entries = new Map(entries.map((entry) => [entry.id, entry]))
+     this.lastSample = now
+--- a/src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx
++++ b/src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx
+@@ -1,15 +1,17 @@
+ import { useEffect, useRef, useState } from 'react'
+ import { ArrowDown, ArrowUp, ChevronRight } from 'lucide-react'
+-import type {
+-  NetworkEntry,
+-  NetworkScope,
+-  NetworkSnapshot
++import {
++  NETWORK_NO_FIXED_REMOTE_HOST,
++  type NetworkEntry,
++  type NetworkScope,
++  type NetworkSnapshot
+ } from '../../../../../../shared/network/managed-network'
+ import { formatBytes } from '../../../../../../shared/text/format-bytes'
+ import { Input } from '@/components/ui/input'
+ import { Badge } from '@/components/ui/badge'
+ import { cn } from '@/lib/class-names'
+ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
++import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+ import { useIntlLocale, useTranslate, type Translate } from '@/i18n/use-translate'
+ 
+ const REFRESH_DELAY_MS = 2_000
+@@ -103,27 +105,30 @@
+     let pending = false
+     let timer: ReturnType<typeof setTimeout> | undefined
+     const canRefresh = (): boolean => current && visible && !document.hidden
+-    const refresh = async (): Promise<void> => {
++    const refresh = (): void => {
+       if (!canRefresh() || pending) {
+         return
+       }
+       pending = true
+-      try {
+-        const result = await getConnections(scope)
+-        if (canRefresh()) {
+-          setSnapshot(result)
+-          setError(undefined)
+-        }
+-      } catch (reason) {
+-        if (canRefresh()) {
+-          setError(String(reason))
+-        }
+-      } finally {
+-        pending = false
+-        if (canRefresh()) {
+-          timer = setTimeout(refresh, REFRESH_DELAY_MS)
+-        }
+-      }
++      void Promise.resolve()
++        .then(() => getConnections(scope))
++        .then((result) => {
++          if (canRefresh()) {
++            setSnapshot(result)
++            setError(undefined)
++          }
++        })
++        .catch((reason: unknown) => {
++          if (canRefresh()) {
++            setError(String(reason))
++          }
++        })
++        .finally(() => {
++          pending = false
++          if (canRefresh()) {
++            timer = setTimeout(refresh, REFRESH_DELAY_MS)
++          }
++        })
+     }
+     const onVisibility = (): void => {
+       clearTimeout(timer)
+@@ -148,6 +153,7 @@
+   }, [getConnections, scope])
+ 
+   const query = filter.trim().toLowerCase()
++  const isFiltering = query !== ''
+   const entries =
+     snapshot?.entries.filter((entry) =>
+       [
+@@ -163,7 +169,24 @@
+           .includes(query)
+       )
+     ) ?? []
++  const noRemoteEntries =
++    scope === 'computer'
++      ? entries.filter((entry) => entry.host === NETWORK_NO_FIXED_REMOTE_HOST)
++      : []
++  const addressedEntries =
++    scope === 'computer'
++      ? entries.filter((entry) => entry.host !== NETWORK_NO_FIXED_REMOTE_HOST)
++      : entries
+   const filterLabel = t('settings.managedNetwork.filter', 'Filter by application, PID or address')
++  const noRemoteLabel = t('settings.managedNetwork.noRemote', 'No fixed remote address')
++  const emptyMessage = isFiltering
++    ? t('settings.managedNetwork.empty', 'No matching connections.')
++    : scope === 'managed'
++      ? t(
++          'settings.managedNetwork.emptyManaged',
++          'No connections have been recorded through this desktop’s managed proxy.'
++        )
++      : t('settings.managedNetwork.emptyComputer', 'The system reported no network sockets.')
+   return (
+     <div ref={listRef} className={sidebar ? 'flex min-h-0 flex-1 flex-col gap-2' : 'space-y-2'}>
+       <Input
+@@ -197,14 +220,36 @@
+             sidebar ? 'flex-1' : 'max-h-80 divide-y divide-border'
+           )}
+         >
+-          {entries.map((entry) => (
++          {addressedEntries.map((entry) => (
+             <ConnectionRow key={entry.id} entry={entry} />
+           ))}
++          {noRemoteEntries.length > 0 && (
++            <li>
++              <Collapsible key={isFiltering ? 'filtered' : 'all'} defaultOpen={isFiltering}>
++                <CollapsibleTrigger variant="summary" className="my-1">
++                  <span>
++                    {noRemoteLabel} ({noRemoteEntries.length})
++                  </span>
++                  <ChevronRight
++                    className="size-4 shrink-0 transition-transform duration-150 motion-reduce:transition-none group-data-[state=open]:rotate-90"
++                    aria-hidden
++                  />
++                </CollapsibleTrigger>
++                <CollapsibleContent>
++                  <ul aria-label={noRemoteLabel} className="mt-1 space-y-1">
++                    {noRemoteEntries.map((entry) => (
++                      <ConnectionRow key={entry.id} entry={entry} />
++                    ))}
++                  </ul>
++                </CollapsibleContent>
++              </Collapsible>
++            </li>
++          )}
+         </ul>
+       ) : !error ? (
+-        <p className="text-settings-detail text-muted-foreground">
++        <p role="status" className="text-settings-detail text-muted-foreground">
+           {snapshot
+-            ? t('settings.managedNetwork.empty', 'No matching connections.')
++            ? emptyMessage
+             : t('settings.managedNetwork.sampling', 'Reading network connections…')}
+         </p>
+       ) : null}
+@@ -243,7 +288,7 @@
+   }
+   const host = entry.host.includes(':') ? `[${entry.host}]` : entry.host
+   const destination =
+-    entry.host === '*'
++    entry.host === NETWORK_NO_FIXED_REMOTE_HOST
+       ? t('settings.managedNetwork.noRemote', 'No fixed remote address')
+       : `${host}:${entry.port}`
+   const time = new Date(entry.startedAt).toLocaleTimeString(locale)
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -1160,6 +1160,8 @@
+       "filter": "Filter by application, PID or address",
+       "limited": "Showing {{shown}} of {{total}} sampled connections.",
+       "empty": "No matching connections.",
++      "emptyManaged": "No connections have been recorded through this desktop’s managed proxy.",
++      "emptyComputer": "The system reported no network sockets.",
+       "sampling": "Reading network connections…",
+       "sourceApp": "Tavro app",
+       "sourceBrowser": "Tavro browser",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -439,6 +439,8 @@
+       "filter": "按应用、PID 或地址筛选",
+       "limited": "显示已采样的 {{total}} 条连接中的 {{shown}} 条。",
+       "empty": "没有匹配的连接。",
++      "emptyManaged": "尚无经过本机受管代理的连接记录。",
++      "emptyComputer": "系统本次未报告网络套接字。",
+       "sampling": "正在读取网络连接…",
+       "sourceApp": "Tavro 应用",
+       "sourceBrowser": "Tavro 浏览器",
+--- a/src/shared/network/managed-network.ts
++++ b/src/shared/network/managed-network.ts
+@@ -3,6 +3,7 @@
+ 
+ export type NetworkSource = 'app' | 'browser' | 'claude' | 'executor' | 'system'
+ export type NetworkScope = 'computer' | 'managed'
++export const NETWORK_NO_FIXED_REMOTE_HOST = '*'
+ 
+ export const managedNetworkSettingsSchema = lazyZodSchema(() =>
+   z.strictObject({

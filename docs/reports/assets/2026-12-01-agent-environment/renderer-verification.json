@@ -1,0 +1,31 @@
+{
+  "scope": "Agent environment renderer and en/zh locale additions",
+  "fixtureCommand": "TAVRO_BACKGROUND_LAUNCH=1 timeout 900 pnpm fixtures:shot agent-environment/AgentEnvironmentPanel --theme both --out docs/reports/assets/2026-12-01-agent-environment --json",
+  "fixtureResult": {
+    "rendered": 26,
+    "pageErrors": 0,
+    "states": ["normal", "inconsistent", "restore", "otherAgentRestore", "conflicts", "narrow", "narrowEnglishRestore", "authorizing", "unavailable", "damagedCache", "changePreview", "narrowChangePreview", "narrowRestoreAction"],
+    "themes": ["light", "dark"],
+    "widths": [688, 320],
+    "nature": "Synthetic report/recovery data rendered with production presentation components. Does not prove live detection or administrator authorization.",
+    "captureLimit": "The existing fixture screenshot runner clips tall panels at its 900px viewport. changePreview, narrowChangePreview, and narrowRestoreAction separately capture the complete configuration/restoration controls.",
+    "visualReview": "Normal light, inconsistent dark, conflicts light, changePreview dark, narrowChangePreview light, narrowRestoreAction light, and narrowEnglishRestore light inspected. Narrow columns stack and the English restore label fits. Official API 401 row explicitly states connectivity only.",
+    "initialSandboxFailure": "listen EPERM: operation not permitted 127.0.0.1",
+    "elevatedRun": "Approved and completed; no approval timeout occurred for this task.",
+    "cleanup": "pnpm fixtures:shot --stop returned Fixture server stopped."
+  },
+  "checks": [
+    {"command": "pnpm exec oxfmt --write <renderer-files.json paths>", "exitCode": 0},
+    {"command": "pnpm exec oxlint src/renderer/src/components/agent-environment <three modified entry files>", "exitCode": 0},
+    {"command": "pnpm exec oxlint --config config/oxlint-design-system.json src/renderer/src/components/agent-environment", "exitCode": 0},
+    {"command": "pnpm exec oxlint --type-aware --config config/oxlint-code-quality-type-aware.json src/renderer/src/components/agent-environment <three modified entry files>", "exitCode": 0},
+    {"command": "TAVRO_BACKGROUND_LAUNCH=1 timeout 900 pnpm tc:web", "exitCode": 0, "note": "Passed before final presentational detail translations and immediate mutation-error display; final combined gate owned by parent task."}
+  ],
+  "preexistingDiagnostics": "Design-system lint reports 10 existing ShortcutKeyCombo restyles in NativeChatPaneHeader and 2 existing Button color restyles in AgentCatalogRow. Those lines match the saved pre-task baselines and were not modified.",
+  "limitations": [
+    "Current TuiAgent/catalog does not list Gemini, so existing agent rows/chats expose Claude and Codex. The environment contract/panel accepts Gemini; this task does not create a new Gemini integration.",
+    "Direct SSH and local contextKey targets do not fall back to this computer. A supported runtime host is required.",
+    "Location services are a manual setting on the named target host, excluded from the automatic system-settings transaction.",
+    "Real application UI validation and administrator-authorized system writes are owned by the parent task; this renderer verification performs no system changes."
+  ]
+}

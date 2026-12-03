@@ -1,0 +1,293 @@
+--- before/src/renderer/src/components/app-rail/AppRailAccountMenu.tsx
++++ after/src/renderer/src/components/app-rail/AppRailAccountMenu.tsx
+@@ -1,7 +1,7 @@
+ import React, { useMemo, useRef, useState } from 'react'
+ import { Loader2, LogIn, LogOut, Settings } from 'lucide-react'
+ import { useAppStore } from '@/store/index'
+-import { GitHubUserAvatar } from '@/components/github/github-user-avatar'
++import { OrcaProfileAvatar } from '@/components/orca-profiles/OrcaProfileAvatar'
+ import type { OrcaProfileCloudSummary } from '../../../../shared/orca-profiles/orca-profiles'
+ import { normalizeProfileAvatarUrl } from '../../../../shared/orca-profiles/profile-avatar-url'
+ import { useTranslate } from '@/i18n/use-translate'
+@@ -50,13 +50,7 @@
+   className: string
+ }): React.JSX.Element {
+   return (
+-    <GitHubUserAvatar
+-      key={account.avatarUrl}
+-      login=""
+-      name={account.initial}
+-      avatarUrl={account.avatarUrl}
+-      className={className}
+-    />
++    <OrcaProfileAvatar name={account.name} avatarUrl={account.avatarUrl} className={className} />
+   )
+ }
+ 
+--- before/src/renderer/src/components/settings/accounts/orca/OrcaAccountSettingsPane.tsx
++++ after/src/renderer/src/components/settings/accounts/orca/OrcaAccountSettingsPane.tsx
+@@ -4,6 +4,7 @@
+ import { Button } from '@/components/ui/button'
+ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+ import { useOrcaProfileAuthStatusRefresh } from '@/components/orca-profiles/use-orca-profile-auth-status-refresh'
++import { OrcaProfileAvatar } from '@/components/orca-profiles/OrcaProfileAvatar'
+ import { cn } from '@/lib/class-names'
+ import { translate } from '@/i18n/i18n'
+ import { useIntlLocale, useTranslate, type Translate } from '@/i18n/use-translate'
+@@ -71,11 +72,13 @@
+ /** An Orca account's row: who it is, Connected, its status line, then the row's actions. */
+ export function OrcaAccountHeader({
+   name,
++  avatarUrl,
+   connected,
+   line,
+   children
+ }: {
+   name: string | undefined
++  avatarUrl?: string
+   connected: boolean
+   line: string
+   children: React.ReactNode
+@@ -83,9 +86,17 @@
+   const t = useTranslate()
+   return (
+     <div className="flex flex-wrap items-center gap-4">
+-      <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+-        <CircleUserRound className="size-5" />
+-      </div>
++      {connected ? (
++        <OrcaProfileAvatar
++          name={name?.trim() || line}
++          avatarUrl={avatarUrl}
++          className="size-11 text-base"
++        />
++      ) : (
++        <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
++          <CircleUserRound className="size-5" />
++        </div>
++      )}
+       <div className="min-w-0 flex-1 space-y-1">
+         <div className="flex flex-wrap items-center gap-2">
+           <p className="text-sm font-medium">
+@@ -127,7 +138,7 @@
+     'Device reporting details'
+   )
+ 
+-  useOrcaProfileAuthStatusRefresh()
++  useOrcaProfileAuthStatusRefresh({ refreshProfile: true })
+ 
+   const confirmSignOut = async (): Promise<void> => {
+     if (signingOut) {
+@@ -146,6 +157,7 @@
+       <div className="space-y-6">
+         <OrcaAccountHeader
+           name={authStatus?.cloud?.displayName}
++          avatarUrl={authStatus?.cloud?.avatarUrl}
+           connected={connected}
+           line={accountStatusCopy(authStatus?.state, authStatus?.cloud?.email, t)}
+         >
+--- before/src/renderer/src/components/orca-profiles/use-orca-profile-auth-status-refresh.ts
++++ after/src/renderer/src/components/orca-profiles/use-orca-profile-auth-status-refresh.ts
+@@ -1,10 +1,21 @@
+ import { useEffect } from 'react'
+ import { useAppStore } from '../../store/index'
+ 
+-/** Refresh cached auth on surface mount so post-launch revocation appears; retain the cached display while fetching. */
+-export function useOrcaProfileAuthStatusRefresh(): void {
++/** Keep the cached display while checking local auth; the account page also requests fresh profile metadata. */
++export function useOrcaProfileAuthStatusRefresh({
++  refreshProfile = false
++}: { refreshProfile?: boolean } = {}): void {
+   const fetchAuthStatus = useAppStore((state) => state.fetchOrcaProfileAuthStatus)
++  const refreshAuth = useAppStore((state) => state.refreshCurrentOrcaProfileAuth)
+   useEffect(() => {
+-    void fetchAuthStatus()
+-  }, [fetchAuthStatus])
++    let cancelled = false
++    void fetchAuthStatus().then((auth) => {
++      if (!cancelled && refreshProfile && auth?.state === 'connected') {
++        void refreshAuth()
++      }
++    })
++    return () => {
++      cancelled = true
++    }
++  }, [fetchAuthStatus, refreshAuth, refreshProfile])
+ }
+--- before/src/renderer/src/components/orca-profiles/OrcaProfileAvatar.tsx
++++ after/src/renderer/src/components/orca-profiles/OrcaProfileAvatar.tsx
+@@ -0,0 +1,19 @@
++import { GitHubUserAvatar } from '@/components/github/github-user-avatar'
++import { normalizeProfileAvatarUrl } from '../../../../shared/orca-profiles/profile-avatar-url'
++
++/** Only the signed-in profile supplies its image; display names are never GitHub logins. */
++export function OrcaProfileAvatar({
++  name,
++  avatarUrl,
++  className
++}: {
++  name: string
++  avatarUrl?: string
++  className: string
++}): React.JSX.Element {
++  const initial = (Array.from(name.trim())[0] ?? '?').toLocaleUpperCase()
++  const src = normalizeProfileAvatarUrl(avatarUrl)
++  return (
++    <GitHubUserAvatar key={src} login="" name={initial} avatarUrl={src} className={className} />
++  )
++}
+--- before/src/renderer/src/components/orca-profiles/OrcaProfileAvatar.test.tsx
++++ after/src/renderer/src/components/orca-profiles/OrcaProfileAvatar.test.tsx
+@@ -0,0 +1,74 @@
++// @vitest-environment happy-dom
++
++import { cleanup, fireEvent, render } from '@testing-library/react'
++import { afterEach, expect, it } from 'vitest'
++import { OrcaAccountHeader } from '../settings/accounts/orca/OrcaAccountSettingsPane'
++import { OrcaProfileAvatar } from './OrcaProfileAvatar'
++
++afterEach(cleanup)
++
++const firstAvatar = 'https://avatars.githubusercontent.com/u/1?v=4'
++const nextAvatar = 'https://avatars.githubusercontent.com/u/2?v=4'
++
++function AccountSurfaces({
++  avatarUrl,
++  connected = true
++}: {
++  avatarUrl?: string
++  connected?: boolean
++}) {
++  return (
++    <>
++      {connected && <OrcaProfileAvatar name="Alex Chen" avatarUrl={avatarUrl} className="size-8" />}
++      <OrcaAccountHeader
++        name="Alex Chen"
++        connected={connected}
++        avatarUrl={avatarUrl}
++        line="alex@example.test"
++      >
++        <button type="button">Account action</button>
++      </OrcaAccountHeader>
++    </>
++  )
++}
++
++it('fills a legacy account on both surfaces, follows profile changes and clears on sign-out', () => {
++  const { container, rerender } = render(<AccountSurfaces />)
++  expect(container.querySelectorAll('img')).toHaveLength(0)
++  rerender(<AccountSurfaces avatarUrl={firstAvatar} />)
++  expect([...container.querySelectorAll('img')].map((image) => image.src)).toEqual([
++    firstAvatar,
++    firstAvatar
++  ])
++  rerender(<AccountSurfaces avatarUrl={nextAvatar} />)
++  expect([...container.querySelectorAll('img')].map((image) => image.src)).toEqual([
++    nextAvatar,
++    nextAvatar
++  ])
++  rerender(<AccountSurfaces avatarUrl={nextAvatar} connected={false} />)
++  expect(container.querySelectorAll('img')).toHaveLength(0)
++})
++
++it('shows the same initial after image failure and retries when the profile supplies a new image', () => {
++  const { container, rerender } = render(<AccountSurfaces avatarUrl={firstAvatar} />)
++  for (const image of container.querySelectorAll('img')) {
++    fireEvent.error(image)
++  }
++  expect(container.querySelectorAll('img')).toHaveLength(0)
++  expect(
++    [...container.querySelectorAll('span[aria-hidden]')].map((span) => span.textContent)
++  ).toEqual(['A', 'A'])
++  rerender(<AccountSurfaces avatarUrl={nextAvatar} />)
++  expect(container.querySelectorAll('img')).toHaveLength(2)
++})
++
++it.each([
++  undefined,
++  '',
++  'http://example.test/avatar',
++  'https://token@example.test/avatar',
++  'file:///avatar.png'
++])('does not infer a GitHub login or request an invalid avatar (%s)', (avatarUrl) => {
++  const { container } = render(<AccountSurfaces avatarUrl={avatarUrl} />)
++  expect(container.querySelectorAll('img')).toHaveLength(0)
++})
+--- before/src/renderer/src/components/orca-profiles/use-orca-profile-auth-status-refresh.test.tsx
++++ after/src/renderer/src/components/orca-profiles/use-orca-profile-auth-status-refresh.test.tsx
+@@ -0,0 +1,75 @@
++// @vitest-environment happy-dom
++
++import { StrictMode, type PropsWithChildren } from 'react'
++import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
++import { afterEach, beforeEach, expect, it, vi } from 'vitest'
++import type { OrcaProfileAuthStatus } from '../../../../shared/orca-profiles/orca-profiles'
++import { useOrcaProfileAuthStatusRefresh } from './use-orca-profile-auth-status-refresh'
++
++const actions = vi.hoisted(() => ({
++  fetchOrcaProfileAuthStatus: vi.fn<() => Promise<OrcaProfileAuthStatus | null>>(),
++  refreshCurrentOrcaProfileAuth: vi.fn(async () => null)
++}))
++vi.mock('../../store/index', () => ({
++  useAppStore: (select: (state: typeof actions) => unknown) => select(actions)
++}))
++
++const connected: OrcaProfileAuthStatus = {
++  activeProfileId: 'test-profile',
++  configured: true,
++  state: 'connected',
++  persistence: 'encrypted',
++  cloud: {
++    cloudProfileId: 'test-cloud',
++    userId: 'test-user',
++    displayName: 'Alex',
++    email: 'alex@example.test',
++    linkedAt: 1
++  }
++}
++
++beforeEach(() => actions.fetchOrcaProfileAuthStatus.mockResolvedValue(connected))
++afterEach(() => {
++  cleanup()
++  vi.clearAllMocks()
++})
++
++it('refreshes an existing login on opening the account page once, including Strict Mode', async () => {
++  const wrapper = ({ children }: PropsWithChildren) => <StrictMode>{children}</StrictMode>
++  const { rerender } = renderHook(() => useOrcaProfileAuthStatusRefresh({ refreshProfile: true }), {
++    wrapper
++  })
++  await waitFor(() => expect(actions.refreshCurrentOrcaProfileAuth).toHaveBeenCalledTimes(1))
++  rerender()
++  expect(actions.refreshCurrentOrcaProfileAuth).toHaveBeenCalledTimes(1)
++})
++
++it.each(['local', 'unconfigured', 'reconnect-required'] as const)(
++  'does not call the cloud for %s accounts',
++  async (state) => {
++    actions.fetchOrcaProfileAuthStatus.mockResolvedValue({ ...connected, state })
++    renderHook(() => useOrcaProfileAuthStatusRefresh({ refreshProfile: true }))
++    await act(async () => {})
++    expect(actions.refreshCurrentOrcaProfileAuth).not.toHaveBeenCalled()
++  }
++)
++
++it('keeps the existing local-only check for other surfaces', async () => {
++  renderHook(() => useOrcaProfileAuthStatusRefresh())
++  await act(async () => {})
++  expect(actions.fetchOrcaProfileAuthStatus).toHaveBeenCalled()
++  expect(actions.refreshCurrentOrcaProfileAuth).not.toHaveBeenCalled()
++})
++
++it('does not start a request after leaving the account page while local auth is loading', async () => {
++  let resolve!: (auth: OrcaProfileAuthStatus) => void
++  actions.fetchOrcaProfileAuthStatus.mockReturnValue(
++    new Promise((done) => {
++      resolve = done
++    })
++  )
++  const { unmount } = renderHook(() => useOrcaProfileAuthStatusRefresh({ refreshProfile: true }))
++  unmount()
++  await act(async () => resolve(connected))
++  expect(actions.refreshCurrentOrcaProfileAuth).not.toHaveBeenCalled()
++})

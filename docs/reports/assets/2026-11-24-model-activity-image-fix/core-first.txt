@@ -1,0 +1,714 @@
+Building for debugging...
+[Computing dependencies]
+[6 / 71]
+[9 / 65] RelayWidgetShared
+[11 / 59] SwiftTerm
+[18 / 58] RelayCore
+[18 / 59] RelayCore
+[24 / 64] RelayCore
+[34 / 78] RelayCore
+[36 / 78] RelayCore
+[38 / 78] RelayCore
+[43 / 77] RelayCore
+[46 / 87] RelayCore
+[53 / 98] DravionKit
+[57 / 98] RelaySmoke-product
+[60 / 99] RelaySmoke-product
+[63 / 104] RelayCore
+[64 / 104] RelayCore
+[65 / 104] RelayCore
+[79 / 119] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:342:17: warning: result of 'try?' is unused [#NoUsage]
+ 340 |             let last = try? database.get(Date.self, "heartbeat", role.id)
+ 341 |             guard let previous = last else {
+ 342 |                 try? database.put("heartbeat", role.id, now)
+     |                 `- warning: result of 'try?' is unused [#NoUsage]
+ 343 |                 continue
+ 344 |             }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:349:13: warning: result of 'try?' is unused [#NoUsage]
+ 347 |             guard scheduled <= now else { continue }
+ 348 |             // Record the attempt even when skipped: the user asked for no catch-up queue.
+ 349 |             try? database.put("heartbeat", role.id, now)
+     |             `- warning: result of 'try?' is unused [#NoUsage]
+ 350 |             // QR6：周期身份由员工、日程版本与规范化后的计划时间决定，重启或重复 tick 都算同一个周期。
+ 351 |             // 先过不在岗、当日预算、模型时段这些便宜判断，再认领周期：被挡下的心跳不该白白消耗一个槽位。
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:545:9: warning: result of 'try?' is unused [#NoUsage]
+ 543 |             .flatMap { try? RelayInitiative.transition($0, to: .failed) } ?? .failed
+ 544 |         current.reason = reason; current.decidedAt = Date()
+ 545 |         try? database.put("initiative", current.id, current)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+ 546 |         revision += 1
+ 547 |     }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:1990:9: warning: result of 'try?' is unused [#NoUsage]
+1988 |         if result.usageReported { budget.tokens = budget.tokens.adding(result.usage) } else { budget.usageUnreported = true }
+1989 |         budget.updatedAt = now
+1990 |         try? database.put("duty-budget", key, budget)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+1991 |     }
+1992 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[81 / 119] RelayCore
+[82 / 119] RelayCore
+[84 / 119] WorkBuddyBridgeTests-product
+[87 / 119] DravionKit
+[90 / 120] Relay
+[93 / 121] RelayCrashProbe-product
+[95 / 122] Relay
+[96 / 123] Relay
+[97 / 123] RelayCoreTests-product
+[108 / 138] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/Browser/RelayBrowserWorkspace.swift:46:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 44 |         let identity = page.id
+ 45 |         if starting == nil {
+ 46 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 47 |                 guard let self else { return ["unauthorized": true] }
+ 48 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler/documentation/diagnostics/implicit-strong-capture>
+[110 / 138] RelayCoreTests-product
+[111 / 138] RelayCoreTests-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/SessionMergeDataTests.swift:33:22: warning: result of call to 'append' is unused [#NoUsage]
+31 |         try database.put("channel", channel.id, channel)
+32 |         let directID = RelayWorkforceHost.directChannel(role.id)
+33 |         try database.append(.init(id: "session-direct-message", channelID: directID, seq: 0,
+   |                      `- warning: result of call to 'append' is unused [#NoUsage]
+34 |                                   authorKind: .user, authorID: "user", text: "私聊消息，附件随任务保留。"))
+35 |         try database.append(.init(id: "session-channel-message", channelID: channel.id, seq: 0,
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/SessionMergeDataTests.swift:35:22: warning: result of call to 'append' is unused [#NoUsage]
+33 |         try database.append(.init(id: "session-direct-message", channelID: directID, seq: 0,
+34 |                                   authorKind: .user, authorID: "user", text: "私聊消息，附件随任务保留。"))
+35 |         try database.append(.init(id: "session-channel-message", channelID: channel.id, seq: 0,
+   |                      `- warning: result of call to 'append' is unused [#NoUsage]
+36 |                                   authorKind: .employee, authorID: role.id, text: "群消息。"))
+37 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:92:68: note: expanded code originates here
+ 90 |         #expect(intent.runID != nil)
+ 91 |         #expect(store.state.runs.count == 1)
+ 92 |         #expect(try host.initiative(item.id)?.status == .executing)
+    |         `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try host.initiative(item.id)?.status == .executing,expression: .__fromSyntaxNode("try host.initiative(item.id)?.status == .executing"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+ 93 |         // 幂等键就是派发意图 ID，任务上是同一份记录。
+ 94 |         #expect(store.state.runs.first?.input.dispatchID == intent.dispatchID)
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:152:74: note: expanded code originates here
+150 | 
+151 |         host.approveInitiative(item.id)
+152 |         #expect(try host.initiative(item.id)?.status == .timeoutRejected)
+    |         `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try host.initiative(item.id)?.status == .timeoutRejected,expression: .__fromSyntaxNode("try host.initiative(item.id)?.status == .timeoutRejected"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+153 |         #expect(try host.database.dispatch(forInitiative: item.id) == nil)
+154 |     }
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:182:68: note: expanded code originates here
+180 |         try await wait { (try? host.database.dispatch(forInitiative: item.id))??.status == .linked }
+181 |         #expect(store.state.runs.count == 1)
+182 |         #expect(try host.initiative(item.id)?.status == .executing)
+    |         `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try host.initiative(item.id)?.status == .executing,expression: .__fromSyntaxNode("try host.initiative(item.id)?.status == .executing"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+183 |     }
+184 | 
+
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+[112 / 138] RelayCoreTests-product
+macro expansion #require:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:172:98: note: expanded code originates here
+170 |             let root = try rig.teamRoot()
+171 |             let team = try #require(root.projectTeam)
+172 |             let channel = try #require(try rig.host.channels().first { $0.id == team.channelID })
+    |                               `- note: in expansion of macro 'require' here
+    +--- macro expansion #require --------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().first { $0.id == team.channelID },expression: .__fromSyntaxNode("try rig.host.channels().first { $0.id == team.channelID }"),comments: [],isRequired: true,sourceLocation: Testing.SourceLocation.__here()).__required()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+173 |             #expect(channel.leadID == "lead" && channel.projectID == rig.project.id)
+174 |             #expect(channel.projectTeamRootID == root.id)
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:281:60: note: expanded code originates here
+279 |                     #expect(throws: Error.self) { try action(changed) }
+280 |                 }
+281 |                 #expect(try rig.host.channels().count == 1)
+    |                 `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().count == 1,expression: .__fromSyntaxNode("try rig.host.channels().count == 1"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+282 |                 #expect(try rig.host.assignments().filter { $0.routeParentID == assignment.id }.count == 1)
+283 |                 return .init(text: "唯一分工已排队", usageReported: false)
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:290:56: note: expanded code originates here
+288 |             let expired = try #require(previousAction)
+289 |             #expect(throws: Error.self) { try expired(proposal) }
+290 |             #expect(try rig.host.channels().count == 1)
+    |             `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().count == 1,expression: .__fromSyntaxNode("try rig.host.channels().count == 1"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+291 |             #expect(try rig.host.assignments().count == 3)
+292 |         }
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:309:61: note: expanded code originates here
+307 |                 for roster in rosters {
+308 |                     #expect(throws: Error.self) { try action(teamProposal(roster)) }
+309 |                     #expect(try rig.host.channels().isEmpty)
+    |                     `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().isEmpty,expression: .__fromSyntaxNode("try rig.host.channels().isEmpty"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+310 |                     #expect(try rig.host.assignments().count == 1)
+311 |                 }
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:341:53: note: expanded code originates here
+339 |             #expect(rig.host.sendDirect("lead", text: "再次检查协作入口"))
+340 |             try await rig.settle(calls: 2)
+341 |             #expect(try rig.host.channels().isEmpty)
+    |             `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().isEmpty,expression: .__fromSyntaxNode("try rig.host.channels().isEmpty"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+342 |             #expect(try rig.host.assignments().allSatisfy { $0.projectTeam == nil && $0.routeParentID == nil })
+343 |         }
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:358:57: note: expanded code originates here
+356 |                 try rig.host.database.put("assignment", parent.id, parent)
+357 |                 #expect(throws: Error.self) { try action(teamProposal()) }
+358 |                 #expect(try rig.host.channels().isEmpty)
+    |                 `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().isEmpty,expression: .__fromSyntaxNode("try rig.host.channels().isEmpty"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+359 |                 #expect(try rig.host.assignments().count == 1)
+360 |                 return .init(text: "必须为协作者与最终汇总预留调用预算", usageReported: false)
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:390:56: note: expanded code originates here
+388 |             #expect(rig.host.sendDirect("lead", text: "完成隔离协作"))
+389 |             try await rig.settle(calls: 3)
+390 |             #expect(try rig.host.channels().count == 1)
+    |             `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().count == 1,expression: .__fromSyntaxNode("try rig.host.channels().count == 1"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+391 |             #expect(try rig.host.assignments().filter { $0.routeParentID != nil }.count == 1)
+392 |             #expect(!rig.client.requests.contains { $0.role.id == "outsider" })
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:450:56: note: expanded code originates here
+448 |             #expect(Set(try rig.host.assignments().map(\.id)) == originalIDs)
+449 |             #expect(!rig.client.requests.contains { $0.role.id == "worker-two" || $0.role.id == "outsider" })
+450 |             #expect(try rig.host.channels().count == 1)
+    |             `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().count == 1,expression: .__fromSyntaxNode("try rig.host.channels().count == 1"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+451 |         }
+452 |     }
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ProjectTeamTests.swift:481:56: note: expanded code originates here
+479 |             #expect(reply.text.contains("项目群与分工已保存"))
+480 |             #expect(!reply.text.contains("<dravion-project-team>"))
+481 |             #expect(try rig.host.channels().count == 1)
+    |             `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try rig.host.channels().count == 1,expression: .__fromSyntaxNode("try rig.host.channels().count == 1"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+482 |             #expect(try rig.host.assignments().filter { $0.routeSummaryFor == root.id }.count == 1)
+483 |         }
+
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+[116 / 140] RelayCoreTests-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/CapabilityRecoveryTests.swift:100:52: warning: '#require(_:_:)' is redundant because 'store.state.projects.first' never equals 'nil' (from macro 'require')
+ 98 |                                              result: .init(policy: .turn), threadID: "recovery:" + id)
+ 99 |         assignment.directExecution = true
+100 |         assignment.executionProject = try #require(store.state.projects.first)
+    |                                                    `- warning: '#require(_:_:)' is redundant because 'store.state.projects.first' never equals 'nil' (from macro 'require')
+101 |         assignment.workRouting = .init(rootID: id, policy: RelayWorkPolicy(responsibleID: owner.id, allowedEmployeeIDs: ["helper"])
+102 |             .freezingPermissions(of: owner), assessment: .init(minimumLevel: .basic, acceptance: "检查保留的产物"))
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/PersonalAssistantTests.swift:182:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+180 |         let role = try #require(store.state.roles.first { $0.id == "engineer" })
+181 |         let connection = try #require(store.state.connections.first { $0.id == role.connectionID })
+182 |         var policy = try store.policy(for: role); policy.restrictHours = true; policy.windows = hours.windows
+    |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+183 |         try store.savePolicy(policy)
+184 |         try host.saveAssistantSettings(.init(employeeID: role.id))
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/PersonalAssistantTests.swift:362:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+360 |         host.knowledge = try RelayKnowledgeStore(root: dir)
+361 |         let role = try #require(store.state.roles.first { $0.id == "engineer" })
+362 |         var policy = try store.policy(for: role)
+    |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+363 |         policy.restrictHours = true
+364 |         policy.windows = [.init(startMinute: 0, endMinute: 0, weekdays: [Calendar.current.component(.weekday, from: Date()) % 7 + 1])]
+
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/MediaTests.swift:177:101: warning: backward matching of the unlabeled trailing closure is deprecated; label the argument with 'run' to suppress this warning [#TrailingClosureMatching]
+175 |         let fixture = try MediaFixture(); defer { fixture.close() }
+176 |         let original = fixture.runner(audio: true)
+177 |         let pipeline = RelayMediaPipeline(root: fixture.root, configuration: fixture.configuration) { request, cancellation in
+    |                                                                                                     `- warning: backward matching of the unlabeled trailing closure is deprecated; label the argument with 'run' to suppress this warning [#TrailingClosureMatching]
+178 |             if request.command.hasSuffix("whisper-cli") {
+179 |                 return try await RelayProcessRunner().run(.init(command: "/bin/sleep", arguments: ["2"], directory: request.directory, timeout: 0.05), cancellation: cancellation)
+
+RelayCore.RelayMediaPipeline.init:2:8: note: 'init(root:configuration:acquire:run:)' declared here
+1 | struct RelayMediaPipeline {
+2 | public init(root: URL, configuration: RelayCore.RelayMediaConfiguration, acquire: RelayCore.RelayMediaPipeline.Acquirer? = nil, run: @escaping RelayCore.RelayMediaPipeline.Runner = { try await RelayProcessRunner().run($0, cancellation: $1) })}
+  |        `- note: 'init(root:configuration:acquire:run:)' declared here
+3 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/ModelFailureTests.swift:130:26: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+128 |             role.standIns = ["deepseek-engineer"]
+129 |             try rig.store.saveRole(role)
+130 |             var policy = try rig.store.policy(for: role)
+    |                          `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+131 |             policy.cooldownSeconds = 1; policy.automaticRetries = 3
+132 |             try rig.store.savePolicy(policy)
+
+[#TrailingClosureMatching]: <https://docs.swift.org/compiler/documentation/diagnostics/trailing-closure-matching>
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[116 / 140] Relay
+[120 / 138] Relay
+[120 / 138]
+[123 / 140] RelayCoreTests-product
+[127 / 138] RelayDesktop-product
+[127 / 138] RelayBrowserTests-product
+[133 / 144] RelayBrowserTests-product
+[135 / 146] Relay-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/RelayCoreTests.swift:103:23: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+ 101 |     /// 直接写入一条用于统计的任务（不经调度器），便于验证群统计口径。
+ 102 |     func addStatsRun(groupID: String?, status: RelayRunStatus, input: Int, cached: Int, output: Int, seconds: Double) throws {
+ 103 |         let project = try store.state.projects.first ?? RelayProject(id: "project", name: "测试项目", path: directory.path)
+     |                       `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+ 104 |         var value = RelayRunInput(title: status.rawValue, goal: "统计", projectID: project.id, groupID: groupID)
+ 105 |         value.title = status.rawValue
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/RelayCoreTests.swift:869:40: warning: '#require(_:_:)' is redundant because 'calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 3))' never equals 'nil' (from macro 'require')
+ 867 |         #expect(routing.staleness(of: slot, now: now, calendar: calendar) == nil)   // cache still warm
+ 868 |         routing.freshSessionDailyHour = 4
+ 869 |         slot.lastUsedAt = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 3)))
+     |                                        `- warning: '#require(_:_:)' is redundant because 'calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 3))' never equals 'nil' (from macro 'require')
+ 870 |         #expect(routing.staleness(of: slot, now: now, calendar: calendar)?.contains("4:00") == true)
+ 871 |         slot.lastUsedAt = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 5)))
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/RelayCoreTests.swift:871:40: warning: '#require(_:_:)' is redundant because 'calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 5))' never equals 'nil' (from macro 'require')
+ 869 |         slot.lastUsedAt = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 3)))
+ 870 |         #expect(routing.staleness(of: slot, now: now, calendar: calendar)?.contains("4:00") == true)
+ 871 |         slot.lastUsedAt = try #require(calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 5)))
+     |                                        `- warning: '#require(_:_:)' is redundant because 'calendar.date(from: DateComponents(year: 2026, month: 10, day: 30, hour: 5))' never equals 'nil' (from macro 'require')
+ 872 |         routing.freshSessionIdleMinutes = 0
+ 873 |         #expect(routing.staleness(of: slot, now: now, calendar: calendar) == nil)
+
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+[135 / 146] RelayCoreTests-product
+[139 / 149] RelaySessionTests-product
+[141 / 149] RelaySessionTests-product
+[144 / 149] RelayCoreTests-product
+[146 / 148] Relay-product
+[149 / 150] RelayBrowserTests-product
+[150 / 151] RelaySessionTests-product
+[151 / 151] RelaySessionTests-product
+Build complete! (22.09秒)
+◇ Test run started.
+↳ Testing Library Version: 2403
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite "Codex CLI permissions and startup" started.
+◇ Suite ModelSourcesTests started.
+◇ Suite RelayCodexTests started.
+◇ Suite "Executor capability snapshot and gate" started.
+◇ Test fixtureKeySetMatchesTheContract() started.
+◇ Test compactionOverrideUsesTheSharedConfigurationForCLIAndAppServer(transport:limit:) started.
+◇ Test explicitUnlistedModelUsesTheSelectedProviderAndRequiresDefaultEffort() started.
+◇ Test uploadedImagesReachTheNativeTurnWithoutChangingModelOrProvider() started.
+◇ Test case passing 2 arguments transport → .cli, limit → nil to compactionOverrideUsesTheSharedConfigurationForCLIAndAppServer(transport:limit:) started.
+✔ Test fixtureKeySetMatchesTheContract() passed after 0.001 seconds.
+◇ Test snapshotNormalizationMatchesTheSharedFixture() started.
+✔ Test snapshotNormalizationMatchesTheSharedFixture() passed after 0.005 seconds.
+◇ Test verifiedWithoutAReferenceIsUnknown() started.
+✔ Test verifiedWithoutAReferenceIsUnknown() passed after 0.001 seconds.
+◇ Test sameVendorDifferentTransportGetsDifferentCapabilities() started.
+✔ Test sameVendorDifferentTransportGetsDifferentCapabilities() passed after 0.001 seconds.
+◇ Test compactionEvidenceMatchesEachTransport() started.
+✔ Test compactionEvidenceMatchesEachTransport() passed after 0.001 seconds.
+◇ Test expiredSnapshotNoLongerSatisfiesHardRequirements() started.
+✔ Test expiredSnapshotNoLongerSatisfiesHardRequirements() passed after 0.001 seconds.
+◇ Test readOnlyRequirementIsRefusedWhenItCannotBeEnforced() started.
+✔ Test readOnlyRequirementIsRefusedWhenItCannotBeEnforced() passed after 0.001 seconds.
+◇ Test exactAllowlistOnACoarseClientDegrades() started.
+✔ Test exactAllowlistOnACoarseClientDegrades() passed after 0.001 seconds.
+◇ Test exactAllowlistOnAnExactClientIsSupported() started.
+✔ Test exactAllowlistOnAnExactClientIsSupported() passed after 0.001 seconds.
+◇ Test extraWritableDirectoriesAreDroppedWhenUnsupported() started.
+✔ Test extraWritableDirectoriesAreDroppedWhenUnsupported() passed after 0.001 seconds.
+◇ Test unknownUsageIsReportedAsUnknownNotZero() started.
+✔ Test unknownUsageIsReportedAsUnknownNotZero() passed after 0.001 seconds.
+◇ Test liveOnlyApprovalsDoNotSurviveTheProcess() started.
+✔ Test liveOnlyApprovalsDoNotSurviveTheProcess() passed after 0.001 seconds.
+◇ Test enforcementIsAProjectionOfTheSnapshot() started.
+✔ Test enforcementIsAProjectionOfTheSnapshot() passed after 0.001 seconds.
+◇ Test snapshotCarriesTheRealExecutorVersionWhenKnown() started.
+✔ Test snapshotCarriesTheRealExecutorVersionWhenKnown() passed after 0.001 seconds.
+◇ Test everyTransportDeclaresEvidenceForTheWholeTable() started.
+✔ Test everyTransportDeclaresEvidenceForTheWholeTable() passed after 0.001 seconds.
+◇ Test deviceWireSampleIsAPinnedCrossLanguageFixture() started.
+✘ Test deviceWireSampleIsAPinnedCrossLanguageFixture() recorded an issue at ExecutorCapabilityTests.swift:316:9: Expectation failed: left == right
+↳ v2 线数据与固定夹具不一致：改能力表后请用 DRAVION_WRITE_FIXTURE=1 重新生成并复核 diff
+↳ left == right → false
+↳   left → 4485 bytes
+↳     count → 4485
+↳     pointer → 0x00000001052550a0
+↳       pointerValue → 4381298848
+↳   right → 4368 bytes
+↳     count → 4368
+↳     pointer → 0x00000078ba000000
+↳       pointerValue → 518516637696
+✘ Test deviceWireSampleIsAPinnedCrossLanguageFixture() failed after 0.001 seconds with 1 issue.
+↳ /// 双向固定夹具：Swift 真实产出的 v2 线数据必须与仓库里的 `device-v2-sample.json` 完全一致，
+↳ /// TypeScript 侧同一个文件必须能被 `ExecutorCapabilitySnapshot` 解析。用 `DRAVION_WRITE_FIXTURE=1`
+↳ /// 重新生成（只在能力表或线上形状变化时用），不要手改这个 JSON。
+◇ Test deviceProjectionUsesTheV2WireShape() started.
+✔ Test deviceProjectionUsesTheV2WireShape() passed after 0.001 seconds.
+✘ Suite "Executor capability snapshot and gate" failed after 0.012 seconds with 1 issue.
+↳ /// Q／QR1：版本化能力快照、统一门控与设备投影。夹具与 TypeScript 侧共用
+↳ /// `docs/fixtures/executor-capability/snapshots.json`，两侧必须得到同样的日期、可选字段、版本与证据状态。
+✔ Test explicitUnlistedModelUsesTheSelectedProviderAndRequiresDefaultEffort() passed after 0.019 seconds.
+◇ Test allProvidersAreSeparatedAndOnlySafeMetadataIsExposed() started.
+✔ Test allProvidersAreSeparatedAndOnlySafeMetadataIsExposed() passed after 0.002 seconds.
+◇ Test selectionPersistsAtomicallyAndInvalidEffortNeverReplacesTheOldValue() started.
+✔ Test selectionPersistsAtomicallyAndInvalidEffortNeverReplacesTheOldValue() passed after 0.007 seconds.
+◇ Test nativeRefreshPreservesSupplierScopesAndOnlyQueriesMetadata() started.
+✔ Test uploadedImagesReachTheNativeTurnWithoutChangingModelOrProvider() passed after 0.305 seconds.
+◇ Test aReportedModelMismatchStopsBeforeSendingAndCannotFallBack() started.
+✔ Test nativeRefreshPreservesSupplierScopesAndOnlyQueriesMetadata() passed after 0.311 seconds.
+◇ Test switchingSupplierInvalidatesThreadsAndManagedSessionKeys() started.
+✔ Test switchingSupplierInvalidatesThreadsAndManagedSessionKeys() passed after 0.002 seconds.
+◇ Test appRestrictionsAndMissingCatalogsAreExplicit() started.
+✔ Test appRestrictionsAndMissingCatalogsAreExplicit() passed after 0.001 seconds.
+◇ Test piCanPinASupplierWithoutInheritingCodexReasoningLevels() started.
+✔ Test piCanPinASupplierWithoutInheritingCodexReasoningLevels() passed after 0.006 seconds.
+◇ Test selectedPiSupplierReachesTheProcessWithoutChangingTheGlobalSupplier() started.
+◇ Test case passing 2 arguments transport → .cli, limit → 0 to compactionOverrideUsesTheSharedConfigurationForCLIAndAppServer(transport:limit:) started.
+✔ Test aReportedModelMismatchStopsBeforeSendingAndCannotFallBack() passed after 0.216 seconds.
+◇ Test onlyEvaluationStartsAnEphemeralAppServerThread(evaluation:) started.
+◇ Test case passing 1 argument evaluation → false to onlyEvaluationStartsAnEphemeralAppServerThread(evaluation:) started.
+✔ Test selectedPiSupplierReachesTheProcessWithoutChangingTheGlobalSupplier() passed after 0.309 seconds.
+◇ Test selectedProviderReachesTheActualClientWithoutCredentialsInArguments(kind:appServer:) started.
+◇ Test case passing 2 arguments kind → .claude, appServer → false to selectedProviderReachesTheActualClientWithoutCredentialsInArguments(kind:appServer:) started.
+◇ Test case passing 2 arguments transport → .cli, limit → 160000 to compactionOverrideUsesTheSharedConfigurationForCLIAndAppServer(transport:limit:) started.
+◇ Test case passing 1 argument evaluation → true to onlyEvaluationStartsAnEphemeralAppServerThread(evaluation:) started.
+◇ Test case passing 2 arguments kind → .claude, appServer → true to selectedProviderReachesTheActualClientWithoutCredentialsInArguments(kind:appServer:) started.
+◇ Test case passing 2 arguments kind → .codex, appServer → false to selectedProviderReachesTheActualClientWithoutCredentialsInArguments(kind:appServer:) started.
+✔ Test onlyEvaluationStartsAnEphemeralAppServerThread(evaluation:) with 2 test cases passed after 0.445 seconds.
+◇ Test encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode:) started.
+◇ Test case passing 1 argument mode → "encrypted-reject" to encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode:) started.
+◇ Test case passing 2 arguments transport → .codexAppServer, limit → nil to compactionOverrideUsesTheSharedConfigurationForCLIAndAppServer(transport:limit:) started.
+◇ Test case passing 2 arguments kind → .codex, appServer → true to selectedProviderReachesTheActualClientWithoutCredentialsInArguments(kind:appServer:) started.
+◇ Test case passing 1 argument mode → "encrypted-warning" to encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode:) started.
+◇ Test case passing 2 arguments transport → .codexAppServer, limit → 0 to compactionOverrideUsesTheSharedConfigurationForCLIAndAppServer(transport:limit:) started.
+✔ Test selectedProviderReachesTheActualClientWithoutCredentialsInArguments(kind:appServer:) with 4 test cases passed after 0.740 seconds.
+◇ Test apiOnlyModelReachesTheActualSelectedClient(kind:) started.
+◇ Test case passing 1 argument kind → .claude to apiOnlyModelReachesTheActualSelectedClient(kind:) started.
+◇ Test case passing 1 argument mode → "encrypted-tool" to encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode:) started.
+◇ Test case passing 2 arguments transport → .codexAppServer, limit → 160000 to compactionOverrideUsesTheSharedConfigurationForCLIAndAppServer(transport:limit:) started.
+◇ Test case passing 1 argument kind → .codex to apiOnlyModelReachesTheActualSelectedClient(kind:) started.
+◇ Test case passing 1 argument mode → "encrypted-answer" to encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode:) started.
+✔ Test compactionOverrideUsesTheSharedConfigurationForCLIAndAppServer(transport:limit:) with 6 test cases passed after 1.868 seconds.
+◇ Test claudeCompactionThresholdReachesTheChildEnvironment(percent:) started.
+◇ Test case passing 1 argument percent → 60 to claudeCompactionThresholdReachesTheChildEnvironment(percent:) started.
+✔ Test apiOnlyModelReachesTheActualSelectedClient(kind:) with 2 test cases passed after 0.515 seconds.
+◇ Test selectedCodexProviderSurvivesResumePreflight(appServer:) started.
+◇ Test case passing 1 argument appServer → false to selectedCodexProviderSurvivesResumePreflight(appServer:) started.
+◇ Test case passing 1 argument percent → 75 to claudeCompactionThresholdReachesTheChildEnvironment(percent:) started.
+◇ Test case passing 1 argument mode → "encrypted-reasoning" to encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode:) started.
+◇ Test case passing 1 argument appServer → true to selectedCodexProviderSurvivesResumePreflight(appServer:) started.
+✔ Test claudeCompactionThresholdReachesTheChildEnvironment(percent:) with 2 test cases passed after 0.458 seconds.
+◇ Test nativeClaudeLaunchesUseTheLatestDesktopProxyChoice(textOnly:) started.
+◇ Test case passing 1 argument textOnly → false to nativeClaudeLaunchesUseTheLatestDesktopProxyChoice(textOnly:) started.
+◇ Test case passing 1 argument mode → "encrypted-unknown" to encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode:) started.
+✔ Test selectedCodexProviderSurvivesResumePreflight(appServer:) with 2 test cases passed after 0.550 seconds.
+◇ Test modelCatalogPreservesNativeLevelsAndRejectsUnsafeMetadata() started.
+✔ Test modelCatalogPreservesNativeLevelsAndRejectsUnsafeMetadata() passed after 0.001 seconds.
+◇ Test suppliersWithoutConfiguredModelsCanStillDiscoverTheirApiDirectory() started.
+✔ Test suppliersWithoutConfiguredModelsCanStillDiscoverTheirApiDirectory() passed after 0.001 seconds.
+◇ Test reflectedCredentialsNeverEnterTheModelDirectory() started.
+✔ Test reflectedCredentialsNeverEnterTheModelDirectory() passed after 0.001 seconds.
+◇ Test providerEndpointPathsRespectVersionsAndCompatibilityMounts() started.
+✔ Test providerEndpointPathsRespectVersionsAndCompatibilityMounts() passed after 0.001 seconds.
+◇ Test providerPaginationReadsEveryPageAndUsesOnlyTheChosenCredential() started.
+✔ Test providerPaginationReadsEveryPageAndUsesOnlyTheChosenCredential() passed after 0.001 seconds.
+◇ Test compatibilityDiscoveryProbesOnlyMissingRoutesAtTheSameOrigin() started.
+✔ Test compatibilityDiscoveryProbesOnlyMissingRoutesAtTheSameOrigin() passed after 0.001 seconds.
+◇ Test providerRefusalsDoNotProbeAnotherRoute(status:) started.
+◇ Test case passing 1 argument status → 401 to providerRefusalsDoNotProbeAnotherRoute(status:) started.
+◇ Test case passing 1 argument status → 403 to providerRefusalsDoNotProbeAnotherRoute(status:) started.
+◇ Test case passing 1 argument status → 429 to providerRefusalsDoNotProbeAnotherRoute(status:) started.
+◇ Test case passing 1 argument status → 500 to providerRefusalsDoNotProbeAnotherRoute(status:) started.
+◇ Test case passing 1 argument status → 302 to providerRefusalsDoNotProbeAnotherRoute(status:) started.
+✔ Test providerRefusalsDoNotProbeAnotherRoute(status:) with 5 test cases passed after 0.001 seconds.
+◇ Test invalidProviderDirectoriesNeverBecomePartialSuccess(body:) started.
+◇ Test case passing 1 argument body → "{"data":[{"id":"valid"},{}]}" to invalidProviderDirectoriesNeverBecomePartialSuccess(body:) started.
+◇ Test case passing 1 argument body → "{"data":[{"id":"bad\u0000"}]}" to invalidProviderDirectoriesNeverBecomePartialSuccess(body:) started.
+◇ Test case passing 1 argument body → "{"data":[{"id":"valid"}],"has_more":true}" to invalidProviderDirectoriesNeverBecomePartialSuccess(body:) started.
+◇ Test case passing 1 argument body → "{"data":[],"has_more":true,"last_id":"empty"}" to invalidProviderDirectoriesNeverBecomePartialSuccess(body:) started.
+◇ Test case passing 1 argument body → "{"data":{},"models":[]}" to invalidProviderDirectoriesNeverBecomePartialSuccess(body:) started.
+◇ Test case passing 1 argument body → "{"data":[],"has_more":1}" to invalidProviderDirectoriesNeverBecomePartialSuccess(body:) started.
+◇ Test case passing 1 argument body → "{"data":[{"id":"valid","display_name":42}]}" to invalidProviderDirectoriesNeverBecomePartialSuccess(body:) started.
+◇ Test case passing 1 argument body → "<html>unavailable</html>" to invalidProviderDirectoriesNeverBecomePartialSuccess(body:) started.
+✔ Test invalidProviderDirectoriesNeverBecomePartialSuccess(body:) with 8 test cases passed after 0.001 seconds.
+◇ Test piCurrentAndPinnedSourcesShareTheSameDiscoveredModelNames() started.
+✔ Test piCurrentAndPinnedSourcesShareTheSameDiscoveredModelNames() passed after 0.004 seconds.
+◇ Test repeatedPaginationAndOversizedListsAreRejected() started.
+✔ Test repeatedPaginationAndOversizedListsAreRejected() passed after 0.003 seconds.
+◇ Test emptyApiDirectoryStaysEmptyWhileConfiguredModelsAreLabelledAndSettingsInvalidateIt() started.
+✔ Test emptyApiDirectoryStaysEmptyWhileConfiguredModelsAreLabelledAndSettingsInvalidateIt() passed after 0.007 seconds.
+◇ Test nativeMetadataFailureKeepsTheApiDirectoryAndExposesNoInventedLevels() started.
+✔ Test nativeMetadataFailureKeepsTheApiDirectoryAndExposesNoInventedLevels() passed after 0.005 seconds.
+✔ Suite ModelSourcesTests passed after 2.492 seconds.
+◇ Test case passing 1 argument textOnly → true to nativeClaudeLaunchesUseTheLatestDesktopProxyChoice(textOnly:) started.
+◇ Test case passing 1 argument mode → "encrypted-unfinished" to encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode:) started.
+◇ Test case passing 1 argument mode → "encrypted-resume-error" to encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode:) started.
+✔ Test nativeClaudeLaunchesUseTheLatestDesktopProxyChoice(textOnly:) with 2 test cases passed after 0.809 seconds.
+◇ Test translationKeepsProviderAndModelWithoutWorkTools(transport:effort:) started.
+◇ Test case passing 2 arguments transport → .cli, effort → "default" to translationKeepsProviderAndModelWithoutWorkTools(transport:effort:) started.
+◇ Test case passing 1 argument mode → "encrypted-turn-error" to encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode:) started.
+◇ Test case passing 2 arguments transport → .cli, effort → "medium" to translationKeepsProviderAndModelWithoutWorkTools(transport:effort:) started.
+✔ Test encryptedFailureCarriesNativeReplayEvidenceAndCannotFallBack(mode:) with 9 test cases passed after 2.635 seconds.
+◇ Test mediaConfigurationReachesNewAndResumedAppServer(resumed:) started.
+◇ Test case passing 1 argument resumed → false to mediaConfigurationReachesNewAndResumedAppServer(resumed:) started.
+◇ Test case passing 2 arguments transport → .codexAppServer, effort → "default" to translationKeepsProviderAndModelWithoutWorkTools(transport:effort:) started.
+◇ Test case passing 1 argument resumed → true to mediaConfigurationReachesNewAndResumedAppServer(resumed:) started.
+✔ Test mediaConfigurationReachesNewAndResumedAppServer(resumed:) with 2 test cases passed after 0.436 seconds.
+◇ Test commentaryAndFinalAreSeparateAndCommentaryCannotOverwriteTheAnswer() started.
+◇ Test case passing 2 arguments transport → .codexAppServer, effort → "medium" to translationKeepsProviderAndModelWithoutWorkTools(transport:effort:) started.
+✔ Test translationKeepsProviderAndModelWithoutWorkTools(transport:effort:) with 4 test cases passed after 1.238 seconds.
+◇ Test claudeTranslationUsesExistingLoginWithNoToolsOrCustomization(effort:) started.
+◇ Test case passing 1 argument effort → "default" to claudeTranslationUsesExistingLoginWithNoToolsOrCustomization(effort:) started.
+✔ Test commentaryAndFinalAreSeparateAndCommentaryCannotOverwriteTheAnswer() passed after 0.359 seconds.
+◇ Test nativeActivityKeepsStreamingOutputSearchToolsImagesAndCompaction() started.
+◇ Test case passing 1 argument effort → "high" to claudeTranslationUsesExistingLoginWithNoToolsOrCustomization(effort:) started.
+✔ Test nativeActivityKeepsStreamingOutputSearchToolsImagesAndCompaction() passed after 0.293 seconds.
+◇ Test nativeToolConfigurationSurvivesThreadCreationAndResume(resumed:stage:) started.
+◇ Test case passing 2 arguments resumed → false, stage → .executor to nativeToolConfigurationSurvivesThreadCreationAndResume(resumed:stage:) started.
+✔ Test claudeTranslationUsesExistingLoginWithNoToolsOrCustomization(effort:) with 2 test cases passed after 0.519 seconds.
+◇ Test translationRejectsUnexpectedToolsAndCannotBecomeSuccessful(kind:) started.
+◇ Test case passing 1 argument kind → .claude to translationRejectsUnexpectedToolsAndCannotBecomeSuccessful(kind:) started.
+◇ Test case passing 2 arguments resumed → false, stage → .reviewer to nativeToolConfigurationSurvivesThreadCreationAndResume(resumed:stage:) started.
+◇ Test case passing 2 arguments resumed → true, stage → .executor to nativeToolConfigurationSurvivesThreadCreationAndResume(resumed:stage:) started.
+◇ Test case passing 1 argument kind → .codex to translationRejectsUnexpectedToolsAndCannotBecomeSuccessful(kind:) started.
+◇ Test case passing 2 arguments resumed → true, stage → .reviewer to nativeToolConfigurationSurvivesThreadCreationAndResume(resumed:stage:) started.
+✔ Test translationRejectsUnexpectedToolsAndCannotBecomeSuccessful(kind:) with 2 test cases passed after 0.549 seconds.
+◇ Test translationRefusesOldClientsAndSessionReuseBeforeModelLaunch(kind:) started.
+◇ Test case passing 1 argument kind → .claude to translationRefusesOldClientsAndSessionReuseBeforeModelLaunch(kind:) started.
+✔ Test nativeToolConfigurationSurvivesThreadCreationAndResume(resumed:stage:) with 4 test cases passed after 0.895 seconds.
+◇ Test plansAndLocalImagesReachTheParentWithoutChangingItsAnswer() started.
+◇ Test case passing 1 argument kind → .codex to translationRefusesOldClientsAndSessionReuseBeforeModelLaunch(kind:) started.
+✔ Test plansAndLocalImagesReachTheParentWithoutChangingItsAnswer() passed after 0.294 seconds.
+◇ Test sharedSocketResolutionHonorsTheClientHomeAndExplicitOverride() started.
+✔ Test sharedSocketResolutionHonorsTheClientHomeAndExplicitOverride() passed after 0.001 seconds.
+◇ Test handshakeDoesNotCreateAThreadOrCallAModel() started.
+✔ Test handshakeDoesNotCreateAThreadOrCallAModel() passed after 0.299 seconds.
+◇ Test configurationIsObservedOnMainActorBeforeTheTurnStarts() started.
+✔ Test translationRefusesOldClientsAndSessionReuseBeforeModelLaunch(kind:) with 2 test cases passed after 0.744 seconds.
+◇ Test evaluationUsesAnIndependentEphemeralCLIWithoutNativeDelegation() started.
+✔ Test configurationIsObservedOnMainActorBeforeTheTurnStarts() passed after 0.225 seconds.
+◇ Test rejectedConfigurationCannotStartATurnOrFallBackToCLI() started.
+✔ Test rejectedConfigurationCannotStartATurnOrFallBackToCLI() passed after 0.219 seconds.
+◇ Test nativeEffortIsIdenticalInThreadAndTurn(effort:) started.
+◇ Test case passing 1 argument effort → "default" to nativeEffortIsIdenticalInThreadAndTurn(effort:) started.
+◇ Test case passing 1 argument effort → "none" to nativeEffortIsIdenticalInThreadAndTurn(effort:) started.
+◇ Test case passing 1 argument effort → "low" to nativeEffortIsIdenticalInThreadAndTurn(effort:) started.
+◇ Test case passing 1 argument effort → "medium" to nativeEffortIsIdenticalInThreadAndTurn(effort:) started.
+◇ Test case passing 1 argument effort → "high" to nativeEffortIsIdenticalInThreadAndTurn(effort:) started.
+◇ Test case passing 1 argument effort → "xhigh" to nativeEffortIsIdenticalInThreadAndTurn(effort:) started.
+◇ Test case passing 1 argument effort → "max" to nativeEffortIsIdenticalInThreadAndTurn(effort:) started.
+◇ Test case passing 1 argument effort → "ultra" to nativeEffortIsIdenticalInThreadAndTurn(effort:) started.
+✔ Test nativeEffortIsIdenticalInThreadAndTurn(effort:) with 8 test cases passed after 3.540 seconds.
+◇ Test unconfirmedEffortStopsBeforeTurnAndIsNotAFallbackFailure(mode:) started.
+◇ Test case passing 1 argument mode → "effort-mismatch" to unconfirmedEffortStopsBeforeTurnAndIsNotAFallbackFailure(mode:) started.
+◇ Test case passing 1 argument mode → "effort-missing" to unconfirmedEffortStopsBeforeTurnAndIsNotAFallbackFailure(mode:) started.
+✔ Test unconfirmedEffortStopsBeforeTurnAndIsNotAFallbackFailure(mode:) with 2 test cases passed after 0.585 seconds.
+◇ Test unconfirmedProviderStopsBeforeTurnAndCannotFallBackToCLI(mode:resumed:) started.
+◇ Test case passing 2 arguments mode → "provider-mismatch", resumed → false to unconfirmedProviderStopsBeforeTurnAndCannotFallBackToCLI(mode:resumed:) started.
+◇ Test case passing 2 arguments mode → "provider-mismatch", resumed → true to unconfirmedProviderStopsBeforeTurnAndCannotFallBackToCLI(mode:resumed:) started.
+◇ Test case passing 2 arguments mode → "provider-missing", resumed → false to unconfirmedProviderStopsBeforeTurnAndCannotFallBackToCLI(mode:resumed:) started.
+◇ Test case passing 2 arguments mode → "provider-missing", resumed → true to unconfirmedProviderStopsBeforeTurnAndCannotFallBackToCLI(mode:resumed:) started.
+✔ Test unconfirmedProviderStopsBeforeTurnAndCannotFallBackToCLI(mode:resumed:) with 4 test cases passed after 1.020 seconds.
+◇ Test structuredProviderMismatchCannotFallBackOrReplaceTheThread() started.
+✔ Test structuredProviderMismatchCannotFallBackOrReplaceTheThread() passed after 0.287 seconds.
+◇ Test nativeCatalogIncludesAllPagesWithoutCallingAModel() started.
+✔ Test nativeCatalogIncludesAllPagesWithoutCallingAModel() passed after 0.290 seconds.
+◇ Test contextUsesLastRequestAndOnlyTheReportedWindow(mode:) started.
+◇ Test case passing 1 argument mode → "success" to contextUsesLastRequestAndOnlyTheReportedWindow(mode:) started.
+◇ Test case passing 1 argument mode → "unknown-window" to contextUsesLastRequestAndOnlyTheReportedWindow(mode:) started.
+✔ Test evaluationUsesAnIndependentEphemeralCLIWithoutNativeDelegation() passed after 6.477 seconds.
+◇ Test encryptedRejectionNeedsTerminalEvidenceWithoutTurnActivity(activity:) started.
+◇ Test case passing 1 argument activity → "none" to encryptedRejectionNeedsTerminalEvidenceWithoutTurnActivity(activity:) started.
+◇ Test case passing 1 argument mode → "invalid-window" to contextUsesLastRequestAndOnlyTheReportedWindow(mode:) started.
+◇ Test case passing 1 argument activity → "warning" to encryptedRejectionNeedsTerminalEvidenceWithoutTurnActivity(activity:) started.
+✔ Test contextUsesLastRequestAndOnlyTheReportedWindow(mode:) with 3 test cases passed after 0.825 seconds.
+◇ Test newAndResumedTurnsFilterIDsAndOnlyCountCurrentUsage() started.
+◇ Test case passing 1 argument activity → "tool" to encryptedRejectionNeedsTerminalEvidenceWithoutTurnActivity(activity:) started.
+◇ Test case passing 1 argument activity → "answer" to encryptedRejectionNeedsTerminalEvidenceWithoutTurnActivity(activity:) started.
+✔ Test newAndResumedTurnsFilterIDsAndOnlyCountCurrentUsage() passed after 0.443 seconds.
+◇ Test subagentEventsStayInTheirParentTurnAndPreserveTheFinalAnswer(resumed:) started.
+◇ Test case passing 1 argument resumed → false to subagentEventsStayInTheirParentTurnAndPreserveTheFinalAnswer(resumed:) started.
+◇ Test case passing 1 argument activity → "reasoning" to encryptedRejectionNeedsTerminalEvidenceWithoutTurnActivity(activity:) started.
+◇ Test case passing 1 argument resumed → true to subagentEventsStayInTheirParentTurnAndPreserveTheFinalAnswer(resumed:) started.
+✔ Test subagentEventsStayInTheirParentTurnAndPreserveTheFinalAnswer(resumed:) with 2 test cases passed after 0.509 seconds.
+◇ Test aFinishedSubagentDoesNotCompleteADisconnectedParent() started.
+◇ Test case passing 1 argument activity → "unknown" to encryptedRejectionNeedsTerminalEvidenceWithoutTurnActivity(activity:) started.
+✔ Test aFinishedSubagentDoesNotCompleteADisconnectedParent() passed after 0.293 seconds.
+◇ Test onlyPreTurnFailuresAllowTheCLIFallback() started.
+◇ Test case passing 1 argument activity → "unfinished" to encryptedRejectionNeedsTerminalEvidenceWithoutTurnActivity(activity:) started.
+✔ Test encryptedRejectionNeedsTerminalEvidenceWithoutTurnActivity(activity:) with 7 test cases passed after 2.111 seconds.
+◇ Test mediaInjectionHonorsTheExplicitAllowlistAndResume(resumed:limited:) started.
+◇ Test case passing 2 arguments resumed → false, limited → false to mediaInjectionHonorsTheExplicitAllowlistAndResume(resumed:limited:) started.
+✔ Test onlyPreTurnFailuresAllowTheCLIFallback() passed after 0.591 seconds.
+◇ Test aQuestionInterruptsTheTurnAndReturnsToTheUser() started.
+◇ Test case passing 2 arguments resumed → false, limited → true to mediaInjectionHonorsTheExplicitAllowlistAndResume(resumed:limited:) started.
+◇ Test case passing 2 arguments resumed → true, limited → false to mediaInjectionHonorsTheExplicitAllowlistAndResume(resumed:limited:) started.
+✔ Test aQuestionInterruptsTheTurnAndReturnsToTheUser() passed after 0.598 seconds.
+◇ Test extraPermissionsAreDeclined() started.
+◇ Test case passing 2 arguments resumed → true, limited → true to mediaInjectionHonorsTheExplicitAllowlistAndResume(resumed:limited:) started.
+✔ Test extraPermissionsAreDeclined() passed after 0.294 seconds.
+◇ Test disconnectedSharedTurnsAndBusyThreadsStayUnconfirmed() started.
+✔ Test mediaInjectionHonorsTheExplicitAllowlistAndResume(resumed:limited:) with 4 test cases passed after 1.189 seconds.
+◇ Test pageOnlyBrowserDoesNotAdvertiseAnUnavailableRequiredMediaServer(resumed:) started.
+◇ Test case passing 1 argument resumed → false to pageOnlyBrowserDoesNotAdvertiseAnUnavailableRequiredMediaServer(resumed:) started.
+◇ Test case passing 1 argument resumed → true to pageOnlyBrowserDoesNotAdvertiseAnUnavailableRequiredMediaServer(resumed:) started.
+✔ Test disconnectedSharedTurnsAndBusyThreadsStayUnconfirmed() passed after 0.522 seconds.
+◇ Test gracefulTimeoutKeepsItsTimeoutReason() started.
+✔ Test pageOnlyBrowserDoesNotAdvertiseAnUnavailableRequiredMediaServer(resumed:) with 2 test cases passed after 0.558 seconds.
+◇ Test nativeToolsAreEnabledWithoutReenablingUnrelatedMCP(resumed:stage:) started.
+◇ Test case passing 2 arguments resumed → false, stage → .executor to nativeToolsAreEnabledWithoutReenablingUnrelatedMCP(resumed:stage:) started.
+◇ Test case passing 2 arguments resumed → false, stage → .reviewer to nativeToolsAreEnabledWithoutReenablingUnrelatedMCP(resumed:stage:) started.
+◇ Test case passing 2 arguments resumed → true, stage → .executor to nativeToolsAreEnabledWithoutReenablingUnrelatedMCP(resumed:stage:) started.
+◇ Test case passing 2 arguments resumed → true, stage → .reviewer to nativeToolsAreEnabledWithoutReenablingUnrelatedMCP(resumed:stage:) started.
+✔ Test nativeToolsAreEnabledWithoutReenablingUnrelatedMCP(resumed:stage:) with 4 test cases passed after 1.145 seconds.
+◇ Test roleResourcesCannotOverrideParentConfiguration() started.
+✔ Test roleResourcesCannotOverrideParentConfiguration() passed after 0.001 seconds.
+◇ Test missingRoleResourcesFailBeforeARequestCanRun() started.
+✔ Test missingRoleResourcesFailBeforeARequestCanRun() passed after 0.001 seconds.
+◇ Test reconnectDiagnosticsDoNotDiscardACompletedReply() started.
+✔ Test gracefulTimeoutKeepsItsTimeoutReason() passed after 1.509 seconds.
+◇ Test cancellationDrainsProtocolAndClosesThePeer() started.
+✔ Test reconnectDiagnosticsDoNotDiscardACompletedReply() passed after 0.271 seconds.
+◇ Test reconnectDoesNotHideActualFailure(mode:) started.
+◇ Test case passing 1 argument mode → "unfinished" to reconnectDoesNotHideActualFailure(mode:) started.
+✔ Test cancellationDrainsProtocolAndClosesThePeer() passed after 0.236 seconds.
+◇ Test closedPeerCannotLeaveTheInputWriterWaiting() started.
+✔ Test closedPeerCannotLeaveTheInputWriterWaiting() passed after 0.016 seconds.
+✔ Suite RelayCodexTests passed after 18.191 seconds.
+◇ Test case passing 1 argument mode → "failed" to reconnectDoesNotHideActualFailure(mode:) started.
+◇ Test case passing 1 argument mode → "exit" to reconnectDoesNotHideActualFailure(mode:) started.
+◇ Test case passing 1 argument mode → "invalid-usage" to reconnectDoesNotHideActualFailure(mode:) started.
+✔ Test reconnectDoesNotHideActualFailure(mode:) with 4 test cases passed after 1.122 seconds.
+◇ Test nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "default", resumed → false to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "default", resumed → true to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "none", resumed → false to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "none", resumed → true to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "low", resumed → false to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "low", resumed → true to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "medium", resumed → false to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "medium", resumed → true to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "high", resumed → false to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "high", resumed → true to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "xhigh", resumed → false to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "xhigh", resumed → true to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "max", resumed → false to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "max", resumed → true to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "ultra", resumed → false to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+◇ Test case passing 2 arguments effort → "ultra", resumed → true to nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) started.
+✔ Test nativeEffortSurvivesNewAndResumedCLIArguments(effort:resumed:) with 16 test cases passed after 5.231 seconds.
+◇ Test confirmedProviderSurvivesCLIResumeWithoutReplacingTheThread(provider:) started.
+◇ Test case passing 1 argument provider → "openai" to confirmedProviderSurvivesCLIResumeWithoutReplacingTheThread(provider:) started.
+◇ Test case passing 1 argument provider → "custom" to confirmedProviderSurvivesCLIResumeWithoutReplacingTheThread(provider:) started.
+✔ Test confirmedProviderSurvivesCLIResumeWithoutReplacingTheThread(provider:) with 2 test cases passed after 0.606 seconds.
+◇ Test desktopResumePinsDedicatedServerOnlyWhenFallbackAllows(currentProvider:fallback:) started.
+◇ Test case passing 2 arguments currentProvider → "openai", fallback → false to desktopResumePinsDedicatedServerOnlyWhenFallbackAllows(currentProvider:fallback:) started.
+◇ Test case passing 2 arguments currentProvider → "openai", fallback → true to desktopResumePinsDedicatedServerOnlyWhenFallbackAllows(currentProvider:fallback:) started.
+◇ Test case passing 2 arguments currentProvider → "custom", fallback → false to desktopResumePinsDedicatedServerOnlyWhenFallbackAllows(currentProvider:fallback:) started.
+◇ Test case passing 2 arguments currentProvider → "custom", fallback → true to desktopResumePinsDedicatedServerOnlyWhenFallbackAllows(currentProvider:fallback:) started.
+✔ Test desktopResumePinsDedicatedServerOnlyWhenFallbackAllows(currentProvider:fallback:) with 4 test cases passed after 1.311 seconds.
+◇ Test unadvertisedEffortCannotReachCLIExecution() started.
+✔ Test unadvertisedEffortCannotReachCLIExecution() passed after 0.232 seconds.
+◇ Test disabledEmployeeCannotLaunchWithAnEnabledSnapshot() started.
+✔ Test disabledEmployeeCannotLaunchWithAnEnabledSnapshot() passed after 0.268 seconds.
+◇ Test writableDirectoriesSurviveNewAndResumedCalls(resumed:) started.
+◇ Test case passing 1 argument resumed → false to writableDirectoriesSurviveNewAndResumedCalls(resumed:) started.
+◇ Test case passing 1 argument resumed → true to writableDirectoriesSurviveNewAndResumedCalls(resumed:) started.
+✔ Test writableDirectoriesSurviveNewAndResumedCalls(resumed:) with 2 test cases passed after 0.552 seconds.
+◇ Test readOnlyStagesNeverGainExtraWriteAccess(stage:) started.
+◇ Test case passing 1 argument stage → .planner to readOnlyStagesNeverGainExtraWriteAccess(stage:) started.
+◇ Test case passing 1 argument stage → .tester to readOnlyStagesNeverGainExtraWriteAccess(stage:) started.
+◇ Test case passing 1 argument stage → .reviewer to readOnlyStagesNeverGainExtraWriteAccess(stage:) started.
+✔ Test readOnlyStagesNeverGainExtraWriteAccess(stage:) with 3 test cases passed after 0.816 seconds.
+◇ Test startupFailuresKeepTheirDiagnostics(command:diagnostic:) started.
+◇ Test case passing 2 arguments command → "mcp", diagnostic → "Error loading config.toml: invalid type: string, expected a sequence
+in `sandbox_workspace_write.writable_roots`" to startupFailuresKeepTheirDiagnostics(command:diagnostic:) started.
+◇ Test case passing 2 arguments command → "mcp", diagnostic → "Error: failed to load bootstrap configuration
+
+Caused by:
+    invalid type: string, expected a sequence
+    in `sandbox_workspace_write.writable_roots`" to startupFailuresKeepTheirDiagnostics(command:diagnostic:) started.
+◇ Test case passing 2 arguments command → "exec", diagnostic → "Error loading config.toml: invalid type: string, expected a sequence
+in `sandbox_workspace_write.writable_roots`" to startupFailuresKeepTheirDiagnostics(command:diagnostic:) started.
+◇ Test case passing 2 arguments command → "exec", diagnostic → "Error: failed to load bootstrap configuration
+
+Caused by:
+    invalid type: string, expected a sequence
+    in `sandbox_workspace_write.writable_roots`" to startupFailuresKeepTheirDiagnostics(command:diagnostic:) started.
+✔ Test startupFailuresKeepTheirDiagnostics(command:diagnostic:) with 4 test cases passed after 1.017 seconds.
+◇ Test invalidMCPDiscoveryStopsBeforeExecution(output:) started.
+◇ Test case passing 1 argument output → "not json" to invalidMCPDiscoveryStopsBeforeExecution(output:) started.
+◇ Test case passing 1 argument output → "{"unexpected":true}" to invalidMCPDiscoveryStopsBeforeExecution(output:) started.
+✔ Test invalidMCPDiscoveryStopsBeforeExecution(output:) with 2 test cases passed after 0.466 seconds.
+◇ Test anErrorAfterTheThreadStartsKeepsItsExecutionFailure() started.
+✔ Test anErrorAfterTheThreadStartsKeepsItsExecutionFailure() passed after 0.272 seconds.
+◇ Test configurationFailurePausesOnceAndResumesTheSavedStep() started.
+✔ Test configurationFailurePausesOnceAndResumesTheSavedStep() passed after 0.156 seconds.
+✔ Suite "Codex CLI permissions and startup" passed after 30.003 seconds.
+✘ Test run with 96 tests in 4 suites failed after 30.003 seconds with 1 issue.
+Note: Some test targets reported failures:
+  - RelayCoreTests (Swift Testing)

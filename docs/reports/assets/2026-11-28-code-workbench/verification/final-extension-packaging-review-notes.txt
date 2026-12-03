@@ -1,0 +1,24 @@
+扩展与打包改动独立复核
+
+复核范围为 resources/code-workbench-extension/extension.cjs、
+scripts/code-workbench/runtime-manifest.cjs、config/electron-builder.config.cjs，
+并交叉检查后端 openFolder 接收路径与对应回归测试。未修改这些生产文件。
+源码摘要记录在 final-extension-packaging-review.result.json。本记录是代码审阅结论，
+不能替代最终签名包的资源核验或完整应用操作验收。
+
+未发现本次 Open Folder 修复的阻断缺陷。扩展覆盖原生 File: Open Folder 命令，
+在目录选择前后分别读取当前文本、notebook 与自定义编辑器脏状态。取消选择不发送请求；
+桥不可用明确报错。选定后先报告状态再发送认证桥消息，不主动卸载工作台。
+
+后端仍要求认证连接、精确旧根、合法绝对新路径、当前会话对象、ready 和 dirtyCount=0。
+切换前的 fresh assertClean 没有放宽；未知状态不能当作无草稿。同 ID 恢复后的旧会话
+回调也不能请求换根。其他 vscode.openFolder／新窗口等入口继续受导航 guard 拒绝，
+不能把这项实现表述为接管所有上游 API 的换目录入口。
+
+运行时根 node_modules 已有独立 extraResources 入口，沿用现有 orcad 打包方式。
+afterPack 在签名前检查原始运行时中的每个普通文件及符号链接：文件摘要必须相同，
+链接必须保留类型和目标；缺失或变更明确抛错。签名完成后应单独核验签名区归一化
+后的原始 payload，不能将签后 Mach-O 直接与下载归档内的文件摘要等同。
+
+既有回归测试覆盖打开目录前后出现草稿、取消选择、真实路径越界、文件缺失、
+payload 改写及链接替换。最终应用 E2E 和包级核验由独立 final-package-* 证据给出。

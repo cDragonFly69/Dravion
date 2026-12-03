@@ -1,0 +1,190 @@
+--- a/apps/desktop-client/renderer/EmployeeActivity.tsx
++++ b/apps/desktop-client/renderer/EmployeeActivity.tsx
+@@ -1,45 +1,16 @@
+-import { useState, type ReactNode } from "react";
+-import { ArrowUpRight } from "lucide-react";
+-import { openThread, useStore } from "@/state/store";
++import type { ReactNode } from "react";
+ import { employeeActivity } from "../shared/employee-activity";
+ import { useDesktopSnapshot } from "./api";
+-import { EmployeeDialog } from "./EmployeeDialog";
+-import { EmployeeAccountQuota } from "./EmployeeAccountQuota";
+ 
+ export function EmployeeActivity({ employeeID, children, compact = false }: { employeeID: string; children?: ReactNode; compact?: boolean }) {
+   const { snapshot, error } = useDesktopSnapshot();
+-  const { state, dispatch } = useStore();
+-  const [open, setOpen] = useState(false);
+   if (!snapshot) return <>{error ? <span title={error}>状态连接中断</span> : children}</>;
+   const activity = employeeActivity(snapshot, employeeID);
+-  const work = activity.active.length ? activity.active : activity.recent ? [activity.recent] : [];
+   const stateLabel = error ? "状态连接中断" : activity.label;
+-  return <>
+-    <button type="button" className={compact ? "dv-employee-status-trigger" : "dv-employee-status-line"}
+-      data-employee-state={error ? "disconnected" : activity.state} data-employee-status={employeeID}
+-      aria-label={`查看${activity.name}的工作与额度`} aria-haspopup="dialog" aria-expanded={open}
+-      title={error || `${activity.label} · ${activity.latest}；点击查看工作与额度`}
+-      onClick={event => { event.stopPropagation(); setOpen(true); }}>
+-      <i aria-hidden="true" /><span>{stateLabel}{!compact && ` · ${activity.latest}`}</span>
+-      {activity.active.length > 1 && <small>{activity.active.length}</small>}
+-    </button>
+-    {open && <EmployeeDialog title={`${activity.name}的工作与额度`} close={() => setOpen(false)}>
+-      <div className="dv-employee-dialog-content">
+-        {error && <p role="alert" className="dv-employee-error">{error} 以下为最后收到的状态。</p>}
+-        <div className="dv-employee-work-heading"><h3>{activity.active.length ? "当前工作" : "最近工作"}</h3><span>{stateLabel}</span></div>
+-        {work.length === 0 && <p className="dv-employee-muted">暂无进行中的工作。</p>}
+-        <div className="dv-employee-work-list">{work.map(item => {
+-          const available = [...state.bots, ...state.groups].some(owner => owner.threadId === item.threadID || owner.tasks?.some(task => task.threadId === item.threadID));
+-          return <article key={item.id} data-employee-work={item.id}>
+-            <div><span data-employee-state={item.state}>{item.label}</span><time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time></div>
+-            <h4>{item.title}</h4><p>{item.latest}</p>
+-            <button type="button" disabled={!available} onClick={() => {
+-              openThread(dispatch, { botId: employeeID, threadId: item.threadID }, state, true); setOpen(false);
+-            }}>{available ? "打开工作会话" : "该会话不在当前列表"}<ArrowUpRight size={14} aria-hidden="true" /></button>
+-          </article>;
+-        })}</div>
+-        <EmployeeAccountQuota snapshot={snapshot} employeeID={employeeID} inline />
+-      </div>
+-    </EmployeeDialog>}
+-  </>;
++  return <span className={compact ? "dv-employee-status-compact" : "dv-employee-status-line"}
++    data-employee-state={error ? "disconnected" : activity.state} data-employee-status={employeeID}
++    title={error || `${activity.label} · ${activity.latest}`}>
++    <i aria-hidden="true" /><span>{stateLabel}{!compact && ` · ${activity.latest}`}</span>
++    {activity.active.length > 1 && <small>{activity.active.length}</small>}
++  </span>;
+ }
+--- a/apps/desktop-client/renderer/employee-workbench.css
++++ b/apps/desktop-client/renderer/employee-workbench.css
+@@ -1,4 +1,4 @@
+-.dv-employee-status-line, .dv-employee-status-trigger { display:inline-flex; align-items:center; gap:6px; min-width:0; text-align:left; color:var(--color-ink-secondary); cursor:pointer; }
++.dv-employee-status-line, .dv-employee-status-compact { display:inline-flex; align-items:center; gap:6px; min-width:0; text-align:left; color:var(--color-ink-secondary); }
+ [data-chathead-row]:has([data-employee-workbench]) { display:flex; flex-wrap:wrap; gap:8px 12px; }
+ [data-chathead-row]:has([data-employee-workbench]) > [data-chathead-identity] { flex:1 1 180px; max-width:100%; justify-self:auto; }
+ [data-chathead-row]:has([data-employee-workbench]) > [data-chathead-controls] { flex:0 1 auto; flex-wrap:nowrap; justify-content:flex-end; min-width:0; max-width:100%; margin-left:auto; gap:4px; }
+@@ -6,9 +6,8 @@
+ @container chathead (max-width:46rem) { [data-employee-workbench] .dv-conversation-trigger[aria-label="新建会话"] > span { display:none; } }
+ .dv-employee-status-line { width:100%; font-size:12px; line-height:18px; }
+ .dv-employee-status-line > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+-.dv-employee-status-line:hover, .dv-employee-status-trigger:hover { color:var(--color-ink); }
+-.dv-employee-status-line i, .dv-employee-status-trigger i { width:5px; height:5px; border-radius:50%; background:currentColor; flex-shrink:0; }
+-.dv-employee-status-trigger { height:28px; padding:0 9px; border:1px solid color-mix(in srgb,var(--color-hairline) 40%,transparent); border-radius:8px; font-size:12px; white-space:nowrap; }
++.dv-employee-status-line i, .dv-employee-status-compact i { width:5px; height:5px; border-radius:50%; background:currentColor; flex-shrink:0; }
++.dv-employee-status-compact { height:28px; padding:0 9px; font-size:12px; white-space:nowrap; }
+ [data-employee-state="running"] > i { background:var(--color-success); }
+ [data-employee-state="waiting"], [data-employee-state="unconfirmed"], [data-employee-state="disconnected"] { color:var(--color-warning); }
+ .dv-employee-dialog { margin:auto; width:min(480px,calc(100vw - 32px)); max-width:none; max-height:calc(100dvh - 40px); padding:0; border:1px solid var(--color-hairline); border-radius:16px; background:var(--color-panel); color:var(--color-ink); box-shadow:0 24px 80px #0003; font-family:inherit; font-size:13px; line-height:1.6; overflow:hidden; }
+@@ -23,15 +22,9 @@
+ .dv-employee-work-heading { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+ .dv-employee-work-heading h3 { font-weight:600; }
+ .dv-employee-work-heading > span, .dv-employee-muted { color:var(--color-ink-secondary); font-size:12px; }
+-.dv-employee-work-list { display:grid; gap:10px; margin-bottom:22px; }
+-.dv-employee-work-list article { padding:14px; border:1px solid var(--color-hairline); border-radius:10px; }
+-.dv-employee-work-list article > div { display:flex; justify-content:space-between; font-size:11px; color:var(--color-ink-secondary); }
+-.dv-employee-work-list h4 { margin-top:8px; font-size:13px; font-weight:500; overflow-wrap:anywhere; }
+-.dv-employee-work-list p { margin-top:4px; color:var(--color-ink-secondary); font-size:12px; overflow-wrap:anywhere; }
+-.dv-employee-work-list button { display:flex; align-items:center; gap:4px; margin-top:12px; font-size:12px; cursor:pointer; }
+ .dv-employee-dialog button:disabled { opacity:.5; cursor:default; }
+ .dv-employee-error { margin-bottom:12px; color:var(--color-danger,var(--color-warning)); font-size:12px; overflow-wrap:anywhere; }
+-.dv-employee-dialog button:focus-visible, .dv-employee-status-line:focus-visible, .dv-employee-status-trigger:focus-visible { outline:2px solid var(--color-ink-secondary); outline-offset:3px; }
++.dv-employee-dialog button:focus-visible { outline:2px solid var(--color-ink-secondary); outline-offset:3px; }
+ .dv-handoff-intro { margin-bottom:18px; color:var(--color-ink-secondary); }
+ .dv-handoff-columns { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:24px; align-items:start; }
+ .dv-handoff-messages { min-width:0; }
+@@ -60,5 +53,5 @@
+ .dv-connection-quota-binding label { display:flex; align-items:center; gap:10px; min-width:0; font-size:12px; }
+ .dv-connection-quota-binding select { max-width:240px; min-width:140px; padding:5px 9px; border:1px solid var(--color-hairline); border-radius:7px; background:var(--color-panel); color:var(--color-ink); }
+ .dv-connection-quota-binding p { flex-basis:100%; color:var(--color-ink-secondary); font-size:11px; }
+-@media(max-width:800px) { .dv-employee-status-trigger { padding:0 7px; } .dv-employee-dialog > header, .dv-employee-dialog-content { padding:16px; } }
++@media(max-width:800px) { .dv-employee-status-compact { padding:0 7px; } .dv-employee-dialog > header, .dv-employee-dialog-content { padding:16px; } }
+ @media(max-width:600px) { .dv-handoff-columns { grid-template-columns:1fr; } .dv-handoff-target { position:static; } .dv-handoff-footer { padding:14px 16px; } }
+--- a/apps/desktop-client/scripts/smoke-sidebar-account.mjs
++++ b/apps/desktop-client/scripts/smoke-sidebar-account.mjs
+@@ -9,7 +9,8 @@
+   assert.equal(initial.authority, "workspace");
+   const sampleID = "11111111-1111-4111-8111-111111111111";
+   await page.route("**/api/dravion/snapshot", async route => {
+-    const response = await route.fetch(), body = await response.json();
++    // Keep this read-only UI sample on the authenticated fixture snapshot.
++    const body = structuredClone(initial);
+     if (body.claudeAccounts && !body.claudeAccounts.accounts.length) {
+       const base = { id: sampleID, name: "日常账号", hostID: "visual-fixture", configDir: "/fixture/claude/daily", binaryPath: "synthetic-cli",
+         configRevision: 1, identityRevision: 1, identityLabel: "daily@example.invalid", identitySource: "cli-email",
+@@ -18,7 +19,13 @@
+       body.claudeAccounts.accounts = [base, { ...base, id: "22222222-2222-4222-8222-222222222222", name: "审查账号",
+         identityLabel: "review@example.invalid", configDir: "/fixture/claude/review", status: "paused", auth: "signed_out", plan: "unknown", planSource: "unknown" }];
+     }
+-    await route.fulfill({ response, json: body });
++    body.assignments = [...body.assignments.filter(work => work.ownerID !== "engineer"), {
++      id: "status-preview", ownerID: "engineer", channelID: "dm:engineer", threadID: "status-preview-session", instruction: "检查界面交互",
++      requestMessageID: "status-preview-request", attempts: 1, state: "completed", callState: "idle",
++      createdAt: "2026-11-21T08:00:00Z", updatedAt: "2026-11-21T08:01:00Z",
++      result: { execution: "ended", completionPolicy: "turn", businessResult: { state: "not_reported" }, receipt: "none", verification: "not_requested" },
++    }];
++    await route.fulfill({ json: body });
+   });
+   const checks = [], geometry = [];
+   const trigger = page.locator('[data-dravion-sidebar-footer] button[aria-haspopup="menu"]:visible');
+@@ -46,9 +53,25 @@
+   await closePanel();
+   checks.push("账号行展示真实本地显示名与工作区状态，不猜测套餐；独立桌面组件按钮可打开原页面");
+   assert.equal(await page.locator('[data-sidebar-connection], [data-sidebar-version], [data-rail-id="settings"]').count(), 0);
+-  await page.locator('[data-sidebar-bot-row="engineer"]').click();
++  const status = page.locator('[data-sidebar-bot-row="engineer"] [data-employee-status="engineer"]');
++  try {
++    await status.getByText("空闲 · 本轮结束 · 检查界面交互", { exact: true }).waitFor();
++  } catch (error) {
++    await writeFile(join(output, "status-error.json"), JSON.stringify(await page.locator('[data-sidebar-bot-row="engineer"]').evaluateAll(nodes =>
++      nodes.map(node => ({ text: node.textContent, title: node.querySelector('[data-employee-status]')?.getAttribute('title') }))), null, 2));
++    throw error;
++  }
++  await status.click();
+   const composer = page.locator('[data-composer-row] textarea');
+   await composer.fill("保留这条未发送的草稿");
++  const compactStatus = page.locator('[data-employee-workbench] [data-employee-status="engineer"]');
++  await compactStatus.click();
++  assert.equal(await page.getByRole("dialog").count(), 0);
++  for (const label of [status, compactStatus]) {
++    assert.equal(await label.evaluate(node => node.matches('button, [role="button"], [tabindex], [aria-haspopup]')), false);
++    assert.ok(!(await label.getAttribute("title")).includes("点击查看"));
++  }
++  checks.push("点击本轮结束文字进入员工聊天，顶部状态仅作展示，两处均不弹出工作与额度窗口");
+   await capture("workspace-light.png");
+   await openAccountMenu(page);
+   const keys = await menu.locator('[role="menuitem"]').evaluateAll(nodes => nodes.map(node => node.dataset.menuKey));
+@@ -136,6 +159,7 @@
+   await capture("account-menu-compact.png"); await page.keyboard.press("Escape");
+   checks.push("900×640 主菜单与子菜单不出窗口，折叠侧栏和重载仍可打开同一账号菜单");
+   await writeFile(join(output, "account-checks.json"), JSON.stringify({ fixture: true, usedRealModel: false,
+-    accountRows: "Synthetic renderer projection; login and account commands remain disabled.", checks, geometry }, null, 2) + "\n");
++    accountRows: "Synthetic renderer projection; login and account commands remain disabled.",
++    employeeStatus: "Synthetic completed assignment in the renderer projection; no model or work command is sent.", checks, geometry }, null, 2) + "\n");
+   return checks;
+ }
+--- a/apps/desktop-client/scripts/smoke-employee-workbench.mjs
++++ b/apps/desktop-client/scripts/smoke-employee-workbench.mjs
+@@ -51,12 +51,11 @@
+   const status = page.locator('[data-sidebar-bot-row="engineer"] [data-employee-status="engineer"]');
+   await until(() => status.getAttribute("data-employee-state"), state => state === "running", "员工侧栏显示真实运行状态");
+   await status.click();
+-  const activity = page.getByRole("dialog", { name: /的工作与额度$/ });
+-  await activity.getByRole("button", { name: "打开工作会话", exact: true }).first().click();
++  assert.equal(await page.getByRole("dialog", { name: /的工作与额度$/ }).count(), 0);
+   await until(projected, value => value.bots.find(bot => bot.id === "engineer")?.threadId === "dm:engineer", "定位原工作会话");
+   await page.locator('[data-composer-stop]').first().click();
+   await until(snapshot, raw => !raw.assignments.some(work => work.callState === "running"), "停止隔离等待调用");
+-  checks.push("侧栏使用实际调用状态；从另一员工打开工作卡可回到原会话并停止原调用");
++  checks.push("侧栏使用实际调用状态；点击状态文字直接进入员工聊天，不弹窗，并可停止原调用");
+   const raw = await snapshot();
+   const selectedID = raw.messages["dm:engineer"].find(message => message.text === chosen).id;
+   const countBefore = raw.assignments.length;
+@@ -70,8 +69,8 @@
+   };
+   await appearance("浅色");
+   await page.locator('[data-sidebar-bot-row="engineer"] [data-employee-status="engineer"]').click();
+-  await page.screenshot({ path: join(output, "employee-status-quota-light.png"), animations: "disabled" });
+-  await page.keyboard.press("Escape");
++  assert.equal(await page.getByRole("dialog", { name: /的工作与额度$/ }).count(), 0);
++  await page.screenshot({ path: join(output, "employee-status-light.png"), animations: "disabled" });
+   await prepare();
+   await page.screenshot({ path: join(output, "employee-handoff-selection-light.png"), animations: "disabled" });
+   await handoff.getByRole("button", { name: "预览交接内容", exact: true }).click();

@@ -1,0 +1,42 @@
+自动化日历“未接入”修复 — 验证记录
+日期：2026-11-12
+
+一、现象与定位
+现象：自动化页切到“日历”，顶部出现红字“这个入口尚未接入 Dravion。”。
+定位：third_party/openmausbot-ui/src/components/automations/AutomationsCalendar.tsx 第 43 行
+      api("/api/calendar-calls") 失败并把 message 显示在头部；
+      apps/desktop-client/host/server.ts 没有该路由，落到兜底
+      throw new HostError("这个入口尚未接入 Dravion。", 501, "NOT_IMPLEMENTED")。
+
+二、改动
+1) apps/desktop-client/host/server.ts
+   - READ_ONLY_PATHS 增加 "/api/calendar-calls"。
+   - 路由增加：if (path === "/api/calendar-calls") { json(response, { calls: [] }); return; }
+2) apps/desktop-client/test/server.test.ts
+   - 新增 it("answers the automation calendar's call list with an empty set")，断言 GET 返回 { calls: [] }。
+   - 参数化拒绝列表增加 ["/api/calendar-calls", "POST", 405]。
+
+三、命令与结果
+cd /Users/dragonfly/codeproject/Dravion
+
+npx vitest run apps/desktop-client/test/server.test.ts
+  Test Files  1 passed (1)
+  Tests  66 passed (66)
+  （该文件另有既有的 write EPIPE 未处理错误提示，本轮未出现）
+
+npm run typecheck
+  tsc -b 通过。
+
+npm run check:boundaries
+  boundaries ok (2 packs checked)
+
+npm run check:licenses
+  licenses ok (51 registered sources, 3 restricted, 3 authorized)
+
+npm test
+  Test Files  55 passed (55)
+  Tests  593 passed (593)
+
+四、遗留
+- 日历内容仍为空：例行任务与通话都不由 Dravion 宿主提供。
+- 日历内新建日程/通话会请求写接口，宿主按只读返回 405，界面显示“该入口不支持此操作”。

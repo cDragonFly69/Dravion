@@ -1,0 +1,125 @@
+diff --git a/src/main/native-chat/transcript-decoding/transcript-record-blocks.test.ts b/src/main/native-chat/transcript-decoding/transcript-record-blocks.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/main/native-chat/transcript-decoding/transcript-record-blocks.test.ts
+@@ -0,0 +1,26 @@
++import { describe, expect, it } from 'vitest'
++import { claudeContentBlocks } from './transcript-record-blocks'
++
++describe('claudeContentBlocks', () => {
++  it('keeps text indentation and tool output edges, dropping text edge blank lines', () => {
++    expect(
++      claudeContentBlocks([
++        { type: 'text', text: '\n \n    indented()\n' },
++        { type: 'thinking', thinking: '\tplan\n\n' },
++        { type: 'text', text: ' \n\t ' },
++        {
++          type: 'tool_result',
++          tool_use_id: 'read',
++          content: [
++            { type: 'text', text: '  1\tx\n' },
++            { type: 'text', text: '  2\ty' }
++          ]
++        }
++      ])
++    ).toEqual([
++      { type: 'text', text: '    indented()' },
++      { type: 'text', text: '\tplan' },
++      { type: 'tool-result', callId: 'read', output: '  1\tx\n  2\ty' }
++    ])
++  })
++})
+diff --git a/src/main/native-chat/transcript-decoding/transcript-record-blocks.ts b/src/main/native-chat/transcript-decoding/transcript-record-blocks.ts
+--- a/src/main/native-chat/transcript-decoding/transcript-record-blocks.ts
++++ b/src/main/native-chat/transcript-decoding/transcript-record-blocks.ts
+@@ -12,14 +12,31 @@ import {
+   claudeToolResultFailed
+ } from '../../../shared/agent-hook-listener/providers/claude/transcripts/claude-tool-content'
+ 
++/** Content whitespace is meaningful to Markdown and copied tool output. */
++function contentString(value: unknown): string | null {
++  return typeof value === 'string' && value.trim() ? value : null
++}
++
++/** Keeps a text block's first-line indent; its edge blank lines would land in copied text. */
++function blockText(value: unknown): string | null {
++  if (typeof value !== 'string') {
++    return null
++  }
++  const lead = value.length - value.trimStart().length
++  if (lead === value.length) {
++    return null
++  }
++  return (lead ? value.slice(value.lastIndexOf('\n', lead) + 1) : value).trimEnd()
++}
++
+ export function toolResultOutput(value: unknown): string {
+   if (typeof value === 'string') {
+     return value
+   }
+   if (!Array.isArray(value)) {
+     const record = asRecord(value)
+     if (record) {
+-      const text = extractString(record.text) ?? extractString(record.content)
++      const text = contentString(record.text) ?? contentString(record.content)
+       if (text) {
+         return text
+       }
+@@ -33,12 +50,13 @@ export function toolResultOutput(value: unknown): string {
+       continue
+     }
+     const record = asRecord(item)
+-    const text = extractString(record?.text) ?? extractString(record?.content)
++    const text = contentString(record?.text) ?? contentString(record?.content)
+     if (text) {
+       parts.push(text)
+     }
+   }
+-  return parts.join('\n')
++  // A part's own final newline already separates it from the next.
++  return parts.map((part, i) => (i && !parts[i - 1].endsWith('\n') ? `\n${part}` : part)).join('')
+ }
+ 
+ export function claudeContentBlocks(content: unknown): NativeChatBlock[] {
+@@ -72,12 +90,12 @@ export function claudeContentBlocks(content: unknown): NativeChatBlock[] {
+ function claudeContentBlock(record: Record<string, unknown>): NativeChatBlock | null {
+   switch (record.type) {
+     case 'text': {
+-      const text = extractString(record.text)
++      const text = blockText(record.text)
+       return text ? { type: 'text', text } : null
+     }
+     case 'thinking': {
+       // Reasoning uses text blocks; message role carries its classification.
+-      const text = extractString(record.thinking) ?? extractString(record.text)
++      const text = blockText(record.thinking) ?? blockText(record.text)
+       return text ? { type: 'text', text } : null
+     }
+     case 'tool_use': {
+diff --git a/src/shared/native-chat/tools/native-chat-tool-line-view.test.ts b/src/shared/native-chat/tools/native-chat-tool-line-view.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/shared/native-chat/tools/native-chat-tool-line-view.test.ts
+@@ -0,0 +1,11 @@
++import { describe, expect, it } from 'vitest'
++import { nativeChatToolLineView } from './native-chat-tool-line-view'
++
++describe('nativeChatToolLineView', () => {
++  it('previews a lone result by its first non-blank line', () => {
++    expect(
++      nativeChatToolLineView({ type: 'tool-result', output: '\n\n  done: 3 files\nmore' })
++        .resultPreview
++    ).toBe('done: 3 files')
++  })
++})
+diff --git a/src/shared/native-chat/tools/native-chat-tool-line-view.ts b/src/shared/native-chat/tools/native-chat-tool-line-view.ts
+--- a/src/shared/native-chat/tools/native-chat-tool-line-view.ts
++++ b/src/shared/native-chat/tools/native-chat-tool-line-view.ts
+@@ -43,6 +43,6 @@ export function nativeChatToolLineView(
+     label?.commandDetail != null ||
+     results.length > 0 ||
+     (call !== undefined && diffFromToolCall(call.name, call.input) !== null)
+-  const resultPreview = call ? '' : (body?.output.split('\n')[0]?.slice(0, 80) ?? '')
++  const resultPreview = call ? '' : (body?.output.trimStart().split('\n')[0]?.slice(0, 80) ?? '')
+   return { call, label, body, resultPreview, failed, results, hasDetail }
+ }

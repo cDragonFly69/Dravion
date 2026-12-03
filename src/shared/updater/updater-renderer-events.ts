@@ -1,0 +1,5 @@
+export const TAVRO_UPDATER_QUIT_AND_INSTALL_STARTED_EVENT = 'tavro:updater-quit-and-install-started'
+export const TAVRO_UPDATER_QUIT_AND_INSTALL_ABORTED_EVENT = 'tavro:updater-quit-and-install-aborted'
+export const TAVRO_AUTOMATIC_UPDATE_PREPARE_EVENT = 'tavro:automatic-update-prepare'
+export const TAVRO_APP_RESTART_STARTED_EVENT = 'tavro:app-restart-started'
+export const TAVRO_APP_RESTART_ABORTED_EVENT = 'tavro:app-restart-aborted'

@@ -1,0 +1,69 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { CcSwitchApp, CcSwitchProvider } from '../../../shared/cc-switch/cc-switch-types'
+
+const catalogs = new Map<CcSwitchApp, CcSwitchProvider[]>()
+
+export function useCcSwitchProviders(app: CcSwitchApp | undefined) {
+  const [providers, setProviders] = useState<CcSwitchProvider[]>(() =>
+    app ? (catalogs.get(app) ?? []) : []
+  )
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const refreshCurrent = useRef<() => void>(() => {})
+  const revision = useRef(0)
+  const refresh = useCallback(() => refreshCurrent.current(), [])
+  useEffect(() => {
+    const api = app ? window.api?.ccSwitch : undefined
+    let disposed = false
+    setProviders(app ? (catalogs.get(app) ?? []) : [])
+    setError(null)
+    setLoading(false)
+    if (!api || !app) {
+      return
+    }
+    const read = () => {
+      const request = ++revision.current
+      setLoading(true)
+      void Promise.allSettled([api.accounts(app), api.list(app)])
+        .then((results) => {
+          if (!disposed && request === revision.current) {
+            const next = results.flatMap((result) =>
+              result.status === 'fulfilled' && Array.isArray(result.value) ? result.value : []
+            )
+            catalogs.set(app, next)
+            setProviders(next)
+            const errors = results.flatMap((result) =>
+              result.status === 'rejected'
+                ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
+                : []
+            )
+            setError(errors.length ? errors.join('\n') : null)
+          }
+        })
+        .catch((cause: unknown) => {
+          if (!disposed && request === revision.current) {
+            setError(
+              (cause instanceof Error ? cause.message : String(cause)).replace(
+                /^Error invoking remote method '[^']+': Error: /,
+                ''
+              )
+            )
+          }
+        })
+        .finally(() => {
+          if (!disposed && request === revision.current) {
+            setLoading(false)
+          }
+        })
+    }
+    refreshCurrent.current = read
+    read()
+    window.addEventListener('focus', read)
+    return () => {
+      disposed = true
+      refreshCurrent.current = () => {}
+      window.removeEventListener('focus', read)
+    }
+  }, [app])
+  return { providers, error, loading, refresh }
+}

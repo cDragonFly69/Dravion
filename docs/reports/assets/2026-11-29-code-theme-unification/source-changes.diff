@@ -1,0 +1,532 @@
+--- a/src/main/code-workbench/code-server-ipc.ts
++++ b/src/main/code-workbench/code-server-ipc.ts
+@@ -2,6 +2,7 @@
+   app,
+   BrowserWindow,
+   ipcMain,
++  webFrameMain,
+   type IpcMainInvokeEvent,
+   type Event,
+   type WebContentsWillFrameNavigateEventParams
+@@ -19,6 +20,7 @@
+ import { resolveForkedChildEntryPathAsync } from '../worker-threads/forked-child-entry-path'
+ import { ManagedCodeSession } from './code-server-session'
+ import { CodeServerOwner } from './code-server-manager'
++import { observeCodeWorkbenchTheme } from './code-server-theme-observer'
+ import {
+   authorizeCodeServerWorkspace,
+   codeSessionId,
+@@ -131,6 +133,7 @@
+       sender.removeListener('render-process-gone', retired)
+       sender.removeListener('did-frame-navigate', navigationCommitted)
+       sender.removeListener('will-frame-navigate', navigationRequested)
++      sender.removeListener('did-frame-finish-load', frameLoaded)
+       const pending = owner.retire()
+       retiring.add(pending)
+       void pending.then(
+@@ -195,11 +198,41 @@
+       navigation.preventDefault()
+       session.notice('Save all files, then open a single folder from the Dravion title bar.')
+     }
++    const frameLoaded = (
++      _event: Event,
++      isMainFrame: boolean,
++      processId: number,
++      routingId: number
++    ): void => {
++      const session = owner.current
++      if (isMainFrame || !isCurrent() || !session?.origin) {
++        return
++      }
++      const codeFrame = webFrameMain.fromId(processId, routingId)
++      if (
++        !codeFrame ||
++        codeFrame.parent !== frame ||
++        codeFrame.name !== codeServerFrameName(session.input.sessionId) ||
++        !isCodeWorkspaceNavigation(codeFrame.url, session.origin, session.input.root)
++      ) {
++        return
++      }
++      void observeCodeWorkbenchTheme(
++        codeFrame,
++        session.input.sessionId,
++        new URL(frame.url).origin
++      ).catch((error: unknown) => {
++        if (isCurrent() && owner.current === session) {
++          console.error('[code-workbench] Theme synchronization failed:', error)
++        }
++      })
++    }
+     window.once('closed', retired)
+     sender.once('destroyed', retired)
+     sender.once('render-process-gone', retired)
+     sender.on('did-frame-navigate', navigationCommitted)
+     sender.on('will-frame-navigate', navigationRequested)
++    sender.on('did-frame-finish-load', frameLoaded)
+     owners.set(sender.id, { owner, retire })
+     return owner
+   }
+--- a/src/main/code-workbench/code-server-theme-observer.ts
++++ b/src/main/code-workbench/code-server-theme-observer.ts
+@@ -0,0 +1,53 @@
++import type { WebFrameMain } from 'electron'
++import {
++  CODE_WORKBENCH_THEME_CHANNEL,
++  CODE_WORKBENCH_THEME_COLORS
++} from '../../shared/code-workbench/code-workbench-theme'
++
++/** Runs only in the authenticated, owned Code iframe; no preload or host capabilities cross it. */
++export async function observeCodeWorkbenchTheme(
++  frame: WebFrameMain,
++  sessionId: string,
++  parentOrigin: string
++): Promise<void> {
++  await frame.executeJavaScript(`(() => {
++    const colors = ${JSON.stringify(CODE_WORKBENCH_THEME_COLORS)};
++    const channel = ${JSON.stringify(CODE_WORKBENCH_THEME_CHANNEL)};
++    const sessionId = ${JSON.stringify(sessionId)};
++    const targetOrigin = ${JSON.stringify(parentOrigin === 'null' ? '*' : parentOrigin)};
++    let previous = '';
++    let workbench = null;
++    const publish = () => {
++      if (!workbench) return;
++      const style = getComputedStyle(workbench);
++      const tokens = Object.fromEntries(Object.entries(colors).flatMap(([key, source]) => {
++        const value = style.getPropertyValue(source).trim();
++        return value ? [[key, value]] : [];
++      }));
++      if (!tokens['--background'] || !tokens['--foreground']) return;
++      const base = workbench.classList.contains('vs') || workbench.classList.contains('hc-light')
++        ? 'light' : 'dark';
++      const theme = { base, tokens };
++      const content = JSON.stringify(theme);
++      if (content === previous) return;
++      previous = content;
++      parent.postMessage({ channel, sessionId, theme }, targetOrigin);
++    };
++    const themeObserver = new MutationObserver(publish);
++    const attach = () => {
++      workbench = document.querySelector('.monaco-workbench');
++      if (!workbench) return;
++      mountObserver.disconnect();
++      themeObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
++      themeObserver.observe(workbench, { attributes: true, attributeFilter: ['class', 'style'] });
++      publish();
++    };
++    const mountObserver = new MutationObserver(attach);
++    mountObserver.observe(document.body, { childList: true, subtree: true });
++    attach();
++    addEventListener('pagehide', () => {
++      mountObserver.disconnect();
++      themeObserver.disconnect();
++    }, { once: true });
++  })()`)
++}
+--- a/src/shared/code-workbench/code-workbench-theme.ts
++++ b/src/shared/code-workbench/code-workbench-theme.ts
+@@ -0,0 +1,65 @@
++export const CODE_WORKBENCH_THEME_CHANNEL = 'dravion:code-workbench-theme'
++
++// Read only the native workbench's public color roles, never arbitrary CSS or page content.
++export const CODE_WORKBENCH_THEME_COLORS = {
++  '--background': '--vscode-editor-background',
++  '--editor-surface': '--vscode-editor-background',
++  '--foreground': '--vscode-editor-foreground',
++  '--card': '--vscode-sideBar-background',
++  '--card-foreground': '--vscode-sideBar-foreground',
++  '--popover': '--vscode-menu-background',
++  '--popover-foreground': '--vscode-menu-foreground',
++  '--primary': '--vscode-button-background',
++  '--primary-foreground': '--vscode-button-foreground',
++  '--secondary': '--vscode-button-secondaryBackground',
++  '--secondary-foreground': '--vscode-button-secondaryForeground',
++  '--muted-foreground': '--vscode-descriptionForeground',
++  '--accent': '--vscode-toolbar-hoverBackground',
++  '--border': '--vscode-panel-border',
++  '--input': '--vscode-input-background',
++  '--ring': '--vscode-focusBorder',
++  '--sidebar': '--vscode-sideBar-background',
++  '--sidebar-foreground': '--vscode-sideBar-foreground',
++  '--tab-bar': '--vscode-editorGroupHeader-tabsBackground',
++  '--tab-active': '--vscode-tab-activeBackground',
++  '--tab-active-foreground': '--vscode-tab-activeForeground',
++  '--tab-inactive': '--vscode-tab-inactiveBackground',
++  '--tab-inactive-foreground': '--vscode-tab-inactiveForeground',
++  '--text-link': '--vscode-textLink-foreground',
++  '--editor-selection': '--vscode-editor-selectionBackground'
++} as const
++
++export type CodeWorkbenchTheme = {
++  base: 'light' | 'dark'
++  tokens: Record<string, string>
++}
++
++const COLOR_VALUE = /^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|rgba?\([\d.,%\s/]+\))$/i
++
++/** The iframe can supply bounded literal colors, never CSS declarations or inherited values. */
++export function parseCodeWorkbenchTheme(value: unknown): CodeWorkbenchTheme | null {
++  if (!value || typeof value !== 'object' || !('base' in value) || !('tokens' in value)) {
++    return null
++  }
++  if (
++    (value.base !== 'light' && value.base !== 'dark') ||
++    !value.tokens ||
++    typeof value.tokens !== 'object' ||
++    Array.isArray(value.tokens)
++  ) {
++    return null
++  }
++  const tokens: Record<string, string> = {}
++  const incoming: Record<string, unknown> = Object.fromEntries(Object.entries(value.tokens))
++  for (const token of Object.keys(CODE_WORKBENCH_THEME_COLORS)) {
++    const color = incoming[token]
++    if (color === undefined) {
++      continue
++    }
++    if (typeof color !== 'string' || color.length > 128 || !COLOR_VALUE.test(color)) {
++      return null
++    }
++    tokens[token] = color
++  }
++  return tokens['--background'] && tokens['--foreground'] ? { base: value.base, tokens } : null
++}
+--- a/src/shared/code-workbench/code-workbench-theme.test.ts
++++ b/src/shared/code-workbench/code-workbench-theme.test.ts
+@@ -0,0 +1,40 @@
++import { describe, expect, it } from 'vitest'
++import { parseCodeWorkbenchTheme } from './code-workbench-theme'
++
++describe('Code iframe theme boundary', () => {
++  it('admits only literal colors for known roles, requiring the canvas and text pair', () => {
++    const theme = {
++      base: 'dark',
++      tokens: {
++        '--background': '#142231',
++        '--foreground': 'rgb(228, 237, 245)',
++        '--accent': 'rgba(255, 255, 255, 0.1)',
++        '--unexpected': 'url(https://example.invalid/private)'
++      }
++    }
++    expect(parseCodeWorkbenchTheme(theme)).toEqual({
++      base: 'dark',
++      tokens: {
++        '--background': '#142231',
++        '--foreground': 'rgb(228, 237, 245)',
++        '--accent': 'rgba(255, 255, 255, 0.1)'
++      }
++    })
++    for (const color of [
++      'red; display:none',
++      'var(--secret)',
++      'url(file:///private)',
++      'inherit',
++      '0'.repeat(129)
++    ]) {
++      expect(
++        parseCodeWorkbenchTheme({ ...theme, tokens: { ...theme.tokens, '--background': color } })
++      ).toBeNull()
++    }
++    expect(parseCodeWorkbenchTheme({ ...theme, base: 'system' })).toBeNull()
++    expect(
++      parseCodeWorkbenchTheme({ base: 'dark', tokens: { '--background': '#142231' } })
++    ).toBeNull()
++    expect(parseCodeWorkbenchTheme(null)).toBeNull()
++  })
++})
+--- a/src/renderer/src/components/code-mode/code-project-session.ts
++++ b/src/renderer/src/components/code-mode/code-project-session.ts
+@@ -20,6 +20,7 @@
+ } from '@/store/workspaces/catalog/workspace-record-fields'
+ import type { RuntimeFileOperationArgs } from '@/runtime/files/runtime-file-client-types'
+ import type { CodeServerState } from '../../../../shared/code-workbench/code-server-api'
++import type { CodeWorkbenchTheme } from '../../../../shared/code-workbench/code-workbench-theme'
+ 
+ export type CodeProjectSession = {
+   id: string
+@@ -45,6 +46,7 @@
+   conversationsOpen: boolean
+   editorRatio: number
+   conversationDock: { sessionId: string; element: HTMLDivElement } | null
++  theme: { sessionId: string; colors: CodeWorkbenchTheme } | null
+ }
+ 
+ export const useCodeMode = create<CodeModeState>(() => ({
+@@ -59,7 +61,8 @@
+   phase: 'stopped',
+   conversationsOpen: true,
+   editorRatio: 0.62,
+-  conversationDock: null
++  conversationDock: null,
++  theme: null
+ }))
+ 
+ export function activateCodeWorkspace(session: CodeProjectSession): void {
+--- a/src/renderer/src/components/code-mode/CodeModeHost.tsx
++++ b/src/renderer/src/components/code-mode/CodeModeHost.tsx
+@@ -17,6 +17,7 @@
+ import { branchRefLabel } from '../../../../shared/git/refs/branch-ref-label'
+ import { postToWorkbench, useCodeWorkbenchBridge } from './use-code-workbench-bridge'
+ import { useCodeServerBridge } from './use-code-server-bridge'
++import { useCodeWorkbenchTheme } from './use-code-workbench-theme'
+ import { useCodeProjectGuards } from './use-code-project-guards'
+ import { CodeThemeControls } from './CodeThemeControls'
+ import { CodeConversationPanel } from './CodeConversationPanel'
+@@ -270,6 +271,7 @@
+ }): React.JSX.Element {
+   const frame = useRef<HTMLIFrameElement>(null)
+   const { url, command, recover } = useCodeServerBridge(props.session)
++  useCodeWorkbenchTheme(frame, props.session.id, url)
+   return <CodeProjectFrame {...props} frame={frame} url={url} command={command} recover={recover} />
+ }
+ 
+--- a/src/renderer/src/components/code-mode/use-code-workbench-theme.ts
++++ b/src/renderer/src/components/code-mode/use-code-workbench-theme.ts
+@@ -0,0 +1,47 @@
++import { useEffect, type RefObject } from 'react'
++import {
++  CODE_WORKBENCH_THEME_CHANNEL,
++  parseCodeWorkbenchTheme,
++  type CodeWorkbenchTheme
++} from '../../../../shared/code-workbench/code-workbench-theme'
++import { useCodeMode } from './code-project-session'
++
++export function useActiveCodeWorkbenchTheme(): CodeWorkbenchTheme | null {
++  return useCodeMode((state) =>
++    state.visible &&
++    state.session?.executionHostId === 'local' &&
++    state.session.id === state.theme?.sessionId
++      ? state.theme.colors
++      : null
++  )
++}
++
++export function useCodeWorkbenchTheme(
++  frame: RefObject<HTMLIFrameElement | null>,
++  sessionId: string,
++  url: string | null
++): void {
++  useEffect(() => {
++    if (!url) {
++      return
++    }
++    const origin = new URL(url, location.href).origin
++    const receive = (event: MessageEvent): void => {
++      if (
++        event.source !== frame.current?.contentWindow ||
++        event.origin !== origin ||
++        event.data?.channel !== CODE_WORKBENCH_THEME_CHANNEL ||
++        event.data?.sessionId !== sessionId ||
++        useCodeMode.getState().session?.id !== sessionId
++      ) {
++        return
++      }
++      const colors = parseCodeWorkbenchTheme(event.data.theme)
++      if (colors) {
++        useCodeMode.setState({ theme: { sessionId, colors } })
++      }
++    }
++    window.addEventListener('message', receive)
++    return () => window.removeEventListener('message', receive)
++  }, [frame, sessionId, url])
++}
+--- a/src/renderer/src/app-shell/appearance/code-workbench-app-theme.ts
++++ b/src/renderer/src/app-shell/appearance/code-workbench-app-theme.ts
+@@ -0,0 +1,40 @@
++import type { CodeWorkbenchTheme } from '../../../../shared/code-workbench/code-workbench-theme'
++import { completePluginAppThemeTokens } from '../../../../shared/plugins/artifacts/plugin-theme-artifact'
++import type { PluginThemeTokenColorRule } from '../../../../shared/plugins/artifacts/plugin-theme-artifact'
++import { hashThemeContent } from '../../lib/editor/appearance/plugin-monaco-theme'
++import type { AppThemePaint } from './document-theme'
++import { browserColorProbe } from './plugin-theme-tokens'
++import { over, readableOn, rgbaToHex } from '../../../../shared/color/rgba-contrast'
++
++export type CodeWorkbenchAppTheme = AppThemePaint & { tokenColors: PluginThemeTokenColorRule[] }
++
++export function codeWorkbenchAppTheme(theme: CodeWorkbenchTheme): CodeWorkbenchAppTheme {
++  const tokens = completePluginAppThemeTokens(theme.tokens)
++  const background = browserColorProbe(tokens['--background'])
++  const foreground = browserColorProbe(tokens['--foreground'])
++  if (background && foreground) {
++    const surfaces = [
++      '--background',
++      '--card',
++      '--popover',
++      '--input',
++      '--accent',
++      '--secondary'
++    ].flatMap((key) => {
++      const color = browserColorProbe(tokens[key])
++      return color ? [over(color, background)] : []
++    })
++    // Keep the native canvas even for dim themes; reuse the app's existing contrast correction.
++    for (const key of ['--foreground', '--muted-foreground']) {
++      const color = browserColorProbe(tokens[key]) ?? foreground
++      tokens[key] = rgbaToHex(readableOn(color, surfaces, theme.base === 'light', 4.5))
++    }
++  }
++  return {
++    id: 'dravion:active-code-workbench',
++    revision: hashThemeContent(JSON.stringify(theme)),
++    base: theme.base,
++    tokens,
++    tokenColors: []
++  }
++}
+--- a/src/renderer/src/app-shell/appearance/use-app-theme-paint.ts
++++ b/src/renderer/src/app-shell/appearance/use-app-theme-paint.ts
+@@ -7,6 +7,8 @@
+ import { usePluginThemeStore, usePluginThemes } from '../../store/plugins/appearance/plugin-themes'
+ import { useDocumentDarkTheme, useSettingsDarkTheme } from '@/hooks/theme/use-document-dark-theme'
+ import { useSystemPrefersDark } from '@/hooks/theme/use-system-prefers-dark'
++import { useActiveCodeWorkbenchTheme } from '@/components/code-mode/use-code-workbench-theme'
++import { codeWorkbenchAppTheme, type CodeWorkbenchAppTheme } from './code-workbench-app-theme'
+ import {
+   applyCachedPluginAppTheme,
+   applyDocumentTheme,
+@@ -54,7 +56,7 @@
+   theme: GlobalSettings['theme'] | undefined
+   dark: boolean
+   requestedDark: boolean
+-  appTheme: TerminalAppTheme | PluginThemeRegistration | null
++  appTheme: TerminalAppTheme | PluginThemeRegistration | CodeWorkbenchAppTheme | null
+   pluginTheme: PluginThemeRegistration | null
+   pluginThemes: PluginThemeRegistration[]
+   pluginThemesLoaded: boolean
+@@ -66,6 +68,8 @@
+ /** Paints the document in the selected app theme (a plugin's or Match Terminal's) and its mode.
+  *  Every Orca window runs this, so pop-outs follow the main window's theme. */
+ export function useAppThemePaint(): AppThemePaintState {
++  const codeColors = useActiveCodeWorkbenchTheme()
++  const codeTheme = useMemo(() => codeColors && codeWorkbenchAppTheme(codeColors), [codeColors])
+   const theme = useAppStore((s) => s.settings?.theme)
+   const requestedDark = useSettingsDarkTheme()
+   const dark = useDocumentDarkTheme()
+@@ -77,11 +81,14 @@
+   const terminalTheme = useTerminalAppTheme(matchTerminal)
+   // Why find by id: a disabled or removed plugin drops out of the list, which restores built-in colors.
+   const pluginTheme =
+-    pluginThemes.find((entry) => entry.id === selected && (entry.base === 'dark') === dark) ?? null
+-  const appTheme = matchTerminal ? terminalTheme : pluginTheme
++    (codeTheme
++      ? null
++      : pluginThemes.find((entry) => entry.id === selected && (entry.base === 'dark') === dark)) ??
++    null
++  const appTheme = codeTheme ?? (matchTerminal ? terminalTheme : pluginTheme)
+   // Why Match Terminal needn't wait: it derives from settings alone, not the plugin list.
+   const pluginThemesLoaded = usePluginThemeStore((s) => s.loaded)
+-  const ready = matchTerminal || pluginThemesLoaded
++  const ready = Boolean(codeTheme) || matchTerminal || pluginThemesLoaded
+   const appPainted = useRef<Readonly<Record<string, string>>>({})
+ 
+   useEffect(() => {
+@@ -95,9 +102,9 @@
+     // Why wait for the list: until it loads, the startup cache is still the right paint.
+     // Why theme too: contrast is checked against the built-ins of the current mode.
+     if (ready && theme) {
+-      appPainted.current = applyPluginAppTheme(appTheme)
++      appPainted.current = applyPluginAppTheme(appTheme, codeTheme ? { storage: null } : {})
+     }
+-  }, [appTheme, ready, theme, dark])
++  }, [appTheme, ready, theme, dark, codeTheme])
+ 
+   return {
+     theme,
+--- a/src/renderer/src/hooks/theme/use-document-dark-theme.ts
++++ b/src/renderer/src/hooks/theme/use-document-dark-theme.ts
+@@ -2,6 +2,7 @@
+ import { useSystemPrefersDark } from '@/hooks/theme/use-system-prefers-dark'
+ import { resolvePaintedDark } from '@/app-shell/appearance/terminal-app-theme'
+ import { usePluginViewCaptureStore } from '@/store/plugins/capture/plugin-view-capture'
++import { useActiveCodeWorkbenchTheme } from '@/components/code-mode/use-code-workbench-theme'
+ 
+ /** The mode the Appearance setting asks for; it picks the app and terminal theme slots. */
+ export function useSettingsDarkTheme(): boolean {
+@@ -15,11 +16,12 @@
+ /** The mode Orca is painted in: the requested one, unless Match Terminal follows a terminal
+  *  theme of the other mode. */
+ export function useDocumentDarkTheme(): boolean {
++  const codeTheme = useActiveCodeWorkbenchTheme()
+   const requestedDark = useSettingsDarkTheme()
+   const systemPrefersDark = useSystemPrefersDark()
+   const captureDark = usePluginViewCaptureStore((s) => s.dark)
+   const paintedDark = useAppStore((s) =>
+     resolvePaintedDark(s.settings, requestedDark, systemPrefersDark)
+   )
+-  return captureDark ?? paintedDark
++  return captureDark ?? (codeTheme ? codeTheme.base === 'dark' : paintedDark)
+ }
+--- a/src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts
++++ b/src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts
+@@ -17,6 +17,7 @@
+ import { useSystemPrefersDark } from '../../../hooks/theme/use-system-prefers-dark'
+ import { terminalChatSelectionMix } from '@/app-shell/appearance/chat-selection-mix'
+ import type { GlobalSettings } from '../../../../../shared/settings/global-settings-types'
++import { useActiveCodeWorkbenchTheme } from '@/components/code-mode/use-code-workbench-theme'
+ 
+ export const NATIVE_CHAT_APPEARANCE_ROOT_CLASS = 'native-chat-appearance bg-chat-canvas'
+ // One fixed bottom gap: the last row never hangs its controls; rail padding covers its 34px macOS overlay.
+@@ -185,7 +186,8 @@
+ export function nativeChatAppearanceStyle(
+   settings: Partial<GlobalSettings> | null | undefined,
+   measuredColumnWidthPx?: number | null,
+-  systemPrefersDark = getSystemPrefersDark()
++  systemPrefersDark = getSystemPrefersDark(),
++  codeThemeBase?: 'light' | 'dark'
+ ): NativeChatAppearanceStyle {
+   const appearance = resolveNativeChatAppearanceSettings(settings?.nativeChatAppearance)
+   const { width } = appearance
+@@ -229,7 +231,7 @@
+   const appMatchesTerminal =
+     (light ? settings?.pluginAppThemeLight : settings?.pluginAppThemeDark) ===
+     MATCH_TERMINAL_APP_THEME
+-  if (matching || appMatchesTerminal) {
++  if (!codeThemeBase && (matching || appMatchesTerminal)) {
+     const colors = resolveConfiguredTerminalColors(
+       {
+         theme: settings?.theme ?? 'dark',
+@@ -259,6 +261,14 @@
+       applyTerminalChatColors(style, { background, foreground, light, font, appMatchesTerminal })
+     }
+   }
++  if (codeThemeBase) {
++    light = codeThemeBase === 'light'
++    style.colorScheme = codeThemeBase
++    style['--chat-canvas-mix'] = '0%'
++    if (matching) {
++      style['--chat-font-family'] = font
++    }
++  }
+   const bodyMix = matching ? 100 : nativeChatContrastMix(appearance.contrast, light)
+   style['--chat-foreground-mix'] = `${bodyMix}%`
+   // The lift hover, in-progress and the user bubble brighten to; chat bold text stays body-colored.
+@@ -273,9 +283,10 @@
+   const selectInputs = useShallow(selectNativeChatAppearanceSettings)
+   const inputs = selectInputs(settings)
+   const systemPrefersDark = useSystemPrefersDark()
++  const codeThemeBase = useActiveCodeWorkbenchTheme()?.base
+   const measuredWidth = nativeChatColumnWidthBucket(measuredColumnWidthPx)
+   return useMemo(
+-    () => nativeChatAppearanceStyle(inputs, measuredWidth, systemPrefersDark),
+-    [inputs, measuredWidth, systemPrefersDark]
++    () => nativeChatAppearanceStyle(inputs, measuredWidth, systemPrefersDark, codeThemeBase),
++    [inputs, measuredWidth, systemPrefersDark, codeThemeBase]
+   )
+ }
+--- a/config/dravion-migration-sources.json
++++ b/config/dravion-migration-sources.json
+@@ -495,6 +495,14 @@
+     "src/renderer/src/components/project-context/ProjectContextSheet.tsx",
+     "src/renderer/src/components/project-context/ProjectContextEntries.tsx",
+     "src/renderer/src/components/project-context/ProjectContextEntryCard.tsx",
+-    "src/renderer/src/components/project-context/ProjectContextSource.tsx"
++    "src/renderer/src/components/project-context/ProjectContextSource.tsx",
++    "src/main/code-workbench/code-server-theme-observer.ts",
++    "src/shared/code-workbench/code-workbench-theme.ts",
++    "src/shared/code-workbench/code-workbench-theme.test.ts",
++    "src/renderer/src/components/code-mode/use-code-workbench-theme.ts",
++    "src/renderer/src/app-shell/appearance/code-workbench-app-theme.ts",
++    "src/renderer/src/app-shell/appearance/use-app-theme-paint.ts",
++    "src/renderer/src/hooks/theme/use-document-dark-theme.ts",
++    "src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts"
+   ]
+ }

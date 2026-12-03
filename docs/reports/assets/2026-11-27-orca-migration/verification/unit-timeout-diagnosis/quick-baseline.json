@@ -1,0 +1,370 @@
+{
+  "name": "quick-baseline",
+  "cwd": "/private/tmp/dravion-orca-check.Wppafb",
+  "command": [
+    "pnpm",
+    "test",
+    "src/main/cc-switch/cc-switch-provider.test.ts",
+    "src/main/dravion-tools/translation/chat-translation-service.test.ts",
+    "--maxWorkers=2",
+    "--reporter=verbose"
+  ],
+  "timeout_seconds": 60,
+  "started_at": "2026-11-27T08:17:35.567521+00:00",
+  "environment": {
+    "ORCA_PNPM_GLOBAL_VIRTUAL_STORE": "0",
+    "npm_config_store_dir": "/private/tmp/dravion-orca-pnpm-store",
+    "npm_config_registry": "https://registry.npmjs.org"
+  },
+  "tests": [
+    "src/main/cc-switch/cc-switch-provider.test.ts",
+    "src/main/dravion-tools/translation/chat-translation-service.test.ts"
+  ],
+  "snapshots": [
+    {
+      "seconds": 1.044,
+      "processes": [
+        {
+          "pid": 35540,
+          "ppid": 35537,
+          "pgid": 35540,
+          "elapsed": "00:01",
+          "state": "Ss",
+          "command": "pnpm test src/main/cc-switch/cc-switch-provider.test.ts src/main/dravion-tools/translation/chat-translation-service.test.ts --maxWorkers=2 --reporter=verbose"
+        },
+        {
+          "pid": 35542,
+          "ppid": 35540,
+          "pgid": 35540,
+          "elapsed": "00:01",
+          "state": "R",
+          "command": "/private/tmp/dravion-orca-toolchain/node_modules/.bin/pnpm install --verify-deps-before-run-install --use-stderr"
+        },
+        {
+          "pid": 35545,
+          "ppid": 35542,
+          "pgid": 35540,
+          "elapsed": "00:01",
+          "state": "S",
+          "command": "node --input-type commonjs -e const { pathToFileURL } = require('node:url');\\012\\012function normalizeEsmModule(loaded) {\\012  const hasNamedExport = ['hooks', 'finders', 'resolvers', 'fetchers']\\012    .some((name) => Object.prototype.hasOwnProperty.call(loaded, name));\\012  if (hasNamedExport || !Object.prototype.hasOwnProperty.call(loaded, 'default')) {\\012    return loaded;\\012  }\\012  return loaded.default;\\012}\\012\\012async function loadPnpmfile(pnpmfilePath) {\\012  // `require` preserves the complete CommonJS `module.exports`. Newer Node.js\\012  // versions can return an ESM namespace here; older versions and async ESM\\012  // fall back to `import()`. Both ESM paths use the same normalization.\\012  try {\\012    const loaded = require(pnpmfilePath);\\012    return Object.prototype.toString.call(loaded) === '[object Module]'\\012      ? normalizeEsmModule(loaded)\\012      : loaded;\\012  } catch (error) {\\012    if (error?.code !== 'ERR_REQUIRE_ESM' && error?.code !== 'ERR_REQUIRE_ASYNC_MODULE') {\\012      throw error;\\012    }\\012  }\\012  return normalizeEsmModule(await import(pathToFileURL(pnpmfilePath).href));\\012}\\012\\012const pnpmfilePath = \"/private/tmp/dravion-orca-check.Wppafb/config/pnpmfile.cjs\";\\012const readline = require('node:readline');\\012let mod = null;\\012let loadErr = null;\\012let nextCallbackId = 0;\\012const pendingCallbacks = new Map();\\012// stdout carries the protocol. Output the pnpmfile writes there itself goes\\012// to the log of the preResolution call it was written from, or nowhere.\\012const { AsyncLocalStorage } = require('node:async_hooks');\\012const writeProtocol = process.stdout.write.bind(process.stdout);\\012const outputForwarder = new AsyncLocalStorage();\\012process.stdout.write = (chunk, encoding, callback) => {\\012  const forwardOutput = outputForwarder.getStore();\\012  if (forwardOutput !== undefined) {\\012    for (const line of String(chunk).split('\\n')) {\\012      if (line.trim() !== '') forwardOutput(line.trim());\\012    }\\012  }\\012  const done = typeof encoding === 'function' ? encoding : callback;\\012  if (typeof done === 'function') done();\\012  return true;\\012};\\012class BadReadPackageResultError extends Error {\\012  constructor(message) {\\012    super(message + \" Hook imported via \" + pnpmfilePath);\\012    this.code = \"ERR_PNPM_BAD_READ_PACKAGE_HOOK_RESULT\";\\012  }\\012}\\012async function ensureLoaded() {\\012  if (mod !== null || loadErr !== null) return;\\012  try { mod = await loadPnpmfile(pnpmfilePath); } catch (err) { loadErr = err && err.stack ? err.stack : String(err); }\\012}\\012const rl = readline.createInterface({ input: process.stdin });\\012rl.on('line', (line) => {\\012  let req;\\012  try { req = JSON.parse(line); } catch { return; }\\012  if (Object.prototype.hasOwnProperty.call(req, 'callbackResponse')) {\\012    const pending = pendingCallbacks.get(req.callbackResponse);\\012    if (!pending) return;\\012    pendingCallbacks.delete(req.callbackResponse);\\012    if (req.err) {\\012      const error = Object.assign(new Error(req.err.message), req.err);\\012      if (req.err.status != null) error.response = { status: req.err.status };\\012      pending.reject(error);\\012    } else {\\012      const result = req.ok;\\012      if (result && result.filesMap && !(result.filesMap instanceof Map)) {\\012        result.filesMap = new Map(Object.entries(result.filesMap));\\012      }\\012      pending.resolve(result);\\012    }\\012    return;\\012  }\\012  handle(req);\\012});\\012async function handle(req) {\\012  const id = req.id;\\012  const send = (obj) => writeProtocol(JSON.stringify(Object.assign({ id }, obj)) + '\\n');\\012  await ensureLoaded();\\012  if (loadErr !== null) { send({ err: loadErr }); return; }\\012  if (req.query === 'hasHooks') { send({ ok: mod != null && mod.hooks != null }); return; }\\012  if (req.query === 'definedHooks') {\\012    const hooks = mod != null && mod.hooks != null ? mod.hooks : {};\\012    send({ ok: req.names.filter((name) => typeof hooks[name] === 'function') });\\012    return;\\012  }\\012  if (req.query === 'hasReadPackage') {\\012    send({ ok: mod != null && mod.hooks != null && typeof mod.hooks.readPackage === 'function' });\\012    return;\\012  }\\012  if (req.query === 'hasAfterAllResolved') {\\012    send({ ok: mod != null && mod.hooks != null && typeof mod.hooks.afterAllResolved === 'function' });\\012    return;\\012  }\\012  if (req.query === 'hasPreResolution') {\\012    send({ ok: mod != null && mod.hooks != null && typeof mod.hooks.preResolution === 'function' });\\012    return;\\012  }\\012  try {\\012    const fn = mod && mod.hooks && mod.hooks[req.hook];\\012    const context = { log: (m) => send({ log: String(m) }) };\\012    if (req.target === 'resolvers') {\\012      const resolvers = mod && mod.resolvers;\\012      send({ ok: (Array.isArray(resolvers) ? resolvers.map((resolver) => ({\\012        canResolve: typeof resolver.canResolve === 'function',\\012        resolve: typeof resolver.resolve === 'function',\\012        shouldRefreshResolution: typeof resolver.shouldRefreshResolution === 'function',\\012      })) : []) });\\012      return;\\012    }\\012    if (req.target === 'resolver') {\\012      const resolvers = mod && mod.resolvers;\\012      const resolver = Array.isArray(resolvers) ? resolvers[req.index] : null;\\012      if (!resolver || typeof resolver[req.method] !== 'function') {\\012        send({ ok: null });\\012        return;\\012      }\\012      const args = req.payload || [];\\012      const res = await resolver[req.method](...args);\\012      send({ ok: res === undefined ? null : res });\\012      return;\\012    }\\012    if (req.target === 'fetchers') {\\012      const fetchers = mod && mod.fetchers;\\012      send({ ok: (Array.isArray(fetchers) ? fetchers.map((f) => ({\\012        canFetch: f != null && typeof f.canFetch === 'function',\\012        fetch: f != null && typeof f.fetch === 'function',\\012      })) : []) });\\012      return;\\012    }\\012    if (req.target === 'finders') {\\012      const finders = mod && mod.finders;\\012      send({ ok: (finders != null && typeof finders === 'object')\\012        ? Object.keys(finders).filter((name) => typeof finders[name] === 'function')\\012        : [] });\\012      return;\\012    }\\012    if (req.target === 'finder') {\\012      const finders = mod && mod.finders;\\012      const finder = (finders != null && typeof finders === 'object') ? finders[req.name] : null;\\012      if (typeof finder !== 'function') {\\012        send({ ok: false });\\012        return;\\012      }\\012      const ctx = req.ctx || {};\\012      const res = await finder({\\012        alias: ctx.alias,\\012        name: ctx.name,\\012        version: ctx.version,\\012        readManifest: () => ctx.manifest,\\012      });\\012      send({ ok: res === undefined ? false : res });\\012      return;\\012    }\\012    if (req.target === 'fetcher') {\\012      const fetchers = mod && mod.fetchers;\\012      const fetcher = Array.isArray(fetchers) ? fetchers[req.index] : null;\\012      if (!fetcher || typeof fetcher[req.method] !== 'function') {\\012        send({ ok: null });\\012        return;\\012      }\\012      const args = req.payload || [];\\012      if (req.method === 'fetch' && req.callbacks) {\\012        const callNative = (method, resolution, options) => {\\012          const callbackId = nextCallbackId++;\\012          return new Promise((resolve, reject) => {\\012            pendingCallbacks.set(callbackId, { resolve, reject });\\012            send({ callback: { id: callbackId, method, resolution, options } });\\012          });\\012        };\\012        const cafs = Object.freeze({\\012          ...(await callNative('cafsInfo')),\\012          tempDir: () => callNative('tempDir'),\\012        });\\012        const callBuiltin = (method, providedCafs, resolution, options) => {\\012          if (providedCafs !== cafs) {\\012            return Promise.reject(new Error('Built-in fetcher received an invalid CAFS handle'));\\012          }\\012          return callNative(method, resolution, options);\\012        };\\012        args[0] = cafs;\\012        args[3] = Object.freeze({\\012          localTarball: (handle, resolution, options) =>\\012            callBuiltin('localTarball', handle, resolution, options),\\012          remoteTarball: (handle, resolution, options) =>\\012            callBuiltin('remoteTarball', handle, resolution, options),\\012          gitHostedTarball: (handle, resolution, options) =>\\012            callBuiltin('gitHostedTarball', handle, resolution, options),\\012          directory: (handle, resolution, options) =>\\012            callBuiltin('directory', handle, resolution, options),\\012          git: (handle, resolution, options) =>\\012            callBuiltin('git', handle, resolution, options),\\012          binary: (handle, resolution, options) =>\\012            callBuiltin('binary', handle, resolution, options),\\012        });\\012      }\\012      const res = await fetcher[req.method](...args);\\012      if (req.method === 'canFetch') {\\012        send({ ok: { value: res === undefined ? null : res, resolution: args[1] } });\\012      } else if (res && res.filesMap instanceof Map) {\\012        send({ ok: { ...res, filesMap: Object.fromEntries(res.filesMap) } });\\012      } else {\\012        send({ ok: res === undefined ? null : res });\\012      }\\012      return;\\012    }\\012    if (req.hook === 'readPackage') {\\012      const pkg = req.payload;\\012      if (typeof fn !== 'function') { send({ ok: pkg }); return; }\\012      pkg.dependencies = pkg.dependencies ?? {};\\012      pkg.devDependencies = pkg.devDependencies ?? {};\\012      pkg.optionalDependencies = pkg.optionalDependencies ?? {};\\012      pkg.peerDependencies = pkg.peerDependencies ?? {};\\012      const newPkg = await fn(pkg, context);\\012      if (!newPkg || typeof newPkg !== \"object\" || Array.isArray(newPkg)) {\\012        throw new BadReadPackageResultError(\"readPackage hook did not return a package manifest object.\");\\012      }\\012      validatePackageDependencies(newPkg);\\012      let response;\\012      let serializedPkg;\\012      try {\\012        response = JSON.stringify({ id, ok: newPkg });\\012        serializedPkg = JSON.parse(response).ok;\\012      } catch {\\012        throw new BadReadPackageResultError(\"readPackage hook did not return a serializable package manifest object.\");\\012      }\\012      if (!serializedPkg || typeof serializedPkg !== \"object\" || Array.isArray(serializedPkg)) {\\012        throw new BadReadPackageResultError(\"readPackage hook did not return a package manifest object.\");\\012      }\\012      validatePackageDependencies(serializedPkg);\\012      writeProtocol(response + '\\n');\\012    } else if (req.hook === 'preResolution') {\\012      // pnpm passes the lockfile objects themselves and ignores what the hook\\012      // returns, so only changes made to these two objects in place count.\\012      const ctx = req.payload;\\012      const { wantedLockfile, currentLockfile } = ctx;\\012      if (typeof fn === 'function') {\\012        const logger = {\\012          info: (m) => send({ log: String(m) }),\\012          warn: (m) => send({ log: String(m), level: 'warn' }),\\012        };\\012        await outputForwarder.run((line) => send({ log: line }), () => fn(ctx, logger));\\012      }\\012      send({ ok: { wantedLockfile, currentLockfile } });\\012    } else if (req.hook === 'beforePacking') {\\012      if (typeof fn !== 'function') { send({ ok: req.payload }); return; }\\012      const newPkg = await fn(req.payload, req.dir, context);\\012      send({ ok: newPkg == null ? req.payload : newPkg });\\012    } else if (req.hook === 'filterLog') {\\012      const res = (typeof fn === 'function') ? await fn(req.payload, context) : true;\\012      send({ ok: res });\\012    } else {\\012      const res = (typeof fn === 'function') ? await fn(req.payload, context) : null;\\012      send({ ok: res === undefined ? null : res });\\012    }\\012  } catch (err) {\\012    if (err instanceof BadReadPackageResultError) {\\012      send({ err: err.message, code: err.code });\\012    } else {\\012      send({ err: err && err.stack ? err.stack : String(err) });\\012    }\\012  }\\012}\\012\\012function describePackage(pkg) {\\012  if (typeof pkg.name !== \"string\" || !pkg.name) return \"an unnamed package\";\\012  return typeof pkg.version === \"string\" && pkg.version ? pkg.name + \"@\" + pkg.version : pkg.name;\\012}\\012\\012function validatePackageDependencies(pkg) {\\012  for (const dep of [\"dependencies\", \"devDependencies\", \"optionalDependencies\", \"peerDependencies\"]) {\\012    const v = pkg[dep];\\012    if (v != null && (typeof v !== \"object\" || Array.isArray(v))) {\\012      throw new BadReadPackageResultError(\"readPackage hook returned package manifest object's property '\" + dep + \"' must be an object.\");\\012    }\\012    for (const [name, range] of Object.entries(v ?? {})) {\\012      if (typeof range !== \"string\") {\\012        throw new BadReadPackageResultError(\"readPackage hook returned an invalid range for '\" + name + \"' in the '\" + dep + \"' of \" + describePackage(pkg) + \". Expected a string, got \" + (range === null ? \"null\" : typeof range) + \". To remove the dependency, delete the property.\");\\012      }\\012    }\\012  }\\012}\\012"
+        }
+      ]
+    },
+    {
+      "seconds": 11.066,
+      "processes": [
+        {
+          "pid": 35540,
+          "ppid": 35537,
+          "pgid": 35540,
+          "elapsed": "00:11",
+          "state": "Ss",
+          "command": "pnpm test src/main/cc-switch/cc-switch-provider.test.ts src/main/dravion-tools/translation/chat-translation-service.test.ts --maxWorkers=2 --reporter=verbose"
+        },
+        {
+          "pid": 35542,
+          "ppid": 35540,
+          "pgid": 35540,
+          "elapsed": "00:11",
+          "state": "U",
+          "command": "/private/tmp/dravion-orca-toolchain/node_modules/.bin/pnpm install --verify-deps-before-run-install --use-stderr"
+        },
+        {
+          "pid": 35545,
+          "ppid": 35542,
+          "pgid": 35540,
+          "elapsed": "00:11",
+          "state": "S",
+          "command": "node --input-type commonjs -e const { pathToFileURL } = require('node:url');\\012\\012function normalizeEsmModule(loaded) {\\012  const hasNamedExport = ['hooks', 'finders', 'resolvers', 'fetchers']\\012    .some((name) => Object.prototype.hasOwnProperty.call(loaded, name));\\012  if (hasNamedExport || !Object.prototype.hasOwnProperty.call(loaded, 'default')) {\\012    return loaded;\\012  }\\012  return loaded.default;\\012}\\012\\012async function loadPnpmfile(pnpmfilePath) {\\012  // `require` preserves the complete CommonJS `module.exports`. Newer Node.js\\012  // versions can return an ESM namespace here; older versions and async ESM\\012  // fall back to `import()`. Both ESM paths use the same normalization.\\012  try {\\012    const loaded = require(pnpmfilePath);\\012    return Object.prototype.toString.call(loaded) === '[object Module]'\\012      ? normalizeEsmModule(loaded)\\012      : loaded;\\012  } catch (error) {\\012    if (error?.code !== 'ERR_REQUIRE_ESM' && error?.code !== 'ERR_REQUIRE_ASYNC_MODULE') {\\012      throw error;\\012    }\\012  }\\012  return normalizeEsmModule(await import(pathToFileURL(pnpmfilePath).href));\\012}\\012\\012const pnpmfilePath = \"/private/tmp/dravion-orca-check.Wppafb/config/pnpmfile.cjs\";\\012const readline = require('node:readline');\\012let mod = null;\\012let loadErr = null;\\012let nextCallbackId = 0;\\012const pendingCallbacks = new Map();\\012// stdout carries the protocol. Output the pnpmfile writes there itself goes\\012// to the log of the preResolution call it was written from, or nowhere.\\012const { AsyncLocalStorage } = require('node:async_hooks');\\012const writeProtocol = process.stdout.write.bind(process.stdout);\\012const outputForwarder = new AsyncLocalStorage();\\012process.stdout.write = (chunk, encoding, callback) => {\\012  const forwardOutput = outputForwarder.getStore();\\012  if (forwardOutput !== undefined) {\\012    for (const line of String(chunk).split('\\n')) {\\012      if (line.trim() !== '') forwardOutput(line.trim());\\012    }\\012  }\\012  const done = typeof encoding === 'function' ? encoding : callback;\\012  if (typeof done === 'function') done();\\012  return true;\\012};\\012class BadReadPackageResultError extends Error {\\012  constructor(message) {\\012    super(message + \" Hook imported via \" + pnpmfilePath);\\012    this.code = \"ERR_PNPM_BAD_READ_PACKAGE_HOOK_RESULT\";\\012  }\\012}\\012async function ensureLoaded() {\\012  if (mod !== null || loadErr !== null) return;\\012  try { mod = await loadPnpmfile(pnpmfilePath); } catch (err) { loadErr = err && err.stack ? err.stack : String(err); }\\012}\\012const rl = readline.createInterface({ input: process.stdin });\\012rl.on('line', (line) => {\\012  let req;\\012  try { req = JSON.parse(line); } catch { return; }\\012  if (Object.prototype.hasOwnProperty.call(req, 'callbackResponse')) {\\012    const pending = pendingCallbacks.get(req.callbackResponse);\\012    if (!pending) return;\\012    pendingCallbacks.delete(req.callbackResponse);\\012    if (req.err) {\\012      const error = Object.assign(new Error(req.err.message), req.err);\\012      if (req.err.status != null) error.response = { status: req.err.status };\\012      pending.reject(error);\\012    } else {\\012      const result = req.ok;\\012      if (result && result.filesMap && !(result.filesMap instanceof Map)) {\\012        result.filesMap = new Map(Object.entries(result.filesMap));\\012      }\\012      pending.resolve(result);\\012    }\\012    return;\\012  }\\012  handle(req);\\012});\\012async function handle(req) {\\012  const id = req.id;\\012  const send = (obj) => writeProtocol(JSON.stringify(Object.assign({ id }, obj)) + '\\n');\\012  await ensureLoaded();\\012  if (loadErr !== null) { send({ err: loadErr }); return; }\\012  if (req.query === 'hasHooks') { send({ ok: mod != null && mod.hooks != null }); return; }\\012  if (req.query === 'definedHooks') {\\012    const hooks = mod != null && mod.hooks != null ? mod.hooks : {};\\012    send({ ok: req.names.filter((name) => typeof hooks[name] === 'function') });\\012    return;\\012  }\\012  if (req.query === 'hasReadPackage') {\\012    send({ ok: mod != null && mod.hooks != null && typeof mod.hooks.readPackage === 'function' });\\012    return;\\012  }\\012  if (req.query === 'hasAfterAllResolved') {\\012    send({ ok: mod != null && mod.hooks != null && typeof mod.hooks.afterAllResolved === 'function' });\\012    return;\\012  }\\012  if (req.query === 'hasPreResolution') {\\012    send({ ok: mod != null && mod.hooks != null && typeof mod.hooks.preResolution === 'function' });\\012    return;\\012  }\\012  try {\\012    const fn = mod && mod.hooks && mod.hooks[req.hook];\\012    const context = { log: (m) => send({ log: String(m) }) };\\012    if (req.target === 'resolvers') {\\012      const resolvers = mod && mod.resolvers;\\012      send({ ok: (Array.isArray(resolvers) ? resolvers.map((resolver) => ({\\012        canResolve: typeof resolver.canResolve === 'function',\\012        resolve: typeof resolver.resolve === 'function',\\012        shouldRefreshResolution: typeof resolver.shouldRefreshResolution === 'function',\\012      })) : []) });\\012      return;\\012    }\\012    if (req.target === 'resolver') {\\012      const resolvers = mod && mod.resolvers;\\012      const resolver = Array.isArray(resolvers) ? resolvers[req.index] : null;\\012      if (!resolver || typeof resolver[req.method] !== 'function') {\\012        send({ ok: null });\\012        return;\\012      }\\012      const args = req.payload || [];\\012      const res = await resolver[req.method](...args);\\012      send({ ok: res === undefined ? null : res });\\012      return;\\012    }\\012    if (req.target === 'fetchers') {\\012      const fetchers = mod && mod.fetchers;\\012      send({ ok: (Array.isArray(fetchers) ? fetchers.map((f) => ({\\012        canFetch: f != null && typeof f.canFetch === 'function',\\012        fetch: f != null && typeof f.fetch === 'function',\\012      })) : []) });\\012      return;\\012    }\\012    if (req.target === 'finders') {\\012      const finders = mod && mod.finders;\\012      send({ ok: (finders != null && typeof finders === 'object')\\012        ? Object.keys(finders).filter((name) => typeof finders[name] === 'function')\\012        : [] });\\012      return;\\012    }\\012    if (req.target === 'finder') {\\012      const finders = mod && mod.finders;\\012      const finder = (finders != null && typeof finders === 'object') ? finders[req.name] : null;\\012      if (typeof finder !== 'function') {\\012        send({ ok: false });\\012        return;\\012      }\\012      const ctx = req.ctx || {};\\012      const res = await finder({\\012        alias: ctx.alias,\\012        name: ctx.name,\\012        version: ctx.version,\\012        readManifest: () => ctx.manifest,\\012      });\\012      send({ ok: res === undefined ? false : res });\\012      return;\\012    }\\012    if (req.target === 'fetcher') {\\012      const fetchers = mod && mod.fetchers;\\012      const fetcher = Array.isArray(fetchers) ? fetchers[req.index] : null;\\012      if (!fetcher || typeof fetcher[req.method] !== 'function') {\\012        send({ ok: null });\\012        return;\\012      }\\012      const args = req.payload || [];\\012      if (req.method === 'fetch' && req.callbacks) {\\012        const callNative = (method, resolution, options) => {\\012          const callbackId = nextCallbackId++;\\012          return new Promise((resolve, reject) => {\\012            pendingCallbacks.set(callbackId, { resolve, reject });\\012            send({ callback: { id: callbackId, method, resolution, options } });\\012          });\\012        };\\012        const cafs = Object.freeze({\\012          ...(await callNative('cafsInfo')),\\012          tempDir: () => callNative('tempDir'),\\012        });\\012        const callBuiltin = (method, providedCafs, resolution, options) => {\\012          if (providedCafs !== cafs) {\\012            return Promise.reject(new Error('Built-in fetcher received an invalid CAFS handle'));\\012          }\\012          return callNative(method, resolution, options);\\012        };\\012        args[0] = cafs;\\012        args[3] = Object.freeze({\\012          localTarball: (handle, resolution, options) =>\\012            callBuiltin('localTarball', handle, resolution, options),\\012          remoteTarball: (handle, resolution, options) =>\\012            callBuiltin('remoteTarball', handle, resolution, options),\\012          gitHostedTarball: (handle, resolution, options) =>\\012            callBuiltin('gitHostedTarball', handle, resolution, options),\\012          directory: (handle, resolution, options) =>\\012            callBuiltin('directory', handle, resolution, options),\\012          git: (handle, resolution, options) =>\\012            callBuiltin('git', handle, resolution, options),\\012          binary: (handle, resolution, options) =>\\012            callBuiltin('binary', handle, resolution, options),\\012        });\\012      }\\012      const res = await fetcher[req.method](...args);\\012      if (req.method === 'canFetch') {\\012        send({ ok: { value: res === undefined ? null : res, resolution: args[1] } });\\012      } else if (res && res.filesMap instanceof Map) {\\012        send({ ok: { ...res, filesMap: Object.fromEntries(res.filesMap) } });\\012      } else {\\012        send({ ok: res === undefined ? null : res });\\012      }\\012      return;\\012    }\\012    if (req.hook === 'readPackage') {\\012      const pkg = req.payload;\\012      if (typeof fn !== 'function') { send({ ok: pkg }); return; }\\012      pkg.dependencies = pkg.dependencies ?? {};\\012      pkg.devDependencies = pkg.devDependencies ?? {};\\012      pkg.optionalDependencies = pkg.optionalDependencies ?? {};\\012      pkg.peerDependencies = pkg.peerDependencies ?? {};\\012      const newPkg = await fn(pkg, context);\\012      if (!newPkg || typeof newPkg !== \"object\" || Array.isArray(newPkg)) {\\012        throw new BadReadPackageResultError(\"readPackage hook did not return a package manifest object.\");\\012      }\\012      validatePackageDependencies(newPkg);\\012      let response;\\012      let serializedPkg;\\012      try {\\012        response = JSON.stringify({ id, ok: newPkg });\\012        serializedPkg = JSON.parse(response).ok;\\012      } catch {\\012        throw new BadReadPackageResultError(\"readPackage hook did not return a serializable package manifest object.\");\\012      }\\012      if (!serializedPkg || typeof serializedPkg !== \"object\" || Array.isArray(serializedPkg)) {\\012        throw new BadReadPackageResultError(\"readPackage hook did not return a package manifest object.\");\\012      }\\012      validatePackageDependencies(serializedPkg);\\012      writeProtocol(response + '\\n');\\012    } else if (req.hook === 'preResolution') {\\012      // pnpm passes the lockfile objects themselves and ignores what the hook\\012      // returns, so only changes made to these two objects in place count.\\012      const ctx = req.payload;\\012      const { wantedLockfile, currentLockfile } = ctx;\\012      if (typeof fn === 'function') {\\012        const logger = {\\012          info: (m) => send({ log: String(m) }),\\012          warn: (m) => send({ log: String(m), level: 'warn' }),\\012        };\\012        await outputForwarder.run((line) => send({ log: line }), () => fn(ctx, logger));\\012      }\\012      send({ ok: { wantedLockfile, currentLockfile } });\\012    } else if (req.hook === 'beforePacking') {\\012      if (typeof fn !== 'function') { send({ ok: req.payload }); return; }\\012      const newPkg = await fn(req.payload, req.dir, context);\\012      send({ ok: newPkg == null ? req.payload : newPkg });\\012    } else if (req.hook === 'filterLog') {\\012      const res = (typeof fn === 'function') ? await fn(req.payload, context) : true;\\012      send({ ok: res });\\012    } else {\\012      const res = (typeof fn === 'function') ? await fn(req.payload, context) : null;\\012      send({ ok: res === undefined ? null : res });\\012    }\\012  } catch (err) {\\012    if (err instanceof BadReadPackageResultError) {\\012      send({ err: err.message, code: err.code });\\012    } else {\\012      send({ err: err && err.stack ? err.stack : String(err) });\\012    }\\012  }\\012}\\012\\012function describePackage(pkg) {\\012  if (typeof pkg.name !== \"string\" || !pkg.name) return \"an unnamed package\";\\012  return typeof pkg.version === \"string\" && pkg.version ? pkg.name + \"@\" + pkg.version : pkg.name;\\012}\\012\\012function validatePackageDependencies(pkg) {\\012  for (const dep of [\"dependencies\", \"devDependencies\", \"optionalDependencies\", \"peerDependencies\"]) {\\012    const v = pkg[dep];\\012    if (v != null && (typeof v !== \"object\" || Array.isArray(v))) {\\012      throw new BadReadPackageResultError(\"readPackage hook returned package manifest object's property '\" + dep + \"' must be an object.\");\\012    }\\012    for (const [name, range] of Object.entries(v ?? {})) {\\012      if (typeof range !== \"string\") {\\012        throw new BadReadPackageResultError(\"readPackage hook returned an invalid range for '\" + name + \"' in the '\" + dep + \"' of \" + describePackage(pkg) + \". Expected a string, got \" + (range === null ? \"null\" : typeof range) + \". To remove the dependency, delete the property.\");\\012      }\\012    }\\012  }\\012}\\012"
+        }
+      ]
+    },
+    {
+      "seconds": 21.045,
+      "processes": [
+        {
+          "pid": 35540,
+          "ppid": 35537,
+          "pgid": 35540,
+          "elapsed": "00:21",
+          "state": "Ss",
+          "command": "pnpm test src/main/cc-switch/cc-switch-provider.test.ts src/main/dravion-tools/translation/chat-translation-service.test.ts --maxWorkers=2 --reporter=verbose"
+        },
+        {
+          "pid": 35542,
+          "ppid": 35540,
+          "pgid": 35540,
+          "elapsed": "00:21",
+          "state": "S",
+          "command": "/private/tmp/dravion-orca-toolchain/node_modules/.bin/pnpm install --verify-deps-before-run-install --use-stderr"
+        },
+        {
+          "pid": 35545,
+          "ppid": 35542,
+          "pgid": 35540,
+          "elapsed": "00:21",
+          "state": "S",
+          "command": "node --input-type commonjs -e const { pathToFileURL } = require('node:url');\\012\\012function normalizeEsmModule(loaded) {\\012  const hasNamedExport = ['hooks', 'finders', 'resolvers', 'fetchers']\\012    .some((name) => Object.prototype.hasOwnProperty.call(loaded, name));\\012  if (hasNamedExport || !Object.prototype.hasOwnProperty.call(loaded, 'default')) {\\012    return loaded;\\012  }\\012  return loaded.default;\\012}\\012\\012async function loadPnpmfile(pnpmfilePath) {\\012  // `require` preserves the complete CommonJS `module.exports`. Newer Node.js\\012  // versions can return an ESM namespace here; older versions and async ESM\\012  // fall back to `import()`. Both ESM paths use the same normalization.\\012  try {\\012    const loaded = require(pnpmfilePath);\\012    return Object.prototype.toString.call(loaded) === '[object Module]'\\012      ? normalizeEsmModule(loaded)\\012      : loaded;\\012  } catch (error) {\\012    if (error?.code !== 'ERR_REQUIRE_ESM' && error?.code !== 'ERR_REQUIRE_ASYNC_MODULE') {\\012      throw error;\\012    }\\012  }\\012  return normalizeEsmModule(await import(pathToFileURL(pnpmfilePath).href));\\012}\\012\\012const pnpmfilePath = \"/private/tmp/dravion-orca-check.Wppafb/config/pnpmfile.cjs\";\\012const readline = require('node:readline');\\012let mod = null;\\012let loadErr = null;\\012let nextCallbackId = 0;\\012const pendingCallbacks = new Map();\\012// stdout carries the protocol. Output the pnpmfile writes there itself goes\\012// to the log of the preResolution call it was written from, or nowhere.\\012const { AsyncLocalStorage } = require('node:async_hooks');\\012const writeProtocol = process.stdout.write.bind(process.stdout);\\012const outputForwarder = new AsyncLocalStorage();\\012process.stdout.write = (chunk, encoding, callback) => {\\012  const forwardOutput = outputForwarder.getStore();\\012  if (forwardOutput !== undefined) {\\012    for (const line of String(chunk).split('\\n')) {\\012      if (line.trim() !== '') forwardOutput(line.trim());\\012    }\\012  }\\012  const done = typeof encoding === 'function' ? encoding : callback;\\012  if (typeof done === 'function') done();\\012  return true;\\012};\\012class BadReadPackageResultError extends Error {\\012  constructor(message) {\\012    super(message + \" Hook imported via \" + pnpmfilePath);\\012    this.code = \"ERR_PNPM_BAD_READ_PACKAGE_HOOK_RESULT\";\\012  }\\012}\\012async function ensureLoaded() {\\012  if (mod !== null || loadErr !== null) return;\\012  try { mod = await loadPnpmfile(pnpmfilePath); } catch (err) { loadErr = err && err.stack ? err.stack : String(err); }\\012}\\012const rl = readline.createInterface({ input: process.stdin });\\012rl.on('line', (line) => {\\012  let req;\\012  try { req = JSON.parse(line); } catch { return; }\\012  if (Object.prototype.hasOwnProperty.call(req, 'callbackResponse')) {\\012    const pending = pendingCallbacks.get(req.callbackResponse);\\012    if (!pending) return;\\012    pendingCallbacks.delete(req.callbackResponse);\\012    if (req.err) {\\012      const error = Object.assign(new Error(req.err.message), req.err);\\012      if (req.err.status != null) error.response = { status: req.err.status };\\012      pending.reject(error);\\012    } else {\\012      const result = req.ok;\\012      if (result && result.filesMap && !(result.filesMap instanceof Map)) {\\012        result.filesMap = new Map(Object.entries(result.filesMap));\\012      }\\012      pending.resolve(result);\\012    }\\012    return;\\012  }\\012  handle(req);\\012});\\012async function handle(req) {\\012  const id = req.id;\\012  const send = (obj) => writeProtocol(JSON.stringify(Object.assign({ id }, obj)) + '\\n');\\012  await ensureLoaded();\\012  if (loadErr !== null) { send({ err: loadErr }); return; }\\012  if (req.query === 'hasHooks') { send({ ok: mod != null && mod.hooks != null }); return; }\\012  if (req.query === 'definedHooks') {\\012    const hooks = mod != null && mod.hooks != null ? mod.hooks : {};\\012    send({ ok: req.names.filter((name) => typeof hooks[name] === 'function') });\\012    return;\\012  }\\012  if (req.query === 'hasReadPackage') {\\012    send({ ok: mod != null && mod.hooks != null && typeof mod.hooks.readPackage === 'function' });\\012    return;\\012  }\\012  if (req.query === 'hasAfterAllResolved') {\\012    send({ ok: mod != null && mod.hooks != null && typeof mod.hooks.afterAllResolved === 'function' });\\012    return;\\012  }\\012  if (req.query === 'hasPreResolution') {\\012    send({ ok: mod != null && mod.hooks != null && typeof mod.hooks.preResolution === 'function' });\\012    return;\\012  }\\012  try {\\012    const fn = mod && mod.hooks && mod.hooks[req.hook];\\012    const context = { log: (m) => send({ log: String(m) }) };\\012    if (req.target === 'resolvers') {\\012      const resolvers = mod && mod.resolvers;\\012      send({ ok: (Array.isArray(resolvers) ? resolvers.map((resolver) => ({\\012        canResolve: typeof resolver.canResolve === 'function',\\012        resolve: typeof resolver.resolve === 'function',\\012        shouldRefreshResolution: typeof resolver.shouldRefreshResolution === 'function',\\012      })) : []) });\\012      return;\\012    }\\012    if (req.target === 'resolver') {\\012      const resolvers = mod && mod.resolvers;\\012      const resolver = Array.isArray(resolvers) ? resolvers[req.index] : null;\\012      if (!resolver || typeof resolver[req.method] !== 'function') {\\012        send({ ok: null });\\012        return;\\012      }\\012      const args = req.payload || [];\\012      const res = await resolver[req.method](...args);\\012      send({ ok: res === undefined ? null : res });\\012      return;\\012    }\\012    if (req.target === 'fetchers') {\\012      const fetchers = mod && mod.fetchers;\\012      send({ ok: (Array.isArray(fetchers) ? fetchers.map((f) => ({\\012        canFetch: f != null && typeof f.canFetch === 'function',\\012        fetch: f != null && typeof f.fetch === 'function',\\012      })) : []) });\\012      return;\\012    }\\012    if (req.target === 'finders') {\\012      const finders = mod && mod.finders;\\012      send({ ok: (finders != null && typeof finders === 'object')\\012        ? Object.keys(finders).filter((name) => typeof finders[name] === 'function')\\012        : [] });\\012      return;\\012    }\\012    if (req.target === 'finder') {\\012      const finders = mod && mod.finders;\\012      const finder = (finders != null && typeof finders === 'object') ? finders[req.name] : null;\\012      if (typeof finder !== 'function') {\\012        send({ ok: false });\\012        return;\\012      }\\012      const ctx = req.ctx || {};\\012      const res = await finder({\\012        alias: ctx.alias,\\012        name: ctx.name,\\012        version: ctx.version,\\012        readManifest: () => ctx.manifest,\\012      });\\012      send({ ok: res === undefined ? false : res });\\012      return;\\012    }\\012    if (req.target === 'fetcher') {\\012      const fetchers = mod && mod.fetchers;\\012      const fetcher = Array.isArray(fetchers) ? fetchers[req.index] : null;\\012      if (!fetcher || typeof fetcher[req.method] !== 'function') {\\012        send({ ok: null });\\012        return;\\012      }\\012      const args = req.payload || [];\\012      if (req.method === 'fetch' && req.callbacks) {\\012        const callNative = (method, resolution, options) => {\\012          const callbackId = nextCallbackId++;\\012          return new Promise((resolve, reject) => {\\012            pendingCallbacks.set(callbackId, { resolve, reject });\\012            send({ callback: { id: callbackId, method, resolution, options } });\\012          });\\012        };\\012        const cafs = Object.freeze({\\012          ...(await callNative('cafsInfo')),\\012          tempDir: () => callNative('tempDir'),\\012        });\\012        const callBuiltin = (method, providedCafs, resolution, options) => {\\012          if (providedCafs !== cafs) {\\012            return Promise.reject(new Error('Built-in fetcher received an invalid CAFS handle'));\\012          }\\012          return callNative(method, resolution, options);\\012        };\\012        args[0] = cafs;\\012        args[3] = Object.freeze({\\012          localTarball: (handle, resolution, options) =>\\012            callBuiltin('localTarball', handle, resolution, options),\\012          remoteTarball: (handle, resolution, options) =>\\012            callBuiltin('remoteTarball', handle, resolution, options),\\012          gitHostedTarball: (handle, resolution, options) =>\\012            callBuiltin('gitHostedTarball', handle, resolution, options),\\012          directory: (handle, resolution, options) =>\\012            callBuiltin('directory', handle, resolution, options),\\012          git: (handle, resolution, options) =>\\012            callBuiltin('git', handle, resolution, options),\\012          binary: (handle, resolution, options) =>\\012            callBuiltin('binary', handle, resolution, options),\\012        });\\012      }\\012      const res = await fetcher[req.method](...args);\\012      if (req.method === 'canFetch') {\\012        send({ ok: { value: res === undefined ? null : res, resolution: args[1] } });\\012      } else if (res && res.filesMap instanceof Map) {\\012        send({ ok: { ...res, filesMap: Object.fromEntries(res.filesMap) } });\\012      } else {\\012        send({ ok: res === undefined ? null : res });\\012      }\\012      return;\\012    }\\012    if (req.hook === 'readPackage') {\\012      const pkg = req.payload;\\012      if (typeof fn !== 'function') { send({ ok: pkg }); return; }\\012      pkg.dependencies = pkg.dependencies ?? {};\\012      pkg.devDependencies = pkg.devDependencies ?? {};\\012      pkg.optionalDependencies = pkg.optionalDependencies ?? {};\\012      pkg.peerDependencies = pkg.peerDependencies ?? {};\\012      const newPkg = await fn(pkg, context);\\012      if (!newPkg || typeof newPkg !== \"object\" || Array.isArray(newPkg)) {\\012        throw new BadReadPackageResultError(\"readPackage hook did not return a package manifest object.\");\\012      }\\012      validatePackageDependencies(newPkg);\\012      let response;\\012      let serializedPkg;\\012      try {\\012        response = JSON.stringify({ id, ok: newPkg });\\012        serializedPkg = JSON.parse(response).ok;\\012      } catch {\\012        throw new BadReadPackageResultError(\"readPackage hook did not return a serializable package manifest object.\");\\012      }\\012      if (!serializedPkg || typeof serializedPkg !== \"object\" || Array.isArray(serializedPkg)) {\\012        throw new BadReadPackageResultError(\"readPackage hook did not return a package manifest object.\");\\012      }\\012      validatePackageDependencies(serializedPkg);\\012      writeProtocol(response + '\\n');\\012    } else if (req.hook === 'preResolution') {\\012      // pnpm passes the lockfile objects themselves and ignores what the hook\\012      // returns, so only changes made to these two objects in place count.\\012      const ctx = req.payload;\\012      const { wantedLockfile, currentLockfile } = ctx;\\012      if (typeof fn === 'function') {\\012        const logger = {\\012          info: (m) => send({ log: String(m) }),\\012          warn: (m) => send({ log: String(m), level: 'warn' }),\\012        };\\012        await outputForwarder.run((line) => send({ log: line }), () => fn(ctx, logger));\\012      }\\012      send({ ok: { wantedLockfile, currentLockfile } });\\012    } else if (req.hook === 'beforePacking') {\\012      if (typeof fn !== 'function') { send({ ok: req.payload }); return; }\\012      const newPkg = await fn(req.payload, req.dir, context);\\012      send({ ok: newPkg == null ? req.payload : newPkg });\\012    } else if (req.hook === 'filterLog') {\\012      const res = (typeof fn === 'function') ? await fn(req.payload, context) : true;\\012      send({ ok: res });\\012    } else {\\012      const res = (typeof fn === 'function') ? await fn(req.payload, context) : null;\\012      send({ ok: res === undefined ? null : res });\\012    }\\012  } catch (err) {\\012    if (err instanceof BadReadPackageResultError) {\\012      send({ err: err.message, code: err.code });\\012    } else {\\012      send({ err: err && err.stack ? err.stack : String(err) });\\012    }\\012  }\\012}\\012\\012function describePackage(pkg) {\\012  if (typeof pkg.name !== \"string\" || !pkg.name) return \"an unnamed package\";\\012  return typeof pkg.version === \"string\" && pkg.version ? pkg.name + \"@\" + pkg.version : pkg.name;\\012}\\012\\012function validatePackageDependencies(pkg) {\\012  for (const dep of [\"dependencies\", \"devDependencies\", \"optionalDependencies\", \"peerDependencies\"]) {\\012    const v = pkg[dep];\\012    if (v != null && (typeof v !== \"object\" || Array.isArray(v))) {\\012      throw new BadReadPackageResultError(\"readPackage hook returned package manifest object's property '\" + dep + \"' must be an object.\");\\012    }\\012    for (const [name, range] of Object.entries(v ?? {})) {\\012      if (typeof range !== \"string\") {\\012        throw new BadReadPackageResultError(\"readPackage hook returned an invalid range for '\" + name + \"' in the '\" + dep + \"' of \" + describePackage(pkg) + \". Expected a string, got \" + (range === null ? \"null\" : typeof range) + \". To remove the dependency, delete the property.\");\\012      }\\012    }\\012  }\\012}\\012"
+        },
+        {
+          "pid": 35865,
+          "ppid": 35542,
+          "pgid": 35865,
+          "elapsed": "00:07",
+          "state": "S",
+          "command": "sh -c trap '' INT TERM HUP\\012groups=' '\\012while read -r line; do\\012  group=${line#?}\\012  case $line in\\012    +*) groups=\"$groups$group \" ;;\\012    -*)\\012      case $groups in\\012        *\" $group \"*) groups=\"${groups%% \"$group\" *} ${groups#* \"$group\" }\" ;;\\012      esac\\012      ;;\\012  esac\\012done\\012for group in $groups; do kill -9 -\"$group\"; done"
+        },
+        {
+          "pid": 35874,
+          "ppid": 35542,
+          "pgid": 35874,
+          "elapsed": "00:06",
+          "state": "S",
+          "command": "sh -c trap 'if [ \"$?\" -eq 130 ]; then trap - INT; kill -s INT $$; fi; trap \"trap - INT; kill -s INT $$\" INT' INT; node buildcheck.js > buildcheck.gypi && node-gyp rebuild"
+        },
+        {
+          "pid": 35928,
+          "ppid": 35874,
+          "pgid": 35874,
+          "elapsed": "00:06",
+          "state": "R",
+          "command": "node-gyp  "
+        }
+      ]
+    },
+    {
+      "seconds": 31.022,
+      "processes": [
+        {
+          "pid": 35540,
+          "ppid": 35537,
+          "pgid": 35540,
+          "elapsed": "00:31",
+          "state": "Ss",
+          "command": "pnpm test src/main/cc-switch/cc-switch-provider.test.ts src/main/dravion-tools/translation/chat-translation-service.test.ts --maxWorkers=2 --reporter=verbose"
+        },
+        {
+          "pid": 35542,
+          "ppid": 35540,
+          "pgid": 35540,
+          "elapsed": "00:31",
+          "state": "S",
+          "command": "/private/tmp/dravion-orca-toolchain/node_modules/.bin/pnpm install --verify-deps-before-run-install --use-stderr"
+        },
+        {
+          "pid": 35865,
+          "ppid": 35542,
+          "pgid": 35865,
+          "elapsed": "00:17",
+          "state": "S",
+          "command": "sh -c trap '' INT TERM HUP\\012groups=' '\\012while read -r line; do\\012  group=${line#?}\\012  case $line in\\012    +*) groups=\"$groups$group \" ;;\\012    -*)\\012      case $groups in\\012        *\" $group \"*) groups=\"${groups%% \"$group\" *} ${groups#* \"$group\" }\" ;;\\012      esac\\012      ;;\\012  esac\\012done\\012for group in $groups; do kill -9 -\"$group\"; done"
+        },
+        {
+          "pid": 37433,
+          "ppid": 35542,
+          "pgid": 37433,
+          "elapsed": "00:06",
+          "state": "S",
+          "command": "sh -c trap 'if [ \"$?\" -eq 130 ]; then trap - INT; kill -s INT $$; fi; trap \"trap - INT; kill -s INT $$\" INT' INT; node config/scripts/workspace-package-build/build-workspace-packages.mjs && node config/scripts/native-build/node-addons/rebuild-native-deps.mjs"
+        },
+        {
+          "pid": 37553,
+          "ppid": 37433,
+          "pgid": 37433,
+          "elapsed": "00:05",
+          "state": "S",
+          "command": "node config/scripts/native-build/node-addons/rebuild-native-deps.mjs"
+        },
+        {
+          "pid": 37556,
+          "ppid": 37553,
+          "pgid": 37433,
+          "elapsed": "00:05",
+          "state": "S",
+          "command": "/private/tmp/dravion-orca-toolchain/node_modules/node/bin/node config/scripts/electron-installation/platform-layout/install-electron-package-binary.mjs"
+        }
+      ]
+    },
+    {
+      "seconds": 41.102,
+      "processes": [
+        {
+          "pid": 35540,
+          "ppid": 35537,
+          "pgid": 35540,
+          "elapsed": "00:41",
+          "state": "Ss",
+          "command": "pnpm test src/main/cc-switch/cc-switch-provider.test.ts src/main/dravion-tools/translation/chat-translation-service.test.ts --maxWorkers=2 --reporter=verbose"
+        },
+        {
+          "pid": 35542,
+          "ppid": 35540,
+          "pgid": 35540,
+          "elapsed": "00:41",
+          "state": "S",
+          "command": "/private/tmp/dravion-orca-toolchain/node_modules/.bin/pnpm install --verify-deps-before-run-install --use-stderr"
+        },
+        {
+          "pid": 35865,
+          "ppid": 35542,
+          "pgid": 35865,
+          "elapsed": "00:27",
+          "state": "S",
+          "command": "sh -c trap '' INT TERM HUP\\012groups=' '\\012while read -r line; do\\012  group=${line#?}\\012  case $line in\\012    +*) groups=\"$groups$group \" ;;\\012    -*)\\012      case $groups in\\012        *\" $group \"*) groups=\"${groups%% \"$group\" *} ${groups#* \"$group\" }\" ;;\\012      esac\\012      ;;\\012  esac\\012done\\012for group in $groups; do kill -9 -\"$group\"; done"
+        },
+        {
+          "pid": 37433,
+          "ppid": 35542,
+          "pgid": 37433,
+          "elapsed": "00:16",
+          "state": "S",
+          "command": "sh -c trap 'if [ \"$?\" -eq 130 ]; then trap - INT; kill -s INT $$; fi; trap \"trap - INT; kill -s INT $$\" INT' INT; node config/scripts/workspace-package-build/build-workspace-packages.mjs && node config/scripts/native-build/node-addons/rebuild-native-deps.mjs"
+        },
+        {
+          "pid": 37553,
+          "ppid": 37433,
+          "pgid": 37433,
+          "elapsed": "00:15",
+          "state": "S",
+          "command": "node config/scripts/native-build/node-addons/rebuild-native-deps.mjs"
+        },
+        {
+          "pid": 37556,
+          "ppid": 37553,
+          "pgid": 37433,
+          "elapsed": "00:15",
+          "state": "S",
+          "command": "/private/tmp/dravion-orca-toolchain/node_modules/node/bin/node config/scripts/electron-installation/platform-layout/install-electron-package-binary.mjs"
+        }
+      ]
+    },
+    {
+      "seconds": 51.098,
+      "processes": [
+        {
+          "pid": 35540,
+          "ppid": 35537,
+          "pgid": 35540,
+          "elapsed": "00:51",
+          "state": "Ss",
+          "command": "pnpm test src/main/cc-switch/cc-switch-provider.test.ts src/main/dravion-tools/translation/chat-translation-service.test.ts --maxWorkers=2 --reporter=verbose"
+        },
+        {
+          "pid": 35542,
+          "ppid": 35540,
+          "pgid": 35540,
+          "elapsed": "00:51",
+          "state": "S",
+          "command": "/private/tmp/dravion-orca-toolchain/node_modules/.bin/pnpm install --verify-deps-before-run-install --use-stderr"
+        },
+        {
+          "pid": 35865,
+          "ppid": 35542,
+          "pgid": 35865,
+          "elapsed": "00:37",
+          "state": "S",
+          "command": "sh -c trap '' INT TERM HUP\\012groups=' '\\012while read -r line; do\\012  group=${line#?}\\012  case $line in\\012    +*) groups=\"$groups$group \" ;;\\012    -*)\\012      case $groups in\\012        *\" $group \"*) groups=\"${groups%% \"$group\" *} ${groups#* \"$group\" }\" ;;\\012      esac\\012      ;;\\012  esac\\012done\\012for group in $groups; do kill -9 -\"$group\"; done"
+        },
+        {
+          "pid": 37433,
+          "ppid": 35542,
+          "pgid": 37433,
+          "elapsed": "00:26",
+          "state": "S",
+          "command": "sh -c trap 'if [ \"$?\" -eq 130 ]; then trap - INT; kill -s INT $$; fi; trap \"trap - INT; kill -s INT $$\" INT' INT; node config/scripts/workspace-package-build/build-workspace-packages.mjs && node config/scripts/native-build/node-addons/rebuild-native-deps.mjs"
+        },
+        {
+          "pid": 37553,
+          "ppid": 37433,
+          "pgid": 37433,
+          "elapsed": "00:25",
+          "state": "S",
+          "command": "node config/scripts/native-build/node-addons/rebuild-native-deps.mjs"
+        },
+        {
+          "pid": 37556,
+          "ppid": 37553,
+          "pgid": 37433,
+          "elapsed": "00:25",
+          "state": "S",
+          "command": "/private/tmp/dravion-orca-toolchain/node_modules/node/bin/node config/scripts/electron-installation/platform-layout/install-electron-package-binary.mjs"
+        }
+      ]
+    }
+  ],
+  "node": "{\"version\":\"v24.22.3\",\"execPath\":\"/private/tmp/dravion-orca-toolchain/node_modules/node/bin/node\"}",
+  "pnpm": "12.18.0",
+  "pid": 35540,
+  "timeout_processes": [
+    {
+      "pid": 35540,
+      "ppid": 35537,
+      "pgid": 35540,
+      "elapsed": "01:00",
+      "state": "Ss",
+      "command": "pnpm test src/main/cc-switch/cc-switch-provider.test.ts src/main/dravion-tools/translation/chat-translation-service.test.ts --maxWorkers=2 --reporter=verbose"
+    },
+    {
+      "pid": 35542,
+      "ppid": 35540,
+      "pgid": 35540,
+      "elapsed": "01:00",
+      "state": "S",
+      "command": "/private/tmp/dravion-orca-toolchain/node_modules/.bin/pnpm install --verify-deps-before-run-install --use-stderr"
+    },
+    {
+      "pid": 35865,
+      "ppid": 35542,
+      "pgid": 35865,
+      "elapsed": "00:46",
+      "state": "S",
+      "command": "sh -c trap '' INT TERM HUP\\012groups=' '\\012while read -r line; do\\012  group=${line#?}\\012  case $line in\\012    +*) groups=\"$groups$group \" ;;\\012    -*)\\012      case $groups in\\012        *\" $group \"*) groups=\"${groups%% \"$group\" *} ${groups#* \"$group\" }\" ;;\\012      esac\\012      ;;\\012  esac\\012done\\012for group in $groups; do kill -9 -\"$group\"; done"
+    },
+    {
+      "pid": 37433,
+      "ppid": 35542,
+      "pgid": 37433,
+      "elapsed": "00:35",
+      "state": "S",
+      "command": "sh -c trap 'if [ \"$?\" -eq 130 ]; then trap - INT; kill -s INT $$; fi; trap \"trap - INT; kill -s INT $$\" INT' INT; node config/scripts/workspace-package-build/build-workspace-packages.mjs && node config/scripts/native-build/node-addons/rebuild-native-deps.mjs"
+    },
+    {
+      "pid": 37553,
+      "ppid": 37433,
+      "pgid": 37433,
+      "elapsed": "00:34",
+      "state": "S",
+      "command": "node config/scripts/native-build/node-addons/rebuild-native-deps.mjs"
+    },
+    {
+      "pid": 37556,
+      "ppid": 37553,
+      "pgid": 37433,
+      "elapsed": "00:34",
+      "state": "S",
+      "command": "/private/tmp/dravion-orca-toolchain/node_modules/node/bin/node config/scripts/electron-installation/platform-layout/install-electron-package-binary.mjs"
+    }
+  ],
+  "remaining_after_exit": [
+    {
+      "pid": 35542,
+      "ppid": 1,
+      "pgid": 35540,
+      "elapsed": "01:00",
+      "state": "S",
+      "command": "/private/tmp/dravion-orca-toolchain/node_modules/.bin/pnpm install --verify-deps-before-run-install --use-stderr"
+    },
+    {
+      "pid": 35865,
+      "ppid": 35542,
+      "pgid": 35865,
+      "elapsed": "00:46",
+      "state": "S",
+      "command": "sh -c trap '' INT TERM HUP\\012groups=' '\\012while read -r line; do\\012  group=${line#?}\\012  case $line in\\012    +*) groups=\"$groups$group \" ;;\\012    -*)\\012      case $groups in\\012        *\" $group \"*) groups=\"${groups%% \"$group\" *} ${groups#* \"$group\" }\" ;;\\012      esac\\012      ;;\\012  esac\\012done\\012for group in $groups; do kill -9 -\"$group\"; done"
+    }
+  ],
+  "exit_code": -15,
+  "timed_out": true,
+  "elapsed_seconds": 60.097,
+  "finished_at": "2026-11-27T08:18:35.701015+00:00"
+}

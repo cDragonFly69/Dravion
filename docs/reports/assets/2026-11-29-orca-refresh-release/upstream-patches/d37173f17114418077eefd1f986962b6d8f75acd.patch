@@ -1,0 +1,943 @@
+diff --git a/src/main/rate-limits/providers/claude/claude-live-usage-session-reports.test.ts b/src/main/rate-limits/providers/claude/claude-live-usage-session-reports.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/main/rate-limits/providers/claude/claude-live-usage-session-reports.test.ts
+@@ -0,0 +1,94 @@
++import { describe, expect, it } from 'vitest'
++import { ClaudeLiveUsageSessionReports } from './claude-live-usage-session-reports'
++import {
++  readClaudeStatusLineForm,
++  readClaudeStatusLineRateLimits
++} from '../../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
++
++describe('ClaudeLiveUsageSessionReports', () => {
++  it('bounds reset-adoption tracking to 64 sessions and prunes expired reset windows', () => {
++    const reports = new ClaudeLiveUsageSessionReports()
++    const now = 1_700_000_000_000
++    const resetsAt = now + 60 * 60 * 1000
++    const high = { usedPercent: 80, windowMinutes: 300, resetsAt, resetDescription: null }
++    const low = { usedPercent: 5, windowMinutes: 300, resetsAt, resetDescription: null }
++
++    reports.remember('session-0', null, { session: high, weekly: null }, now)
++    expect(reports.recordReset('session-0', null, 'session', low, now)).toBe(true)
++    reports.remember('session-0', null, { session: low, weekly: null }, now)
++
++    for (let i = 1; i <= 500; i += 1) {
++      const id = `session-${i}`
++      reports.remember(id, null, { session: high, weekly: null }, now)
++      expect(reports.recordReset(id, null, 'session', low, now)).toBe(false)
++      reports.remember(id, null, { session: low, weekly: null }, now)
++    }
++
++    const counts = reports.getTrackedCounts()
++    expect(counts.sessions).toBeLessThanOrEqual(64)
++    expect(counts.maxResetAdopters).toBeLessThanOrEqual(64)
++
++    // Once the reset window expires, isResetWindow prunes the entry.
++    expect(reports.isResetWindow(null, 'session', low, resetsAt + 1)).toBe(false)
++    expect(reports.getTrackedCounts().resetWindows).toBe(0)
++  })
++
++  it('marks only known-repeating sessions as unchanged so unseen and sessionless reports are not frozen after a reset', () => {
++    const reports = new ClaudeLiveUsageSessionReports()
++    const now = 1_700_000_000_000
++    const resetsAt = now + 60 * 60 * 1000
++    const stale = { usedPercent: 80, windowMinutes: 300, resetsAt, resetDescription: null }
++    const postReset = { usedPercent: 25, windowMinutes: 300, resetsAt, resetDescription: null }
++
++    reports.remember('idle-pane', null, { session: stale, weekly: null }, now)
++
++    expect(reports.isUnchanged('idle-pane', null, 'session', stale)).toBe(true)
++    expect(reports.isUnchanged('idle-pane', null, 'session', postReset)).toBe(false)
++    expect(reports.isUnchanged('new-pane', null, 'session', postReset)).toBe(false)
++    expect(reports.isUnchanged(null, null, 'session', postReset)).toBe(false)
++  })
++
++  it('reads paneKey from statusline forms so one resumed session_id across two panes does not fabricate a reset', () => {
++    const now = 1_700_000_000_000
++    const resetsAtSec = Math.floor((now + 60 * 60 * 1000) / 1000)
++    const formA = readClaudeStatusLineForm({
++      paneKey: 'tab-1:leaf-a',
++      configDir: '',
++      payload: JSON.stringify({
++        session_id: 'shared-conv',
++        rate_limits: { five_hour: { used_percentage: 50, resets_at: resetsAtSec } }
++      })
++    })
++    const formB = readClaudeStatusLineForm({
++      paneKey: 'tab-2:leaf-b',
++      configDir: '',
++      payload: JSON.stringify({
++        session_id: 'shared-conv',
++        rate_limits: { five_hour: { used_percentage: 20, resets_at: resetsAtSec } }
++      })
++    })
++    const eventA = readClaudeStatusLineRateLimits(formA!)
++    const eventB = readClaudeStatusLineRateLimits(formB!)
++    expect(eventA?.paneKey).toBe('tab-1:leaf-a')
++    expect(eventB?.paneKey).toBe('tab-2:leaf-b')
++
++    const keyA = JSON.stringify([eventA!.paneKey, eventA!.sessionId])
++    const keyB = JSON.stringify([eventB!.paneKey, eventB!.sessionId])
++    const reports = new ClaudeLiveUsageSessionReports()
++    const winA = {
++      usedPercent: 50,
++      windowMinutes: 300,
++      resetsAt: resetsAtSec * 1000,
++      resetDescription: null
++    }
++    const winB = {
++      usedPercent: 20,
++      windowMinutes: 300,
++      resetsAt: resetsAtSec * 1000,
++      resetDescription: null
++    }
++
++    reports.remember(keyA, null, { session: winA, weekly: null }, now)
++    expect(reports.recordReset(keyB, null, 'session', winB, now)).toBe(false)
++  })
++})
+diff --git a/src/main/rate-limits/providers/claude/claude-live-usage-session-reports.ts b/src/main/rate-limits/providers/claude/claude-live-usage-session-reports.ts
+--- a/src/main/rate-limits/providers/claude/claude-live-usage-session-reports.ts
++++ b/src/main/rate-limits/providers/claude/claude-live-usage-session-reports.ts
+@@ -24,6 +24,14 @@ export class ClaudeLiveUsageSessionReports {
+   // Keyed by account and window kind; each account keeps its reset until that window ends.
+   private readonly resetByWindow = new Map<string, ResetWindow>()
+ 
++  private pruneExpiredResets(now: number): void {
++    for (const [key, reset] of this.resetByWindow) {
++      if (reset.resetsAt <= now) {
++        this.resetByWindow.delete(key)
++      }
++    }
++  }
++
+   private lastWindow(
+     sessionId: string | null,
+     configDir: string | null,
+@@ -33,14 +41,14 @@ export class ClaudeLiveUsageSessionReports {
+     return last?.configDir === configDir ? last[kind] : null
+   }
+ 
+-  hasChanged(
++  isUnchanged(
+     sessionId: string | null,
+     configDir: string | null,
+     kind: ClaudeLiveUsageWindowKind,
+     incoming: RateLimitWindow
+   ): boolean {
+     const previous = this.lastWindow(sessionId, configDir, kind)
+-    return Boolean(previous && !isSameClaudeUsageWindow(previous, incoming))
++    return Boolean(previous && isSameClaudeUsageWindow(previous, incoming))
+   }
+ 
+   // Usage only grows within a window, so a session's own drop is a redeemed reset.
+@@ -49,8 +57,10 @@ export class ClaudeLiveUsageSessionReports {
+     sessionId: string | null,
+     configDir: string | null,
+     kind: ClaudeLiveUsageWindowKind,
+-    incoming: RateLimitWindow
++    incoming: RateLimitWindow,
++    now: number = Date.now()
+   ): boolean {
++    this.pruneExpiredResets(now)
+     const previous = this.lastWindow(sessionId, configDir, kind)
+     if (
+       sessionId === null ||
+@@ -70,17 +80,32 @@ export class ClaudeLiveUsageSessionReports {
+       !recorded.adoptedBy.has(sessionId)
+     ) {
+       recorded.adoptedBy.add(sessionId)
++      for (const oldest of recorded.adoptedBy) {
++        if (recorded.adoptedBy.size <= MAX_TRACKED_CLAUDE_SESSIONS) {
++          break
++        }
++        recorded.adoptedBy.delete(oldest)
++      }
+       return false
+     }
++    this.resetByWindow.delete(key)
+     this.resetByWindow.set(key, { resetsAt: incoming.resetsAt, adoptedBy: new Set([sessionId]) })
++    for (const oldest of this.resetByWindow.keys()) {
++      if (this.resetByWindow.size <= MAX_TRACKED_CLAUDE_SESSIONS) {
++        break
++      }
++      this.resetByWindow.delete(oldest)
++    }
+     return true
+   }
+ 
+   remember(
+     sessionId: string,
+     configDir: string | null,
+-    report: Pick<SessionReport, ClaudeLiveUsageWindowKind>
++    report: Pick<SessionReport, ClaudeLiveUsageWindowKind>,
++    now: number = Date.now()
+   ): void {
++    this.pruneExpiredResets(now)
+     const last = this.lastBySession.get(sessionId)
+     const kept = last?.configDir === configDir ? last : null
+     this.lastBySession.delete(sessionId)
+@@ -95,6 +120,9 @@ export class ClaudeLiveUsageSessionReports {
+         break
+       }
+       this.lastBySession.delete(oldest)
++      for (const reset of this.resetByWindow.values()) {
++        reset.adoptedBy.delete(oldest)
++      }
+     }
+   }
+ 
+@@ -105,9 +133,29 @@ export class ClaudeLiveUsageSessionReports {
+     incoming: RateLimitWindow,
+     now: number
+   ): boolean {
+-    const reset = this.resetByWindow.get(resetWindowKey(configDir, kind))
+-    return Boolean(
+-      reset && reset.resetsAt > now && isSameClaudeUsageReset(reset.resetsAt, incoming.resetsAt)
+-    )
++    const key = resetWindowKey(configDir, kind)
++    const reset = this.resetByWindow.get(key)
++    if (!reset) {
++      return false
++    }
++    if (reset.resetsAt <= now) {
++      this.resetByWindow.delete(key)
++      return false
++    }
++    return isSameClaudeUsageReset(reset.resetsAt, incoming.resetsAt)
++  }
++
++  getTrackedCounts(): { sessions: number; resetWindows: number; maxResetAdopters: number } {
++    let maxResetAdopters = 0
++    for (const reset of this.resetByWindow.values()) {
++      if (reset.adoptedBy.size > maxResetAdopters) {
++        maxResetAdopters = reset.adoptedBy.size
++      }
++    }
++    return {
++      sessions: this.lastBySession.size,
++      resetWindows: this.resetByWindow.size,
++      maxResetAdopters
++    }
+   }
+ }
+diff --git a/src/main/rate-limits/service/service-fetch-policy.ts b/src/main/rate-limits/service/service-fetch-policy.ts
+--- a/src/main/rate-limits/service/service-fetch-policy.ts
++++ b/src/main/rate-limits/service/service-fetch-policy.ts
+@@ -166,7 +166,12 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceFetchT
+     const previous = this.state.claude
+     const now = Date.now()
+     const configDir = snapshot.configDir
+-    const sessionId = event.sessionId ?? null
++    // Pair paneKey with sessionId so a conversation resumed in two panes cannot interleave into a fake reset.
++    const reporterKey = event.sessionId
++      ? event.paneKey
++        ? JSON.stringify([event.paneKey, event.sessionId])
++        : event.sessionId
++      : null
+     const sessionReports = this.claudeSessionReports
+     // An idle session's older snapshot must not roll back newer account usage.
+     const keepIfNewer = (
+@@ -177,10 +182,10 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceFetchT
+       if (!incoming) {
+         return null
+       }
+-      const reset = sessionReports.recordReset(sessionId, configDir, kind, incoming)
++      const reset = sessionReports.recordReset(reporterKey, configDir, kind, incoming, now)
+       if (
+         current &&
+-        !sessionReports.hasChanged(sessionId, configDir, kind, incoming) &&
++        sessionReports.isUnchanged(reporterKey, configDir, kind, incoming) &&
+         !isSameClaudeUsageWindow(current, incoming) &&
+         sessionReports.isResetWindow(configDir, kind, incoming, now)
+       ) {
+@@ -198,11 +203,16 @@ export abstract class RateLimitServiceFetchPolicy extends RateLimitServiceFetchT
+     const incomingWeekly = mapClaudeUsageWindow(event.sevenDay ?? undefined, 10080)
+     const freshSession = keepIfNewer('session', incomingSession, previous?.session)
+     const freshWeekly = keepIfNewer('weekly', incomingWeekly, previous?.weekly)
+-    if (sessionId !== null) {
+-      sessionReports.remember(sessionId, configDir, {
+-        session: incomingSession,
+-        weekly: incomingWeekly
+-      })
++    if (reporterKey !== null) {
++      sessionReports.remember(
++        reporterKey,
++        configDir,
++        {
++          session: incomingSession,
++          weekly: incomingWeekly
++        },
++        now
++      )
+     }
+     if (!freshSession && !freshWeekly) {
+       return
+diff --git a/src/main/runtime/agent-session/environment/runtime-account-controller.ts b/src/main/runtime/agent-session/environment/runtime-account-controller.ts
+--- a/src/main/runtime/agent-session/environment/runtime-account-controller.ts
++++ b/src/main/runtime/agent-session/environment/runtime-account-controller.ts
+@@ -211,6 +211,7 @@ export class RuntimeAccountController {
+       movesRunningSessions?: true
+       runningSessions?: ClaudeAccountSwitchRunningSessions
+       answersAsk?: true
++      answersAskId?: string
+     } = {}
+   ): Promise<ClaudeAccountSelectResult> {
+     const { claudeAccounts } = this.requireServices()
+@@ -229,7 +230,8 @@ export class RuntimeAccountController {
+       before: { state: before, accountId: getSelectedClaudeAccountIdInState(before, target) },
+       after: { state: after, accountId: getSelectedClaudeAccountIdInState(after, target) },
+       ...(options.runningSessions ? { runningSessions: options.runningSessions } : {}),
+-      ...(options.answersAsk ? { answersAskFor: accountId } : {})
++      ...(options.answersAsk ? { answersAskFor: accountId } : {}),
++      ...(options.answersAsk && options.answersAskId ? { answersAskId: options.answersAskId } : {})
+     })
+     return runningSessions ? { ...after, runningSessions } : after
+   }
+diff --git a/src/main/runtime/session-lifecycle/projection/claude-host-account-switch.test.ts b/src/main/runtime/session-lifecycle/projection/claude-host-account-switch.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/main/runtime/session-lifecycle/projection/claude-host-account-switch.test.ts
+@@ -0,0 +1,85 @@
++import { describe, expect, it } from 'vitest'
++import { answeredClaudeMove, type AskedClaudeMove } from './claude-host-account-switch'
++import type { ClaudeHostFolders } from '../../../../shared/agent-accounts/claude/claude-pane-account-folder'
++
++const hostState: ClaudeHostFolders = {
++  accounts: [
++    {
++      id: 'acct-a',
++      displayName: 'Account A',
++      email: 'a@example.com',
++      home: '/tmp/claude-a',
++      authMethod: 'subscription-oauth',
++      createdAt: 1,
++      updatedAt: 1,
++      lastAuthenticatedAt: 1
++    },
++    {
++      id: 'acct-b',
++      displayName: 'Account B',
++      email: 'b@example.com',
++      home: '/tmp/claude-b',
++      authMethod: 'subscription-oauth',
++      createdAt: 1,
++      updatedAt: 1,
++      lastAuthenticatedAt: 1
++    },
++    {
++      id: 'acct-c',
++      displayName: 'Account C',
++      email: 'c@example.com',
++      home: '/tmp/claude-c',
++      authMethod: 'subscription-oauth',
++      createdAt: 1,
++      updatedAt: 1,
++      lastAuthenticatedAt: 1
++    }
++  ]
++}
++
++describe('answeredClaudeMove', () => {
++  it('rejects an older toast answer when a later switch lands on the same target account', () => {
++    const latestAsk: AskedClaudeMove = {
++      askId: '3',
++      ptyIds: new Set(['pty-c1', 'pty-c2']),
++      change: {
++        target: { runtime: 'host' },
++        before: { state: hostState, accountId: 'acct-c' },
++        after: { state: hostState, accountId: 'acct-b' },
++        runningSessions: 'ask'
++      }
++    }
++
++    // Stale toast from an earlier A -> B switch (askId '1') clicks Restart after C -> B (askId '3').
++    const staleReply = answeredClaudeMove(
++      latestAsk,
++      {
++        target: { runtime: 'host' },
++        before: { state: hostState, accountId: 'acct-a' },
++        after: { state: hostState, accountId: 'acct-b' },
++        runningSessions: 'restart',
++        answersAskFor: 'acct-b',
++        answersAskId: '1'
++      },
++      { ...hostState, activeAccountId: 'acct-b' }
++    )
++    expect(staleReply).toBeUndefined()
++
++    // Matching toast (askId '3') answers the latest Ask and returns only its captured PTYs.
++    const matchingReply = answeredClaudeMove(
++      latestAsk,
++      {
++        target: { runtime: 'host' },
++        before: { state: hostState, accountId: 'acct-c' },
++        after: { state: hostState, accountId: 'acct-b' },
++        runningSessions: 'restart',
++        answersAskFor: 'acct-b',
++        answersAskId: '3'
++      },
++      { ...hostState, activeAccountId: 'acct-b' }
++    )
++    expect(matchingReply?.change.before.accountId).toBe('acct-c')
++    expect(matchingReply?.change.runningSessions).toBe('restart')
++    expect([...(matchingReply?.ptyIds ?? [])]).toEqual(['pty-c1', 'pty-c2'])
++  })
++})
+diff --git a/src/main/runtime/session-lifecycle/projection/claude-host-account-switch.ts b/src/main/runtime/session-lifecycle/projection/claude-host-account-switch.ts
+--- a/src/main/runtime/session-lifecycle/projection/claude-host-account-switch.ts
++++ b/src/main/runtime/session-lifecycle/projection/claude-host-account-switch.ts
+@@ -1,9 +1,15 @@
+ import { normalizeCodexAccountSelectionTarget } from '../../../../shared/agent-accounts/codex/codex-selection-lane'
+ import {
+   claudeLaunchAccountId,
++  resolveClaudePaneFolder,
+   type ClaudeHostFolders,
+-  type ClaudeHostSelectionChange
++  type ClaudeHostSelectionChange,
++  type ClaudePaneFolder
+ } from '../../../../shared/agent-accounts/claude/claude-pane-account-folder'
++import type {
++  ClaudeHostRunningSessionsMove,
++  ClaudeManagedAccount
++} from '../../../../shared/agent-accounts/managed-account-types'
+ 
+ /** The launch accounts a selection goes between, and whether it moves the host's own: a WSL lane
+  *  keeps its own pointer, and the same account again moves nothing. */
+@@ -23,23 +29,83 @@ export function claudeHostAccountSwitch(change: ClaudeHostSelectionChange): {
+   }
+ }
+ 
++export type AskedClaudeMove = {
++  change: ClaudeHostSelectionChange
++  askId: string
++  /** Exact PTYs counted by this Ask, so answering it never stops sessions added or unheld later. */
++  ptyIds: ReadonlySet<string>
++}
++
++export function countClaudeSessionHolders(
++  panes: readonly { session: { id: string } | null }[]
++): Map<string, number> {
++  const holders = new Map<string, number>()
++  for (const { session } of panes) {
++    if (session) {
++      holders.set(session.id, (holders.get(session.id) ?? 0) + 1)
++    }
++  }
++  return holders
++}
++
++export function buildClaudeHostMoveSummary(
++  restarting: number,
++  notMoved: number,
++  canRestart: number,
++  askId: string | undefined
++): ClaudeHostRunningSessionsMove | undefined {
++  if (restarting + notMoved === 0) {
++    return undefined
++  }
++  return {
++    restarting,
++    notMoved,
++    ...(canRestart ? { canRestart } : {}),
++    ...(askId ? { askId } : {})
++  }
++}
++
++export function resolveHostClaudePaneFolder(
++  restarted: { accountId: string | null | undefined } | undefined,
++  transcriptPath: string | undefined,
++  saved: readonly ClaudeManagedAccount[],
++  host: ClaudeHostFolders,
++  platform: NodeJS.Platform
++): ClaudePaneFolder | undefined {
++  if (restarted) {
++    if (restarted.accountId === undefined) {
++      return undefined
++    }
++    return restarted.accountId === null
++      ? { kind: 'system-default' }
++      : { kind: 'account', accountId: restarted.accountId }
++  }
++  return resolveClaudePaneFolder(transcriptPath, saved, host, platform)
++}
++
+ /** An answer restarts what its Ask left, unless a later switch moved the host off that account.
+  *  Checked against the host's selection now, never the snapshot the answering toast kept. */
+ export function answeredClaudeMove(
+-  asked: ClaudeHostSelectionChange | undefined,
++  asked: AskedClaudeMove | undefined,
+   change: ClaudeHostSelectionChange,
+   current: ClaudeHostFolders & { activeAccountId: string | null }
+-): ClaudeHostSelectionChange | undefined {
++): { change: ClaudeHostSelectionChange; ptyIds: ReadonlySet<string> } | undefined {
+   if (!asked || change.answersAskFor === undefined) {
+     return undefined
+   }
++  if (change.answersAskId !== undefined && change.answersAskId !== asked.askId) {
++    return undefined
++  }
+   const selected = claudeLaunchAccountId(current, current.activeAccountId)
+   return selected === claudeLaunchAccountId(current, change.answersAskFor) &&
+-    selected === claudeLaunchAccountId(asked.after.state, asked.after.accountId)
++    selected === claudeLaunchAccountId(asked.change.after.state, asked.change.after.accountId)
+     ? {
+-        ...asked,
+-        after: { state: current, accountId: current.activeAccountId },
+-        runningSessions: 'restart'
++        change: {
++          ...asked.change,
++          after: { state: current, accountId: current.activeAccountId },
++          runningSessions: 'restart'
++        },
++        ptyIds: asked.ptyIds
+       }
+     : undefined
+ }
+diff --git a/src/main/runtime/session-lifecycle/projection/claude-running-pane-account-move.ts b/src/main/runtime/session-lifecycle/projection/claude-running-pane-account-move.ts
+--- a/src/main/runtime/session-lifecycle/projection/claude-running-pane-account-move.ts
++++ b/src/main/runtime/session-lifecycle/projection/claude-running-pane-account-move.ts
+@@ -8,17 +8,20 @@ import {
+ import {
+   claudeLaunchAccountId,
+   isClaudePaneOnAccount,
+-  resolveClaudePaneFolder,
+-  type ClaudeHostFolders,
+-  type ClaudeHostSelectionChange,
+-  type ClaudePaneFolder
++  type ClaudeHostSelectionChange
+ } from '../../../../shared/agent-accounts/claude/claude-pane-account-folder'
+ import { readAgentPaneForeground } from './agent-pane-foreground-read'
+-import { answeredClaudeMove, claudeHostAccountSwitch } from './claude-host-account-switch'
++import {
++  answeredClaudeMove,
++  buildClaudeHostMoveSummary,
++  claudeHostAccountSwitch,
++  countClaudeSessionHolders,
++  resolveHostClaudePaneFolder,
++  type AskedClaudeMove
++} from './claude-host-account-switch'
+ import type {
+   ClaudeAccountSelectionChange,
+-  ClaudeHostRunningSessionsMove,
+-  ClaudeManagedAccount
++  ClaudeHostRunningSessionsMove
+ } from '../../../../shared/agent-accounts/managed-account-types'
+ import type { RuntimePtyWorktreeRecord } from '../../terminal/records/runtime-terminal-state-records'
+ 
+@@ -45,7 +48,7 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
+   /** Bumped by every switch, so a restart can tell its spawn may have read another selection. */
+   private claudeSelectionEpoch = 0
+   /** The last switch that left panes running under Ask, for its answer to restart them. */
+-  private askedClaudeMove: ClaudeHostSelectionChange | undefined
++  private askedClaudeMove: AskedClaudeMove | undefined
+   /** Counts the switches that moved the host's account: a plan from before the latest opens no Ask. */
+   private claudeHostSwitches = 0
+ 
+@@ -73,7 +76,7 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
+       return Promise.resolve(undefined)
+     }
+     this.claudeSelectionEpoch += 1
+-    const move = answered ?? change
++    const move = answered?.change ?? change
+     // A selection that moves nothing on the host (the same account again, a WSL lane) leaves the Ask open.
+     if (answered || claudeHostAccountSwitch(change).movesHost) {
+       this.askedClaudeMove = undefined
+@@ -82,7 +85,7 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
+     const hostSwitch = this.claudeHostSwitches
+     // The switch is already saved: a failed plan must not fail its reply.
+     const planned = this.claudePanePlans
+-      .then(() => this.planClaudePaneMove(move, hostSwitch, heldPtyIds))
++      .then(() => this.planClaudePaneMove(move, hostSwitch, heldPtyIds, answered?.ptyIds))
+       .catch((error: unknown) => {
+         console.warn('[runtime] could not plan moving running Claude terminals', error)
+         return undefined
+@@ -104,7 +107,8 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
+   private async planClaudePaneMove(
+     change: ClaudeHostSelectionChange,
+     hostSwitch: number,
+-    heldPtyIds: ReadonlySet<string>
++    heldPtyIds: ReadonlySet<string>,
++    onlyPtyIds?: ReadonlySet<string>
+   ): Promise<
+     | {
+         summary: ClaudeHostRunningSessionsMove
+@@ -122,17 +126,22 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
+     const saved = settings?.claudeManagedAccounts ?? []
+     const host = change.after.state
+     const panes = this.listClaudePanes()
+-    const holders = new Map<string, number>()
+-    for (const { session } of panes) {
+-      if (session) {
+-        holders.set(session.id, (holders.get(session.id) ?? 0) + 1)
+-      }
+-    }
++    const holders = countClaudeSessionHolders(panes)
+     const restart: ClaudePaneRestart[] = []
++    const canRestartPtyIds = new Set<string>()
+     let notMoved = 0
+     let canRestart = 0
+     for (const pane of panes) {
+-      const folder = this.claudePaneFolder(pane, saved, host)
++      if (onlyPtyIds && !onlyPtyIds.has(pane.pty.ptyId)) {
++        continue
++      }
++      const folder = resolveHostClaudePaneFolder(
++        this.restartedClaudePanes.get(pane.pty.ptyId),
++        pane.session?.transcriptPath,
++        saved,
++        host,
++        process.platform
++      )
+       const onOutgoing = isClaudePaneOnAccount(folder, fromAccountId, host)
+       // The renderer's rule: an unread folder or session may be on the outgoing account.
+       const mayBeOnOutgoing = !pane.session || !folder || onOutgoing
+@@ -161,37 +170,19 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
+       if (policy !== 'restart') {
+         notMoved += 1
+         canRestart += 1
++        canRestartPtyIds.add(pane.pty.ptyId)
+         continue
+       }
+       restart.push({ ...pane, session: pane.session })
+       this.restartingClaudePanes.add(pane.paneKey)
+     }
++    let askId: string | undefined
+     if (canRestart > 0 && hostSwitch === this.claudeHostSwitches) {
+-      this.askedClaudeMove = change
+-    }
+-    return restart.length + notMoved > 0
+-      ? {
+-          summary: { restarting: restart.length, notMoved, ...(canRestart ? { canRestart } : {}) },
+-          restart
+-        }
+-      : undefined
+-  }
+-
+-  private claudePaneFolder(
+-    pane: ClaudePane,
+-    saved: readonly ClaudeManagedAccount[],
+-    host: ClaudeHostFolders
+-  ): ClaudePaneFolder | undefined {
+-    const restarted = this.restartedClaudePanes.get(pane.pty.ptyId)
+-    if (restarted) {
+-      if (restarted.accountId === undefined) {
+-        return undefined
+-      }
+-      return restarted.accountId === null
+-        ? { kind: 'system-default' }
+-        : { kind: 'account', accountId: restarted.accountId }
++      askId = String(hostSwitch)
++      this.askedClaudeMove = { change, askId, ptyIds: canRestartPtyIds }
+     }
+-    return resolveClaudePaneFolder(pane.session?.transcriptPath, saved, host, process.platform)
++    const summary = buildClaudeHostMoveSummary(restart.length, notMoved, canRestart, askId)
++    return summary ? { summary, restart } : undefined
+   }
+ 
+   /** This host's own live terminals with Claude evidence: a status row, a saved record or the launch. */
+@@ -280,7 +271,13 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
+     const saved = this.store?.getSettings().claudeManagedAccounts ?? []
+     if (
+       isClaudePaneOnAccount(
+-        this.claudePaneFolder(pane, saved, host),
++        resolveHostClaudePaneFolder(
++          this.restartedClaudePanes.get(pane.pty.ptyId),
++          pane.session?.transcriptPath,
++          saved,
++          host,
++          process.platform
++        ),
+         claudeLaunchAccountId(host, host.activeAccountId),
+         host
+       )
+diff --git a/src/renderer/src/lib/provider-accounts/claude-account-switch-sessions.ts b/src/renderer/src/lib/provider-accounts/claude-account-switch-sessions.ts
+--- a/src/renderer/src/lib/provider-accounts/claude-account-switch-sessions.ts
++++ b/src/renderer/src/lib/provider-accounts/claude-account-switch-sessions.ts
+@@ -10,6 +10,7 @@ import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
+ import {
+   announceHostMove,
+   announceRestart,
++  dismissHostAskToast,
+   warnSharedSessions,
+   warnStrandedSessions,
+   warnUncheckedSessions
+@@ -43,9 +44,25 @@ export type ClaudeAccountSwitchPrompt = {
+ }
+ 
+ let switchGeneration = 0
++const hostAskGenerationByOwner = new Map<string, number>()
+ let prompt: ClaudeAccountSwitchPrompt | null = null
+ const promptListeners = new Set<() => void>()
+ 
++function hostOwnerKey(owner: RuntimeClientTarget): string {
++  return owner.kind === 'local' ? 'local' : `environment:${owner.environmentId}`
++}
++
++function hostAskToastId(ownerKey: string): string {
++  return `claude-account-switch-host-ask:${ownerKey}`
++}
++
++function nextHostAskGeneration(ownerKey: string): number {
++  const next = (hostAskGenerationByOwner.get(ownerKey) ?? 0) + 1
++  hostAskGenerationByOwner.set(ownerKey, next)
++  dismissHostAskToast(hostAskToastId(ownerKey))
++  return next
++}
++
+ function setPrompt(next: ClaudeAccountSwitchPrompt | null): void {
+   prompt = next
+   for (const listener of promptListeners) {
+@@ -117,26 +134,44 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
+   /** What a server did with its own running sessions; absent from older servers. */
+   hostMove?: ClaudeHostRunningSessionsMove
+ }): Promise<'show-confirmation' | 'handled'> {
++  const ownerKey = hostOwnerKey(args.owner)
++  const toastId = hostAskToastId(ownerKey)
+   // Why: a server moves its own sessions and reports them; nothing here runs on it.
+   if (args.owner.kind !== 'local') {
+-    const { owner, after } = args
+-    return announceHostMove(args.hostMove, args.before, after, async () => {
+-      // Answers the Ask the server left open; it does nothing once a later switch has replaced it.
+-      const reply = await callRuntimeRpc<ClaudeAccountSelectResult>(
+-        owner,
+-        'accounts.selectClaude',
+-        { accountId: after.accountId, runningSessions: 'restart', answersAsk: true },
+-        { timeoutMs: 30_000 }
+-      )
+-      return reply.runningSessions
+-    })
++    const ownerGeneration = nextHostAskGeneration(ownerKey)
++    const { owner, after, hostMove } = args
++    return announceHostMove(
++      hostMove,
++      args.before,
++      after,
++      async () => {
++        if (hostAskGenerationByOwner.get(ownerKey) !== ownerGeneration) {
++          return undefined
++        }
++        // Answers the Ask the server left open; it does nothing once a later switch has replaced it.
++        const reply = await callRuntimeRpc<ClaudeAccountSelectResult>(
++          owner,
++          'accounts.selectClaude',
++          {
++            accountId: after.accountId,
++            runningSessions: 'restart',
++            answersAsk: true,
++            ...(hostMove?.askId ? { answersAskId: hostMove.askId } : {})
++          },
++          { timeoutMs: 30_000 }
++        )
++        return reply.runningSessions
++      },
++      toastId
++    )
+   }
+   const fromAccountId = claudeLaunchAccountId(args.before.state, args.before.accountId)
+   const toAccountId = claudeLaunchAccountId(args.after.state, args.after.accountId)
+   if (fromAccountId === toAccountId) {
+     return 'show-confirmation'
+   }
+   const generation = ++switchGeneration
++  const ownerGeneration = nextHostAskGeneration(ownerKey)
+   setPrompt(null)
+   // Why the new list: main read its folders and logins as it applied the switch.
+   const host = args.after.state
+@@ -161,14 +196,6 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
+     after,
+     runningSessions: readClaudeRunningSessionsPolicy(args.madeElsewhere)
+   })
+-  const restartUnheld = () =>
+-    moveUnheldClaudeSessions({
+-      target,
+-      before,
+-      after,
+-      runningSessions: 'restart',
+-      answersAskFor: after.accountId
+-    })
+   let uncheckedCount = 0
+   let sharedCount = 0
+   let strandedPtyIds: ReadonlySet<string> = new Set()
+@@ -199,6 +226,19 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
+   if (generation !== switchGeneration) {
+     return 'handled'
+   }
++  const restartUnheld = () => {
++    if (hostAskGenerationByOwner.get(ownerKey) !== ownerGeneration) {
++      return Promise.resolve(undefined)
++    }
++    return moveUnheldClaudeSessions({
++      target,
++      before,
++      after,
++      runningSessions: 'restart',
++      answersAskFor: after.accountId,
++      ...(hostMove?.askId ? { answersAskId: hostMove.askId } : {})
++    })
++  }
+   // Why re-read: the setting may change while the scan runs.
+   const policy = readClaudeRunningSessionsPolicy(args.madeElsewhere)
+   if (policy === 'keep') {
+@@ -247,7 +287,7 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
+         })
+       )
+     }
+-    return announceHostMove(hostMove, before, after, restartUnheld)
++    return announceHostMove(hostMove, before, after, restartUnheld, toastId)
+   }
+   if (policy === 'restart') {
+     queueClaudeRestarts(sessions.onAccount.map((candidate) => candidate.ptyId))
+@@ -259,7 +299,7 @@ export async function handleRunningClaudeSessionsAfterSwitch(args: {
+     return 'handled'
+   }
+   setPrompt({ id: generation, sessions, ...labels })
+-  announceHostMove(hostMove, before, after, restartUnheld)
++  announceHostMove(hostMove, before, after, restartUnheld, toastId)
+   return 'handled'
+ }
+ 
+diff --git a/src/renderer/src/lib/provider-accounts/claude-account-switch-toasts.ts b/src/renderer/src/lib/provider-accounts/claude-account-switch-toasts.ts
+--- a/src/renderer/src/lib/provider-accounts/claude-account-switch-toasts.ts
++++ b/src/renderer/src/lib/provider-accounts/claude-account-switch-toasts.ts
+@@ -8,11 +8,16 @@ import type { ClaudeAccountSnapshot } from './claude-account-switch-sessions'
+ /** Asks the server to restart the sessions it left running under Ask; resolves with what it did. */
+ export type RestartHostClaudeSessions = () => Promise<ClaudeHostRunningSessionsMove | undefined>
+ 
++export function dismissHostAskToast(toastId: string): void {
++  toast.dismiss(toastId)
++}
++
+ export function announceHostMove(
+   move: ClaudeHostRunningSessionsMove | undefined,
+   before: ClaudeAccountSnapshot,
+   after: ClaudeAccountSnapshot,
+-  restart?: RestartHostClaudeSessions
++  restart?: RestartHostClaudeSessions,
++  toastId?: string
+ ): 'show-confirmation' | 'handled' {
+   if (move && move.restarting > 0) {
+     announceRestart(
+@@ -24,20 +29,25 @@ export function announceHostMove(
+   }
+   const previous = getClaudeAccountLabel(before.state, before.accountId)
+   if (move?.canRestart && restart) {
+-    askHostRestart(move.canRestart, previous, () => {
+-      void restart().then(
+-        (moved) => announceHostMove(moved, before, after),
+-        (error: unknown) => {
+-          console.error('[claude-account-switch] server restart failed:', error)
+-          toast.error(
+-            translate(
+-              'auto.components.settings.AccountsPane.2743cdc0af',
+-              'Claude account update failed.'
++    askHostRestart(
++      move.canRestart,
++      previous,
++      () => {
++        void restart().then(
++          (moved) => announceHostMove(moved, before, after),
++          (error: unknown) => {
++            console.error('[claude-account-switch] server restart failed:', error)
++            toast.error(
++              translate(
++                'auto.components.settings.AccountsPane.2743cdc0af',
++                'Claude account update failed.'
++              )
+             )
+-          )
+-        }
+-      )
+-    })
++          }
++        )
++      },
++      toastId
++    )
+     return 'handled'
+   }
+   if (move && move.notMoved > 0) {
+@@ -47,7 +57,12 @@ export function announceHostMove(
+ }
+ 
+ /** Why a toast: the server left these running because the setting is Ask, and only here can it be answered. */
+-function askHostRestart(count: number, previous: string, restart: () => void): void {
++function askHostRestart(
++  count: number,
++  previous: string,
++  restart: () => void,
++  toastId?: string
++): void {
+   toast.warning(
+     count === 1
+       ? translate(
+@@ -61,6 +76,7 @@ function askHostRestart(count: number, previous: string, restart: () => void): v
+           { count, previous }
+         ),
+     {
++      ...(toastId ? { id: toastId } : {}),
+       description: translate(
+         'accounts.claude.switchSessions.hostAskDescription',
+         'Restarting stops any work in progress.'
+diff --git a/src/shared/agent-accounts/managed-account-types.ts b/src/shared/agent-accounts/managed-account-types.ts
+--- a/src/shared/agent-accounts/managed-account-types.ts
++++ b/src/shared/agent-accounts/managed-account-types.ts
+@@ -144,6 +144,8 @@ export type ClaudeAccountSelectionChange = {
+   runningSessions?: ClaudeAccountSwitchRunningSessions
+   /** Nothing was selected: this answers the Ask a switch to this account left open. */
+   answersAskFor?: string | null
++  /** Opaque token from the Ask summary being answered so an older toast cannot answer a later switch. */
++  answersAskId?: string
+ }
+ 
+ /** What a server did with its running Claude terminals when its account switched. */
+@@ -154,6 +156,8 @@ export type ClaudeHostRunningSessionsMove = {
+   notMoved: number
+   /** Of `notMoved`, those the server restarts when the same switch is sent again with `restart`. */
+   canRestart?: number
++  /** Identifies this Ask so only a reply to this exact toast can restart the sessions it counted. */
++  askId?: string
+ }
+ 
+ /** `runningSessions` is absent from older servers, and from hosts whose window moves its own. */
+diff --git a/src/shared/agent-usage/rate-limits/claude-statusline-rate-limits.ts b/src/shared/agent-usage/rate-limits/claude-statusline-rate-limits.ts
+--- a/src/shared/agent-usage/rate-limits/claude-statusline-rate-limits.ts
++++ b/src/shared/agent-usage/rate-limits/claude-statusline-rate-limits.ts
+@@ -16,6 +16,8 @@ export type ClaudeStatusLineWindow = {
+ export type ClaudeStatusLineRateLimits = {
+   /** CLAUDE_CONFIG_DIR of the reporting session; null for system-default sessions. */
+   configDir: string | null
++  /** Reporting Orca pane (form paneKey); null when the form omits it. */
++  paneKey?: string | null
+   /** Reporting Claude session (payload session_id); null when the payload omits it. */
+   sessionId?: string | null
+   fiveHour: ClaudeStatusLineWindow | null
+@@ -89,10 +91,13 @@ export function readClaudeStatusLineRateLimits({
+   }
+   const configDir =
+     'configDir' in fields && typeof fields.configDir === 'string' ? fields.configDir.trim() : ''
++  const paneKey =
++    'paneKey' in fields && typeof fields.paneKey === 'string' ? fields.paneKey.trim() : ''
+   const sessionId =
+     'session_id' in payload && typeof payload.session_id === 'string' ? payload.session_id : ''
+   return {
+     configDir: configDir || null,
++    paneKey: paneKey || null,
+     sessionId: sessionId || null,
+     fiveHour,
+     sevenDay
+diff --git a/src/shared/rpc-contract/accounts/accounts-params.ts b/src/shared/rpc-contract/accounts/accounts-params.ts
+--- a/src/shared/rpc-contract/accounts/accounts-params.ts
++++ b/src/shared/rpc-contract/accounts/accounts-params.ts
+@@ -59,7 +59,9 @@ export const SelectClaudeAccountParams = lazyZodSchema(() =>
+     // The switching client's own choice for the host's running terminals; older hosts strip this.
+     runningSessions: z.enum(['ask', 'restart', 'keep']).optional(),
+     // Answers the Ask an earlier switch to this account left open; never switches accounts itself.
+-    answersAsk: z.literal(true).optional()
++    answersAsk: z.literal(true).optional(),
++    // Identifies the Ask being answered so an older toast cannot stop a later switch's sessions.
++    answersAskId: z.string().min(1).optional()
+   })
+ )
+ 

@@ -1,0 +1,860 @@
+--- a/scripts/install-verified-macos.py
++++ b/scripts/install-verified-macos.py
+@@ -1,50 +1,28 @@
+-"""Install a verified Dravion build without writing business data."""
++"""Install a verified Dravion build; roll back only the application if validation fails."""
+ from datetime import datetime, timezone
+ from pathlib import Path
+ import argparse
+ import hashlib
++import importlib.util
+ import json
+ import os
+ import plistlib
++import re
+ import signal
+ import shutil
+-import sqlite3
+ import subprocess
+ import time
+ 
+-parser = argparse.ArgumentParser(description=__doc__)
+-for option in ['root', 'candidate', 'expected', 'sources', 'record', 'trash-directory']:
+-    parser.add_argument('--' + option, type=Path, required=True)
+-parser.add_argument('--accepted-post-build-changes', type=Path,
+-                    help='Exact source hashes changed by independent work after a stable, verified package build; never included in the installed package')
+-arguments = parser.parse_args()
+-ROOT = arguments.root.resolve()
+-CANDIDATE = arguments.candidate
+ INSTALLED = Path('/Applications/Dravion.app')
+ DATA = Path.home() / 'Library/Application Support/RelayNative'
+-EXPECTED = json.loads(arguments.expected.read_text())
+-SOURCES = json.loads(arguments.sources.read_text())
+-POST_BUILD = json.loads(arguments.accepted_post_build_changes.read_text()) if arguments.accepted_post_build_changes else None
+-if POST_BUILD is not None:
+-    if (not EXPECTED.get('sourceInputsStableDuringBuild')
+-            or POST_BUILD.get('builtInputSHA256') != EXPECTED['sourceInputSHA256']
+-            or SOURCES.get('combined') != EXPECTED['sourceInputSHA256']
+-            or not POST_BUILD.get('files')):
+-        raise RuntimeError('Post-build change record does not match the verified build')
+-    for name, change in POST_BUILD['files'].items():
+-        if SOURCES['files'].get(name) != change.get('builtSHA256') or not change.get('currentSHA256'):
+-            raise RuntimeError('Invalid post-build change record: ' + name)
+-BUILD = EXPECTED['build']
+-STAGING = INSTALLED.parent / f'.Dravion-install-{BUILD}.app'
+-RECORD = arguments.record
+ LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
+ NATIVE = Path('Contents/Resources/dravion/Dravion Desktop Host.app/Contents/MacOS/DravionDesktopHost')
+ ASAR = Path('Contents/Resources/app.asar')
++MAIN = Path('Contents/MacOS/Dravion')
+ 
+ 
+ def run(*args, timeout=45):
+     # macOS may truncate an unrelated process's argv inside a UTF-8 character.
+-    # Installed/candidate identities below are exact ASCII bundle-path matches.
+     errors = 'replace' if args[0] == 'ps' else 'strict'
+     return subprocess.run(args, check=True, capture_output=True, text=True, errors=errors, timeout=timeout).stdout
+ 
+@@ -53,139 +31,274 @@
+     return hashlib.sha256(path.read_bytes()).hexdigest()
+ 
+ 
+-def digest(value):
+-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
+-
+-
+-def info(path):
+-    return plistlib.loads((path / 'Contents/Info.plist').read_bytes())
+-
+-
+-def canonical(value, field=''):
+-    if isinstance(value, dict):
+-        return {key: canonical(part, key) for key, part in value.items()}
+-    if isinstance(value, list):
+-        return sorted(value) if field == 'weekdays' else [canonical(part) for part in value]
+-    return value
+-
+-
+-def verify_sources():
+-    changed = {name: {'builtSHA256': expected, 'currentSHA256': sha(ROOT / name) if (ROOT / name).is_file() else None}
+-               for name, expected in SOURCES['files'].items()
+-               if not (ROOT / name).is_file() or sha(ROOT / name) != expected}
+-    accepted = POST_BUILD['files'] if POST_BUILD is not None else {}
+-    if changed != accepted:
+-        raise RuntimeError(f'Build inputs changed beyond the reviewed post-build record: {sorted(changed)}')
+-
+-
+-def verify_bundle(path):
+-    if info(path)['CFBundleVersion'] != BUILD:
+-        raise RuntimeError('Candidate build changed')
+-    if sha(path / ASAR) != EXPECTED['appArchiveSHA256'] or sha(path / NATIVE) != EXPECTED['nativeHostSHA256']:
+-        raise RuntimeError('Candidate executable hashes changed')
+-    run('codesign', '--verify', '--deep', '--strict', str(path))
+-
+-
+-def processes():
+-    result = []
+-    for row in run('ps', '-axo', 'pid=,ppid=,command=').splitlines():
+-        parts = row.strip().split(None, 2)
+-        if len(parts) == 3 and parts[2].startswith(str(INSTALLED) + '/'):
+-            result.append((int(parts[0]), int(parts[1]), parts[2]))
+-    return result
+-
+-
+-def snapshot():
+-    import importlib.util
+-    spec = importlib.util.spec_from_file_location("desktop_state_audit", ROOT / "scripts/desktop-state-audit.py")
+-    audit = importlib.util.module_from_spec(spec)
+-    spec.loader.exec_module(audit)
+-    return audit.snapshot(DATA)
+-
+-
+-verify_sources()
+-if CANDIDATE.is_symlink() or CANDIDATE.resolve() == INSTALLED.resolve() or INSTALLED.resolve() in CANDIDATE.resolve().parents:
+-    raise RuntimeError('Candidate must be a separate, non-symlink application bundle')
+-verify_bundle(CANDIDATE)
+-previous_build = info(INSTALLED)['CFBundleVersion']
+-if previous_build != EXPECTED['previousInstalledBuild']:
+-    raise RuntimeError(f'Installed build changed concurrently: {previous_build}')
+-trash = arguments.trash_directory
+-if trash.parent != Path.home() / '.Trash' or trash.is_symlink():
+-    raise RuntimeError('Invalid cleanup Trash directory')
+-trash.mkdir(exist_ok=True)
+-backup = trash / f'Dravion-replaced-{previous_build}-by-{BUILD}.app'
+-if STAGING.exists() or backup.exists() or RECORD.exists():
+-    raise RuntimeError('Inspect existing staging, backup, or installation record before retrying')
+-old_archive = sha(INSTALLED / ASAR)
+-old_native = sha(INSTALLED / NATIVE)
+-snapshot()
+-run('ditto', str(CANDIDATE), str(STAGING))
+-verify_bundle(STAGING)
+-verify_sources()
+-before = snapshot()
+-if info(INSTALLED)['CFBundleVersion'] != previous_build or sha(INSTALLED / ASAR) != old_archive or sha(INSTALLED / NATIVE) != old_native:
+-    raise RuntimeError('Installed application changed during staging')
+-old_processes = processes()
+-main = [pid for pid, _, command in old_processes if command == str(INSTALLED / 'Contents/MacOS/Dravion')]
+-if len(main) > 1:
+-    raise RuntimeError('More than one installed main process is running')
+-for pid in main:
+-    os.kill(pid, signal.SIGTERM)
+-deadline = time.monotonic() + 15
+-while processes() and time.monotonic() < deadline:
+-    time.sleep(0.2)
+-if processes():
+-    raise RuntimeError('Normal application quit did not finish; nothing was replaced')
+-if snapshot() != before:
+-    run('open', '-a', str(INSTALLED))
+-    raise RuntimeError('Business state changed before installation; original application reopened')
+-if info(INSTALLED)['CFBundleVersion'] != previous_build:
+-    run('open', '-a', str(INSTALLED))
+-    raise RuntimeError('Installed application changed before replacement')
+-INSTALLED.rename(backup)
+-try:
+-    STAGING.rename(INSTALLED)
+-except OSError:
+-    backup.rename(INSTALLED)
+-    run('open', '-a', str(INSTALLED))
+-    raise
+-verify_bundle(INSTALLED)
+-run(LSREGISTER, '-f', str(INSTALLED), timeout=10)
+-run('open', '-a', str(INSTALLED))
+-deadline = time.monotonic() + 15
+-while time.monotonic() < deadline:
+-    current = processes()
+-    if any(command == str(INSTALLED / 'Contents/MacOS/Dravion') for _, _, command in current) and any(command.startswith(str(INSTALLED / NATIVE)) for _, _, command in current):
+-        break
+-    time.sleep(0.2)
+-time.sleep(3)
+-current = processes()
+-after = snapshot()
+-record = {
+-    **EXPECTED,
+-    'installedPath': str(INSTALLED), 'candidatePath': str(CANDIDATE), 'backupPath': str(backup),
+-    'previousBuild': previous_build, 'previousAppArchiveSHA256': old_archive, 'previousNativeHostSHA256': old_native,
+-    'installedAtUTC': datetime.now(timezone.utc).isoformat(),
+-    'stagingSignatureVerified': True, 'strictSignatureVerified': True, 'installedMatchesTestedPackage': True,
+-    'oldApplicationWasRunning': bool(main), 'oldApplicationExitedNormally': True,
+-    'appDataWrittenByInstaller': False, 'before': before, 'after': after,
+-    'preserved': {key: before[key] == after[key] for key in before},
+-    'mainProcessRunning': any(command == str(INSTALLED / 'Contents/MacOS/Dravion') for _, _, command in current),
+-    'nativeHostRunning': any(command.startswith(str(INSTALLED / NATIVE)) for _, _, command in current),
+-    'debugArgumentsPresent': any('--remote-debugging' in command or '--inspect' in command or '--fixture' in command for _, _, command in current),
+-    'oldAppMovedToTrash': True, 'trashEmptied': False,
+-    'postBuildSourceChangesExcludedFromInstalledPackage': POST_BUILD,
+-    'command': ['python3', str(Path(__file__)), *os.sys.argv[1:]],
+-}
+-RECORD.write_text(json.dumps(record, ensure_ascii=False, indent=2) + '\n')
+-print(json.dumps(record, ensure_ascii=False, indent=2))
+-if not all(record['preserved'].values()) or not record['mainProcessRunning'] or not record['nativeHostRunning'] or record['debugArgumentsPresent']:
+-    raise RuntimeError('Post-install verification failed; inspect installation record')
+-verify_bundle(CANDIDATE)
+-if CANDIDATE.is_symlink() or any(str(CANDIDATE) + '/' in command for command in run('ps', '-axo', 'command=').splitlines()):
+-    raise RuntimeError('Cannot remove a replaced build copy while it is in use')
+-shutil.rmtree(CANDIDATE)
+-record['extraBuildCopyRemoved'] = not CANDIDATE.exists()
+-RECORD.write_text(json.dumps(record, ensure_ascii=False, indent=2) + '\n')
+-print(json.dumps({'extraBuildCopyRemoved': record['extraBuildCopyRemoved']}))
++def identity(path):
++    if path.is_symlink() or not path.is_dir():
++        raise RuntimeError('Application must be an ordinary bundle: ' + str(path))
++    info = plistlib.loads((path / 'Contents/Info.plist').read_bytes())
++    return {'build': info['CFBundleVersion'], 'appArchiveSHA256': sha(path / ASAR),
++            'nativeHostSHA256': sha(path / NATIVE)}
++
++
++def require_identity(path, expected):
++    if identity(path) != expected:
++        raise RuntimeError('Application identity changed: ' + str(path))
++
++
++def occupied(path):
++    return path.exists() or path.is_symlink()
++
++
++class Installer:
++    def __init__(self, arguments, *, installed=INSTALLED, data=DATA, trash_root=None):
++        self.root = arguments.root.resolve()
++        self.candidate = arguments.candidate
++        self.installed = installed
++        self.data = data
++        self.record_path = arguments.record
++        self.trash = arguments.trash_directory
++        self.trash_root = trash_root if trash_root is not None else Path.home() / '.Trash'
++        self.expected = json.loads(arguments.expected.read_text())
++        self.sources = json.loads(arguments.sources.read_text())
++        self.post_build = (json.loads(arguments.accepted_post_build_changes.read_text())
++                           if arguments.accepted_post_build_changes else None)
++        self.new_identity = {key: self.expected[key] for key in ('build', 'appArchiveSHA256', 'nativeHostSHA256')}
++        self.build = self.expected['build']
++        if not isinstance(self.build, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', self.build):
++            raise RuntimeError('Invalid candidate build identifier')
++        self.staging = self.installed.parent / f'.Dravion-install-{self.build}.app'
++        self.failed = self.trash / f'Dravion-failed-{self.build}.app'
++        self.record = {}
++
++    def verify_sources(self):
++        if self.post_build is not None:
++            if (not self.expected.get('sourceInputsStableDuringBuild')
++                    or self.post_build.get('builtInputSHA256') != self.expected['sourceInputSHA256']
++                    or self.sources.get('combined') != self.expected['sourceInputSHA256']
++                    or not self.post_build.get('files')):
++                raise RuntimeError('Post-build change record does not match the verified build')
++            for name, change in self.post_build['files'].items():
++                if self.sources['files'].get(name) != change.get('builtSHA256') or not change.get('currentSHA256'):
++                    raise RuntimeError('Invalid post-build change record: ' + name)
++        changed = {name: {'builtSHA256': expected,
++                          'currentSHA256': sha(self.root / name) if (self.root / name).is_file() else None}
++                   for name, expected in self.sources['files'].items()
++                   if not (self.root / name).is_file() or sha(self.root / name) != expected}
++        accepted = self.post_build['files'] if self.post_build is not None else {}
++        if changed != accepted:
++            raise RuntimeError(f'Build inputs changed beyond the reviewed post-build record: {sorted(changed)}')
++
++    def verify_bundle(self, path):
++        require_identity(path, self.new_identity)
++        run('codesign', '--verify', '--deep', '--strict', str(path))
++
++    def processes(self):
++        result = []
++        for row in run('ps', '-axo', 'pid=,ppid=,command=').splitlines():
++            parts = row.strip().split(None, 2)
++            if len(parts) == 3 and parts[2].startswith(str(self.installed) + '/'):
++                result.append((int(parts[0]), int(parts[1]), parts[2]))
++        return result
++
++    def snapshot(self):
++        spec = importlib.util.spec_from_file_location('desktop_state_audit', self.root / 'scripts/desktop-state-audit.py')
++        audit = importlib.util.module_from_spec(spec)
++        spec.loader.exec_module(audit)
++        return audit.snapshot(self.data)
++
++    def write_record(self):
++        temporary = self.record_path.with_name(self.record_path.name + f'.{os.getpid()}.tmp')
++        with temporary.open('x') as output:
++            json.dump(self.record, output, ensure_ascii=False, indent=2)
++            output.write('\n')
++        temporary.replace(self.record_path)
++
++    def wait_for_exit(self):
++        deadline = time.monotonic() + 15
++        while self.processes() and time.monotonic() < deadline:
++            time.sleep(0.2)
++        if self.processes():
++            raise RuntimeError('Application processes did not exit; application paths were not changed')
++
++    def process_checks(self, current):
++        return {
++            'mainProcessRunning': any(command == str(self.installed / MAIN) for _, _, command in current),
++            'nativeHostRunning': any(command == str(self.installed / NATIVE)
++                                     or command.startswith(str(self.installed / NATIVE) + ' ') for _, _, command in current),
++            'debugArgumentsPresent': any('--remote-debugging' in command or '--inspect' in command
++                                         or '--fixture' in command for _, _, command in current),
++        }
++
++    def verify_launch(self):
++        deadline = time.monotonic() + 15
++        while time.monotonic() < deadline:
++            checks = self.process_checks(self.processes())
++            if checks['mainProcessRunning'] and checks['nativeHostRunning']:
++                break
++            time.sleep(0.2)
++        time.sleep(3)
++        self.record.update(self.process_checks(self.processes()))
++        after = self.snapshot()
++        self.record.update(after=after, preserved={key: value == after.get(key) for key, value in self.record['before'].items()})
++        if (after != self.record['before'] or not self.record['mainProcessRunning']
++                or not self.record['nativeHostRunning'] or self.record['debugArgumentsPresent']):
++            raise RuntimeError('Post-install verification failed')
++        self.verify_bundle(self.installed)
++
++    def rollback(self):
++        rollback = self.record['rollback'] = {'status': 'running', 'applicationRestored': False,
++                                               'appDataWrittenByRollback': False, 'oldApplicationReopened': False}
++        # Refuse to stop or move a concurrent/unrecognized installation, even if its build number matches.
++        require_identity(self.backup, self.old_identity)
++        # Keep a durable failure record before stopping processes or moving either bundle.
++        self.write_record()
++        if occupied(self.installed):
++            require_identity(self.installed, self.new_identity)
++            if occupied(self.failed):
++                raise RuntimeError('Failed application quarantine is already occupied')
++            for pid, parent, command in self.processes():
++                require_identity(self.installed, self.new_identity)
++                if (pid, parent, command) in self.processes():
++                    try:
++                        os.kill(pid, signal.SIGTERM)
++                    except ProcessLookupError:
++                        pass  # The selected application already finished quitting.
++            self.wait_for_exit()
++            require_identity(self.backup, self.old_identity)
++            require_identity(self.installed, self.new_identity)
++            self.installed.rename(self.failed)
++            rollback['failedApplicationPath'] = str(self.failed)
++        elif self.processes():
++            raise RuntimeError('Application processes remain without an identifiable installed bundle')
++        require_identity(self.backup, self.old_identity)
++        if occupied(self.installed):
++            raise RuntimeError('Installed path was occupied during rollback')
++        self.backup.rename(self.installed)
++        require_identity(self.installed, self.old_identity)
++        rollback['applicationRestored'] = True
++        run(LSREGISTER, '-f', str(self.installed), timeout=10)
++        if self.record['oldApplicationWasRunning']:
++            run('open', '-a', str(self.installed))
++            deadline = time.monotonic() + 15
++            while not self.process_checks(self.processes())['mainProcessRunning'] and time.monotonic() < deadline:
++                time.sleep(0.2)
++            if not self.process_checks(self.processes())['mainProcessRunning']:
++                raise RuntimeError('Previous application was restored but did not reopen')
++            rollback['oldApplicationReopened'] = True
++        rollback['status'] = 'passed'
++
++    def prepare(self):
++        self.verify_sources()
++        candidate, installed = self.candidate.resolve(), self.installed.resolve()
++        if self.candidate.is_symlink() or candidate == installed or installed in candidate.parents or candidate in installed.parents:
++            raise RuntimeError('Candidate must be a separate, non-symlink application bundle')
++        self.verify_bundle(self.candidate)
++        self.old_identity = identity(self.installed)
++        previous = self.old_identity['build']
++        if previous != self.expected['previousInstalledBuild']:
++            raise RuntimeError(f'Installed build changed concurrently: {previous}')
++        if not isinstance(previous, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', previous):
++            raise RuntimeError('Invalid installed build identifier')
++        if self.trash.parent != self.trash_root or self.trash.is_symlink():
++            raise RuntimeError('Invalid cleanup Trash directory')
++        if self.record_path.resolve().is_relative_to(self.data.resolve()):
++            raise RuntimeError('Installation record must be outside business data')
++        self.trash.mkdir(exist_ok=True)
++        self.backup = self.trash / f'Dravion-replaced-{previous}-by-{self.build}.app'
++        if any(occupied(path) for path in (self.staging, self.backup, self.failed, self.record_path)):
++            raise RuntimeError('Inspect existing staging, backup, quarantine, or installation record before retrying')
++        self.snapshot()
++        self.record = {
++            **self.expected, 'status': 'installing', 'phase': 'staging',
++            'installedPath': str(self.installed), 'candidatePath': str(self.candidate), 'backupPath': str(self.backup),
++            'previousBuild': previous, 'previousAppArchiveSHA256': self.old_identity['appArchiveSHA256'],
++            'previousNativeHostSHA256': self.old_identity['nativeHostSHA256'],
++            'installedAtUTC': datetime.now(timezone.utc).isoformat(), 'appDataWrittenByInstaller': False,
++            'postBuildSourceChangesExcludedFromInstalledPackage': self.post_build,
++            'oldAppMovedToTrash': False, 'trashEmptied': False,
++            'command': ['python3', str(Path(__file__)), *os.sys.argv[1:]],
++        }
++        self.write_record()
++
++    def install(self):
++        self.prepare()
++        replaced = False
++        try:
++            run('ditto', str(self.candidate), str(self.staging))
++            self.verify_bundle(self.staging)
++            self.record['stagingSignatureVerified'] = True
++            self.verify_sources()
++            self.record['before'] = self.snapshot()
++            require_identity(self.installed, self.old_identity)
++            main = [pid for pid, _, command in self.processes() if command == str(self.installed / MAIN)]
++            if len(main) > 1:
++                raise RuntimeError('More than one installed main process is running')
++            self.record.update(phase='stopping-old-application', oldApplicationWasRunning=bool(main))
++            for pid in main:
++                os.kill(pid, signal.SIGTERM)
++            self.wait_for_exit()
++            self.record['oldApplicationExitedNormally'] = True
++            try:
++                if self.snapshot() != self.record['before']:
++                    raise RuntimeError('Business state changed before installation')
++                require_identity(self.installed, self.old_identity)
++            except Exception:
++                # Only reopen an application whose complete old identity is still known.
++                require_identity(self.installed, self.old_identity)
++                if main:
++                    run('open', '-a', str(self.installed))
++                raise
++            self.record['phase'] = 'replacing-application'
++            self.write_record()
++            self.installed.rename(self.backup)
++            replaced = True
++            self.record['oldAppMovedToTrash'] = True
++            self.staging.rename(self.installed)
++            self.record['phase'] = 'verifying-installed-application'
++            self.verify_bundle(self.installed)
++            self.record.update(strictSignatureVerified=True, installedMatchesTestedPackage=True)
++            run(LSREGISTER, '-f', str(self.installed), timeout=10)
++            self.record['phase'] = 'verifying-launch'
++            run('open', '-a', str(self.installed))
++            self.verify_launch()
++            self.record.update(status='passed', phase='verified')
++            self.write_record()
++        except (Exception, KeyboardInterrupt) as error:
++            self.record.update(status='failed', failedPhase=self.record['phase'], error=str(error))
++            rollback_error = None
++            if replaced:
++                try:
++                    self.rollback()
++                except (Exception, KeyboardInterrupt) as failure:
++                    rollback_error = failure
++                    self.record['rollback'].update(status='failed', error=str(failure))
++            self.write_record()
++            if rollback_error is not None:
++                raise RuntimeError(f'{error}; application rollback failed: {rollback_error}') from error
++            raise
++        # Cleanup is outside the transaction: a copy-removal failure does not undo a healthy installation.
++        try:
++            self.verify_bundle(self.candidate)
++            if any(str(self.candidate) + '/' in command for command in run('ps', '-axo', 'command=').splitlines()):
++                raise RuntimeError('Cannot remove a replaced build copy while it is in use')
++            shutil.rmtree(self.candidate)
++            self.record['extraBuildCopyRemoved'] = not self.candidate.exists()
++        except Exception as error:
++            self.record.update(status='cleanup-failed', cleanupError=str(error))
++            self.write_record()
++            raise
++        self.write_record()
++        return self.record
++
++
++def main(argv=None):
++    parser = argparse.ArgumentParser(description=__doc__)
++    for option in ['root', 'candidate', 'expected', 'sources', 'record', 'trash-directory']:
++        parser.add_argument('--' + option, type=Path, required=True)
++    parser.add_argument('--accepted-post-build-changes', type=Path,
++                        help='Exact source hashes changed after a stable, verified build; excluded from the installed package')
++    record = Installer(parser.parse_args(argv)).install()
++    print(json.dumps(record, ensure_ascii=False, indent=2))
++
++
++if __name__ == '__main__':
++    main()
+--- /dev/null
++++ b/scripts/install-verified-macos.test.py
+@@ -0,0 +1,389 @@
++"""Exercise application replacement on synthetic bundles; never invoke macOS installation commands."""
++import argparse
++import importlib.util
++import json
++from pathlib import Path
++import plistlib
++import shutil
++import tempfile
++import unittest
++from unittest.mock import patch
++
++spec = importlib.util.spec_from_file_location('installer', Path(__file__).with_name('install-verified-macos.py'))
++installer = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(installer)
++
++
++class InstallerTests(unittest.TestCase):
++    def setUp(self):
++        self.area = tempfile.TemporaryDirectory(prefix='dravion-install-rollback-test-')
++        self.addCleanup(self.area.cleanup)
++        self.base = Path(self.area.name)
++        self.installed = self.base / 'Applications/Dravion.app'
++        self.candidate = self.base / 'candidate/Dravion.app'
++        self.data = self.base / 'business-data'
++        self.data.mkdir()
++        self.state = self.data / 'state.json'
++        self.state.write_text('{"synthetic":true,"message":"original"}')
++        self.bundle(self.installed, '100', 'old')
++        self.bundle(self.candidate, '200', 'new')
++        self.old_identity = installer.identity(self.installed)
++        self.new_identity = installer.identity(self.candidate)
++        self.source = self.base / 'input.swift'
++        self.source.write_text('synthetic source')
++        self.expected = {**self.new_identity, 'previousInstalledBuild': '100',
++                         'sourceInputSHA256': 'synthetic-source-digest', 'sourceInputsStableDuringBuild': True}
++        expected_path, sources_path = self.base / 'expected.json', self.base / 'sources.json'
++        expected_path.write_text(json.dumps(self.expected))
++        self.sources = {'files': {'input.swift': installer.sha(self.source)}, 'combined': 'synthetic-source-digest'}
++        sources_path.write_text(json.dumps(self.sources))
++        trash = self.base / '.Trash'
++        trash.mkdir()
++        arguments = argparse.Namespace(root=self.base, candidate=self.candidate, expected=expected_path,
++                                       sources=sources_path, record=self.base / 'installation.json',
++                                       trash_directory=trash / 'this-install', accepted_post_build_changes=None)
++        self.subject = installer.Installer(arguments, installed=self.installed, data=self.data, trash_root=trash)
++        self.clock = 0
++        self.running = [(101, 1, str(self.installed / installer.MAIN)),
++                        (102, 101, str(self.installed / installer.NATIVE))]
++        self.commands = []
++        self.killed = []
++        self.on_launch = lambda: None
++        self.on_quit = lambda: None
++        self.on_command = lambda args: None
++        self.hold_new_processes = False
++        self.start_old_process = True
++        self.patch(installer, 'run', side_effect=self.run_command)
++        self.patch(installer.os, 'kill', side_effect=self.kill)
++        self.patch(installer.time, 'monotonic', side_effect=lambda: self.clock)
++        self.patch(installer.time, 'sleep', side_effect=self.sleep)
++        self.patch(self.subject, 'snapshot', side_effect=lambda: {'stateSHA256': installer.sha(self.state)})
++
++    def patch(self, target, name, **kwargs):
++        value = patch.object(target, name, **kwargs)
++        self.addCleanup(value.stop)
++        return value.start()
++
++    def bundle(self, path, build, content):
++        (path / 'Contents').mkdir(parents=True)
++        (path / 'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleVersion': build}))
++        for file in [installer.ASAR, installer.NATIVE, installer.MAIN]:
++            (path / file).parent.mkdir(parents=True, exist_ok=True)
++            (path / file).write_text(content + ':' + file.name)
++
++    def sleep(self, seconds):
++        self.clock += seconds
++
++    def kill(self, pid, signal):
++        self.assertIn(pid, [101, 102, 201, 202], 'Must never signal a real or unrelated process')
++        self.killed.append(pid)
++        if pid == 101:
++            self.running = []
++            self.on_quit()
++        elif not self.hold_new_processes:
++            self.running = [row for row in self.running if row[0] != pid]
++
++    def run_command(self, *args, **kwargs):
++        self.commands.append(args)
++        self.on_command(args)
++        if args[0] == 'codesign' or args[0] == installer.LSREGISTER:
++            return ''
++        if args[0] == 'ditto':
++            shutil.copytree(args[1], args[2])
++            return ''
++        if args[0] == 'ps':
++            if args[2] == 'command=':
++                return '\n'.join(row[2] for row in self.running)
++            return '\n'.join(f'{pid} {parent} {command}' for pid, parent, command in self.running)
++        if args[0] == 'open':
++            current = installer.identity(self.installed)
++            if current == self.new_identity:
++                self.running = [(201, 1, str(self.installed / installer.MAIN)),
++                                (202, 201, str(self.installed / installer.NATIVE))]
++                self.on_launch()
++            elif current == self.old_identity:
++                if self.start_old_process:
++                    self.running = [(101, 1, str(self.installed / installer.MAIN))]
++            else:
++                self.fail('Attempted to open an unrecognized bundle')
++            return ''
++        self.fail('Unexpected external command: ' + repr(args))
++
++    def record(self):
++        return json.loads(self.subject.record_path.read_text())
++
++    def assert_rolled_back(self):
++        record = self.record()
++        self.assertEqual(record['status'], 'failed')
++        self.assertEqual(record['rollback']['status'], 'passed')
++        self.assertTrue(record['rollback']['applicationRestored'])
++        self.assertFalse(record['appDataWrittenByInstaller'])
++        self.assertFalse(record['rollback']['appDataWrittenByRollback'])
++        self.assertEqual(installer.identity(self.installed), self.old_identity)
++        self.assertEqual(installer.identity(self.subject.failed), self.new_identity)
++        self.assertTrue(self.candidate.is_dir())
++        self.assertFalse(self.subject.backup.exists())
++
++    def test_success_preserves_previous_bundle_and_data(self):
++        before = self.state.read_bytes()
++        record = self.subject.install()
++        self.assertEqual(record['status'], 'passed')
++        self.assertEqual(installer.identity(self.installed), self.new_identity)
++        self.assertEqual(installer.identity(self.subject.backup), self.old_identity)
++        self.assertEqual(self.state.read_bytes(), before)
++        self.assertTrue(record['extraBuildCopyRemoved'])
++        self.assertFalse(self.candidate.exists())
++        self.assertNotIn('rollback', record)
++
++    def test_business_state_failure_restores_only_application(self):
++        changed = '{"synthetic":true,"message":"new data must survive rollback"}'
++        self.on_launch = lambda: self.state.write_text(changed)
++        with self.assertRaisesRegex(RuntimeError, 'Post-install verification failed'):
++            self.subject.install()
++        self.assert_rolled_back()
++        self.assertEqual(self.state.read_text(), changed)
++        self.assertEqual(self.killed, [101, 201, 202])
++        self.assertTrue(self.record()['rollback']['oldApplicationReopened'])
++        self.assertEqual(self.record()['failedPhase'], 'verifying-launch')
++
++    def test_missing_native_host_rolls_back(self):
++        self.on_launch = lambda: self.running.pop()
++        with self.assertRaisesRegex(RuntimeError, 'Post-install verification failed'):
++            self.subject.install()
++        self.assert_rolled_back()
++        self.assertFalse(self.record()['nativeHostRunning'])
++
++    def test_debug_arguments_roll_back(self):
++        def debug_host():
++            pid, parent, command = self.running[-1]
++            self.running[-1] = (pid, parent, command + ' --inspect=9000')
++        self.on_launch = debug_host
++        with self.assertRaisesRegex(RuntimeError, 'Post-install verification failed'):
++            self.subject.install()
++        self.assert_rolled_back()
++        self.assertTrue(self.record()['debugArgumentsPresent'])
++
++    def test_signature_failure_after_replacement_rolls_back_before_launch(self):
++        def fail(args):
++            if args[0] == 'codesign' and args[-1] == str(self.installed):
++                raise RuntimeError('synthetic signature failure')
++        self.on_command = fail
++        with self.assertRaisesRegex(RuntimeError, 'synthetic signature failure'):
++            self.subject.install()
++        self.assert_rolled_back()
++        self.assertEqual(self.record()['failedPhase'], 'verifying-installed-application')
++        self.assertEqual(self.killed, [101])
++
++    def test_launch_registration_failure_rolls_back(self):
++        def fail(args):
++            if args[0] == installer.LSREGISTER and installer.identity(self.installed) == self.new_identity:
++                raise RuntimeError('synthetic registration failure')
++        self.on_command = fail
++        with self.assertRaisesRegex(RuntimeError, 'synthetic registration failure'):
++            self.subject.install()
++        self.assert_rolled_back()
++
++    def test_open_failure_rolls_back(self):
++        def fail(args):
++            if args[0] == 'open' and installer.identity(self.installed) == self.new_identity:
++                raise RuntimeError('synthetic open failure')
++        self.on_command = fail
++        with self.assertRaisesRegex(RuntimeError, 'synthetic open failure'):
++            self.subject.install()
++        self.assert_rolled_back()
++
++    def test_staging_rename_failure_restores_old_application(self):
++        rename = Path.rename
++        def fail(path, target):
++            if path == self.subject.staging and target == self.installed:
++                raise OSError('synthetic rename failure')
++            return rename(path, target)
++        self.patch(Path, 'rename', new=fail)
++        with self.assertRaisesRegex(OSError, 'synthetic rename failure'):
++            self.subject.install()
++        self.assertEqual(installer.identity(self.installed), self.old_identity)
++        self.assertEqual(installer.identity(self.subject.staging), self.new_identity)
++        self.assertFalse(self.subject.failed.exists())
++        self.assertEqual(self.record()['rollback']['status'], 'passed')
++
++    def test_same_build_changed_new_hash_refuses_destructive_rollback(self):
++        self.on_launch = lambda: (self.installed / installer.ASAR).write_text('unrecognized new archive')
++        with self.assertRaisesRegex(RuntimeError, 'application rollback failed'):
++            self.subject.install()
++        self.assertEqual((self.installed / installer.ASAR).read_text(), 'unrecognized new archive')
++        self.assertEqual(installer.identity(self.subject.backup), self.old_identity)
++        self.assertFalse(self.subject.failed.exists())
++        self.assertEqual(self.killed, [101])
++        self.assertFalse(self.record()['rollback']['applicationRestored'])
++
++    def test_same_build_changed_backup_hash_refuses_destructive_rollback(self):
++        def corrupt_backup():
++            (self.subject.backup / installer.NATIVE).write_text('unrecognized old host')
++            self.running.pop()
++        self.on_launch = corrupt_backup
++        with self.assertRaisesRegex(RuntimeError, 'application rollback failed'):
++            self.subject.install()
++        self.assertEqual(installer.identity(self.installed), self.new_identity)
++        self.assertEqual((self.subject.backup / installer.NATIVE).read_text(), 'unrecognized old host')
++        self.assertEqual(self.killed, [101])
++        self.assertFalse(self.subject.failed.exists())
++
++    def test_concurrent_old_hash_change_before_swap_is_never_moved_or_opened(self):
++        self.on_quit = lambda: (self.installed / installer.ASAR).write_text('concurrent old archive')
++        with self.assertRaisesRegex(RuntimeError, 'Application identity changed'):
++            self.subject.install()
++        self.assertFalse(self.subject.backup.exists())
++        self.assertFalse(any(args[0] == 'open' for args in self.commands))
++        self.assertEqual(self.record()['status'], 'failed')
++
++    def test_unstopped_new_process_prevents_bundle_moves(self):
++        self.hold_new_processes = True
++        self.on_launch = lambda: self.state.write_text('changed synthetic state')
++        with self.assertRaisesRegex(RuntimeError, 'application rollback failed'):
++            self.subject.install()
++        self.assertEqual(installer.identity(self.installed), self.new_identity)
++        self.assertEqual(installer.identity(self.subject.backup), self.old_identity)
++        self.assertFalse(self.subject.failed.exists())
++        self.assertIn('did not exit', self.record()['rollback']['error'])
++
++    def test_quarantine_collision_is_preserved_and_recorded(self):
++        def fail():
++            self.subject.failed.mkdir()
++            (self.subject.failed / 'evidence').write_text('keep')
++            self.running.pop()
++        self.on_launch = fail
++        with self.assertRaisesRegex(RuntimeError, 'quarantine is already occupied'):
++            self.subject.install()
++        self.assertEqual((self.subject.failed / 'evidence').read_text(), 'keep')
++        self.assertEqual(installer.identity(self.installed), self.new_identity)
++        self.assertEqual(installer.identity(self.subject.backup), self.old_identity)
++
++    def test_stopped_old_application_is_not_reopened_on_rollback(self):
++        self.running = []
++        self.on_launch = lambda: self.running.pop()
++        with self.assertRaisesRegex(RuntimeError, 'Post-install verification failed'):
++            self.subject.install()
++        self.assert_rolled_back()
++        self.assertFalse(self.record()['rollback']['oldApplicationReopened'])
++        self.assertEqual(sum(args[0] == 'open' for args in self.commands), 1)
++
++    def test_reopen_failure_records_restored_bundle_and_failed_recovery(self):
++        self.start_old_process = False
++        self.on_launch = lambda: self.running.pop()
++        with self.assertRaisesRegex(RuntimeError, 'restored but did not reopen'):
++            self.subject.install()
++        self.assertEqual(installer.identity(self.installed), self.old_identity)
++        self.assertTrue(self.record()['rollback']['applicationRestored'])
++        self.assertEqual(self.record()['rollback']['status'], 'failed')
++
++    def test_cleanup_failure_does_not_undo_verified_installation(self):
++        self.on_launch = lambda: (self.candidate / installer.ASAR).write_text('candidate changed after installation')
++        with self.assertRaisesRegex(RuntimeError, 'Application identity changed'):
++            self.subject.install()
++        self.assertEqual(installer.identity(self.installed), self.new_identity)
++        self.assertEqual(installer.identity(self.subject.backup), self.old_identity)
++        self.assertEqual(self.record()['status'], 'cleanup-failed')
++        self.assertNotIn('rollback', self.record())
++        self.assertTrue(self.candidate.exists())
++
++    def test_record_inside_business_data_is_rejected(self):
++        self.subject.record_path = self.data / 'installation.json'
++        with self.assertRaisesRegex(RuntimeError, 'outside business data'):
++            self.subject.install()
++        self.assertEqual(installer.identity(self.installed), self.old_identity)
++        self.assertFalse(self.subject.record_path.exists())
++
++    def test_source_drift_and_existing_record_are_rejected_before_replacement(self):
++        self.source.write_text('changed source')
++        with self.assertRaisesRegex(RuntimeError, 'Build inputs changed'):
++            self.subject.install()
++        self.assertEqual(installer.identity(self.installed), self.old_identity)
++        self.assertFalse(any(args[0] == 'ditto' for args in self.commands))
++        self.source.write_text('synthetic source')
++        self.subject.record_path.write_text('previous evidence')
++        with self.assertRaisesRegex(RuntimeError, 'existing staging'):
++            self.subject.install()
++        self.assertEqual(self.subject.record_path.read_text(), 'previous evidence')
++
++    def test_accepted_post_build_changes_still_require_exact_hashes(self):
++        self.source.write_text('reviewed independent change')
++        self.subject.post_build = {'builtInputSHA256': self.expected['sourceInputSHA256'],
++                                  'files': {'input.swift': {'builtSHA256': self.sources['files']['input.swift'],
++                                                             'currentSHA256': installer.sha(self.source)}}}
++        record = self.subject.install()
++        self.assertEqual(record['status'], 'passed')
++        self.assertEqual(record['postBuildSourceChangesExcludedFromInstalledPackage'], self.subject.post_build)
++
++    def test_business_data_change_during_quit_aborts_without_restoring_data(self):
++        self.on_quit = lambda: self.state.write_text('new synthetic data written while quitting')
++        with self.assertRaisesRegex(RuntimeError, 'Business state changed before installation'):
++            self.subject.install()
++        self.assertEqual(installer.identity(self.installed), self.old_identity)
++        self.assertFalse(self.subject.backup.exists())
++        self.assertEqual(self.state.read_text(), 'new synthetic data written while quitting')
++        self.assertEqual(self.record()['status'], 'failed')
++        self.assertEqual(self.running[0][0], 101)
++
++    def test_hash_change_while_stopping_new_process_blocks_rollback(self):
++        self.on_launch = lambda: self.state.write_text('trigger state verification failure')
++        original_kill = self.kill
++        def changing_bundle(pid, signal):
++            original_kill(pid, signal)
++            if pid == 202:
++                (self.installed / installer.NATIVE).write_text('concurrently changed host')
++        self.patch(installer.os, 'kill', side_effect=changing_bundle)
++        with self.assertRaisesRegex(RuntimeError, 'application rollback failed'):
++            self.subject.install()
++        self.assertEqual((self.installed / installer.NATIVE).read_text(), 'concurrently changed host')
++        self.assertFalse(self.subject.failed.exists())
++        self.assertEqual(installer.identity(self.subject.backup), self.old_identity)
++
++    def test_backup_symlink_is_not_treated_as_the_original_bundle(self):
++        saved = self.base / 'saved-backup.app'
++        def replace_backup():
++            self.subject.backup.rename(saved)
++            self.subject.backup.symlink_to(saved, target_is_directory=True)
++            self.running.pop()
++        self.on_launch = replace_backup
++        with self.assertRaisesRegex(RuntimeError, 'Application must be an ordinary bundle'):
++            self.subject.install()
++        self.assertEqual(installer.identity(saved), self.old_identity)
++        self.assertEqual(installer.identity(self.installed), self.new_identity)
++        self.assertTrue(self.subject.backup.is_symlink())
++        self.assertEqual(self.killed, [101])
++
++    def test_restore_rename_failure_keeps_both_bundles_and_failure_evidence(self):
++        self.on_launch = lambda: self.running.pop()
++        rename = Path.rename
++        def fail(path, target):
++            if path == getattr(self.subject, 'backup', None) and target == self.installed:
++                raise OSError('synthetic restore rename failure')
++            return rename(path, target)
++        self.patch(Path, 'rename', new=fail)
++        with self.assertRaisesRegex(RuntimeError, 'application rollback failed: synthetic restore rename failure'):
++            self.subject.install()
++        self.assertFalse(self.installed.exists())
++        self.assertEqual(installer.identity(self.subject.backup), self.old_identity)
++        self.assertEqual(installer.identity(self.subject.failed), self.new_identity)
++        self.assertEqual(self.record()['rollback']['status'], 'failed')
++        self.assertFalse(self.record()['rollback']['applicationRestored'])
++        self.assertEqual(self.record()['error'], 'Post-install verification failed')
++
++    def test_original_failure_is_persisted_before_stopping_new_process(self):
++        self.on_launch = lambda: self.running.pop()
++        kill = self.kill
++        def check_record(pid, signal):
++            if pid == 201:
++                record = self.record()
++                self.assertEqual(record['status'], 'failed')
++                self.assertEqual(record['error'], 'Post-install verification failed')
++                self.assertEqual(record['rollback']['status'], 'running')
++            kill(pid, signal)
++        self.patch(installer.os, 'kill', side_effect=check_record)
++        with self.assertRaisesRegex(RuntimeError, 'Post-install verification failed'):
++            self.subject.install()
++        self.assert_rolled_back()
++
++
++if __name__ == '__main__':
++    unittest.main()

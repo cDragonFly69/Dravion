@@ -1,0 +1,276 @@
+--- a/src/main/cc-switch/cc-switch-settings.ts
++++ b/src/main/cc-switch/cc-switch-settings.ts
+@@ -37,7 +37,7 @@
+   return typeof value === 'string' ? value.trim() || undefined : undefined
+ }
+ 
+-function endpoint(value: unknown): string {
++function endpoint(value: unknown, protocol: CcSwitchProtocol): string {
+   const address = nonempty(value)
+   let url: URL | undefined
+   try {
+@@ -57,6 +57,10 @@
+     (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopbackHost(url.hostname)))
+   ) {
+     throw new Error('This provider needs an HTTPS API address or a local HTTP endpoint.')
++  }
++  // Claude appends /v1 itself; CCS may store the versioned API address.
++  if (protocol === 'anthropic') {
++    url.pathname = url.pathname.replace(/\/v1\/?$/, '')
+   }
+   return url.href.replace(/\/$/, '')
+ }
+@@ -181,7 +185,8 @@
+         return {
+           baseURL: endpoint(
+             env.ANTHROPIC_BASE_URL ??
+-              (category === 'official' ? 'https://api.anthropic.com' : undefined)
++              (category === 'official' ? 'https://api.anthropic.com' : undefined),
++            'anthropic'
+           ),
+           protocol: 'anthropic',
+           key: secret(bearer ? env.ANTHROPIC_AUTH_TOKEN : env.ANTHROPIC_API_KEY),
+@@ -204,11 +209,13 @@
+       if (wire !== 'responses' && wire !== 'chat' && wire !== 'chat_completions') {
+         throw new Error('This provider uses an unsupported Codex API protocol.')
+       }
++      const protocol = wire === 'responses' ? 'responses' : 'chat-completions'
+       return {
+         baseURL: endpoint(
+-          config.baseURL ?? (category === 'official' ? 'https://api.openai.com/v1' : undefined)
++          config.baseURL ?? (category === 'official' ? 'https://api.openai.com/v1' : undefined),
++          protocol
+         ),
+-        protocol: wire === 'responses' ? 'responses' : 'chat-completions',
++        protocol,
+         key: secret(nonempty(object(settings.auth).OPENAI_API_KEY) ?? config.bearerToken),
+         bearer: true
+       }
+--- a/src/main/cc-switch/cc-switch-model-catalog.ts
++++ b/src/main/cc-switch/cc-switch-model-catalog.ts
+@@ -38,7 +38,8 @@
+   send: MainHttpClient['fetch']
+ ): Promise<CcSwitchModel[]> {
+   const base = new URL(provider.baseURL)
+-  const endpoint = `${provider.baseURL}${base.pathname === '/' ? '/v1' : ''}/models`
++  const version = provider.app === 'claude' || base.pathname === '/' ? '/v1' : ''
++  const endpoint = `${provider.baseURL}${version}/models`
+   const headers: Record<string, string> = provider.bearer
+     ? { Authorization: `Bearer ${provider.key}` }
+     : { 'x-api-key': provider.key }
+--- a/src/main/cc-switch/cc-switch-model-catalog.test.ts
++++ b/src/main/cc-switch/cc-switch-model-catalog.test.ts
+@@ -8,7 +8,7 @@
+   model: 'catalog',
+   authentication: 'api',
+   name: 'Test',
+-  baseURL: 'https://provider.invalid/v1',
++  baseURL: 'https://provider.invalid',
+   protocol: 'anthropic',
+   key: 'synthetic-private-key',
+   bearer: true,
+--- a/src/main/cc-switch/cc-switch-settings.test.ts
++++ b/src/main/cc-switch/cc-switch-settings.test.ts
+@@ -0,0 +1,37 @@
++import { expect, it } from 'vitest'
++import { parseCcSwitchSettings } from './cc-switch-settings'
++
++it('parses versioned Claude API addresses without changing the gateway prefix or Codex version', () => {
++  for (const [configured, expected] of [
++    ['https://provider.invalid/v1', 'https://provider.invalid'],
++    ['https://provider.invalid/v1/', 'https://provider.invalid'],
++    ['https://provider.invalid/proxy/v1/', 'https://provider.invalid/proxy'],
++    ['https://provider.invalid/proxy', 'https://provider.invalid/proxy'],
++    ['http://127.0.0.1:1234/v1', 'http://127.0.0.1:1234']
++  ]) {
++    const input = JSON.stringify({
++      env: { ANTHROPIC_BASE_URL: configured, ANTHROPIC_AUTH_TOKEN: 'synthetic-credential' }
++    })
++    expect(parseCcSwitchSettings('claude', input).configuration().baseURL).toBe(expected)
++  }
++  const codex = JSON.stringify({
++    auth: { OPENAI_API_KEY: 'synthetic-credential' },
++    config: 'base_url = "https://provider.invalid/v1"\nwire_api = "responses"'
++  })
++  expect(parseCcSwitchSettings('codex', codex).configuration().baseURL).toBe(
++    'https://provider.invalid/v1'
++  )
++  for (const address of [
++    'https://user:secret@provider.invalid/v1',
++    'https://provider.invalid/v1?key=secret',
++    'https://provider.invalid/v1/messages',
++    'http://provider.invalid/v1'
++  ]) {
++    const input = JSON.stringify({
++      env: { ANTHROPIC_BASE_URL: address, ANTHROPIC_AUTH_TOKEN: 'synthetic-credential' }
++    })
++    expect(() => parseCcSwitchSettings('claude', input).configuration()).toThrow(
++      'HTTPS API address'
++    )
++  }
++})
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -12,6 +12,8 @@
+ 
+ 从选中 API 来源请求有界模型目录，与 CCS 显式模型合并，支持 Gemini 筛选、错误提示和刷新。目录返回不等于推理兼容或渠道可用；真实测试结果必须单独记录。本轮代码与证据见[报告](reports/2026-11-29-gemini-model-routing.md)。
+ 
++同日补充：用户要求按供应商官方方式复测。区分 Claude 根地址和 Codex 版本路径，避免 `/v1/v1/messages`；保留自定义网关前缀、原 CCS 数据和明确失败结果。验证记录须区分 DNS／TCP／TLS、HTTP 响应与模型正文，不能将连接失败推断为模型不支持。
++
+ <a id="r97-tavro-brand-20261129"></a>
+ 
+ ### 2026-11-29 产品统一改名为 Tavro
+@@ -151,6 +153,10 @@
+ 2026-11-28 用户按四张截图要求再次放大导航、Bots／项目／会话、Git 列表、侧栏底部、状态栏及账户菜单的字体、图标与真实点击区域。GitHub 登录账户应在导航按钮和账户菜单显示同一真实头像，资料更新、重载和退出时保持一致，不根据昵称或项目图片猜测账户身份。
+ 
+ 本轮完成尺寸调整、客户端头像接收／保存／显示与新 App 本机打包。目标及迁移回归、29 张组件截图和隐藏源码应用通过；新包静态资源、名称／图标、签名通过。真实账户头像尚未确认，包内隐藏运行因自动审核两次超时未启动，整仓增量门禁仍有迁移及并行改动问题；详见[报告](reports/2026-11-28-ui-readability-avatar.md)与[完成记录](milestones/OT-desktop.md#ui-readability-avatar-20261128)。
++
++<a id="github-account-avatar-20261129"></a>
++
++2026-11-29 用户反馈 Tavro 账户设置卡片及左下角仍没有使用 GitHub 登录头像。补充要求：账户页、导航和菜单共用已登录账户资料中的头像；打开账户页应通过现有认证服务刷新资料，补齐旧缓存，不从显示名、邮箱、项目所有者或另一份 GitHub 登录推断身份。真实服务验证与合成账号验收分开记录，见[修复报告](reports/2026-11-29-github-account-avatar.md)。
+ 
+ <a id="r97-bot-brand-icons-20261128"></a>
+ 
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -7,6 +7,12 @@
+ 对应 [R97](../requirements.md#r97-gemini-model-routing-20261129)。按用户最新要求撤销 Gemini CLI 方向，Claude／Codex 模型菜单及 Bot 模型选择复用原 CCS 路由，增加 Gemini 图标、品牌筛选和选中来源的在线目录。目录按配置修订缓存，检查分页、大小、模型 ID 与凭据回显；错误明确展示，保留已有配置和手动模型 ID。[报告](../reports/2026-11-29-gemini-model-routing.md)
+ 
+ Any 主站的两个来源均返回 18 个模型，其中 3 个 Gemini；旧地址返回 403。三个模型分别通过 Messages／Responses 请求都未收到有效回答；本机 Claude 隔离真实调用在解除沙箱后仍于 45 秒超时。不能将目录成功表述为在线推理可用；具体原因仍无法区分服务端、网络与协议支持。
++
++同日晚间按官方方式重测，确认旧 Claude CLI 地址包含 `/v1`，本机合成服务实收 `/v1/v1/messages?beta=true`。解析入口现统一去掉 Claude 末尾的版本段并保留网关前缀，目录跟随相同解析结果；Codex 路径及真实 CCS 配置不变。三个文件、4 项解析／安全／只读来源测试于 249ms 通过；增量门禁 22/28 通过，四工程类型、格式、lint、相关测试与导入边界通过，6 类既有失败保留，真实 index 未改变。[路径实证](../reports/assets/2026-11-29-gemini-model-routing/claude-base-paths.json) · [定向结果](../reports/assets/2026-11-29-gemini-model-routing/targeted-tests-official.json) · [新门禁](../reports/assets/2026-11-29-gemini-model-routing/scoped-gate-result-official.json)
++
++按官方根地址调用 `gemini-2.5-pro`：本机 Claude 在 835ms 返回 EPROTO；官方 SDK 在 1,961ms 报 TLS alert 40，实际路径为 `/v1/messages`。IPv4 Messages 与 IPv6 目录探针各在 TCP 阶段约 15 秒超时。此次请求没有模型正文，不能证明 Gemini 协议兼容或不兼容；尚不能区分本机网络、中间节点和供应商接入层。[官方依据](../reports/assets/2026-11-29-gemini-model-routing/official-reference.json) · [SDK 错误链](../reports/assets/2026-11-29-gemini-model-routing/official-sdk-gemini.json) · [CLI 回执](../reports/assets/2026-11-29-gemini-model-routing/official-claude-gemini.json)
++
++补测既有国内 Any 来源，在 492ms 返回 HTTP 403 `AccessDenied / Current user is in debt.`；阿里云官方 FAQ 将该报错解释为云账号欠费，不能据此断言用户 Any 余额不足。修复后 main／preload／renderer 构建用时分别为 8.42 秒／68ms／16.74 秒，441 个 chunk 的启动图校验及构建后真实数据库 worker 冒烟通过，worker 与临时目录已清理。本轮未替换安装版。[国内线路回执](../reports/assets/2026-11-29-gemini-model-routing/configured-optimized-claude-gemini.json) · [构建](../reports/assets/2026-11-29-gemini-model-routing/build-result-official.json) · [构建后验证](../reports/assets/2026-11-29-gemini-model-routing/built-worker-result-official.json)
+ 
+ 目录配置复用数据库读取 worker，定向解析／真实 worker／Bot 持久化 6 项通过，隐藏深浅色组件验证通过。隔离增量门禁 33/42 通过，格式、lint、代码质量、四工程类型与关联测试通过，9 类已有失败保留。最终桌面构建与构建后 worker 冒烟通过，真实 index 未改变，测试进程和临时目录清理；尚未打包或更新安装版。清理废弃 Gemini CLI 安装／缓存约 151 MB。[验证汇总](../reports/assets/2026-11-29-gemini-model-routing/verification.json) · [构建后冒烟](../reports/assets/2026-11-29-gemini-model-routing/built-worker-result.json)
+ 
+@@ -840,6 +846,16 @@
+ 
+ 独立应用 `.dravion/message-usage-codex-runtime/package/mac-arm64/Dravion.app`，版本 1.4.214-local.20261129.message-usage，66.048 秒打包完成，隐藏 daemon／PTY 自检通过。macOS ARM64、ad-hoc 签名通过系统校验；1,339 个 renderer 资源、468 个 main 文件、1 个 preload 和 3 个许可文件与当前构建一致。ASAR SHA256 为 2c0161e4d4bd0c270095fa908431dd9c1c3fc332b432a0238907d404e2b7fb08；未替换系统安装版。[包内校验](../reports/assets/2026-11-29-message-usage-codex-runtime/package-result.json) · [打包回执](../reports/assets/2026-11-29-message-usage-codex-runtime/package-build.json)
+ 
++<a id="github-account-avatar-20261129"></a>
++
++## 2026-11-29 Tavro 账户页头像与资料刷新
++
++对应 [R97 头像补充要求](../requirements.md#github-account-avatar-20261129)。发现账户设置卡片写死通用图标，打开页面仅取本地认证缓存；当前真实缓存没有头像字段。设置卡片、导航与菜单改用同一账户头像组件，打开账户页复用现有资料刷新、身份校验、落盘与错误提示。
++
++六文件 58 项相关测试通过，覆盖旧缓存补齐、Strict Mode 不重复云请求、头像更换、失败首字母、不把显示名当 GitHub 登录名、退出清空与原登录资料链路。类型检查、定向 lint、Electron 和网页投影构建通过。隐藏完整应用已通过真实 IPC 与合成认证资料的刷新、保存、重载、深浅色、菜单一致、503 保留旧资料与实际退出按钮；所有测试进程清理完成。[源代码差异](../reports/assets/2026-11-29-github-account-avatar/changes.patch) · [验收结果](../reports/assets/2026-11-29-github-account-avatar/app/result.json) · [交付报告](../reports/2026-11-29-github-account-avatar.md)
++
++真实服务响应与系统安装结果以交付报告及其回执为准，合成账号不构成真实 GitHub 头像已同步的证据。本轮没有暂存、提交或推送；Git 索引 SHA256 保持 a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0。
++
+ ## 当日早期研究记录
+ 
+ 下列记录属于范围收敛前的研究，保留原证据与时间，不再构成当前 OT 的实施任务。旧界面截图和独立预览不能代替当前 Orca 原生窗口验收。
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -8,6 +8,8 @@
+ 
+ 此前 Muyu 调查仅作私有行为参考；用户纠正范围后撤销本轮 Gemini CLI、登录与 ACP 入口。官方网页检索未返回可用内容，Any 的模型 ID 和可用性以当天只读 CCS 配置及真实接口回执为依据，不将供应商名称声明为 Google 官方型号。
+ 
++同日晚间复测通过公开检索取得 `docs.anyrouter.top` 及本站 `/openclaw` 示例，确认 Claude 使用不带 `/v1` 的根地址。核对已安装 MIT 的 `@anthropic-ai/sdk` 0.122.0 的 `buildURL` 与 Messages 路由，并用本机 CLI 合成服务复现；只扩展仓内 CCS 解析与目录逻辑，未复制外部源码、未修改许可证或引入依赖。[本次官方依据](reports/assets/2026-11-29-gemini-model-routing/official-reference.json)
++
+ 真实验证凭据只读且只在内存／子进程环境使用；请求只含合成文本和临时文件，永久证据无用户配置或密钥。隐藏组件验证、临时 Git 索引门禁沿用已有项目脚本。[报告与覆盖边界](reports/2026-11-29-gemini-model-routing.md)
+ 
+ <a id="tavro-brand-20261129"></a>
+@@ -193,6 +195,12 @@
+ 本轮沿用已登记的 Orca MIT 导航、侧栏、Git、状态栏及 shadcn Button／菜单密度实现，调整实际布局尺寸与虚拟列表估算。头像直接复用仓内 `GitHubUserAvatar`，身份仍由原 Orca cloud summary、资料刷新和 profile index 保存；只新增可选头像字段、统一 HTTPS 地址校验和资料变更通知，不增加第二个账号读取器，不从项目图片或显示名称推断身份。
+ 
+ 没有引入第三方依赖、外部图标或新源码。验证复用既有组件 fixture、隔离 HOME、Electron 启动及清理工具；头像图片与认证响应在测试中合成，不复制真实账号凭据或用户项目。来源、行为及真实头像尚未验收的限制见[交付报告](reports/2026-11-28-ui-readability-avatar.md)。
++
++<a id="github-account-avatar-20261129"></a>
++
++## 2026-11-29 Tavro 账户页头像与资料刷新
++
++沿用上轮已登记的 Orca MIT 账户组件、`GitHubUserAvatar`、HTTPS 头像校验、Zustand 认证 action 和 cloud capability refresh。新增的 `OrcaProfileAvatar` 统一账户页与导航显示；设置页复用原刷新入口补齐旧资料，不新增登录源、身份推测或外部依赖。验证继续复用隔离 HOME、mock Keychain、Playwright Electron 与进程清理工具；合成头像只用于测试。来源和限制见[报告](reports/2026-11-29-github-account-avatar.md)。
+ 
+ <a id="bot-brand-icons-20261128"></a>
+ 
+--- a/docs/reports/2026-11-29-gemini-model-routing.md
++++ b/docs/reports/2026-11-29-gemini-model-routing.md
+@@ -4,7 +4,7 @@
+ 
+ ## 1. 结论
+ 
+-源码已按最新要求加入 Gemini 图标、供应商模型发现和筛选，执行任务仍使用原有 Claude／Codex。Any 可以返回 Gemini 模型目录，但本轮真实推理没有获得有效回答，暂不能宣布该渠道已跑通。
++Gemini 菜单已接入，并修复了 Claude 地址重复拼接的问题。按官方方式重测仍未得到真实回答：Any 主站发生 TLS 握手失败，国内备用云函数线路返回欠费错误。渠道暂未跑通，不能把这些错误判定为 Gemini 模型不可用。
+ 
+ ## 2. 做完了什么
+ 
+@@ -14,23 +14,37 @@
+ 
+ Bot 使用相同模型选择组件，Gemini 模型与 Claude 执行器、供应商、工作时间可以同时保存。此前的 Gemini CLI、登录和 ACP 实现已撤回，Tavro 品牌及其他会话变更保留。
+ 
++用户要求按官方方式重测后，核对了 `docs.anyrouter.top` 的 Claude Code 示例和本站 OpenClaw 示例。两者都使用根地址。合成本地服务确认：配置末尾带 `/v1` 时，本机 Claude 实际发送 `/v1/v1/messages?beta=true`；根地址则发送 `/v1/messages?beta=true`。
++
++现在 CCS 解析时为 Claude 去掉末尾重复的 `/v1`，保留自定义网关前缀；Codex 保留自身的版本路径。在线模型目录使用相同的解析结果，并为 Claude 补齐 `/v1/models`。这是确定的地址规范化，不改写 CCS 数据库、不切换域名或模型、不增加重试与协议回退。
++
+ ## 3. 尚未跑通的部分
+ 
+ Any 主站两个来源的模型目录请求成功，均返回 18 个模型，其中 Gemini 为 `gemini-4-neon`、`gemini-2.5-pro`、`gemini-4-carbon`。这些是供应商原样返回的 ID，未核实为 Google 官方名称。旧 fcapp 地址返回 HTTP 403。
+ 
+-三个模型分别通过 Claude Messages 和 Codex Responses 请求，均未收到有效回答，主要为约 40 秒超时。本机 Claude CLI 首次在沙箱中报告 EPROTO；解除沙箱后再次调用于 45 秒超时，退出码 1，实际回答为空。CLI 同时提示未知模型，该提示本身不能证明模型不可用。
++上一轮三个模型分别通过 Claude Messages 和 Codex Responses 请求，均未收到有效回答，主要为约 40 秒超时。直接 HTTP 探针当时使用的是正确路径；CLI 探针则带有本轮确认的重复版本路径。因此，修正 CLI 地址不能解释或消除当时所有失败。
+ 
+-本机应用未配置 HTTP 代理，也没有受管网络配置文件，系统代理为空。现有证据仍不足以区分网络、Any 上游或协议支持问题。需要该供应商恢复可响应的接口，或提供其 Gemini 的有效请求规范后才能继续核实；目前不需要用户改变登录方式或安装 Gemini CLI。
++2026-11-29 晚间按官方根地址，用现有 Any 凭据重测 `gemini-2.5-pro`。本机 Claude CLI 在 835ms 返回 EPROTO；官方 Anthropic SDK 在 1,961ms 返回 `ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE`、TLS alert 40，记录的最终地址为 `/v1/messages`。两次均未得到模型正文，CLI 报告输入和输出 token 都为 0。
++
++独立 IPv4 Messages 与 IPv6 目录探针均在 TCP 连接阶段约 15 秒超时，未进入 HTTP 响应阶段。不同客户端的失败形式不同，但都发生在取得模型响应之前；现有证据无法继续区分本机网络、中间节点和 Any 接入层。需要恢复本机到 Any 的连接后才能验证模型正文与工具调用。目前无需用户提供密钥或安装 Gemini CLI。
++
++另外用既有国内来源自身的凭据，在官方 Claude CLI 中请求同一模型，492ms 收到 HTTP 403：`AccessDenied`、`Current user is in debt.`。阿里云官方 FAQ 将这一错误解释为云账号欠费，因此证据指向该云函数线路的云服务账务问题；没有查询用户 Any 余额，不能把它说成用户的模型额度用完。该线路需由维护者恢复服务后才能继续测试。
++
++查到的 Any 本站文档展示 Claude 接入，没有提供 Gemini 专用协议约定。不能仅凭目录返回，就确认 Gemini 能通过 Messages 或 Responses 执行任务。此次没有用同名其他网站的文档或端点替换用户供应商。
+ 
+ 本轮完成桌面源码构建，未打包、安装或替换正在运行的 App；当前安装版不会因此自动出现新菜单。未进行完整 Electron 窗口、远端、移动端或其他操作系统验收。组件截图使用合成目录，只证明界面操作；真实供应商请求另列证据。
+ 
+-增量门禁 42 类中 33 类通过、9 类仍失败。剩余项来自已有同步 I/O／SQLite、阻塞调用、轮询、图像页面本地化与 React 兼容、品牌测试 runner 以及 `dravionTools.tools` 旧文案。没有提高基线或关闭检查；本轮新增的同步读取、lint、类型断言和旧模型文案问题已经修正。
++模型菜单首轮增量门禁为 33/42 通过；此次地址修复增量门禁为 22/28 通过。剩余 6 类是已有同步 I/O／SQLite、阻塞调用、轮询、品牌测试 runner 和 `dravionTools.tools` 旧文案，报错路径不在此次 4 个源码变更文件内。没有提高基线或关闭检查。
+ 
+ ## 4. 证据
+ 
+ 定向测试验证分页解析、非法数据、凭据回显拒绝、真实 worker 读取与 Bot 路由持久化，三个文件共六项、368ms 通过。深浅色隐藏浏览器检查确认选择 Gemini 后 Claude／Any 保持，界面无页面异常；浏览器与临时服务已关闭。
+ 
+ 四工程类型、格式、lint、代码质量与受影响测试通过。桌面 main／preload／renderer 构建通过，preload 契约及 441 个渲染 chunk 的启动图检查通过；构建后的真实 worker 在合成数据库上冒烟成功并退出。真实 Git index 未改变，临时 Git 目录已删除。
++
++此次地址修复定向测试为 3 个文件、4 项通过，用时 249ms；覆盖版本路径解析、网关前缀、Codex 地址、凭据边界和只读来源。实际 Claude 的合成路径验证证明重复路径存在，不代表线上模型回答成功。新 SDK、CLI 和连接分段回执均保存了失败结果。
++
++此次修复后的桌面构建通过：main 8.42 秒、preload 68ms、renderer 16.74 秒，preload 与 441 个 chunk 的启动图校验通过。构建后的真实 worker 从合成 CCS 数据库读出不重复带版本的 Claude 地址，随后正常关闭并删除临时数据；没有启动调试浏览器，没有替换安装版。
+ 
+ 清理本轮废弃的 Gemini CLI 私有安装及 npm 缓存，共 150,858,278 字节，约 151 MB。保留本机原有客户端、用户配置和其他会话产物。
+ 
+@@ -45,6 +59,18 @@
+ - [构建后 worker 冒烟](assets/2026-11-29-gemini-model-routing/built-worker-result.json)
+ - [源码差异](assets/2026-11-29-gemini-model-routing/source-changes.diff)
+ - [清理回执](assets/2026-11-29-gemini-model-routing/cleanup.json)
++- [本次官方文档与 SDK 依据](assets/2026-11-29-gemini-model-routing/official-reference.json)
++- [本机 Claude 实际请求路径对照](assets/2026-11-29-gemini-model-routing/claude-base-paths.json)
++- [官方地址 Claude 真实调用](assets/2026-11-29-gemini-model-routing/official-claude-gemini.json)
++- [官方 SDK 真实调用与 TLS 错误链](assets/2026-11-29-gemini-model-routing/official-sdk-gemini.json)
++- [IPv4 连接分段](assets/2026-11-29-gemini-model-routing/official-messages-ipv4.json)
++- [IPv6 连接分段](assets/2026-11-29-gemini-model-routing/official-catalog-network.json)
++- [地址修复定向测试](assets/2026-11-29-gemini-model-routing/targeted-tests-official.json)
++- [地址修复增量门禁](assets/2026-11-29-gemini-model-routing/scoped-gate-output-official.txt)
++- [国内云函数线路 403 回执](assets/2026-11-29-gemini-model-routing/configured-optimized-claude-gemini.json)
++- [地址修复后构建回执](assets/2026-11-29-gemini-model-routing/build-result-official.json)
++- [地址修复后真实 worker 冒烟](assets/2026-11-29-gemini-model-routing/built-worker-result-official.json)
++- [本次源码差异](assets/2026-11-29-gemini-model-routing/source-changes-official.diff)
+ 
+ 下图是 1280×900 浏览器中 680px 宽组件的合成验证，不是真实供应商回答。
+ 
+@@ -63,10 +89,13 @@
+ ORCA_BACKGROUND_LAUNCH=1 timeout 60 node docs/reports/assets/2026-11-29-gemini-model-routing/verify-ui.mjs
+ ORCA_BACKGROUND_LAUNCH=1 timeout 900 pnpm build:electron-vite
+ timeout 60 node docs/reports/assets/2026-11-29-gemini-model-routing/verify-built-worker.mjs
+-timeout 65 python3 docs/reports/assets/2026-11-29-gemini-model-routing/probe-claude.py
++timeout 35 python3 docs/reports/assets/2026-11-29-gemini-model-routing/verify-claude-base.py
++timeout 35 python3 docs/reports/assets/2026-11-29-gemini-model-routing/probe-official.py sdk --output official-sdk-gemini.json
++timeout 60 python3 docs/reports/assets/2026-11-29-gemini-model-routing/probe-official.py cli --model gemini-2.5-pro --output official-claude-gemini.json
++timeout 60 python3 docs/reports/assets/2026-11-29-gemini-model-routing/probe-official.py cli --route configured-optimized --model gemini-2.5-pro --output configured-optimized-claude-gemini.json
+ ```
+ 
+-Python 探针需要 certifi。界面验证需要本机 Chrome 和允许监听回环端口；脚本自动清理本次进程与临时目录。
++Python 探针需要 certifi，本机 CLI 探针要求 `/opt/homebrew/bin/claude`；SDK 使用项目已安装的 Anthropic 包。官方探针默认读取现有主站 Any 来源；`configured-optimized` 只读取已经配置的国内来源，不写入用户配置。合成路径验证需要允许监听回环端口，界面验证另外需要本机 Chrome；脚本自动清理本次进程与临时目录。旧探针保留作历史证据，复测请使用上述官方方式。
+ 
+ ## 6. 参考
+ 

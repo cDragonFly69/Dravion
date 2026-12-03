@@ -1,0 +1,128 @@
+{
+  "batch": "QR5",
+  "recorded_at": "2026-11-03T13:24+08:00",
+  "files": [
+    {
+      "path": "apps/runtime-host/src/session-attribution.ts",
+      "sha256": "2940154288d76d2c5a68fbcf37b62a37854b843a5f21c3108708907548e022be",
+      "lines": 201
+    },
+    {
+      "path": "apps/runtime-host/src/acp-session.ts",
+      "sha256": "46dd61a15e35c4498362653d04a812c008be1a03f3c7917c284bfdf0eabb3904",
+      "lines": 132
+    },
+    {
+      "path": "apps/runtime-host/src/index.ts",
+      "sha256": "0bbb52281c65ca0ff44add6edbb8e23b67f7ce0bb66fd4be215dc46f37f8f3b6",
+      "lines": 4
+    },
+    {
+      "path": "apps/runtime-host/test/session-attribution.test.ts",
+      "sha256": "2c4012a628150cae3cedf30821524156648941c8126cc1222020a37503fb4148",
+      "lines": 169
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Executor/RelayContextBudget.swift",
+      "sha256": "8dd2e66f7d21cb087303f0e0f5c6700bde6b419f36157f2ab51c2c3809df77a3",
+      "lines": 153
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Scheduler.swift",
+      "sha256": "fc303bd81809d66762f3bb26d6c4cf03439a9b3bbd56f045cd36d1f7fd111792",
+      "lines": 2163
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/SessionPool.swift",
+      "sha256": "9e23b8511ae5ffd6475b0007bc1fa10b994dee08a3b3b70885b011afa1652949",
+      "lines": 247
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Models.swift",
+      "sha256": "e5fe88dc75636d866ea5fe4d48ba0cff97e6345daf1b5899d40a5e598790796b",
+      "lines": 793
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Persistence.swift",
+      "sha256": "e1f76815cd7acc72ab4de87c1e5032e24b2eec091c2789cdcbff621bef3c70cd",
+      "lines": 512
+    },
+    {
+      "path": "platforms/desktop/Tests/RelayCoreTests/ContextBudgetTests.swift",
+      "sha256": "fe16381a633e6aab11c7cc0fc2e549f4f9a791f30a0254627a7e2a17f1ef6041",
+      "lines": 106
+    },
+    {
+      "path": "third_party/codeg-session-protocol/source-manifest.json",
+      "sha256": "f16cef03b2aa94d797a74e0e9414a9576013916be3d59c4a0d6a4d72c64e11fc",
+      "lines": 68
+    },
+    {
+      "path": "third_party/t3-executor-contracts/source-manifest.json",
+      "sha256": "d3c8560ad2e529823db6d1c7d2e052316791340d3d1c3ab54aaa331008478fd9",
+      "lines": 89
+    }
+  ],
+  "tests": {
+    "typescript": {
+      "file": "apps/runtime-host/test/session-attribution.test.ts",
+      "count": 9,
+      "covers": [
+        "早到事件暂存与一次性回放",
+        "无会话身份的事件进隔离区",
+        "暂存溢出明确失败",
+        "关闭与代次变化后的迟到事件只记录",
+        "原生恢复与分叉分开协商",
+        "原生会话 ID 不跨厂商/传输",
+        "不支持恢复时明确拒绝（真实 in-process agent）",
+        "授权后可降级为摘要移交",
+        "agent 支持时真的发出 session/load 并续接同一会话"
+      ]
+    },
+    "swift": {
+      "file": "Tests/RelayCoreTests/ContextBudgetTests.swift",
+      "count": 9,
+      "covers": [
+        "约束与未完成事项在预算内永远保留",
+        "多字节按 UTF-8 字节计费",
+        "token 估算与模型上限分开",
+        "必需内容超预算时明确标出而不是裁剪",
+        "移交记录的方式/覆盖/省略且不重复入库",
+        "原生会话 ID 作用域",
+        "预算接进调度器上下文组装（块优先级与前缀匹配）",
+        "摘要移交只在接收方真的收到笔记时记消费时间"
+      ]
+    },
+    "ts": {
+      "count": 12
+    }
+  },
+  "runs": [
+    {
+      "command": "npx vitest run apps/runtime-host/test/session-attribution.test.ts",
+      "exit_code": 0,
+      "result": "9 项通过"
+    },
+    {
+      "command": "python3 platforms/desktop/Scripts/test.py",
+      "exit_code": 0,
+      "result": "306 tests / 26 suites 通过（QR5 交付时 292/25）"
+    },
+    {
+      "command": "npm run verify",
+      "exit_code": 0,
+      "result": "206 tests / 23 files 通过（QR5 之前 197/22）"
+    },
+    {
+      "command": "npm run check:licenses",
+      "exit_code": 0,
+      "result": "33 registered sources"
+    }
+  ],
+  "not_covered": [
+    "真实的跨进程 UDS 委派端到端（Codeg 的 delegation_e2e_uds 场景）没有搭夹具，只覆盖了 in-process ACP agent",
+    "原生分叉：ACP v1 协议没有分叉方法，chooseRecovery 对 fork 一律返回 refused 或摘要移交，未接入真实分叉",
+    "移交记录的 consumedAt 已接到新会话收到工作笔记的路径；端到端换新任务的完整链路未单独断言",
+    "归属报告是平台侧文件，桌面界面不读它；用 attribution-read 命令查看"
+  ]
+}

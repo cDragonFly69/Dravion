@@ -1,0 +1,158 @@
+{
+  "date": "2026-11-14",
+  "timezone": "Asia/Shanghai",
+  "scope": [
+    "R61",
+    "R82",
+    "R91"
+  ],
+  "branch": "desktop/scheduler-visuals",
+  "diagnosis": {
+    "bindingPersisted": true,
+    "screenshotFailureOccurredBeforeModelCall": true,
+    "cause": "Doubao App has no verified browser MCP injection; skipped acquisition read a shared status left by another request.",
+    "fix": "Use the existing capability snapshot and report unavailable learning directly from the current acquisition; remove shared lastUnavailableReason.",
+    "loginExpiryTested": false,
+    "newCredentialStorage": false,
+    "newBrowserCapabilityForDoubao": false
+  },
+  "verification": [
+    {
+      "name": "regression-before-fix",
+      "command": "python3 Scripts/test.py --locked --filter 'SourceLearningTests/doubaoBindingSurvivesRestartAndUnsupportedLearningDoesNotSend' --log .build/doubao-learning-red.log",
+      "cwd": "platforms/desktop",
+      "result": "expected-failure",
+      "exitCode": 1,
+      "evidence": "Binding ID and title survive a new Store. Old diagnostic omits unsupported Doubao capability and incorrectly asks to reopen the browser.",
+      "testIssues": 3
+    },
+    {
+      "name": "core-and-browser-regressions",
+      "command": "python3 Scripts/test.py --locked --filter 'SourceLearningTests|BrowserTests|MediaTests|RelayCoreTests/doubao' --log .build/doubao-learning-green.log",
+      "cwd": "platforms/desktop",
+      "result": "passed",
+      "exitCode": 0,
+      "tests": 35,
+      "processTimeoutSeconds": 60,
+      "summary": [
+        "Build complete! (21.55秒)",
+        "✔ Test doubaoBindingSurvivesRestartAndUnsupportedLearningDoesNotSend() passed after 0.015 seconds.",
+        "✔ Test run with 29 tests in 5 suites passed after 3.034 seconds.",
+        "✔ Test run with 6 tests in 2 suites passed after 0.918 seconds."
+      ]
+    },
+    {
+      "name": "native-host-tests",
+      "command": "node scripts/test-native-unit.mjs",
+      "cwd": "apps/desktop-client",
+      "result": "passed",
+      "exitCode": 0,
+      "tests": 89,
+      "testSeconds": 3.274,
+      "processTimeoutSeconds": 60,
+      "summary": [
+        "Build complete! (34.27秒)",
+        "✔ Test learningFailureCannotReuseAnotherCallsConnectedStatus() passed after 0.064 seconds.",
+        "✔ Test run with 89 tests in 12 suites passed after 3.274 seconds."
+      ]
+    },
+    {
+      "name": "repository-verify",
+      "command": "npm run verify",
+      "cwd": ".",
+      "result": "timed-out",
+      "processTimeoutSeconds": 60,
+      "completedStages": [
+        "check:boundaries",
+        "check:licenses",
+        "check:architecture",
+        "test:architecture-audit (4 passed)",
+        "test:integration-setup (6 passed)",
+        "typecheck"
+      ],
+      "unfinishedStage": "npm test",
+      "summary": [
+        "boundaries ok (2 packs checked)",
+        "licenses ok (51 registered sources, 3 restricted, 3 authorized)",
+        "architecture inventory ok (60 routes, 88 Zod schemas)"
+      ],
+      "cleanup": "SIGKILL sent to this verification process group after timeout"
+    },
+    {
+      "name": "repository-tests-alone",
+      "command": "npm test",
+      "cwd": ".",
+      "result": "timed-out",
+      "processTimeoutSeconds": 60,
+      "testSummaryAvailable": false,
+      "cleanup": "SIGKILL sent to this test process group after timeout"
+    },
+    {
+      "name": "release-build",
+      "command": "node scripts/build-native.mjs",
+      "cwd": "apps/desktop-client",
+      "result": "passed",
+      "exitCode": 0,
+      "buildSeconds": 223.0,
+      "binary": "platforms/desktop/.build/out/Products/Release/DravionDesktopHost",
+      "binarySHA256": "ba0eacb900255f7544a5acafa2c72f7d4f74865661a2f452d97bd7863cc6ce55",
+      "summary": [
+        "Build complete! (223.00秒)"
+      ]
+    },
+    {
+      "name": "release-smoke-before-script-repair",
+      "command": "DRAVION_NATIVE_HOST=<release host> node --import tsx scripts/test-native.mjs",
+      "cwd": "apps/desktop-client",
+      "result": "failed",
+      "exitCode": 1,
+      "elapsedSeconds": 4.26,
+      "assertion": "4 !== 1: three publicProgress rows plus one final reply were counted as four replies",
+      "repair": "Count final text separately from publicProgress; additionally assert one persisted employee message and retain visible progress, streaming identity, interruption and authorization checks"
+    },
+    {
+      "name": "release-smoke",
+      "command": "DRAVION_NATIVE_HOST=<release host> node --import tsx scripts/test-native.mjs",
+      "cwd": "apps/desktop-client",
+      "result": "passed",
+      "exitCode": 0,
+      "elapsedSeconds": 3.486,
+      "processTimeoutSeconds": 60,
+      "observed": {
+        "result": "passed",
+        "mode": "isolated native fixture",
+        "checks": [
+          "startup",
+          "no refresh loop",
+          "same receipt",
+          "stream-to-persist identity",
+          "stale stop",
+          "confirmed stop",
+          "HTTP authorization"
+        ],
+        "userMessages": 1,
+        "finalReplies": 1,
+        "usedRealModel": false
+      },
+      "persistedEmployeeMessages": 1,
+      "publicProgressRetained": true,
+      "cleanup": "Test finally closes its HTTP service and native runtime and removes its temporary data root"
+    }
+  ],
+  "sourceEvidence": [
+    "source-review.json",
+    "source-change.patch",
+    "reported-error.png"
+  ],
+  "delivery": {
+    "installedApplicationReplaced": false,
+    "committed": false,
+    "pushed": false,
+    "newAgents": 0
+  },
+  "limits": [
+    "No real Doubao message sent or account authentication tested",
+    "Full backend test suite did not complete within the 60-second process limit",
+    "The installed everyday application was not replaced"
+  ]
+}

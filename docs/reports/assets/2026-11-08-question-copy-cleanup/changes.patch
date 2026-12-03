@@ -1,0 +1,213 @@
+--- a/platforms/desktop/Sources/Relay/RelayQuestionCard.swift
++++ b/platforms/desktop/Sources/Relay/RelayQuestionCard.swift
+@@ -1,26 +1,5 @@
+ import SwiftUI
+ import RelayCore
+-
+-/// Only existing task context or an explicit explanation from the employee is shown as background.
+-struct RelayQuestionContext {
+-    let employee: String
+-    let task: String
+-    let backgroundLabel: String
+-    let background: String
+-
+-    init(run: RelayRun, question: RelayUserQuestion) {
+-        employee = run.roles.first { $0.id == run.currentRoleID }?.name ?? "团队"
+-        let current = run.tasks.first { $0.id == run.currentTaskID }?.task
+-        task = current?.title ?? run.input.title
+-        if let context = question.context {
+-            backgroundLabel = "为什么需要你决定"; background = context
+-        } else if let current, !current.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+-            backgroundLabel = "当前子任务"; background = current.description
+-        } else {
+-            backgroundLabel = "任务目标"; background = run.input.goal
+-        }
+-    }
+-}
+ 
+ extension RelayAppModel {
+     func presentAttention(for runID: String) {
+@@ -47,7 +26,8 @@
+     let question: RelayUserQuestion
+ 
+     var body: some View {
+-        let context = RelayQuestionContext(run: run, question: question)
++        let employee = run.roles.first { $0.id == run.currentRoleID }?.name ?? "团队"
++        let task = run.tasks.first { $0.id == run.currentTaskID }?.task.title ?? run.input.title
+         HStack(alignment: .top, spacing: 14) {
+             DravionIcon(name: "chats-circle", duotone: true, size: 22)
+                 .foregroundStyle(.orange).frame(width: 40, height: 40)
+@@ -55,7 +35,7 @@
+             VStack(alignment: .leading, spacing: 6) {
+                 Text("需要你回答，任务已暂停").font(.system(size: 15, weight: .semibold))
+                 Text(question.question).font(.system(size: 14)).lineLimit(2)
+-                Text("\(context.employee) · \(context.task)").font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
++                Text("\(employee) · \(task)").font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+             }.frame(maxWidth: .infinity, alignment: .leading)
+             Button("回答问题") { model.presentAttention(for: run.id) }
+                 .buttonStyle(.borderedProminent).tint(RelayStyle.action).controlSize(.large)
+@@ -74,44 +54,18 @@
+     let run: RelayRun
+     let question: RelayUserQuestion
+     @FocusState private var focused: Bool
+-    @State private var fullBackground = false
+     private var draftKey: String { "\(run.id):\(question.id)" }
+     private var answer: Binding<String> {
+         Binding(get: { model.questionDrafts[draftKey] ?? "" }, set: { model.questionDrafts[draftKey] = $0 })
+     }
+ 
+     var body: some View {
+-        let context = RelayQuestionContext(run: run, question: question)
+         VStack(alignment: .leading, spacing: 20) {
+-            if model.isUITest {
+-                Text("界面预览数据，无需你处理。").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+-                    .accessibilityIdentifier("question-preview-label")
+-            }
+-            if !context.background.isEmpty {
+-                VStack(alignment: .leading, spacing: 7) {
+-                    Text(context.backgroundLabel).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+-                    Text(context.background).font(.system(size: 13)).lineLimit(fullBackground ? nil : 4)
+-                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+-                    if context.background.count > 180 {
+-                        Button(fullBackground ? "收起背景" : "展开完整背景") { fullBackground.toggle() }
+-                            .buttonStyle(.plain).font(.system(size: 12, weight: .medium))
+-                    }
+-                }
+-                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+-                .background(RelayStyle.sunken, in: RoundedRectangle(cornerRadius: 10))
+-            }
+-            VStack(alignment: .leading, spacing: 8) {
+-                Text("需要你决定").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
+-                Text(question.question).font(.system(size: 20, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+-                    .textSelection(.enabled).accessibilityIdentifier("question-prompt")
+-                Text(question.options.isEmpty ? "用自己的话说明你的决定或要求。" : "选择一项，或在下方写下你的决定。")
+-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+-            }
++            Text(question.question).font(.system(size: 20, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
++                .textSelection(.enabled).accessibilityIdentifier("question-prompt")
+             if !question.options.isEmpty {
+                 VStack(spacing: 8) {
+-                    ForEach(Array(question.options.enumerated()), id: \.element) { index, option in
+-                        choice(option, description: question.optionDescriptions?[index] ?? "")
+-                    }
++                    ForEach(question.options, id: \.self) { option in choice(option) }
+                 }
+             }
+             VStack(alignment: .leading, spacing: 8) {
+@@ -124,18 +78,14 @@
+                     }.buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                         .help("填入澄清请求，确认后再发送")
+                 }
+-                TextField("写下决定，也可以补充原因或要求…", text: answer, axis: .vertical)
++                TextField("", text: answer, axis: .vertical)
+                     .font(.system(size: 14)).textFieldStyle(.plain).lineLimit(3...6)
+                     .padding(12).background(RelayStyle.surface, in: RoundedRectangle(cornerRadius: 10))
+                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(focused ? Color.orange.opacity(0.85) : RelayStyle.border, lineWidth: focused ? 1.5 : 1))
+-                    .focused($focused).accessibilityIdentifier("question-answer")
++                    .focused($focused).accessibilityLabel("你的回答").accessibilityIdentifier("question-answer")
+             }
+             Divider().opacity(0.55)
+             HStack(alignment: .center, spacing: 16) {
+-                VStack(alignment: .leading, spacing: 4) {
+-                    Text("回答会交给\(context.employee)，用于继续当前任务。")
+-                    Text("回答前暂停这一步；选择选项后仍需点击发送。").foregroundStyle(.secondary)
+-                }.font(.system(size: 11.5)).fixedSize(horizontal: false, vertical: true)
+                 Spacer(minLength: 0)
+                 Button("发送回答并继续", action: send)
+                     .buttonStyle(.borderedProminent).tint(RelayStyle.action).controlSize(.large)
+@@ -148,16 +98,14 @@
+         .task(id: question.id) { focused = true }
+     }
+ 
+-    private func choice(_ option: String, description: String) -> some View {
++    private func choice(_ option: String) -> some View {
+         let selected = answer.wrappedValue == option
+         return Button { answer.wrappedValue = option } label: {
+             HStack(alignment: .top, spacing: 12) {
+                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                     .font(.system(size: 17)).foregroundStyle(selected ? Color.orange : .secondary).padding(.top, 1)
+-                VStack(alignment: .leading, spacing: 4) {
+-                    Text(option).font(.system(size: 14, weight: .medium))
+-                    if !description.isEmpty { Text(description).font(.system(size: 12)).foregroundStyle(.secondary) }
+-                }.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
++                Text(option).font(.system(size: 14, weight: .medium))
++                    .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+             }
+             .padding(13).contentShape(Rectangle())
+             .background(selected ? Color.orange.opacity(0.08) : RelayStyle.surface, in: RoundedRectangle(cornerRadius: 10))
+--- a/platforms/desktop/Sources/Relay/RelayAttention.swift
++++ b/platforms/desktop/Sources/Relay/RelayAttention.swift
+@@ -54,6 +54,8 @@
+     /// In the popup: offer to open the 会话 and to postpone.
+     var popup = false
+     @State private var text = ""
++    @State private var questionContentHeight: CGFloat?
++    private static let maximumQuestionHeight: CGFloat = 640
+ 
+     private var run: RelayRun? { model.store.state.runs.first { $0.id == runID } }
+ 
+@@ -65,10 +67,8 @@
+                         DravionIcon(name: "chats-circle", duotone: true, size: 24)
+                             .foregroundStyle(.orange).frame(width: 44, height: 44)
+                             .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+-                        VStack(alignment: .leading, spacing: 5) {
+-                            Text("需要你回答").font(.system(size: 21, weight: .semibold))
+-                            Text("\(run.project.name) · \(run.input.title)").font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+-                        }.frame(maxWidth: .infinity, alignment: .leading)
++                        Text("需要你回答").font(.system(size: 21, weight: .semibold))
++                            .frame(maxWidth: .infinity, alignment: .leading)
+                         if popup {
+                             Button("查看会话") { model.dismissOverlay(); model.openThread(run.id) }.buttonStyle(.plain)
+                             Button("稍后") { model.dismissOverlay() }.buttonStyle(.bordered)
+@@ -78,7 +78,11 @@
+                     .background(Color.orange.opacity(0.06))
+                     Divider().opacity(0.6)
+                     // Keep one answer field alive; ViewThatFits would create competing focus bindings.
+-                    ScrollView { content(run, kind) }.frame(maxHeight: 640)
++                    ScrollView {
++                        content(run, kind)
++                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { questionContentHeight = $0 }
++                    }
++                    .frame(maxHeight: min(questionContentHeight ?? Self.maximumQuestionHeight, Self.maximumQuestionHeight))
+                 }
+                 .tint(RelayStyle.action)
+                 .accessibilityIdentifier("question-dialog")
+--- a/platforms/desktop/Tests/RelaySessionTests/RelayQuestionContextTests.swift
++++ /dev/null
+@@ -1,36 +0,0 @@
+-import Foundation
+-import Testing
+-import RelayCore
+-@testable import Relay
+-
+-@MainActor @Suite struct RelayQuestionContextTests {
+-    private func run() -> RelayRun {
+-        var run = RelayRun(input: .init(title: "完善任务详情", goal: "让用户看懂进度与改动。", projectID: "p"),
+-            project: .init(id: "p", name: "测试", path: "/tmp"),
+-            roles: [.init(id: "e", name: "执行员工", stage: .executor, connectionID: "c")], connections: [])
+-        run.currentRoleID = "e"; run.currentTaskID = "details"
+-        run.tasks = [.init(task: .init(id: "details", title: "接入详情页", description: "显示执行过程和代码对比。", roleId: "e", acceptance: []))]
+-        return run
+-    }
+-
+-    @Test func anExplicitReasonTakesPrecedenceOverTheTaskDescription() {
+-        let context = RelayQuestionContext(run: run(), question: .init(question: "先展示什么？", context: "只影响默认打开的页面。"))
+-        #expect(context.employee == "执行员工" && context.task == "接入详情页")
+-        #expect(context.backgroundLabel == "为什么需要你决定")
+-        #expect(context.background == "只影响默认打开的页面。")
+-    }
+-
+-    @Test func oldQuestionsShowTheExistingSubtaskWithoutInventingAReason() {
+-        let context = RelayQuestionContext(run: run(), question: .init(question: "先展示什么？"))
+-        #expect(context.backgroundLabel == "当前子任务")
+-        #expect(context.background == "显示执行过程和代码对比。")
+-    }
+-
+-    @Test func questionsWithoutACurrentTaskUseTheRealGoal() {
+-        var value = run(); value.currentRoleID = nil; value.currentTaskID = nil
+-        let context = RelayQuestionContext(run: value, question: .init(question: "先展示什么？"))
+-        #expect(context.employee == "团队" && context.task == "完善任务详情")
+-        #expect(context.backgroundLabel == "任务目标")
+-        #expect(context.background == "让用户看懂进度与改动。")
+-    }
+-}

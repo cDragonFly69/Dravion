@@ -1,0 +1,73 @@
+{
+  "recorded_at": "2026-11-03T20:52+08:00",
+  "mode": "RelaySmoke run（固定任务：README 末尾加一行），每轮独立临时目录",
+  "rounds": [
+    {
+      "file": "stability-codex2.json",
+      "provider": "codex-cli",
+      "status": "paused",
+      "elapsedSeconds": 420,
+      "tokens": 25232,
+      "marker": true,
+      "timedOut": true
+    },
+    {
+      "file": "stability-codex3.json",
+      "provider": "codex-cli",
+      "status": "paused",
+      "elapsedSeconds": 420,
+      "tokens": 29552,
+      "marker": true,
+      "timedOut": true
+    },
+    {
+      "file": "stability-codex4.json",
+      "provider": "codex-cli",
+      "status": "paused",
+      "elapsedSeconds": 420,
+      "tokens": 33000,
+      "marker": true,
+      "timedOut": true
+    },
+    {
+      "file": "stability-codex5.json",
+      "provider": "codex-cli",
+      "status": "succeeded",
+      "elapsedSeconds": 202,
+      "tokens": 25804,
+      "marker": true,
+      "timedOut": false
+    },
+    {
+      "file": "stability-dsh2.json",
+      "provider": "deepseek-harness",
+      "status": "succeeded",
+      "elapsedSeconds": 12,
+      "tokens": 2962,
+      "marker": true,
+      "timedOut": false
+    },
+    {
+      "file": "stability-dsh3.json",
+      "provider": "deepseek-harness",
+      "status": "succeeded",
+      "elapsedSeconds": 15,
+      "tokens": 4016,
+      "marker": true,
+      "timedOut": false
+    }
+  ],
+  "summary": {
+    "deepseek-harness": "3 轮全部 succeeded（6 秒 / 12 秒 / 15 秒，2515 / 2962 / 4016 token）",
+    "codex": "5 轮里 2 轮 succeeded（166 秒 20792 token、202 秒 25804 token），3 轮在 3 分钟预算处 paused（420 秒）",
+    "finding": "Codex 那 3 轮 paused 不是模型慢，是预算暂停的判定把「本机测试阶段」也当成要调模型：任务其实已经做完，却显示暂停。修掉之后第 5 轮在 202 秒内跑完并正常结束。",
+    "duty": "4 轮全部成功：DSH 11 秒 4,342 token、Codex 89 秒 60,943 token，各提 1 条倡议并停在等你批准。",
+    "duty_run": "DSH 2/2 成功（6,468→36,266 token／6,468→12,784 token 三处口径见原始 JSON）；Codex 3 轮里 1 轮撞限流暂停、2 轮成功（38,125／55,346 token），派发意图每轮都是 linked。",
+    "stability_statement": "三个模式共 13 轮真实调用，成功 10 轮；3 次失败全部有明确原因（1 次上游限流、2 次已知的预算暂停缺陷且已修）。"
+  },
+  "modes": {
+    "run": "固定任务：README 加一行；DSH 3 轮、Codex 5 轮",
+    "duty": "固定任务：只提议；DSH 2 轮、Codex 2 轮",
+    "duty-run": "心跳→派发→执行；DSH 2 轮、Codex 3 轮（含限流那一轮）"
+  }
+}

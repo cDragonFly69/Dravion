@@ -1,0 +1,16 @@
+Command: timeout 900 pnpm check:changed --base=HEAD
+Environment: Node 24.22.3, pnpm 12.18.0
+Changed paths selected: 83,667
+Final exit: 124 (the 900-second outer timeout expired while related unit tests were still running at 840 seconds).
+
+Observed results before timeout:
+
+- typecheck passed in 1.9 seconds.
+- format failed on links to files that are untracked in the migration worktree.
+- changed-code quality failed with E2BIG while spawning oxlint with tens of thousands of paths.
+- dead design-system classes passed.
+- import boundaries passed.
+- localization extraction failed on existing unused catalog keys: dravionTools.tools, modelRoute.noBrandSource, and modelRoute.browseOtherSources.
+- related unit tests did not finish before the command timeout.
+
+This is the single changed-gate run for the task. The migration-wide failures are separate from the selected-file lint, formatting, 88 Vitest tests, five macOS Node checks, and signed arm64 package verification, which passed.

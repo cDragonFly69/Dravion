@@ -1,0 +1,87 @@
+{
+  "batch": "QR2",
+  "recorded_at": "2026-11-03T11:46+08:00",
+  "files": [
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Workforce/Initiative.swift",
+      "sha256": "18b16f7cb744bcbb87abb1c697db4bba974a19ecbecfc4f318177486a1e76e1a",
+      "lines": 244
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Workforce/WorkforceDatabase.swift",
+      "sha256": "77fcf3c77971b3277826140eef3d2e540e2461771f6b7fe9a241888f217f815d",
+      "lines": 240
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift",
+      "sha256": "9210fd29a22396b26d25368d8486b955d205a2a13b45ee7ed381019db318f6ab",
+      "lines": 1033
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Scheduler.swift",
+      "sha256": "3447642e0bc4c622daa79a69386a54921a0b24f7863fb8c97114d360d8bc8b82",
+      "lines": 2115
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Models.swift",
+      "sha256": "e43c9382ab2508e67f22a87d6eb39c80e2f42cb5860c8658e09cea73f019d470",
+      "lines": 789
+    },
+    {
+      "path": "platforms/desktop/Crash/RelayCrashProbe.swift",
+      "sha256": "7491bec2beae4078dfd4cd4489b3e93c2ac5ec966ed610ef7c251801849e7e1f",
+      "lines": 87
+    },
+    {
+      "path": "platforms/desktop/Package.swift",
+      "sha256": "3014f26c1bb14a7532f2100c0a2a1b8f133edb1ba038d92428801362ad2e2111",
+      "lines": 36
+    },
+    {
+      "path": "platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift",
+      "sha256": "5270199e68f440c6b33db0cfd14f03c50263931300df1c719d2856b4e39a48c9",
+      "lines": 228
+    }
+  ],
+  "design_reference": {
+    "source": "EvovexAI/EvoFlow 0b012105fda3ea73443d299d3067391b043932d7",
+    "imported": false,
+    "files_hashed_now": 10,
+    "borrowed": [
+      "workflow_reconciler.py：只有共享 boot epoch 才用 epoch 判死；重新派发前清掉上一次尝试的终态残留；自动重试有上限。",
+      "task_reclaim.py：回收是“把状态放回可再派发的起点”，不是“再发一次”。",
+      "test_workflow_reconciler.py：用状态与时间构造场景，而不是 mock 调用顺序。"
+    ],
+    "not_borrowed": [
+      "步数或时间上限即写 completed 的语义（Dravion 仍按 R46 明确暂停/停止）",
+      "EvoFlow 的员工档位枚举与 critical 审批矩阵",
+      "LangGraph 与任何 Python 运行时"
+    ]
+  },
+  "tests": {
+    "suite": "Relay dispatch intents",
+    "count": 7,
+    "names": [
+      "approvalWritesAnIntentAndOneRun",
+      "repeatedTicksAndApprovalsDoNotCreateASecondRun",
+      "lateAttemptDoesNotOverwriteTheCurrentOne",
+      "expiredApprovalLeavesNeitherApprovalNorIntent",
+      "legacyApprovedInitiativeIsNotRedeliveredOnAGuess",
+      "crashAfterApprovalDispatchesOnceOnRestart",
+      "crashAfterRunCreationLinksTheSameRun"
+    ],
+    "process_test": "测试只启动 platforms/desktop/Crash/RelayCrashProbe 子进程，waitUntilExit 后才开库；从不结束用户正在使用的 Dravion。"
+  },
+  "runs": [
+    {
+      "command": "python3 platforms/desktop/Scripts/test.py",
+      "exit_code": 0,
+      "result": "263 tests / 22 suites 通过（连跑两次结果一致）"
+    },
+    {
+      "command": "npm run verify",
+      "exit_code": 0,
+      "result": "185 tests / 21 files 通过"
+    }
+  ]
+}

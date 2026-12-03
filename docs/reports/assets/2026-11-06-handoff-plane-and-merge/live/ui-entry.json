@@ -1,0 +1,24 @@
+{
+  "attempted": false,
+  "reason": "No live DeepSeek run could be started because the DSH profile write was denied. The task-group reassign menu is also intentionally absent for a running task, so there was no UI control to click.",
+  "sourceEvidence": [
+    {
+      "file": "platforms/desktop/Sources/Relay/RelayTeamReport.swift",
+      "line": 739,
+      "effect": "canReassign returns true only for pending, paused or failed sub-tasks; running sub-tasks render no 改派 menu."
+    },
+    {
+      "file": "platforms/desktop/Sources/RelayCore/Scheduler.swift",
+      "line": 628,
+      "effect": "The same running state is rejected by RelayScheduler.reassignTask with the exact text recorded in scheduler-probe.json."
+    }
+  ],
+  "automationAttempt": {
+    "command": "osascript -e 'tell application \"System Events\" to get name of every process whose frontmost is true'",
+    "result": "failed before any click",
+    "error": "System Events 遇到一个错误：发生权限违例。(-10004)",
+    "note": "UI scripting permission is denied in this session; no window was clicked."
+  },
+  "fixtureScreenshotUsedAsLive": false,
+  "note": "No real GUI screenshot is claimed. The running-task menu absence is source evidence; the rejection is the scheduler probe."
+}

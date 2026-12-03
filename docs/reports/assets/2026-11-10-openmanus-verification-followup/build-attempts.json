@@ -1,0 +1,214 @@
+[
+  {
+    "check": "lifetime-test-build-before",
+    "result": {
+      "command": [
+        "swift",
+        "build",
+        "--build-tests"
+      ],
+      "exitCode": 1,
+      "seconds": 7.712,
+      "hardTimeoutSeconds": null,
+      "timedOut": false,
+      "log": "/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-openmanus-followup-20261110-mmg1j6bg/lifetime-test-build-before.log"
+    },
+    "compilerDiagnostics": [
+      "/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkRoutingHost.swift:248:37: error: overlapping accesses to 'next.workRouting', but modification requires exclusive access; consider copying to a local variable [#ExclusivityViolation]",
+      "246 |                 try database.transaction {",
+      "247 |                     var next = assignment",
+      "248 |                     next.workRouting?.decisions[next.workRouting!.decisions.count - 1].state = .approved",
+      "    |                                     |                             `- note: conflicting access is here",
+      "    |                                     `- error: overlapping accesses to 'next.workRouting', but modification requires exclusive access; consider copying to a local variable [#ExclusivityViolation]",
+      "249 |                     next.workRouting?.decisions[next.workRouting!.decisions.count - 1].action = .resume",
+      "/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkRoutingHost.swift:249:37: error: overlapping accesses to 'next.workRouting', but modification requires exclusive access; consider copying to a local variable [#ExclusivityViolation]",
+      "247 |                     var next = assignment",
+      "248 |                     next.workRouting?.decisions[next.workRouting!.decisions.count - 1].state = .approved",
+      "249 |                     next.workRouting?.decisions[next.workRouting!.decisions.count - 1].action = .resume",
+      "    |                                     |                             `- note: conflicting access is here",
+      "    |                                     `- error: overlapping accesses to 'next.workRouting', but modification requires exclusive access; consider copying to a local variable [#ExclusivityViolation]",
+      "250 |                     try database.put(\"assignment\", next.id, next)"
+    ]
+  },
+  {
+    "check": "native-build-after",
+    "result": {
+      "command": [
+        "swift",
+        "build",
+        "--build-tests"
+      ],
+      "exitCode": 1,
+      "seconds": 6.384,
+      "hardTimeoutSeconds": null,
+      "timedOut": false,
+      "log": "/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-openmanus-followup-20261110-mmg1j6bg/native-build-after.log"
+    },
+    "compilerDiagnostics": [
+      "/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkRoutingScheduler.swift:86:38: error: missing argument label 'task:' in call",
+      " 84 |             guard let assessment = task.workAssessment else { throw RelayError.invalid(\"规划缺少能力与验收依据，未派发执行。\") }",
+      " 85 |             _ = try assessment.validated()",
+      " 86 |             var item = RelayWorkItem(task)",
+      "    |                                      `- error: missing argument label 'task:' in call",
+      " 87 |             var routing = RelayWorkRoutingState(rootID: run.id, policy: root.policy, assessment: assessment)",
+      " 88 |             do {"
+    ]
+  },
+  {
+    "check": "native-build-final",
+    "result": {
+      "command": [
+        "swift",
+        "build",
+        "--build-tests"
+      ],
+      "exitCode": 1,
+      "seconds": 29.409,
+      "hardTimeoutSeconds": null,
+      "timedOut": false,
+      "log": "/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-openmanus-followup-20261110-mmg1j6bg/native-build-final.log"
+    },
+    "compilerDiagnostics": [
+      "macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]",
+      "`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:92:68: note: expanded code originates here",
+      " 90 |         #expect(intent.runID != nil)",
+      " 91 |         #expect(store.state.runs.count == 1)",
+      " 92 |         #expect(try host.initiative(item.id)?.status == .executing)",
+      "    |         `- note: in expansion of macro 'expect' here",
+      "    +--- macro expansion #expect ---------------------------------------",
+      "macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]",
+      "`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:152:74: note: expanded code originates here",
+      "150 | ",
+      "151 |         host.approveInitiative(item.id)",
+      "152 |         #expect(try host.initiative(item.id)?.status == .timeoutRejected)",
+      "    |         `- note: in expansion of macro 'expect' here",
+      "    +--- macro expansion #expect ---------------------------------------",
+      "macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]",
+      "`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:182:68: note: expanded code originates here",
+      "180 |         try await wait { (try? host.database.dispatch(forInitiative: item.id))??.status == .linked }",
+      "181 |         #expect(store.state.runs.count == 1)",
+      "182 |         #expect(try host.initiative(item.id)?.status == .executing)",
+      "    |         `- note: in expansion of macro 'expect' here",
+      "    +--- macro expansion #expect ---------------------------------------",
+      "/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/Notch/RelayNotchSnapshot.swift:106:17: error: switch must be exhaustive",
+      "104 |             for pending in RelayWorkbenchInbox.items(host) {",
+      "105 |                 let detail: String",
+      "106 |                 switch pending {",
+      "    |                 |- error: switch must be exhaustive",
+      "    |                 `- note: add missing case: '.workDecision(_)'",
+      "107 |                 case .receipt(let value): detail = \"回执待接收 · \\(value.summary)\""
+    ]
+  },
+  {
+    "check": "core-test-build",
+    "result": {
+      "command": [
+        "swift",
+        "build",
+        "--target",
+        "RelayCoreTests"
+      ],
+      "exitCode": 1,
+      "seconds": 5.687,
+      "hardTimeoutSeconds": null,
+      "timedOut": false,
+      "log": "/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-openmanus-followup-20261110-mmg1j6bg/core-test-build.log"
+    },
+    "compilerDiagnostics": [
+      "macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]",
+      "`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:92:68: note: expanded code originates here",
+      " 90 |         #expect(intent.runID != nil)",
+      " 91 |         #expect(store.state.runs.count == 1)",
+      " 92 |         #expect(try host.initiative(item.id)?.status == .executing)",
+      "    |         `- note: in expansion of macro 'expect' here",
+      "    +--- macro expansion #expect ---------------------------------------",
+      "macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]",
+      "`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:152:74: note: expanded code originates here",
+      "150 | ",
+      "151 |         host.approveInitiative(item.id)",
+      "152 |         #expect(try host.initiative(item.id)?.status == .timeoutRejected)",
+      "    |         `- note: in expansion of macro 'expect' here",
+      "    +--- macro expansion #expect ---------------------------------------",
+      "macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]",
+      "`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:182:68: note: expanded code originates here",
+      "180 |         try await wait { (try? host.database.dispatch(forInitiative: item.id))??.status == .linked }",
+      "181 |         #expect(store.state.runs.count == 1)",
+      "182 |         #expect(try host.initiative(item.id)?.status == .executing)",
+      "    |         `- note: in expansion of macro 'expect' here",
+      "    +--- macro expansion #expect ---------------------------------------",
+      "macro expansion #expect:1:108: error: call can throw, but it is not marked with 'try' and it is executed in a non-throwing autoclosure",
+      "`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/WorkRoutingTests.swift:369:111: note: expanded code originates here",
+      "367 |         let reloaded = try RelayStore(directory: rig.store.directory, secrets: MemorySecrets())",
+      "368 |         #expect(reloaded.state.roles.first { $0.id == \"owner\" }?.workProfile?.revision == 2)",
+      "369 |         #expect(reloaded.state.roles.first { $0.id == \"owner\" }?.workProfile == rig.role(\"owner\").workProfile)",
+      "    |         `- note: in expansion of macro 'expect' here",
+      "    +--- macro expansion #expect ---------------------------------------"
+    ]
+  },
+  {
+    "check": "native-build-current",
+    "result": {
+      "command": [
+        "swift",
+        "build",
+        "--build-tests"
+      ],
+      "exitCode": 1,
+      "seconds": 24.221,
+      "hardTimeoutSeconds": null,
+      "timedOut": false,
+      "log": "/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-openmanus-followup-20261110-mmg1j6bg/native-build-current.log"
+    },
+    "compilerDiagnostics": [
+      "/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/CapabilityHostTests.swift:15:21: error: extra arguments at positions #2, #3 in call",
+      " 13 |         requests.append(request)",
+      " 14 |         if let handler { return try await handler(request, emit) }",
+      " 15 |         return .init(text: \"完成\", usage: .init(input: 10, output: 5), reportedModel: request.role.model)",
+      "    |                     `- error: extra arguments at positions #2, #3 in call",
+      " 16 |     }",
+      " 17 | }",
+      "/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/CapabilityHostTests.swift:15:46: error: cannot infer contextual base in reference to member 'init'",
+      " 13 |         requests.append(request)",
+      " 14 |         if let handler { return try await handler(request, emit) }",
+      " 15 |         return .init(text: \"完成\", usage: .init(input: 10, output: 5), reportedModel: request.role.model)",
+      "    |                                          `- error: cannot infer contextual base in reference to member 'init'",
+      " 16 |     }",
+      " 17 | }",
+      "/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/CapabilityHostTests.swift:84:29: error: extra arguments at positions #2, #3 in call",
+      " 82 |                     #expect(request.workRoute == nil)",
+      " 83 |                 }",
+      " 84 |                 return .init(text: \"已完成并核对目录\", usage: .init(input: 10, output: 5), reportedModel: request.role.model)",
+      "    |                             `- error: extra arguments at positions #2, #3 in call",
+      " 85 |             }",
+      " 86 |             #expect(rig.host.sendDirect(\"engineer\", text: \"处理目录中的任务\"))",
+      "/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/CapabilityHostTests.swift:84:72: error: cannot infer contextual base in reference to member 'init'",
+      " 82 |                     #expect(request.workRoute == nil)",
+      " 83 |                 }",
+      " 84 |                 return .init(text: \"已完成并核对目录\", usage: .init(input: 10, output: 5), reportedModel: request.role.model)",
+      "    |                                                        `- error: cannot infer contextual base in reference to member 'init'",
+      " 85 |             }",
+      " 86 |             #expect(rig.host.sendDirect(\"engineer\", text: \"处理目录中的任务\"))",
+      "/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/CapabilityHostTests.swift:149:29: error: extra arguments at positions #2, #3 in call",
+      "147 |                 }",
+      "148 |                 emit(.tool, \"隔离测试执行工具\")",
+      "149 |                 return .init(text: task.answerJSON ?? \"完成\", usage: .init(input: 10, output: 5), reportedModel: request.role.model)",
+      "    |                             `- error: extra arguments at positions #2, #3 in call",
+      "150 |             }",
+      "151 |             let run = try rig.host.startEvaluation(employeeID: \"engineer\", commandID: \"quick-fixture\")",
+      "/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/CapabilityHostTests.swift:149:73: error: cannot infer contextual base in reference to member 'init'",
+      "147 |                 }",
+      "148 |                 emit(.tool, \"隔离测试执行工具\")",
+      "149 |                 return .init(text: task.answerJSON ?? \"完成\", usage: .init(input: 10, output: 5), reportedModel: request.role.model)",
+      "    |                                                                     `- error: cannot infer contextual base in reference to member 'init'",
+      "150 |             }",
+      "151 |             let run = try rig.host.startEvaluation(employeeID: \"engineer\", commandID: \"quick-fixture\")",
+      "/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/CapabilityHostTests.swift:169:96: error: extra argument 'reportedModel' in call",
+      "167 |             rig.client.handler = { request, _ in",
+      "168 |                 let task = try #require(RelayBenchmarkCatalog.quick.first { request.prompt.contains(\"本题：\" + $0.title) })",
+      "169 |                 return .init(text: task.answerJSON ?? \"未解出\", reportedModel: request.role.model)",
+      "    |                                                                                          `- error: extra argument 'reportedModel' in call",
+      "170 |             }",
+      "171 |             let run = try rig.host.startEvaluation(employeeID: \"engineer\", commandID: \"unknown-usage\")"
+    ]
+  }
+]

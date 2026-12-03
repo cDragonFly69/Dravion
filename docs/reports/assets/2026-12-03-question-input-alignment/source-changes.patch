@@ -1,0 +1,44 @@
+--- before/src/renderer/src/components/native-chat/prompts/NativeChatQuestionAnswerField.tsx
++++ after/src/renderer/src/components/native-chat/prompts/NativeChatQuestionAnswerField.tsx
+@@ -5,13 +5,6 @@
+ import { cn } from '@/lib/class-names'
+ 
+ const LINE_BREAKS = /[\r\n\u2028\u2029]/g
+-
+-/** The typed answer, filled like the option tiles; one line at rest, two while focused. */
+-// The field grows a line on focus; keep it in view when a short pane makes the dock scroll.
+-function revealGrownField(event: React.FocusEvent<HTMLTextAreaElement>): void {
+-  const field = event.currentTarget
+-  requestAnimationFrame(() => field.scrollIntoView?.({ block: 'nearest' }))
+-}
+ 
+ export function NativeChatQuestionAnswerField({
+   multiline,
+@@ -45,8 +38,8 @@
+   return (
+     <div
+       className={cn(
+-        'mx-3.5 mt-2 flex shrink-0 gap-2 rounded-lg border border-question-option-border/80 bg-background/50 px-3 py-1.5 outline-offset-2 outline-foreground/45 transition-colors focus-within:border-foreground/35 has-[textarea:focus-visible]:outline-[1.5px] has-[textarea:focus-visible]:outline-solid',
+-        multiline ? 'items-start' : 'items-center'
++        'mx-3.5 mt-2 flex shrink-0 gap-2 rounded-lg border border-question-option-border/80 bg-background/50 px-3 outline-offset-2 outline-foreground/45 transition-colors focus-within:border-foreground/35 has-[textarea:focus-visible]:outline-[1.5px] has-[textarea:focus-visible]:outline-solid',
++        multiline ? 'items-start py-1.5' : 'items-center py-2.5'
+       )}
+     >
+       {supplementary ? (
+@@ -85,7 +78,6 @@
+         <ImeTextarea
+           ref={inputRef}
+           rows={1}
+-          onFocus={revealGrownField}
+           data-native-chat-answer-field
+           data-native-chat-dock-content
+           data-native-chat-prompt-card-focus-target={takesFocus || undefined}
+@@ -115,7 +107,7 @@
+           }}
+           placeholder={placeholder}
+           className={cn(
+-            'scrollbar-sleek max-h-[6lh] min-h-[1lh] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-sm outline-none [field-sizing:content] placeholder:text-muted-foreground focus:min-h-[2lh] disabled:cursor-default disabled:opacity-50',
++            'scrollbar-sleek max-h-[6lh] min-h-[1lh] min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-sm outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:cursor-default disabled:opacity-50',
+             chosen || !value ? 'text-foreground' : 'text-muted-foreground'
+           )}
+         />

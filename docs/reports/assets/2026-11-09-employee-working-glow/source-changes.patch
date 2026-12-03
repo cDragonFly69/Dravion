@@ -1,0 +1,344 @@
+--- a/platforms/desktop/Scripts/bundle.py
++++ b/platforms/desktop/Scripts/bundle.py
+@@ -120,6 +120,8 @@
+     shutil.copy2(ROOT.parents[1] / "third_party/swiftterm/NOTICE.md", resources / "Licenses/SwiftTerm-NOTICE.md")
+     shutil.copy2(ROOT.parents[1] / "third_party/21st-interactions/LICENSE", resources / "Licenses/HextaUI-LICENSE")
+     shutil.copy2(ROOT.parents[1] / "third_party/21st-interactions/NOTICE.md", resources / "Licenses/21st-Interactions-NOTICE.md")
++    shutil.copy2(ROOT.parents[1] / "third_party/21st-interactions/liquid-metal-button/LICENSE", resources / "Licenses/JolyUI-LICENSE")
++    shutil.copy2(ROOT.parents[1] / "third_party/21st-interactions/liquid-metal-button/NOTICE.md", resources / "Licenses/JolyUI-NOTICE.md")
+     shutil.copy2(ROOT / "Helpers/DoubaoBridge/LICENSE-Lancer", resources / "Licenses/Lancer-LICENSE")
+     shutil.copy2(ROOT.parents[1] / "third_party/lancer-light-ui/LICENSE", resources / "Licenses/Lancer-Light-UI-LICENSE")
+     shutil.copy2(ROOT.parents[1] / "third_party/lancer-light-ui/NOTICE", resources / "Licenses/Lancer-Light-UI-NOTICE")
+--- a/platforms/desktop/Sources/Relay/RelayFixtureRenderer.swift
++++ b/platforms/desktop/Sources/Relay/RelayFixtureRenderer.swift
+@@ -27,6 +27,7 @@
+             return
+         }
+         if env["RELAY_RENDER_TERMINAL"] != nil { return try RelayTerminalFixture.render(model, to: destination) }
++        if env["RELAY_RENDER_WORKING_AVATARS"] != nil { return try renderWorkingAvatars(to: destination) }
+         if env["RELAY_RENDER_CINDY_ADAPTATION"] != nil { return try RelayCindyAdaptationFixture.render(model, to: destination) }
+         if env["RELAY_RENDER_RICH_RESULTS"] != nil { return try RelayRichResultFixture.render(model, to: destination) }
+         if env["RELAY_RENDER_TOKEN_USAGE"] != nil { return try renderTokenUsage(model, to: destination) }
+@@ -848,6 +849,30 @@
+         }
+     }
+ 
++    private static func renderWorkingAvatars(to destination: String) throws {
++        for dark in [false, true] {
++            let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
++            NSApp.appearance = appearance
++            for (state, active, phase, reduced) in [("idle", false, 0.0, false), ("working", true, 0.2, false),
++                ("working-next", true, 0.6, false), ("reduced", true, 0.2, true)] {
++                let view = HStack(spacing: 24) {
++                    ForEach([RelayProviderKind.claude, .codex, .deepseekHarness, .workbuddy, .doubaoApp], id: \.rawValue) { kind in
++                        VStack(spacing: 12) {
++                            RelayAvatar(connection: .init(id: kind.rawValue, name: kind.rawValue, kind: kind),
++                                        active: active, size: 38, previewPhase: phase)
++                            Text(kind.rawValue).font(.system(size: 10)).foregroundStyle(.secondary)
++                        }
++                    }
++                }.padding(24).background(RelayStyle.sunken)
++                    .environment(\.colorScheme, dark ? .dark : .light)
++                    .environment(\.controlActiveState, .key)
++                    .environment(\.relayReducedEffectsPreview, reduced)
++                try snapshot(view, size: .init(width: 570, height: 118), appearance: appearance,
++                    to: URL(fileURLWithPath: destination).appendingPathComponent("\(dark ? "dark" : "light")-avatars-\(state).png"))
++            }
++        }
++    }
++
+     /// Pin production hover/tooltip states; these snapshots do not synthesize mouse movement or prove timing.
+     private static func renderNavigationTooltips(to destination: String) throws {
+         for dark in [false, true] {
+--- a/platforms/desktop/Sources/Relay/RelayInteractionEffects.swift
++++ b/platforms/desktop/Sources/Relay/RelayInteractionEffects.swift
+@@ -1,4 +1,67 @@
+ import SwiftUI
++
++/// Native adaptation of Joly UI's Liquid Metal Button rim (MIT, 3,519 bookmarks on 21st.dev, 2026-11-09).
++/// Source and license: third_party/21st-interactions/liquid-metal-button. The employee disc stays unchanged.
++struct RelayAvatarWorkingGlow: View {
++    let active: Bool
++    let size: CGFloat
++    var previewPhase: Double? = nil
++    @Environment(\.colorScheme) private var scheme
++    @State private var visible = false
++    private var motion = RelayInteractionMotion()
++    private static let cycleSeconds: TimeInterval = 2.4
++    private static let frameInterval: TimeInterval = 1.0 / 30
++    private static let haloInset: CGFloat = 7
++    private var tint: Color {
++        scheme == .dark ? Color(red: 0.38, green: 0.86, blue: 0.64) : Color(red: 0.10, green: 0.55, blue: 0.32)
++    }
++
++    var body: some View {
++        ZStack {
++            if active {
++                if let previewPhase {
++                    light(phase: motion.animated ? previewPhase : 0)
++                } else if visible && motion.animated {
++                    TimelineView(.animation(minimumInterval: Self.frameInterval)) { clock in
++                        light(phase: clock.date.timeIntervalSinceReferenceDate
++                            .truncatingRemainder(dividingBy: Self.cycleSeconds) / Self.cycleSeconds)
++                    }
++                } else {
++                    light(phase: 0)
++                }
++            }
++        }
++        .frame(width: size + Self.haloInset * 2, height: size + Self.haloInset * 2)
++        .allowsHitTesting(false).accessibilityHidden(true)
++        .onAppear { visible = true }
++        .onDisappear { visible = false }
++    }
++
++    private func light(phase: Double) -> some View {
++        let breath = (1 - cos(phase * .pi * 2)) / 2
++        let highlight = scheme == .dark ? Color.white : Color(red: 0.77, green: 1, blue: 0.88)
++        return ZStack {
++            if !motion.reduceTransparency {
++                Circle().fill(RadialGradient(stops: [
++                    .init(color: .clear, location: 0.50),
++                    .init(color: tint.opacity(0.12 + breath * 0.10), location: 0.77),
++                    .init(color: .clear, location: 1)
++                ], center: .center, startRadius: 0, endRadius: size / 2 + Self.haloInset))
++            }
++            Circle().stroke(tint.opacity(motion.reduceTransparency ? 0.75 : 0.32), lineWidth: 1)
++                .frame(width: size + 5, height: size + 5)
++            Circle().stroke(AngularGradient(stops: [
++                .init(color: tint.opacity(0.08), location: 0),
++                .init(color: tint.opacity(0.20), location: 0.35),
++                .init(color: tint, location: 0.62),
++                .init(color: highlight, location: 0.73),
++                .init(color: tint.opacity(0.85), location: 0.78),
++                .init(color: tint.opacity(0.08), location: 1)
++            ], center: .center, angle: .degrees(phase * 360)), lineWidth: 1.8)
++                .frame(width: size + 5, height: size + 5)
++        }
++    }
++}
+ 
+ /// A state label and a switch together make activation legible without relying on color alone.
+ struct RelayEmployeeToggleStyle: ToggleStyle {
+--- a/platforms/desktop/Sources/Relay/RelayTeamView.swift
++++ b/platforms/desktop/Sources/Relay/RelayTeamView.swift
+@@ -384,14 +384,23 @@
+     }
+ }
+ 
++extension RelayAppModel {
++    /// Observe the existing in-memory call records; rendering an avatar never reads the database or starts a timer.
++    var workingEmployeeIDs: Set<String> {
++        RelayWorkingEmployees.roleIDs(runs: store.state.runs, activeRunIDs: scheduler.activeIDs,
++            workforceCalls: workforce.map { Array($0.callConfigurations.values) } ?? [],
++            runningAssignmentIDs: workforce?.running ?? [])
++    }
++}
++
+ /// Round avatar per client: the client's initial on a tinted disc, with a live ring while working.
+ struct RelayAvatar: View {
+     var role: RelayRole?
+     var connection: RelayConnection?
+     var active: Bool = false
+     var size: CGFloat = 38
+-    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+-    @State private var pulse = false
++    /// A fixed animation phase for fixture rendering; production uses the live display clock.
++    var previewPhase: Double? = nil
+     private var tint: Color {
+         switch connection?.kind {
+         case .claude: return Color(red: 0.85, green: 0.47, blue: 0.34)
+@@ -418,12 +427,9 @@
+             Text(initial).font(.system(size: size * 0.42, weight: .bold, design: .rounded)).foregroundStyle(.white)
+         }
+         .frame(width: size, height: size)
+-        .overlay(Circle().stroke(Color(red: 0.16, green: 0.62, blue: 0.38), lineWidth: 2).scaleEffect(pulse ? 1.18 : 1).opacity(active ? (pulse ? 0 : 0.9) : 0))
+-        .onAppear {
+-            guard active, !reducedMotion else { return }
+-            withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { pulse = true }
+-        }
++        .overlay { RelayAvatarWorkingGlow(active: active, size: size, previewPhase: previewPhase) }
+         .accessibilityLabel(role?.name ?? "调度器")
++        .accessibilityValue(active ? "工作中" : "")
+     }
+ }
+ 
+--- a/platforms/desktop/Sources/Relay/SessionMergeDesignSidebar.swift
++++ b/platforms/desktop/Sources/Relay/SessionMergeDesignSidebar.swift
+@@ -8,6 +8,7 @@
+     let connections: [RelayConnection]
+     let channels: [RelayChannel]
+     let runs: [RelayRun]
++    var workingEmployeeIDs: Set<String> = []
+     var groups: [RelayGroup] = []
+     var groupFilter = "all"
+     var selection: RelaySessionSelection?
+@@ -87,10 +88,17 @@
+     }
+ 
+     private func chatRow(_ chat: RelaySessionChat) -> some View {
+-        row(chat.selection) {
++        let working: Bool
++        if case .direct(let id) = chat.selection {
++            working = workingEmployeeIDs.contains(RelayRole.baseID(id))
++        } else {
++            working = false
++        }
++        return row(chat.selection) {
+             HStack(alignment: .top, spacing: 9) {
+                 if case .direct(let id) = chat.selection, let role = roles.first(where: { $0.id == id }) {
+-                    RelayAvatar(role: role, connection: connections.first { $0.id == role.connectionID }, size: 30)
++                    RelayAvatar(role: role, connection: connections.first { $0.id == role.connectionID },
++                                active: working, size: 30)
+                 } else {
+                     DravionIcon(name: "users-three", size: 17).frame(width: 30, height: 30)
+                         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+@@ -104,7 +112,8 @@
+                     Text(chat.preview).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                 }
+             }
+-        }.contextMenu {
++        }.accessibilityValue(working ? "工作中" : "")
++        .contextMenu {
+             Button(chat.pinned ? "取消置顶" : "置顶聊天") { navigation.togglePin(chat.selection) }
+         }.id(chat.id)
+     }
+--- a/platforms/desktop/Sources/Relay/WorkforceUI/SessionPeople.swift
++++ b/platforms/desktop/Sources/Relay/WorkforceUI/SessionPeople.swift
+@@ -9,7 +9,8 @@
+ 
+     var body: some View {
+         HStack(spacing: 10) {
+-            RelayAvatar(role: current, connection: model.app.store.state.connections.first { $0.id == current.connectionID }, size: 28)
++            RelayAvatar(role: current, connection: model.app.store.state.connections.first { $0.id == current.connectionID },
++                        active: model.app.workingEmployeeIDs.contains(current.baseID), size: 28)
+             VStack(alignment: .leading, spacing: 4) {
+                 Text(role.name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                 Text(current.stage.label).font(.system(size: 10.5)).foregroundStyle(.secondary)
+@@ -46,7 +47,8 @@
+                     ForEach(roles) { role in
+                         Button { select(role) } label: {
+                             HStack(spacing: 10) {
+-                                RelayAvatar(role: role, connection: model.app.store.state.connections.first { $0.id == role.connectionID }, size: 30)
++                                RelayAvatar(role: role, connection: model.app.store.state.connections.first { $0.id == role.connectionID },
++                                            active: model.app.workingEmployeeIDs.contains(role.baseID), size: 30)
+                                 VStack(alignment: .leading, spacing: 4) {
+                                     Text(role.name).font(.system(size: 13, weight: .medium))
+                                     Text(role.stage.label).font(.system(size: 11)).foregroundStyle(.secondary)
+--- a/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchPeople.swift
++++ b/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchPeople.swift
+@@ -71,10 +71,9 @@
+ 
+     /// Existing, connected and running are three different facts (FE §5.1).
+     private func status(_ role: RelayRole) -> String {
++        if app.workingEmployeeIDs.contains(role.baseID) { return "执行中" }
+         if !role.enabled { return "已停用" }
+         let open = model.host.allAssignments().filter { $0.ownerID == role.id && $0.isOpen }
+-        if open.contains(where: { model.host.running.contains($0.id) }) { return "执行中" }
+-        if app.store.state.runs.contains(where: { $0.status.isWorking && $0.currentRoleID == role.id }) { return "执行中" }
+         if let waiting = open.first { return waiting.state == .awaitingReceipt ? "等回执被接收" : "排队中" }
+         return role.isOnDuty() ? "空闲" : "不在工作时间"
+     }
+--- a/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchSessions.swift
++++ b/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchSessions.swift
+@@ -133,7 +133,7 @@
+ 
+     private var sessionList: some View {
+         RelaySessionSidebarView(navigation: navigation, roles: state.roles, connections: state.connections, channels: channels,
+-                                runs: runs, groups: state.groupList, groupFilter: model.groupFilter,
++                                runs: runs, workingEmployeeIDs: app.workingEmployeeIDs, groups: state.groupList, groupFilter: model.groupFilter,
+                                 selection: selection, onSelect: select, onCategory: selectCategory,
+                                 onNewChat: newChat, onNewGroup: newGroup)
+     }
+@@ -220,7 +220,7 @@
+         let connection = state.connections.first { $0.id == role.connectionID }
+         return VStack(spacing: 0) {
+             HStack(spacing: 10) {
+-                RelayAvatar(role: role, connection: connection, active: false, size: 24)
++                RelayAvatar(role: role, connection: connection, active: app.workingEmployeeIDs.contains(role.baseID), size: 24)
+                 VStack(alignment: .leading, spacing: 2) {
+                     Text(role.name).font(.system(size: 17, weight: .semibold))
+                     Text("\(role.stage.label) · \(connection?.kind.label ?? "未连接")")
+--- a/platforms/desktop/Sources/RelayCore/Workforce/WorkingEmployees.swift
++++ b/platforms/desktop/Sources/RelayCore/Workforce/WorkingEmployees.swift
+@@ -0,0 +1,19 @@
++import Foundation
++
++/// A read-only projection of live calls. Assignment, task, and employee enablement are not proof of execution.
++public enum RelayWorkingEmployees {
++    public static func roleIDs(runs: [RelayRun], activeRunIDs: Set<String>,
++                               workforceCalls: [RelayCallRecord], runningAssignmentIDs: Set<String>) -> Set<String> {
++        let chatRoles = workforceCalls.filter { call in
++            isRunning(call) && call.taskID.map(runningAssignmentIDs.contains) == true
++        }.map { RelayRole.baseID($0.roleID) }
++        let taskRoles = runs.filter {
++            activeRunIDs.contains($0.id) && $0.status.isWorking && $0.externalTurnUnconfirmed != true
++        }.flatMap { ($0.callRecords ?? []).filter(isRunning).map { RelayRole.baseID($0.roleID) } }
++        return Set(chatRoles).union(taskRoles)
++    }
++
++    private static func isRunning(_ call: RelayCallRecord) -> Bool {
++        call.status == .running && call.endedAt == nil
++    }
++}
+--- a/platforms/desktop/Tests/RelayCoreTests/WorkingEmployeesTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/WorkingEmployeesTests.swift
+@@ -0,0 +1,58 @@
++import Foundation
++import Testing
++@testable import RelayCore
++
++@Suite struct WorkingEmployeesTests {
++    private func call(_ role: String, assignment: String? = nil,
++                      status: RelayCallStatus = .running, ended: Bool = false) -> RelayCallRecord {
++        let employee = RelayRole(id: role, name: role, stage: .executor, connectionID: "fixture")
++        let request = RelayAgentRequest(role: employee, connection: .init(id: "fixture", name: "Fixture", kind: .codex),
++            stage: .executor, directory: "/tmp/fixture", artifactDirectory: URL(fileURLWithPath: "/tmp/fixture"),
++            prompt: "fixture", timeout: 10)
++        var record = RelayCallRecord(request: request, taskID: assignment)
++        record.status = status
++        if ended { record.endedAt = Date() }
++        return record
++    }
++
++    private func run(_ status: RelayRunStatus = .executing, calls: [RelayCallRecord] = []) -> RelayRun {
++        var value = RelayRun(input: .init(title: "Fixture", goal: "", projectID: "p"),
++            project: .init(id: "p", name: "Fixture", path: "/tmp/fixture"), roles: [], connections: [])
++        value.id = "run"; value.status = status; value.callRecords = calls
++        return value
++    }
++
++    @Test func chatRequiresBothLiveWorkerAndUnfinishedCall() {
++        let calls = [call("working", assignment: "a"), call("queued", assignment: "b"),
++                     call("ended", assignment: "c", ended: true),
++                     call("waiting", assignment: "d", status: .waitingUser),
++                     call("failed", assignment: "e", status: .failed), call("unbound")]
++        #expect(RelayWorkingEmployees.roleIDs(runs: [], activeRunIDs: [], workforceCalls: calls,
++            runningAssignmentIDs: ["a", "c", "d", "e"]) == ["working"])
++    }
++
++    @Test func taskExcludesQueuedPausedUnconfirmedAndRecoveredCalls() {
++        let calls = [call("engineer"), call("done", status: .succeeded), call("interrupted", status: .interrupted)]
++        for status in [RelayRunStatus.queued, .paused, .failed, .succeeded, .cancelled, .interrupted] {
++            #expect(RelayWorkingEmployees.roleIDs(runs: [run(status, calls: calls)], activeRunIDs: ["run"],
++                workforceCalls: [], runningAssignmentIDs: []).isEmpty)
++        }
++        #expect(RelayWorkingEmployees.roleIDs(runs: [run(calls: calls)], activeRunIDs: [],
++            workforceCalls: [], runningAssignmentIDs: []).isEmpty)
++        var unconfirmed = run(calls: calls); unconfirmed.externalTurnUnconfirmed = true
++        #expect(RelayWorkingEmployees.roleIDs(runs: [unconfirmed], activeRunIDs: ["run"],
++            workforceCalls: [], runningAssignmentIDs: []).isEmpty)
++    }
++
++    @Test func employeeStaysWorkingUntilLastSeatFinishesAcrossChatAndTask() {
++        var task = run(calls: [call("engineer~2")])
++        let chat = call("engineer", assignment: "a")
++        #expect(RelayWorkingEmployees.roleIDs(runs: [task], activeRunIDs: ["run"],
++            workforceCalls: [chat], runningAssignmentIDs: ["a"]) == ["engineer"])
++        #expect(RelayWorkingEmployees.roleIDs(runs: [task], activeRunIDs: ["run"],
++            workforceCalls: [], runningAssignmentIDs: []) == ["engineer"])
++        task.callRecords = [call("engineer~2", status: .succeeded, ended: true)]
++        #expect(RelayWorkingEmployees.roleIDs(runs: [task], activeRunIDs: ["run"],
++            workforceCalls: [], runningAssignmentIDs: []).isEmpty)
++    }
++}

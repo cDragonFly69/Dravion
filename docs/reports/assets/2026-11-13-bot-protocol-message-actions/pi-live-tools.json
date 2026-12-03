@@ -1,0 +1,78 @@
+{
+  "fixtureSkill": true,
+  "inputTokens": 3715,
+  "model": "deepseek-flash",
+  "outputTokens": 821,
+  "source": "selected Pi Bot model, isolated store and sample skill",
+  "status": "passed",
+  "usedRealModel": true,
+  "userChatsModified": false,
+  "verifiedOutput": "ALPHA\nBETA\n",
+  "tools": [
+    {
+      "kind": "discovery",
+      "status": "completed",
+      "title": "查看技能与工具目录",
+      "input": "{\n\n}",
+      "output": "{\"items\":[{\"id\":\"format:result\",\"name\":\"结构化结果展示\",\"revision\":\"1\",\"summary\":\"原生表格、柱图和只读文件卡的回答格式。\"},{\"id\":\"local-skill:e58985533d0e8e7cd30da908aff7481250ee43f607100e3d15177a6f87adafe2\",\"name\":\"automation-smoke\",\"revision\":\"d7879e38de008516042d287613593cef2d58c049bfd1f3fb128198ac30a9404c\",\"summary\":\"Convert an input text file to uppercase using the reusable script.\"}]}",
+      "durationMs": 3
+    },
+    {
+      "kind": "listFiles",
+      "status": "completed",
+      "title": "列出 .",
+      "input": "{\n  \"path\" : \".\"\n}",
+      "output": "input.txt",
+      "durationMs": 1
+    },
+    {
+      "kind": "skill",
+      "status": "completed",
+      "title": "加载技能 automation-smoke",
+      "input": "{\n  \"id\" : \"local-skill:e58985533d0e8e7cd30da908aff7481250ee43f607100e3d15177a6f87adafe2\",\n  \"revision\" : \"d7879e38de008516042d287613593cef2d58c049bfd1f3fb128198ac30a9404c\"\n}",
+      "output": "技能：automation-smoke\n来源：<isolated>/skill-home/.codex/skills/automation-smoke/SKILL.md\n技能目录：<isolated>/skill-home/.codex/skills/automation-smoke\n相对引用、scripts 和 references 均相对此目录解析，调用工具时使用绝对路径。\n技能只提供做法，不增加工具、账号或写入权限。客户端专用工具未提供时必须明确说明。\n\n---\nname: automation-smoke\ndescription: Convert an input text file to uppercase using the reusable script.\n---\n\nREQUESTED_LOCAL_SKILL_BODY\n\nRun `scripts/uppercase.sh` with an input path and output path, then read and verify the output.\nResolve the script path relative to this skill directory. Reuse the script for subsequent inputs;\ndo not use the model to rewrite each line. This fixture only processes the task's text files.\n",
+      "durationMs": 2
+    },
+    {
+      "kind": "read",
+      "status": "completed",
+      "title": "读取 input.txt",
+      "input": "input.txt",
+      "output": "alpha\nbeta\n",
+      "durationMs": 2
+    },
+    {
+      "kind": "command",
+      "status": "completed",
+      "title": "运行 cd <isolated>/skill-home/.codex/skills/automation-smoke && ls -R && echo '---' && cat scripts/uppercase.sh",
+      "input": "cd <isolated>/skill-home/.codex/skills/automation-smoke && ls -R && echo '---' && cat scripts/uppercase.sh",
+      "output": "scripts\nSKILL.md\n\n./scripts:\nuppercase.sh\n---\n#!/bin/sh\nset -eu\ntest \"$#\" -eq 2\n/usr/bin/tr '[:lower:]' '[:upper:]' < \"$1\" > \"$2\"\n",
+      "durationMs": 11
+    },
+    {
+      "kind": "command",
+      "status": "completed",
+      "title": "运行 cd <isolated>/project && sh <isolated>/skill-home/.codex/skil",
+      "input": "cd <isolated>/project && sh <isolated>/skill-home/.codex/skills/automation-smoke/scripts/uppercase.sh input.txt report.txt && echo exit=$?",
+      "output": "exit=0\n",
+      "durationMs": 19
+    },
+    {
+      "kind": "read",
+      "status": "completed",
+      "title": "读取 report.txt",
+      "input": "report.txt",
+      "output": "ALPHA\nBETA\n",
+      "durationMs": 1
+    },
+    {
+      "kind": "tool",
+      "status": "completed",
+      "title": "调用 mcp__dravion_capabilities__describe",
+      "input": "{\n  \"id\" : \"format:result\",\n  \"revision\" : \"1\"\n}",
+      "output": "展示结构化结果时，可在独立的 dravion-result 代码围栏里输出一个 JSON 对象；普通回复继续使用 Markdown。\nversion 固定为 1，可选 title；类型仅支持以下三种：\n{\"version\":1,\"type\":\"table\",\"columns\":[\"项目\",\"数量\"],\"rows\":[[\"已完成\",3]]}\n{\"version\":1,\"type\":\"bar-chart\",\"unit\":\"项\",\"items\":[{\"label\":\"已完成\",\"value\":3}]}\n{\"version\":1,\"type\":\"files\",\"items\":[{\"name\":\"报告\",\"path\":\"/完整本机路径/report.md\",\"detail\":\"结果说明\"}]}\n表格最多 12 列、100 行，单元格是文本/数字/布尔/null；柱图最多 24 项，value 是有限数字；文件最多 12 项，只提供已生成的本机文件。\n每块最多 64 KB。字段文字按原文展示，不解释 Markdown/HTML/JS；不允许新增字段、事件、命令或网页地址。文件卡只读预览，不执行文件。\n引用和代码示例保持普通代码；图片与 Mermaid 继续使用现有 Markdown 写法。",
+      "durationMs": 2
+    }
+  ],
+  "outputSHA256": "83df7e59ceaa1be993682062cd27bf49781e1308635f50e096567e573b94a12a"
+}

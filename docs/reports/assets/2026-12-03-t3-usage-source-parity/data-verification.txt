@@ -1,0 +1,44 @@
+Usage data layer verification — 2026-12-03
+
+Environment for Node commands:
+PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH"
+TAVRO_BACKGROUND_LAUNCH=1
+
+Focused tests (Python subprocess timeout=60):
+node config/scripts/test-runtime/execution-policy/run-vitest.mjs run --config config/vitest.config.ts src/main/usage/reporting/range-query/usage-window-accounting.test.ts src/main/usage/reporting/range-query/usage-cost-accounting.test.ts src/main/claude-usage/rolling-usage-resume.test.ts src/main/opencode-usage/rolling-message-usage.test.ts src/renderer/src/store/slices/usage/usage-window-consistency.test.ts --maxWorkers=2
+Result: 5 test files passed; 6 tests passed; 1.27 seconds.
+
+After final OpenCode coverage adjustment (Python subprocess timeout=60):
+node config/scripts/test-runtime/execution-policy/run-vitest.mjs run --config config/vitest.config.ts src/main/usage/reporting/range-query/usage-window-accounting.test.ts src/main/opencode-usage/rolling-message-usage.test.ts --maxWorkers=2
+Result: 2 test files passed; 2 tests passed; 244 milliseconds.
+
+Type checks:
+node node_modules/typescript/bin/tsc --noEmit -p config/tsconfig.tc.web.json --incremental false --composite false
+Result: passed twice, including renderer window switch consistency test.
+node node_modules/typescript/bin/tsc --noEmit -p config/tsconfig.node.json --incremental false --composite false
+Result: failed only on three existing updater diagnostics, no usage-data diagnostics:
+src/main/updater/lifecycle/updater-install-execution.ts(24,11): TS2416 macStagedInstallAttempt incompatible with base type.
+src/main/updater/mac-install/updater-mac-install-preflight.ts(30,41): TS2339 isMacStagingDeferredToInstall missing.
+src/main/updater/mac-install/updater-mac-install-preflight.ts(51,12): TS2339 isMacStagingDeferredToInstall missing.
+
+Static checks:
+node_modules/.bin/oxlint <all 56 usage-data files> — passed.
+node_modules/.bin/oxfmt --check <all 56 usage-data files> — passed.
+git diff --check -- <usage-data file list> — passed (repository root migration files are untracked).
+
+No application launch, build, commit, or push performed by this data-layer subagent.
+
+State consistency:
+- getSnapshot takes optional untilTime. One minute-rounded UTC window is created once per snapshot.
+- [sinceTime, untilTime), sinceTime=untilTime minus exactly 24 hours; 24 hourly buckets anchored to sinceTime.
+- summary, model rows, daily and hourly derive from the same filtered events; model rows remain untruncated, while limit affects recent sessions only.
+- scope/range/untilTime changes synchronously clear all numeric projections and window. Host switch and enable/disable use the same reset.
+- in-flight results are accepted only if scope/range/untilTime and host view epoch still match.
+- cache schemas bumped: Claude/Codex/OpenCode 8, Muse 3. Incompatible caches preserve enabled preference and rescan. Claude source projection version 3; event changes participate in existing integrity hash.
+- Recent event timestamps are retained inside existing session projections (48-hour retention), without introducing a second scan lifecycle or an independent ledger.
+- OpenCode session cumulative totals remain long-range totals. Rolling windows use real messages, report incomplete coverage through hourlyUnavailable, and preserve cache-write input separately.
+- Claude/Codex category costs and cache savings use existing model rates; unknown models stay unpriced. Summary details accumulate known subtotals and hasUnpricedModels signals omissions.
+
+T3 source attribution to be copied into parent source-provenance/report:
+commit 34846ca8d66b90e6da7323c447e24c2631e50cf9; packages/shared/src/usageFormat.ts:181 enumerateHourStarts, :293 makeWindow.
+MIT Copyright (c) 2026 T3 Tools Inc. Source checkout /private/tmp/dravion-upstream-usage-34846ca.

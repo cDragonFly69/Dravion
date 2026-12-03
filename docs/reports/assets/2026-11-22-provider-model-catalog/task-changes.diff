@@ -1,0 +1,1533 @@
+--- before/platforms/desktop/Sources/RelayCore/CCSwitchConfiguration.swift
++++ after/platforms/desktop/Sources/RelayCore/CCSwitchConfiguration.swift
+@@ -13,6 +13,7 @@
+     public var current: Bool
+     public var models: [RelayCCSwitchModel]
+     public var unavailableReason: String?
++    public var configurationID: String = ""
+ }
+ 
+ /// A safe description of the provider CC Switch currently routes Codex through.
+@@ -45,6 +46,7 @@
+     let key: String
+     var apiKind: RelayAPIKind = .responses
+     var claudeEnvironment: [String: String] = [:]
++    var configurationID: String = ""
+ 
+     var summary: RelayCCSwitchProviderSummary {
+         .init(providerName: providerName, baseURL: baseURL, defaultModel: defaultModel,
+@@ -146,7 +148,7 @@
+                 do { _ = try profile(row: row, app: app); issue = nil }
+                 catch { issue = error.localizedDescription }
+                 return .init(id: row.id, name: row.name, current: row.current, models: models,
+-                             unavailableReason: issue)
++                             unavailableReason: issue, configurationID: RelayKnowledge.sha256(row.settings))
+             } catch {
+                 return .init(id: row.id, name: row.name, current: row.current, models: [], unavailableReason: error.localizedDescription)
+             }
+@@ -178,7 +180,7 @@
+         }
+         return .init(providerID: row.id, providerName: row.name, baseURL: baseURL,
+                      defaultModel: models.first ?? "", models: models, key: key,
+-                     apiKind: .anthropic, claudeEnvironment: overrides)
++                     apiKind: .anthropic, claudeEnvironment: overrides, configurationID: RelayKnowledge.sha256(row.settings))
+     }
+ 
+     private static func settingsObject(_ json: String) throws -> [String: Any] {
+@@ -225,7 +227,7 @@
+             && value.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+     }
+ 
+-    private static func validModelID(_ value: String) -> Bool {
++    static func validModelID(_ value: String) -> Bool {
+         !value.isEmpty && value.utf8.count <= 512 && !value.contains("://") && !value.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+     }
+ 
+@@ -249,14 +251,12 @@
+         guard let key, !key.isEmpty else {
+             throw RelayError.configuration("CC Switch 当前 Codex 服务商没有可用密钥。")
+         }
+-        guard let defaultModel = configuredModel ?? models.first else {
+-            throw RelayError.configuration("CC Switch 当前 Codex 服务商没有配置模型。")
+-        }
++        let defaultModel = configuredModel ?? models.first ?? ""
+         let wireAPI = tomlString("wire_api", in: toml, section: providerSection) ?? "responses"
+         guard ["responses", "chat"].contains(wireAPI) else { throw RelayError.configuration("CC Switch 供应商的 wire_api 不受当前连接器支持。") }
+         return .init(providerID: providerID, providerName: providerName, baseURL: baseURL,
+-                     defaultModel: defaultModel, models: models.isEmpty ? [defaultModel] : models, key: key,
+-                     apiKind: wireAPI == "responses" ? .responses : .chatCompletions)
++                     defaultModel: defaultModel, models: models, key: key,
++                     apiKind: wireAPI == "responses" ? .responses : .chatCompletions, configurationID: RelayKnowledge.sha256(settingsConfig))
+     }
+ 
+     private static func nonempty(_ value: String?) -> String? {
+--- before/platforms/desktop/Sources/RelayCore/ModelSources.swift
++++ after/platforms/desktop/Sources/RelayCore/ModelSources.swift
+@@ -5,6 +5,7 @@
+     public var label: String
+     public var levels: [String]
+     public var unavailableReason: String?
++    public var catalogOrigin: String? = nil
+ }
+ 
+ public struct RelayModelSourceGroup: Codable, Sendable, Equatable {
+@@ -14,6 +15,9 @@
+     public var providerID: String?
+     public var models: [RelaySourceModel]
+     public var unavailableReason: String?
++    public var catalogState: String? = nil
++    public var catalogProviderID: String? = nil
++    public var apiModelCount: Int? = nil
+ }
+ 
+ public struct RelayConnectionModelSources: Codable, Sendable, Equatable {
+@@ -90,8 +94,11 @@
+             if connection.usesCCSwitchCurrent {
+                 do {
+                     let profile = try RelayCCSwitchConfiguration.currentCodex(at: ccSwitchDatabaseURL)
+-                    groups.append(.init(id: "pi-current", label: "Pi · " + profile.providerName, note: "CCS 当前 Codex API 配置；Pi 自定义模型仅提供默认等级",
+-                        models: profile.models.map { entry($0, connection: connection) }))
++                    let provider = try RelayCCSwitchConfiguration.catalogProvider(profile.providerID, app: "codex", at: ccSwitchDatabaseURL)
++                    let source = try ccSwitchGroup(provider, connection: connection)
++                    groups.append(.init(id: "pi-current", label: "Pi · " + profile.providerName, note: source.note + " · Pi 使用默认思考等级",
++                        models: source.models, unavailableReason: source.unavailableReason,
++                        catalogState: source.catalogState, catalogProviderID: profile.providerID, apiModelCount: source.apiModelCount))
+                 } catch { groups.append(.init(id: "pi-current", label: "Pi API 配置", note: "CCS 当前 Codex 供应商", models: [], unavailableReason: error.localizedDescription)) }
+                 do { groups += try ccSwitchGroups(for: connection) }
+                 catch { groups.append(.init(id: "ccs", label: "CC Switch", note: "本地只读目录", models: [], unavailableReason: error.localizedDescription)) }
+@@ -114,7 +121,7 @@
+         }
+         do {
+             let model = try selectedModel(role: role, connection: connection)
+-            return .init(levels: levels(model, connection: connection, providerID: role.ccSwitchProviderID), note: connection.kind == .piAgent
++            return .init(levels: model.levels, note: connection.kind == .piAgent
+                 ? "Pi 自定义模型仅提供客户端默认等级。" : "等级来自所选供应商的模型目录，按原值传递。")
+         } catch { return .init(levels: [], note: error.localizedDescription) }
+     }
+@@ -136,38 +143,76 @@
+         }
+     }
+ 
+-    private func selectedModel(role: RelayRole, connection: RelayConnection) throws -> RelayCCSwitchModel {
+-        guard let id = role.ccSwitchProviderID, !id.isEmpty, id.utf8.count <= 512,
+-              [.claude, .codex].contains(connection.kind) || (connection.kind == .piAgent && connection.usesCCSwitchCurrent) else {
++    public static func ccSwitchApp(for connection: RelayConnection) throws -> String {
++        guard [.claude, .codex].contains(connection.kind) || (connection.kind == .piAgent && connection.usesCCSwitchCurrent) else {
+             throw RelayError.configuration("该连接不支持 CC Switch 供应商选择。")
+         }
+-        let provider = try RelayCCSwitchConfiguration.catalogProvider(id, app: connection.kind == .claude ? "claude" : "codex", at: ccSwitchDatabaseURL)
+-        if let issue = provider.unavailableReason { throw RelayError.configuration(issue) }
+-        guard let model = provider.models.first(where: { $0.id == role.model }) else {
++        return connection.kind == .claude ? "claude" : "codex"
++    }
++
++    /// Fixture hosts may read only explicitly seeded loopback metadata, never a real supplier.
++    public func validateLocalProviderDiscovery(providerID: String, connection: RelayConnection) throws {
++        let profile = try RelayCCSwitchConfiguration.selected(providerID, app: Self.ccSwitchApp(for: connection), at: ccSwitchDatabaseURL)
++        let url = try RelayEndpoints.validate(profile.baseURL)
++        guard url.scheme == "http", url.host == "127.0.0.1", url.port != nil else {
++            throw RelayError.configuration("隔离模型目录只读取本次临时供应商的本机接口。")
++        }
++    }
++
++    private func selectedModel(role: RelayRole, connection: RelayConnection) throws -> RelaySourceModel {
++        guard let id = role.ccSwitchProviderID, !id.isEmpty, id.utf8.count <= 512 else {
++            throw RelayError.configuration("该连接不支持 CC Switch 供应商选择。")
++        }
++        let provider = try RelayCCSwitchConfiguration.catalogProvider(id, app: Self.ccSwitchApp(for: connection), at: ccSwitchDatabaseURL)
++        let group = try ccSwitchGroup(provider, connection: connection)
++        if let issue = group.unavailableReason { throw RelayError.configuration(issue) }
++        guard let model = group.models.first(where: { $0.id == role.model }) else {
+             throw RelayError.configuration("模型不在所选 CC Switch 供应商目录中，请刷新后重新选择。")
+         }
+         return model
+     }
+ 
+     private func ccSwitchGroups(for connection: RelayConnection) throws -> [RelayModelSourceGroup] {
+-        try RelayCCSwitchConfiguration.catalog(app: connection.kind == .claude ? "claude" : "codex", at: ccSwitchDatabaseURL).map { provider in
+-            let issue = connection.connectorTransport == .codexDesktop
+-                ? "共享 Codex 服务不能按员工覆盖供应商，请先选择 Codex CLI 或 App Server 连接。" : provider.unavailableReason
+-            return .init(id: "ccs:" + provider.id, label: provider.name,
+-                note: provider.current ? "CCS 当前供应商 · 仅绑定此员工" : "CCS 供应商 · 不改变全局选择",
+-                providerID: provider.id, models: provider.models.map { model in
+-                    .init(id: model.id, label: model.label, levels: levels(model, connection: connection, providerID: provider.id),
+-                          unavailableReason: connection.refusal(for: model.id))
+-                }, unavailableReason: issue)
+-        }
+-    }
+-
+-    private func levels(_ model: RelayCCSwitchModel, connection: RelayConnection, providerID: String?) -> [String] {
++        try RelayCCSwitchConfiguration.catalog(app: Self.ccSwitchApp(for: connection), at: ccSwitchDatabaseURL).map { provider in
++            do { return try ccSwitchGroup(provider, connection: connection) }
++            catch { return .init(id: "ccs:" + provider.id, label: provider.name, note: "供应商模型目录", providerID: provider.id,
++                                 models: [], unavailableReason: error.localizedDescription, catalogState: "stale") }
++        }
++    }
++
++    private func ccSwitchGroup(_ provider: RelayCCSwitchCatalogProvider, connection: RelayConnection) throws -> RelayModelSourceGroup {
++        let saved = connection.providerModelCatalogs?.first { $0.providerID == provider.id }
++        if let saved { try saved.validate() }
++        let current = saved?.configurationID == provider.configurationID
++        let apiIDs = Set(current ? saved!.models.map(\.id) : [])
++        let configured = provider.models.filter { !apiIDs.contains($0.id) }
++        let models: [RelayCCSwitchModel] = current ? saved!.models.map { model in
++            .init(id: model.id, label: model.label, reasoningLevels: connection.kind == .codex ? [] : provider.models.first { $0.id == model.id }?.reasoningLevels ?? [])
++        } + configured : provider.models
++        let status = current ? "fetched" : saved == nil ? "configured" : "stale"
++        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "zh_CN"); formatter.dateFormat = "MM-dd HH:mm:ss"
++        let metadata = current ? "接口返回 \(saved!.models.count) 个模型" + (configured.isEmpty ? "" : " · 另有 \(configured.count) 个配置模型")
++            + " · 上次读取 \(formatter.string(from: saved!.fetchedAt))"
++            : saved == nil ? "仅本地配置的模型 · 展开后读取供应商接口" : "供应商配置已变化 · 请刷新完整模型目录"
++        let issue = connection.connectorTransport == .codexDesktop
++            ? "共享 Codex 服务不能按员工覆盖供应商，请先选择 Codex CLI 或 App Server 连接。" : provider.unavailableReason
++        return .init(id: "ccs:" + provider.id, label: provider.name,
++            note: (provider.current ? "CCS 当前供应商 · " : "") + metadata + (current ? saved!.reasoningIssue.map { "；思考等级未读取：" + $0 } ?? "" : ""),
++            providerID: provider.id, models: models.map { model in
++                .init(id: model.id, label: model.label,
++                      levels: levels(model, connection: connection, providerID: provider.id, metadataValid: saved == nil || current, catalogFetched: current),
++                      unavailableReason: connection.refusal(for: model.id), catalogOrigin: apiIDs.contains(model.id) ? "api" : "configured")
++            }, unavailableReason: issue, catalogState: status, apiModelCount: current ? saved!.models.count : nil)
++    }
++
++    private func levels(_ model: RelayCCSwitchModel, connection: RelayConnection, providerID: String?, metadataValid: Bool = true, catalogFetched: Bool = false) -> [String] {
+         guard connection.kind != .piAgent else { return [] }
++        if connection.kind == .codex && !metadataValid { return [] }
+         if connection.kind == .codex,
+            let native = connection.reasoningModels?.first(where: { $0.id == model.id && $0.providerID == providerID }) {
+             return native.levels
+         }
++        if connection.kind == .codex && catalogFetched { return [] }
+         if !model.reasoningLevels.isEmpty { return model.reasoningLevels }
+         return connection.kind == .claude ? RelayReasoningEffort.options(connection: connection, model: model.id).levels : []
+     }
+--- before/platforms/desktop/Sources/RelayCore/Models.swift
++++ after/platforms/desktop/Sources/RelayCore/Models.swift
+@@ -114,6 +114,7 @@
+     public var models: [String]
+     /// Native model/list metadata. Optional so existing connections remain readable.
+     public var reasoningModels: [RelayReasoningModel]?
++    public var providerModelCatalogs: [RelayProviderModelCatalog]?
+     /// When set, roles on this connection may use only these models (e.g. WorkBuddy: only its DeepSeek models).
+     /// Nil or empty allows every model of the client.
+     public var allowedModels: [String]?
+--- before/platforms/desktop/Sources/RelayCore/Providers.swift
++++ after/platforms/desktop/Sources/RelayCore/Providers.swift
+@@ -118,6 +118,7 @@
+     public var source: String
+     public var file: URL?
+     public var reasoningModels: [RelayReasoningModel]? = nil
++    public var providerCatalog: RelayProviderModelCatalog? = nil
+ }
+ 
+ @MainActor public final class RelayProviders: RelayAgentExecuting {
+@@ -125,20 +126,23 @@
+     private let process: RelayProcessRunner
+     private let sidecars: URL
+     private let ccSwitchDatabaseURL: URL
++    private let modelDiscovery: RelayProviderModelDiscovery
+     let executorBinaryIdentities = RelayExecutorBinaryIdentity()
+     public weak var browser: (any RelayBrowserServing)?
+     public weak var capabilityDescriptions: (any RelayCapabilityDescribing)?
+     public weak var localPlugins: (any RelayLocalPluginServing)?
+     public weak var connectedApps: (any RelayConnectedAppServing)?
+     public var localSkillsHome = FileManager.default.homeDirectoryForCurrentUser
+-    public init(store: RelayStore, sidecars: URL, process: RelayProcessRunner = .init()) {
++    public init(store: RelayStore, sidecars: URL, process: RelayProcessRunner = .init(), modelDiscovery: RelayProviderModelDiscovery = .init()) {
+         self.store = store; self.sidecars = sidecars; self.process = process
+         self.ccSwitchDatabaseURL = store.modelSources.ccSwitchDatabaseURL
++        self.modelDiscovery = modelDiscovery
+     }
+     init(store: RelayStore, sidecars: URL, process: RelayProcessRunner = .init(),
+-         ccSwitchDatabaseURL: URL) {
++         ccSwitchDatabaseURL: URL, modelDiscovery: RelayProviderModelDiscovery = .init()) {
+         self.store = store; self.sidecars = sidecars; self.process = process
+         self.ccSwitchDatabaseURL = ccSwitchDatabaseURL
++        self.modelDiscovery = modelDiscovery
+     }
+     /// 能力表按当前连接配置的传输生成；没有真实探测过的执行器版本留空并标 unknown。
+     public func capabilities(_ connection: RelayConnection) -> RelayExecutorCapabilitySnapshot {
+@@ -440,28 +444,43 @@
+     }
+     public func models(_ connection: RelayConnection, providerID: String? = nil) async throws -> RelayModelCatalog {
+         if let providerID {
+-            guard connection.kind == .codex, connection.connectorTransport != .codexDesktop else {
+-                throw RelayError.configuration("此连接不能读取指定供应商的 Codex 原生目录。")
+-            }
+-            let profile = try RelayCCSwitchConfiguration.selected(providerID, app: "codex", at: ccSwitchDatabaseURL)
++            guard connection.connectorTransport != .codexDesktop else {
++                throw RelayError.configuration("共享 Codex 服务不能按供应商读取目录，请选择 CLI 或 App Server。")
++            }
++            let app = try RelayModelSources.ccSwitchApp(for: connection)
++            let profile = try RelayCCSwitchConfiguration.selected(providerID, app: app, at: ccSwitchDatabaseURL)
+             store.protectExternalSecret(profile.key, scope: connection.kind.rawValue + ":" + providerID)
+-            let selected = RelayCCSwitchExecution(profile: profile, kind: .codex)
+-            var native = connection; native.transport = .codexAppServer
+-            var config = selected.codexConfiguration
+-            if !profile.defaultModel.isEmpty { config["model"] = profile.defaultModel }
+-            var result = try await RelayCodexConnector(runner: process).catalog(command: binary(native), connection: native,
+-                directory: store.directory.path, environment: selected.environment(base: RelayEnvironment.child()), launchConfig: config)
+-            guard try RelayCCSwitchConfiguration.selected(providerID, app: "codex", at: ccSwitchDatabaseURL) == profile else {
++            let listed = try await modelDiscovery.models(baseURL: profile.baseURL, apiKind: profile.apiKind, key: profile.key,
++                                                        bearer: profile.claudeEnvironment["ANTHROPIC_AUTH_TOKEN"] != nil)
++            var nativeModels: [RelayReasoningModel] = []
++            var reasoningIssue: String?
++            if connection.kind == .codex {
++                let selected = RelayCCSwitchExecution(profile: profile, kind: .codex)
++                var native = connection; native.transport = .codexAppServer
++                var config = selected.codexConfiguration
++                if !profile.defaultModel.isEmpty { config["model"] = profile.defaultModel }
++                do {
++                    let catalog = try await RelayCodexConnector(runner: process).catalog(command: binary(native), connection: native,
++                        directory: store.directory.path, environment: selected.environment(base: RelayEnvironment.child()), launchConfig: config)
++                    nativeModels = catalog.reasoningModels ?? []
++                } catch {
++                    try Task.checkCancellation()
++                    // Model enumeration succeeded independently; make missing capability metadata visible.
++                    reasoningIssue = String(store.redact(error.localizedDescription).prefix(4000))
++                }
++            }
++            guard try RelayCCSwitchConfiguration.selected(providerID, app: app, at: ccSwitchDatabaseURL) == profile else {
+                 throw RelayError.configuration("读取期间供应商配置已变化，请重新刷新模型目录。")
+             }
+-            // A client can list built-in models beyond this supplier's explicit catalog.
+-            // Missing native metadata means no verified effort levels for that model.
+-            let nativeModels = result.reasoningModels ?? []
+-            result.ids = profile.models
+-            result.reasoningModels = profile.models.map { id in
++            let ids = listed.map(\.id)
++            var seen = Set<String>()
++            let knownIDs = (ids + profile.models).filter { seen.insert($0).inserted }
++            let reasoning = connection.kind == .codex ? knownIDs.map { id -> RelayReasoningModel in
+                 .init(id: id, levels: nativeModels.first(where: { $0.id == id })?.levels ?? [], providerID: providerID)
+-            }
+-            return result
++            } : []
++            return .init(ids: ids, source: "所选供应商 API 模型目录", file: nil, reasoningModels: reasoning,
++                         providerCatalog: .init(providerID: providerID, configurationID: profile.configurationID,
++                                                models: listed, reasoningIssue: reasoningIssue))
+         }
+         switch connection.kind {
+         case .piAgent:
+@@ -478,20 +497,10 @@
+             }
+             return .init(ids: [], source: "沿用 DeepSeek Harness 的模型配置；也可填写精确的 provider/model", file: nil)
+         case .api:
+-            var request = URLRequest(url: try RelayEndpoints.validate(connection.baseURL).appendingPathComponent("models"))
+-            request.timeoutInterval = 15
+-            if let key = store.secret(for: connection) {
+-                if connection.apiKind == .anthropic { request.setValue(key, forHTTPHeaderField: "x-api-key"); request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version") }
+-                else { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+-            } else if connection.requiresAuth { throw RelayError.invalid("请先保存 API 密钥。") }
+-            let (data, response) = try await URLSession.shared.data(for: request)
+-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw RelayError.executor("模型目录请求失败（HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)）。") }
+-            guard data.count <= 2 * 1024 * 1024,
+-                  let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+-                  let models = object["data"] as? [[String: Any]] else { throw RelayError.invalid("模型目录格式无效。") }
+-            let ids = models.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
+-            guard ids.count == models.count else { throw RelayError.invalid("模型目录存在无效 ID。") }
+-            return .init(ids: ids.sorted(), source: "API 实时模型目录", file: nil)
++            let key = store.secret(for: connection)
++            if key == nil && connection.requiresAuth { throw RelayError.invalid("请先保存 API 密钥。") }
++            let models = try await modelDiscovery.models(baseURL: connection.baseURL, apiKind: connection.apiKind, key: key)
++            return .init(ids: models.map(\.id), source: "API 实时模型目录", file: nil)
+         case .opencode:
+             let result = try await process.run(.init(command: binary(connection), arguments: ["models"], directory: store.directory.path, timeout: 30))
+             guard result.exitCode == 0 else { throw RelayError.executor(result.stderr) }
+--- before/platforms/desktop/Sources/RelayCore/Persistence.swift
++++ after/platforms/desktop/Sources/RelayCore/Persistence.swift
+@@ -369,6 +369,7 @@
+         if previous.map({ !connection.hasSameExecutionSetup(as: $0) }) == true || secret?.isEmpty == false || clearSecret {
+             row.probeOK = nil; row.probeMessage = nil; row.probedAt = nil
+             row.reasoningModels = nil
++            row.providerModelCatalogs = nil
+         }
+         row.hasSecret = secretCache[row.id] != nil
+         var next = state
+@@ -420,22 +421,36 @@
+         var chosen = connection ?? live
+         if let snapshot = connection, let live, snapshot.hasSameExecutionSetup(as: live) {
+             chosen?.reasoningModels = live.reasoningModels
++            chosen?.providerModelCatalogs = live.providerModelCatalogs
+         }
+         var selected = role
+         selected.model = model ?? role.model
+         return modelSources.reasoningOptions(role: selected, connection: chosen)
+     }
+     /// Refresh only metadata, without reverting connection edits made while the client was being queried.
+-    public func updateReasoningModels(_ models: [RelayReasoningModel]?, for connection: RelayConnection, providerID: String? = nil) throws {
++    public func updateReasoningModels(_ models: [RelayReasoningModel]?, for connection: RelayConnection, providerID: String? = nil,
++                                     providerCatalog: RelayProviderModelCatalog? = nil) throws {
+         guard models?.allSatisfy({ $0.providerID == providerID }) != false else {
+             throw RelayError.configuration("模型目录的供应商与本次选择不一致，未保存。")
+         }
+         guard let index = state.connections.firstIndex(where: { $0.id == connection.id }),
+               state.connections[index].hasSameExecutionSetup(as: connection) else { return }
++        if let providerCatalog {
++            try providerCatalog.validate()
++            guard providerCatalog.providerID == providerID else { throw RelayError.configuration("模型目录的供应商与本次选择不一致，未保存。") }
++            let app = try RelayModelSources.ccSwitchApp(for: connection)
++            guard try RelayCCSwitchConfiguration.selected(providerCatalog.providerID, app: app, at: modelSources.ccSwitchDatabaseURL).configurationID == providerCatalog.configurationID else {
++                throw RelayError.configuration("读取期间供应商配置已变化，请重新刷新模型目录。")
++            }
++        }
+         let retained = (state.connections[index].reasoningModels ?? []).filter { $0.providerID != providerID }
+         let refreshed = retained + (models ?? [])
+-        guard state.connections[index].reasoningModels != refreshed else { return }
++        let catalogs = providerCatalog.map { value in
++            (state.connections[index].providerModelCatalogs ?? []).filter { $0.providerID != value.providerID } + [value]
++        } ?? state.connections[index].providerModelCatalogs
++        guard state.connections[index].reasoningModels != refreshed || state.connections[index].providerModelCatalogs != catalogs else { return }
+         var next = state; next.connections[index].reasoningModels = refreshed
++        next.connections[index].providerModelCatalogs = catalogs
+         try commit(next)
+     }
+     public func saveRole(_ role: RelayRole) throws {
+--- before/platforms/desktop/Tests/RelayCoreTests/ModelSourcesTests.swift
++++ after/platforms/desktop/Tests/RelayCoreTests/ModelSourcesTests.swift
+@@ -53,14 +53,18 @@
+         connection.binaryPath = executable.path; connection.transport = .cli
+         try store.saveConnection(connection)
+         let originalRoles = store.state.roles
+-        let result = try await RelayProviders(store: store, sidecars: fixture.root).models(connection, providerID: "second")
+-        #expect(result.ids == ["shared"])
+-        #expect(result.reasoningModels == [.init(id: "shared", levels: ["low", "medium", "high", "xhigh", "max", "ultra"], providerID: "second")])
+-        try store.updateReasoningModels(result.reasoningModels, for: connection, providerID: "second")
++        let session = ProviderModelsProtocol.session([.init(body: #"{"data":[{"id":"shared"},{"id":"added-from-api"}]}"#)])
++        defer { session.invalidateAndCancel() }
++        let result = try await RelayProviders(store: store, sidecars: fixture.root, modelDiscovery: .init(session: session)).models(connection, providerID: "second")
++        #expect(result.ids == ["added-from-api", "shared"])
++        #expect(result.reasoningModels == [.init(id: "added-from-api", levels: [], providerID: "second"),
++                                           .init(id: "shared", levels: ["low", "medium", "high", "xhigh", "max", "ultra"], providerID: "second")])
++        try store.updateReasoningModels(result.reasoningModels, for: connection, providerID: "second", providerCatalog: result.providerCatalog)
+         try store.updateReasoningModels([.init(id: "shared", levels: ["minimal"])], for: connection)
+         let saved = try #require(store.state.connections.first { $0.id == connection.id })
+         let groups = fixture.sources.catalog(for: saved).groups
+-        #expect(groups.first { $0.providerID == "second" }?.models.first?.levels == ["low", "medium", "high", "xhigh", "max", "ultra"])
++        #expect(groups.first { $0.providerID == "second" }?.models.first { $0.id == "shared" }?.levels == ["low", "medium", "high", "xhigh", "max", "ultra"])
++        #expect(groups.first { $0.providerID == "second" }?.models.map(\.id) == ["added-from-api", "shared"])
+         #expect(groups.first { $0.providerID == "first" }?.models.first?.levels == ["low", "high"])
+         #expect(RelayReasoningEffort.options(connection: saved, model: "shared").levels == ["minimal"])
+         #expect(store.state.roles == originalRoles)
+@@ -78,7 +82,10 @@
+         #expect(throws: Error.self) { try store.updateReasoningModels(result.reasoningModels, for: saved) }
+         try store.updateReasoningModels([.init(id: "shared", levels: [], providerID: "second")], for: saved, providerID: "second")
+         let refreshed = try #require(store.state.connections.first { $0.id == connection.id })
+-        #expect(fixture.sources.catalog(for: refreshed).groups.first { $0.providerID == "second" }?.models.first?.levels == [])
++        #expect(fixture.sources.catalog(for: refreshed).groups.first { $0.providerID == "second" }?.models.first { $0.id == "shared" }?.levels == [])
++        var role = originalRoles[0]; role.connectionID = connection.id; role.ccSwitchProviderID = "second"; role.model = "added-from-api"; role.effort = "default"
++        try store.saveRole(role)
++        #expect(try fixture.store().state.roles.first { $0.id == role.id }?.model == "added-from-api")
+     }
+ 
+     @Test func switchingSupplierInvalidatesThreadsAndManagedSessionKeys() throws {
+@@ -184,6 +191,44 @@
+     func selectedProviderReachesTheActualClientWithoutCredentialsInArguments(kind: RelayProviderKind, appServer: Bool) async throws {
+         if kind == .claude && appServer { return }
+         try await assertSelectedProvider(kind: kind, appServer: appServer, resumed: false)
++    }
++
++    @Test(arguments: [RelayProviderKind.claude, .codex])
++    func apiOnlyModelReachesTheActualSelectedClient(kind: RelayProviderKind) async throws {
++        let fixture = try ModelSourceFixture(); defer { fixture.remove() }
++        let store = try fixture.store(), executable = fixture.root.appendingPathComponent("client.py")
++        try Data(Self.clientScript.utf8).write(to: executable)
++        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
++        var connection = try #require(store.state.connections.first { $0.kind == kind })
++        connection.binaryPath = executable.path; connection.transport = .cli
++        try store.saveConnection(connection)
++        let providerID = kind == .claude ? "first" : "second"
++        let session = ProviderModelsProtocol.session([.init(body: #"{"data":[{"id":"provider-only-model"}]}"#)])
++        defer { session.invalidateAndCancel() }
++        let providers = RelayProviders(store: store, sidecars: fixture.root, modelDiscovery: .init(session: session))
++        let catalog = try await providers.models(connection, providerID: providerID)
++        try store.updateReasoningModels(catalog.reasoningModels, for: connection, providerID: providerID, providerCatalog: catalog.providerCatalog)
++        connection = try #require(store.state.connections.first { $0.id == connection.id })
++        let group = try #require(fixture.sources.catalog(for: connection).groups.first { $0.providerID == providerID })
++        let configuredID = kind == .claude ? "claude-opus-5-5" : "shared"
++        #expect(group.apiModelCount == 1)
++        #expect(group.models.first { $0.id == configuredID }?.catalogOrigin == "configured")
++        let configuredRole = RelayRole(id: "configured", name: "Configured", stage: .executor, connectionID: connection.id,
++            model: configuredID, prompt: "fixture", effort: "default", ccSwitchProviderID: providerID)
++        try store.saveRole(configuredRole)
++        try await providers.preflight(configuredRole, connection: connection)
++        let role = RelayRole(id: kind == .claude ? "architect" : "engineer", name: "Fixture", stage: .executor,
++            connectionID: connection.id, model: "provider-only-model", prompt: "fixture", effort: "default", ccSwitchProviderID: providerID)
++        try store.saveRole(role)
++        let request = RelayAgentRequest(role: role, connection: connection, stage: .executor, directory: fixture.root.path,
++            artifactDirectory: fixture.root.appendingPathComponent("artifacts"), prompt: "Local fixture", timeout: 8)
++        let result = try await providers.execute(request, emit: { _, _ in }, session: { _ in })
++        #expect(result.text == "fixture done")
++        let observed = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: fixture.root.appendingPathComponent("observed.json"))) as? [String: Any])
++        let args = try #require(observed["args"] as? [String])
++        #expect(args.contains("provider-only-model") && !args.joined().contains("fixture-key"))
++        #expect(observed["key"] as? String == (kind == .claude ? "fixture-key-claude" : "fixture-key-second"))
++        #expect(try RelayCCSwitchConfiguration.currentCodex(at: fixture.database).providerID == "first")
+     }
+ 
+     @Test(arguments: [false, true])
+--- before/apps/desktop-client/renderer/SourceModelMenu.tsx
++++ after/apps/desktop-client/renderer/SourceModelMenu.tsx
+@@ -36,7 +36,10 @@
+   const [query, setQuery] = useState("");
+   const groupsRef = useRef<HTMLDivElement>(null);
+   const searchRef = useRef<HTMLInputElement>(null);
+-  const [expanded, setExpanded] = useState<string | undefined>(selectedSourceModel(current, selection).group?.id);
++  const [expanded, setExpanded] = useState<string | undefined>(current?.modelSources?.find(group => group.providerID && group.providerID === selection.providerId)?.id
++    ?? current?.modelSources?.find(group => !selection.providerId && !group.providerID && group.catalogProviderID)?.id
++    ?? selectedSourceModel(current, selection).group?.id);
++  const requestedSources = useRef(new Set<string>());
+   const identity = JSON.stringify(selection);
+   useEffect(() => { setDraft(selection); }, [identity]);
+   const clients = [...CLIENTS, ...instances.filter(instance => !CLIENTS.some(client => client.kind === instance.driverKind))
+@@ -52,6 +55,18 @@
+   const groups = (viewed?.modelSources ?? []).map(group => ({ ...group,
+     models: group.models.filter(model => !search || `${group.label} ${model.label} ${model.id}`.toLocaleLowerCase().includes(search)),
+   })).filter(group => !search || group.models.length || group.label.toLocaleLowerCase().includes(search));
++  const expandedSource = viewed?.modelSources?.find(group => group.id === expanded);
++  const catalogProviderID = expandedSource?.catalogProviderID ?? expandedSource?.providerID;
++  const expandedModels = JSON.stringify(expandedSource?.models.map(model => [model.id, model.label, model.catalogOrigin, model.unavailableReason]));
++
++  useEffect(() => {
++    if (loading || !viewed || !catalogProviderID || expandedSource?.unavailableReason
++      || !["configured", "stale"].includes(expandedSource?.catalogState ?? "")) return;
++    const source = JSON.stringify([viewed.instanceId, catalogProviderID]);
++    if (requestedSources.current.has(source)) return;
++    requestedSources.current.add(source);
++    onRefresh(viewed.instanceId, catalogProviderID);
++  }, [loading, viewed?.instanceId, catalogProviderID, expandedSource?.id, expandedSource?.catalogState, expandedSource?.unavailableReason, onRefresh]);
+ 
+   useLayoutEffect(() => {
+     const list = groupsRef.current;
+@@ -66,10 +81,11 @@
+     const observer = new ResizeObserver(reveal);
+     observer.observe(list); reveal();
+     return () => observer.disconnect();
+-  }, [viewed?.instanceId, expanded, search]);
++  }, [viewed?.instanceId, expanded, search, expandedModels]);
+ 
+   const choose = (group: ModelSourceGroup, model: string) => {
+     if (!viewed) return;
++    setExpanded(group.id);
+     setDraft({ instanceId: viewed.instanceId, model, ...(group.providerID ? { providerId: group.providerID } : {}),
+       ...(draft.effort ? { effort: draft.effort } : {}) });
+   };
+@@ -80,8 +96,8 @@
+   }}>
+     <div className="dv-source-browse">
+     <div className="dv-source-heading"><strong>模型与思考等级</strong>
+-      <button type="button" aria-label="刷新本地模型目录" disabled={loading || !viewed}
+-        onClick={() => viewed && onRefresh(viewed.instanceId, draft.instanceId === viewed.instanceId ? draft.providerId : undefined)} data-menu-row>
++      <button type="button" aria-label="刷新模型目录" disabled={loading || !viewed}
++        onClick={() => viewed && onRefresh(viewed.instanceId, catalogProviderID)} data-menu-row>
+         <ArrowClockwise size={15} aria-hidden="true" />
+       </button>
+     </div>
+@@ -112,9 +128,12 @@
+         const open = Boolean(search) || expanded === group.id;
+         const unavailable = personal && viewed?.assistantUnavailableReason || group.unavailableReason;
+         return <section key={group.id} className="dv-source-group">
+-          <button type="button" className="dv-source-provider" data-menu-row aria-expanded={open} onClick={() => setExpanded(open ? undefined : group.id)}>
++          <button type="button" className="dv-source-provider" data-menu-row aria-expanded={open}
++            onClick={() => setExpanded(expanded === group.id && !search ? undefined : group.id)}>
+             <CaretDown size={13} className={open ? "is-open" : ""} aria-hidden="true" />
+-            <span>{group.label}</span><small>{group.models.length}</small>
++            <span>{group.label}</span><small>{unavailable ? "不可用" : group.catalogState === "configured" ? "未读取" : group.catalogState === "stale" ? "需刷新"
++              : !search && group.apiModelCount !== undefined && group.apiModelCount < group.models.length
++                ? `${group.apiModelCount} 接口 · ${group.models.length - group.apiModelCount} 配置` : group.models.length}</small>
+           </button>
+           {open && <div className="dv-source-models">
+             <p>{unavailable || group.note}</p>
+@@ -124,11 +143,13 @@
+                 aria-pressed={selected} disabled={Boolean(unavailable || model.unavailableReason)} title={model.unavailableReason || model.id}
+                 onClick={() => choose(group, model.id)}>
+                 <span className="dv-source-model-name">{model.label}<small>{model.label !== model.id && model.id}</small></span>
++                {model.catalogOrigin === "configured" && <small>配置模型</small>}
+                 {selected && <Check size={15} aria-hidden="true" />}
+                 {model.unavailableReason && <small className="dv-source-model-issue">{model.unavailableReason}</small>}
+               </button>;
+             })}
+-            {!group.models.length && <p>未读取到模型名称，请先在此来源配置模型。</p>}
++            {!group.models.length && !unavailable && <p>{loading ? "正在读取供应商模型目录…" : group.catalogState === "fetched"
++              ? "供应商接口未返回可选模型。" : "尚未读取模型，请刷新此来源的模型目录。"}</p>}
+           </div>}
+         </section>;
+       })}
+--- before/apps/desktop-client/renderer/model-source-refresh.ts
++++ after/apps/desktop-client/renderer/model-source-refresh.ts
+@@ -3,7 +3,7 @@
+ 
+ export async function refreshModelSourceCatalog(instance: Pick<InstanceInfo, "instanceId" | "driverKind">, providerID: string | undefined,
+   refreshInstances: (options: { reportErrors: boolean; cached: boolean }) => Promise<void>): Promise<void> {
+-  if (instance.driverKind === "codex-cli") {
++  if (instance.driverKind === "codex-cli" || providerID && ["claude-cli", "pi-agent"].includes(instance.driverKind)) {
+     await command("connection.models", { id: instance.instanceId, ...(providerID ? { providerID } : {}) });
+   }
+   await refreshInstances({ reportErrors: true, cached: true });
+--- before/apps/desktop-client/renderer/model-sources.test.tsx
++++ after/apps/desktop-client/renderer/model-sources.test.tsx
+@@ -80,20 +80,62 @@
+     await draw([{ ...instance, assistantUnavailableReason: "无法隔离私人历史" }], selection, true);
+     expect(button("应用选择").disabled).toBe(true);
+     expect(container.querySelector('[role="alert"]')?.textContent).toBe("无法隔离私人历史");
+-    await click(container.querySelector('[aria-label="刷新本地模型目录"]')!);
++    await click(container.querySelector('[aria-label="刷新模型目录"]')!);
+     expect(refresh).toHaveBeenCalledExactlyOnceWith("codex", "first"); expect(apply).not.toHaveBeenCalled();
+   });
+-  it("refreshes the draft supplier only for the connection currently being viewed", async () => {
++  it("refreshes the expanded supplier before selecting a model and scopes it to the viewed connection", async () => {
+     const other: InstanceInfo = { ...instance, instanceId: "other-codex", displayName: "Other Codex" };
+     await draw([instance, other]); await click(button("第二供应商"));
++    await click(container.querySelector('[aria-label="刷新模型目录"]')!);
++    expect(refresh).toHaveBeenLastCalledWith("codex", "second");
++    expect(apply).not.toHaveBeenCalled();
+     await click(container.querySelector('[data-source-provider="second"][data-source-model="shared"]')!);
+-    await click(container.querySelector('[aria-label="刷新本地模型目录"]')!);
++    await click(container.querySelector('[aria-label="刷新模型目录"]')!);
+     expect(refresh).toHaveBeenLastCalledWith("codex", "second");
+     await act(async () => {
+       const connection = container.querySelector<HTMLSelectElement>('[aria-label="模型连接"]')!;
+       connection.value = "other-codex"; connection.dispatchEvent(new Event("change", { bubbles: true }));
+     });
+-    await click(container.querySelector('[aria-label="刷新本地模型目录"]')!);
++    await click(container.querySelector('[aria-label="刷新模型目录"]')!);
+     expect(refresh).toHaveBeenLastCalledWith("other-codex", undefined);
+   });
++  it("loads an unread supplier once on expansion, including a supplier with no configured model", async () => {
++    const unread: InstanceInfo = { ...instance, modelSources: instance.modelSources!.map(group => ({ ...group,
++      catalogState: "configured", ...(group.providerID === "second" ? { models: [] } : {}) })) };
++    await draw([unread]);
++    expect(refresh).toHaveBeenCalledExactlyOnceWith("codex", "first");
++    expect(button("第二供应商").textContent).toContain("未读取");
++    await click(button("第二供应商")); expect(refresh).toHaveBeenLastCalledWith("codex", "second");
++    await click(button("第二供应商")); await click(button("第二供应商"));
++    expect(refresh).toHaveBeenCalledTimes(2);
++    expect(apply).not.toHaveBeenCalled();
++    const loaded = { ...unread, modelSources: unread.modelSources!.map(group => ({ ...group, catalogState: "fetched" as const,
++      ...(group.providerID === "second" ? { models: [{ id: "remote-only", label: "接口新增模型", levels: [] }] } : {}) })) };
++    await draw([loaded]);
++    await click(container.querySelector('[data-source-provider="second"][data-source-model="remote-only"]')!);
++    expect(button("应用选择").disabled).toBe(true);
++    await effort("default"); await click(button("应用选择"));
++    expect(apply).toHaveBeenLastCalledWith(loaded, { instanceId: "codex", providerId: "second", model: "remote-only" });
++  });
++  it("refreshes Pi's current supplier without changing the selection into a pinned supplier", async () => {
++    const pi: InstanceInfo = { ...instance, instanceId: "pi", driverKind: "pi-agent", modelSources: [
++      { id: "current", label: "Pi 当前供应商", note: "当前 API", catalogState: "configured", catalogProviderID: "current-provider",
++        models: [{ id: "shared", label: "共享模型", levels: [] }] },
++    ] };
++    await draw([pi], { instanceId: "pi", model: "shared" });
++    expect(refresh).toHaveBeenCalledExactlyOnceWith("pi", "current-provider");
++    expect(container.querySelector('[data-source-model="shared"]')?.getAttribute("data-source-provider")).toBe("");
++    expect(apply).not.toHaveBeenCalled();
++  });
++  it("distinguishes an empty API directory from a retained configured model", async () => {
++    const retained: InstanceInfo = { ...instance, modelSources: [{ id: "first", providerID: "first", label: "第一供应商",
++      note: "接口返回 0 个模型 · 另有 1 个配置模型", catalogState: "fetched", apiModelCount: 0,
++      models: [{ id: "shared", label: "共享模型", levels: [], catalogOrigin: "configured" }] }] };
++    await draw([retained]);
++    expect(button("第一供应商").textContent).toContain("0 接口 · 1 配置");
++    expect(container.querySelector('[data-source-model="shared"]')?.textContent).toContain("配置模型");
++    expect(apply).not.toHaveBeenCalled();
++    await effort("default"); await click(button("应用选择"));
++    expect(apply).toHaveBeenLastCalledWith(retained, { instanceId: "codex", providerId: "first", model: "shared" });
++  });
+ });
+--- before/apps/desktop-client/renderer/model-picker-access.test.tsx
++++ after/apps/desktop-client/renderer/model-picker-access.test.tsx
+@@ -75,7 +75,7 @@
+     expect(fixture.refreshInstances).toHaveBeenCalledExactlyOnceWith({ reportErrors: true, cached: true });
+     fetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: "无法读取所选供应商目录" }) });
+     await click(document.querySelector('[aria-label="刷新思考等级目录"]')!);
+-    expect(document.querySelector('.dv-effort-panel [role="alert"]')?.textContent).toBe("无法读取所选供应商目录");
++    expect(document.querySelector('.dv-effort-panel [role="alert"]')?.textContent).toBe("Fixture provider：无法读取所选供应商目录");
+     expect(fixture.refreshInstances).toHaveBeenCalledOnce();
+     expect(fixture.dispatch).not.toHaveBeenCalled();
+   });
+@@ -90,10 +90,21 @@
+       body: JSON.stringify({ method: "connection.models", params: { id: "codex" } }) }));
+     expect(fixture.refreshInstances).toHaveBeenCalledExactlyOnceWith({ reportErrors: true, cached: true });
+   });
+-  it.each(["claude-cli", "pi-agent", "deepseek-harness"])("only rereads the local catalog for %s", async driverKind => {
++  it.each(["claude-cli", "pi-agent"])("reads the selected supplier API directory for %s", async driverKind => {
++    const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) }); vi.stubGlobal("fetch", fetch);
++    fixture.instances[0]!.driverKind = driverKind;
++    await draw(bot(false), true); await click(container.querySelector('[aria-label="选择思考等级"]')!);
++    await click(document.querySelector('[aria-label="刷新思考等级目录"]')!);
++    expect(fetch).toHaveBeenCalledWith("/api/dravion/command", expect.objectContaining({
++      body: JSON.stringify({ method: "connection.models", params: { id: "codex", providerID: "provider" } }) }));
++    expect(fixture.refreshInstances).toHaveBeenCalledExactlyOnceWith({ reportErrors: true, cached: true });
++  });
++  it.each(["claude-cli", "pi-agent", "deepseek-harness"])("rereads the local client directory without a selected supplier for %s", async driverKind => {
+     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
+     fixture.instances[0]!.driverKind = driverKind;
+-    await draw(bot(false), true); await click(container.querySelector('[aria-label="选择思考等级"]')!);
++    fixture.instances[0]!.modelSources![0]!.providerID = undefined;
++    const value = bot(false); delete value.modelSelection.providerId;
++    await draw(value, true); await click(container.querySelector('[aria-label="选择思考等级"]')!);
+     await click(document.querySelector('[aria-label="刷新思考等级目录"]')!);
+     expect(fetch).not.toHaveBeenCalled();
+     expect(fixture.refreshInstances).toHaveBeenCalledExactlyOnceWith({ reportErrors: true, cached: true });
+--- before/apps/desktop-client/shared/model-sources.ts
++++ after/apps/desktop-client/shared/model-sources.ts
+@@ -2,10 +2,22 @@
+ import { isEffortLevel } from "../../../third_party/openmausbot-ui/shared/wire";
+ 
+ const id = z.string().min(1).max(512);
++const maximumGroupModels = 4112;
++const safeText = (maximum: number) => z.string().min(1).max(maximum)
++  .refine(value => new TextEncoder().encode(value).byteLength <= maximum && !/[\u0000-\u001f\u007f-\u009f]/.test(value));
++export const providerModelCatalogSchema = z.object({
++  providerID: id, configurationID: z.string().regex(/^[a-f0-9]{64}$/),
++  models: z.array(z.object({ id: safeText(512).refine(value => !value.includes("://")), label: safeText(1024) }).strict()).max(2048)
++    .refine(models => new Set(models.map(model => model.id)).size === models.length),
++  fetchedAt: z.string().datetime({ offset: true }), reasoningIssue: z.string().max(4000).optional(),
++}).strict();
+ const modelSchema = z.object({ id: z.string().max(512), label: z.string().max(1024),
+-  levels: z.array(z.string().refine(isEffortLevel)).max(32), unavailableReason: z.string().optional() }).strict();
++  levels: z.array(z.string().refine(isEffortLevel)).max(32), unavailableReason: z.string().optional(),
++  catalogOrigin: z.enum(["api", "configured"]).optional() }).strict();
+ export const modelCatalogSchema = z.array(z.object({ connectionID: id,
+   groups: z.array(z.object({ id, label: z.string().max(1024), note: z.string(), providerID: id.optional(),
+-    models: z.array(modelSchema).max(2048), unavailableReason: z.string().optional() }).strict()).max(520),
++    models: z.array(modelSchema).max(maximumGroupModels), unavailableReason: z.string().optional(),
++    catalogState: z.enum(["configured", "fetched", "stale"]).optional(), catalogProviderID: id.optional(),
++    apiModelCount: z.number().int().min(0).max(2048).optional() }).strict()).max(520),
+   assistantUnavailableReason: z.string().optional() }).strict()).max(512);
+ export type ConnectionModelSources = z.infer<typeof modelCatalogSchema>[number];
+--- before/apps/desktop-client/shared/native-snapshot.ts
++++ after/apps/desktop-client/shared/native-snapshot.ts
+@@ -1,4 +1,5 @@
+ import { z } from "zod";
++import { providerModelCatalogSchema } from "./model-sources";
+ import { githubConnectorSchema } from "./github-connector";
+ import { localPluginSchema } from "./local-plugins";
+ import { desktopSnapshotSchema } from "./desktop-protocol";
+@@ -39,6 +40,8 @@
+   claudeAccountID: claudeAccountID.optional(),
+   codexAccountID: codexAccountID.optional(),
+   reasoningModels: z.array(z.object({ id: z.string(), levels: stringListSchema, providerID: z.string().min(1).max(512).optional() }).passthrough()).optional(),
++  providerModelCatalogs: z.array(providerModelCatalogSchema).max(512)
++    .refine(catalogs => new Set(catalogs.map(catalog => catalog.providerID)).size === catalogs.length).optional(),
+ }).passthrough();
+ export const nativeProjectSchema = z.object({
+   id: nativeIDSchema, name: z.string(), path: z.string(), expectedBranch: z.string(),
+--- before/apps/desktop-client/host/workspace-validation.ts
++++ after/apps/desktop-client/host/workspace-validation.ts
+@@ -56,7 +56,7 @@
+ 
+ export function validateConnection(input: Params, previous?: NativeConnection): NativeConnection {
+   rejectUnknownSettings(input, connectionSchema.shape, previous);
+-  for (const field of ["probeOK", "probeMessage", "probedAt", "executorVersion", "reasoningModels"]) {
++  for (const field of ["probeOK", "probeMessage", "probedAt", "executorVersion", "reasoningModels", "providerModelCatalogs"]) {
+     if (Object.hasOwn(input, field) && workspaceFingerprint(input[field] ?? null) !== workspaceFingerprint(previous?.[field] ?? null)) {
+       throw new HostError("客户端探测结果不能由设置请求覆盖：" + field, 400);
+     }
+--- before/apps/desktop-client/host/workspace-runtime.ts
++++ after/apps/desktop-client/host/workspace-runtime.ts
+@@ -6,7 +6,7 @@
+ import { WorkspaceDatabase, WorkspaceError, readAuthority, type ExecutionBinding, type ExecutionResult, type PostWork, type WorkOrigin, type WorkspaceWork } from "@dravion/workspace-core";
+ import { WorkspaceHost, type WorkspaceAgent, type WorkspaceAgentEvent, type WorkspaceToolLease } from "@dravion/runtime-host/workspace";
+ import { nativeRoleSchema, nativeConnectionSchema, type NativeMessage, type NativeRole, type NativeSnapshot } from "../shared/native-snapshot";
+-import { modelCatalogSchema, type ConnectionModelSources } from "../shared/model-sources";
++import { modelCatalogSchema, providerModelCatalogSchema, type ConnectionModelSources } from "../shared/model-sources";
+ import { WorkspaceDesktopData, type DesktopState } from "./workspace-data";
+ import { WorkspaceAdmission, modelPolicyPermits, permitsHours } from "./workspace-admission";
+ import { workspaceMessages, workspaceSnapshot } from "./workspace-projection";
+@@ -767,10 +767,12 @@
+       this.catalog = { revision: workspaceFingerprint(state.connections), value }; this.emit("changed"); return value;
+     }
+     if (["connection.probe", "connection.models"].includes(method)) {
+-      const providerID = p.providerID === undefined ? undefined : identity.parse(p.providerID);
++      const providerID = p.providerID === undefined ? undefined : providerModelCatalogSchema.shape.providerID.parse(p.providerID);
+       const selected = this.admission.connection(identity.parse(p.id));
+-      if (providerID && (method !== "connection.models" || selected.kind !== "codex-cli" || selected.codexAccountID || selected.claudeAccountID)) {
+-        throw new HostError("此连接不能读取指定供应商的 Codex 原生目录。", 400);
++      if (providerID && (method !== "connection.models" || !["codex-cli", "claude-cli", "pi-agent"].includes(selected.kind)
++        || selected.codexAccountID || selected.claudeAccountID || connectorTransport(selected) === "codexDesktop"
++        || selected.kind === "pi-agent" && selected.configurationSource === "manual")) {
++        throw new HostError("此连接不能读取指定供应商的模型目录。", 400);
+       }
+       if (selected.codexAccountID) {
+         if (method === "connection.models") return { models: selected.models, note: "独立 Codex 官方客户端默认模型；不读取共用配置。" };
+@@ -788,7 +790,13 @@
+         return { message };
+       }
+       if (!this.options.system) throw new HostError("此宿主尚未接入客户端探测。", 501, "NOT_IMPLEMENTED");
+-      const id = identity.parse(p.id), previous = this.admission.connection(id), revision = workspaceFingerprint(previous);
++      const id = identity.parse(p.id), previous = this.admission.connection(id);
++      const revisionOf = (connection: typeof previous) => {
++        if (method !== "connection.models") return workspaceFingerprint(connection);
++        const { reasoningModels, providerModelCatalogs, ...setup } = connection;
++        return workspaceFingerprint(setup);
++      };
++      const revision = revisionOf(previous);
+       let result: unknown;
+       try { result = await this.options.system.request("system." + method, { state: this.systemState(), id, ...(providerID ? { providerID } : {}) }); }
+       catch (error) {
+@@ -797,12 +805,24 @@
+         }
+         throw error;
+       }
+-      if (workspaceFingerprint(this.admission.connection(id)) !== revision) throw new HostError("读取期间连接配置已变化，请重新检测。", 409);
++      const latest = this.admission.connection(id);
++      if (revisionOf(latest) !== revision) throw new HostError("读取期间连接配置已变化，请重新检测。", 409);
+       if (method === "connection.models") {
+-        const value = z.object({ ids: z.array(z.string()), source: z.string(), reasoningModels: nativeConnectionSchema.shape.reasoningModels }).parse(result);
++        const value = z.object({ ids: z.array(z.string()).max(2048), source: z.string(), reasoningModels: nativeConnectionSchema.shape.reasoningModels,
++          providerCatalog: providerModelCatalogSchema.nullish() }).parse(result);
+         if (value.reasoningModels?.some(model => model.providerID !== providerID)) throw new HostError("模型目录的供应商与本次选择不一致，未保存。", 502);
+-        const reasoningModels = [...(previous.reasoningModels ?? []).filter(model => model.providerID !== providerID), ...value.reasoningModels ?? []];
+-        this.updateConnection({ ...previous, models: providerID ? previous.models : value.ids, reasoningModels });
++        if (providerID && (!value.providerCatalog || value.providerCatalog.providerID !== providerID)) {
++          throw new HostError("供应商接口未返回本次选择的完整模型目录，未保存。", 502);
++        }
++        if (value.providerCatalog && (!providerID || workspaceFingerprint(value.ids) !== workspaceFingerprint(value.providerCatalog.models.map(model => model.id)))) {
++          throw new HostError("模型名称与供应商目录不一致，未保存。", 502);
++        }
++        const reasoningModels = [...(latest.reasoningModels ?? []).filter(model => model.providerID !== providerID), ...value.reasoningModels ?? []];
++        const providerModelCatalogs = value.providerCatalog
++          ? [...(latest.providerModelCatalogs ?? []).filter(catalog => catalog.providerID !== providerID), value.providerCatalog]
++          : latest.providerModelCatalogs;
++        this.updateConnection({ ...latest, models: providerID ? latest.models : value.ids, reasoningModels,
++          ...(providerModelCatalogs ? { providerModelCatalogs } : {}) });
+         return { models: value.ids, note: value.source };
+       }
+       const value = z.object({ message: z.string() }).parse(result);
+@@ -907,7 +927,7 @@
+     const revision = workspaceFingerprint({ previous: previous ?? null, roles });
+     const executionFields = ["kind", "transport", "apiKind", "baseURL", "keyEnvironment", "binaryPath", "configurationSource", "controlSocketPath", "claudeAccountID", "codexAccountID"];
+     if (changesSecret || (previous && executionFields.some(key => previous[key] !== connection[key]))) {
+-      for (const key of ["probeOK", "probeMessage", "probedAt", "executorVersion", "reasoningModels"]) delete connection[key];
++      for (const key of ["probeOK", "probeMessage", "probedAt", "executorVersion", "reasoningModels", "providerModelCatalogs"]) delete connection[key];
+     }
+     roles.forEach(role => validateRoleModel(role, connection));
+     if (roles.some(role => role.effort !== "default" || role.ccSwitchProviderID)) {
+--- before/apps/desktop-client/native/Sources/DravionDesktopHost/SystemHost.swift
++++ after/apps/desktop-client/native/Sources/DravionDesktopHost/SystemHost.swift
+@@ -172,9 +172,17 @@
+                 let temporaryHome = root.appendingPathComponent("fixture-home").resolvingSymlinksInPath().standardizedFileURL.path
+                 // Only an explicitly supplied temporary protocol fixture may serve metadata.
+                 // Real client probes, shared sockets and executables outside this fixture remain blocked.
+-                guard method == "system.connection.models", connection.kind == .codex, connection.connectorTransport != .codexDesktop,
+-                      connection.binaryPath.hasPrefix("/"), executable.hasPrefix(temporaryHome + "/"),
+-                      FileManager.default.isExecutableFile(atPath: executable) else {
++                let providerID = p["providerID"] as? String
++                let executableAllowed = connection.kind == .codex && connection.connectorTransport != .codexDesktop
++                    && connection.binaryPath.hasPrefix("/") && executable.hasPrefix(temporaryHome + "/")
++                    && FileManager.default.isExecutableFile(atPath: executable)
++                if let providerID {
++                    try modelSources.validateLocalProviderDiscovery(providerID: providerID, connection: connection)
++                    guard method == "system.connection.models",
++                          connection.kind != .codex || executableAllowed else {
++                        throw RelayError.invalid("隔离模型目录只读取本次临时供应商的本机接口和临时执行器。")
++                    }
++                } else if method != "system.connection.models" || !executableAllowed {
+                     throw RelayError.invalid("隔离系统能力进程只读取本次临时执行器的模型目录，不探测真实客户端。")
+                 }
+             }
+@@ -182,7 +190,8 @@
+             if method == "system.connection.probe" { return ["message": try await provider.probe(connection)] }
+             let providerID = p["providerID"] == nil ? nil : try DesktopProtocol.string(p, "providerID")
+             let models = try await provider.models(connection, providerID: providerID)
+-            return ["ids": models.ids, "source": models.source, "reasoningModels": try DesktopProtocol.encode(models.reasoningModels)]
++            return ["ids": models.ids, "source": models.source, "reasoningModels": try DesktopProtocol.encode(models.reasoningModels),
++                    "providerCatalog": try DesktopProtocol.encode(models.providerCatalog)]
+         case "system.agent.run":
+             let id = try DesktopProtocol.string(p, "attemptID")
+             guard !issued.contains(id) else { throw RelayError.invalid("此调用已发出，不能重复执行。") }
+--- before/apps/desktop-client/native/Sources/DravionDesktopHost/Commands.swift
++++ after/apps/desktop-client/native/Sources/DravionDesktopHost/Commands.swift
+@@ -89,7 +89,7 @@
+             guard let connection = store.state.connections.first(where: { $0.id == id }) else { throw RelayError.invalid("连接不存在。") }
+             let providerID = p["providerID"] == nil ? nil : try DesktopProtocol.string(p, "providerID")
+             let catalog = try await providers.models(connection, providerID: providerID)
+-            try store.updateReasoningModels(catalog.reasoningModels, for: connection, providerID: providerID)
++            try store.updateReasoningModels(catalog.reasoningModels, for: connection, providerID: providerID, providerCatalog: catalog.providerCatalog)
+             return ["models": catalog.ids, "note": catalog.source]
+         case "project.save": try store.saveProject(DesktopProtocol.decode(RelayProject.self, p), allowNoTests: true)
+         case "project.delete": try store.deleteProject(DesktopProtocol.string(p, "id"))
+--- before/apps/desktop-client/scripts/smoke-model-picker.mjs
++++ after/apps/desktop-client/scripts/smoke-model-picker.mjs
+@@ -6,15 +6,26 @@
+ 
+ export async function smokeModelPicker({ page, snapshot, until, output }) {
+   const initial = await snapshot();
+-  const home = await seedSources(initial);
++  const seeded = await seedSources(initial), { home } = seeded;
++  try {
+   const database = new DatabaseSync(join(home, ".cc-switch/cc-switch.db"));
+   try {
+     const template = database.prepare("SELECT settings_config FROM providers WHERE id = ?").get("first");
+     const config = JSON.parse(template.settings_config);
+     config.modelCatalog.models = Array.from({ length: 24 }, (_, index) => ({ model: `catalog-${String(index + 1).padStart(2, "0")}`,
+       displayName: `模型 ${String(index + 1).padStart(2, "0")}`, reasoningLevels: ["low", "high"] }));
++    config.auth.OPENAI_API_KEY = "fixture-not-a-real-credential-catalog";
++    config.config = config.config.replace(`${seeded.origin}/first/v1`, `${seeded.origin}/catalog/v1`);
++    seeded.directories.set("catalog", [...config.modelCatalog.models.map(model => ({ id: model.model, display_name: model.displayName })), { id: "shared" }]);
+     database.prepare("INSERT INTO providers VALUES (?, ?, ?, ?, ?, ?, 1)")
+       .run("catalog", "codex", "完整模型目录", JSON.stringify(config), 0, 2);
++    const empty = JSON.parse(template.settings_config);
++    empty.auth.OPENAI_API_KEY = "fixture-not-a-real-credential-empty";
++    empty.config = empty.config.replace('model = "shared"\n', "").replace(`${seeded.origin}/first/v1`, `${seeded.origin}/empty/v1`);
++    delete empty.modelCatalog;
++    seeded.directories.set("empty", [{ id: "provider-only-model", display_name: "接口返回的模型" }]);
++    database.prepare("INSERT INTO providers VALUES (?, ?, ?, ?, ?, ?, 1)")
++      .run("empty", "codex", "未预填模型的供应商", JSON.stringify(empty), 0, 3);
+   } finally { database.close(); }
+   const command = (method, params) => page.evaluate(async ({ method, params }) => {
+     const response = await fetch("/api/dravion/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method, params }) });
+@@ -41,13 +52,15 @@
+     elif method == 'initialized':
+         continue
+     elif method == 'model/list':
+-        result = {'data': [{'id': 'shared', 'model': 'shared', 'supportedReasoningEfforts': [{'reasoningEffort': value} for value in ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']]}], 'nextCursor': None}
++        models = [{'id': 'shared', 'model': 'shared', 'supportedReasoningEfforts': [{'reasoningEffort': value} for value in ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']]}]
++        models += [{'model': 'catalog-%02d' % i, 'supportedReasoningEfforts': [{'reasoningEffort': value} for value in ['low', 'high']]} for i in range(1, 25)]
++        result = {'data': models, 'nextCursor': None}
+     else:
+         raise RuntimeError('A metadata refresh must not execute a model: ' + str(method))
+     print(json.dumps({'id': request['id'], 'result': result}), flush=True)
+ `, { mode: 0o700 });
+   await command("connection.save", { connection: { ...codex, binaryPath: nativeFixture, transport: "cli" } });
+-  await command("connection.save", { connection: { ...codex, id: "codex-extra", name: "Codex 备用连接", hasSecret: false } });
++  await command("connection.save", { connection: { ...codex, id: "codex-extra", name: "Codex 备用连接", binaryPath: nativeFixture, transport: "cli", hasSecret: false } });
+   const role = initial.state.roles.find(role => role.personalAssistant);
+   assert.ok(role);
+   await command("role.patch", { id: role.id, patch: { connectionID: "codex", ccSwitchProviderID: "first", model: "shared", effort: "high" } });
+@@ -62,7 +75,10 @@
+   const sources = page.locator("[data-model-sources]");
+   const search = sources.getByLabel("搜索供应商或模型", { exact: true });
+   const apply = sources.getByRole("button", { name: "应用选择", exact: true });
+-  const open = async () => { await model.click(); await sources.waitFor(); await picker.locator("[data-usage-menu]").waitFor(); };
++  const open = async ({ checkUsage = true } = {}) => {
++    await model.click(); await sources.waitFor();
++    if (checkUsage) await picker.locator("[data-usage-menu]").waitFor();
++  };
+   const metrics = [];
+   const effort = page.getByRole("button", { name: "选择思考等级", exact: true });
+   const effortPanel = page.getByRole("dialog", { name: "思考等级", exact: true });
+@@ -126,7 +142,9 @@
+   };
+   const catalog = sources.getByRole("button", { name: "完整模型目录", exact: false });
+   await page.setViewportSize({ width: 1440, height: 960 });
+-  await open(); await catalog.click(); await measure("light-expanded");
++  await open(); await catalog.click();
++  await until(() => catalog.innerText(), value => value.includes("25"), "完整供应商分页目录");
++  await measure("light-expanded");
+   const list = sources.locator(".dv-source-groups");
+   await list.hover(); await page.mouse.wheel(0, 2200);
+   await until(() => list.evaluate(node => node.scrollTop), value => value > 500, "长列表滚动");
+@@ -167,6 +185,34 @@
+     const selected = state.state.roles.find(item => item.id === role.id);
+     return selected?.connectionID === "codex-extra" && selected.model === "catalog-06" && selected.effort === "low";
+   }, "连接、模型与等级一起保存");
++  await open({ checkUsage: false }); await search.fill("");
++  const emptyProvider = sources.getByRole("button", { name: "未预填模型的供应商", exact: false });
++  assert.match(await emptyProvider.innerText(), /未读取/);
++  await emptyProvider.click();
++  const remote = sources.locator('[data-source-provider="empty"][data-source-model="provider-only-model"]');
++  await remote.waitFor();
++  assert.match(await emptyProvider.innerText(), /1/);
++  const modelsBounds = await sources.locator(".dv-source-groups").boundingBox();
++  await until(() => remote.boundingBox(), bounds => bounds && bounds.y >= modelsBounds.y && bounds.y + bounds.height <= modelsBounds.y + modelsBounds.height + 1,
++    "接口新增模型完整显示");
++  await page.screenshot({ path: join(output, "supplier-api-dark.png"), animations: "disabled" });
++  await remote.click();
++  await sources.getByLabel("思考等级", { exact: true }).selectOption("default");
++  await apply.click();
++  await until(snapshot, state => {
++    const selected = state.state.roles.find(item => item.id === role.id);
++    return selected?.ccSwitchProviderID === "empty" && selected.model === "provider-only-model" && selected.effort === "default";
++  }, "供应商接口新增模型保存");
++  const requestsBeforeReload = seeded.requests.length;
++  await page.reload(); await open({ checkUsage: false });
++  assert.equal(await remote.getAttribute("aria-pressed"), "true");
++  assert.equal(seeded.requests.length, requestsBeforeReload);
++  await page.keyboard.press("Escape");
++  await page.getByRole("button", { name: "应用设置", exact: true }).click();
++  await page.getByRole("radio", { name: "浅色", exact: true }).click(); await page.keyboard.press("Escape");
++  await page.setViewportSize({ width: 1440, height: 960 });
++  await open({ checkUsage: false }); await page.screenshot({ path: join(output, "supplier-api-light.png"), animations: "disabled" });
++  await page.keyboard.press("Escape");
+   const db = new DatabaseSync(join(home, ".cc-switch/cc-switch.db"), { readOnly: true });
+   try { assert.equal(db.prepare("SELECT id FROM providers WHERE app_type = ? AND is_current = ?").get("codex", 1).id, "first"); }
+   finally { db.close(); }
+@@ -178,5 +224,12 @@
+     "empty search results cannot apply; Escape clears search before closing", "light/dark and 900×640 windows retain usable model and effort controls",
+     "connection dropdown, model and effort apply together", "CCS global selection remains unchanged"];
+   await writeFile(join(output, "model-picker-checks.json"), JSON.stringify({ result: "passed", fixture: true, syntheticUsage: true, usedRealModel: false, metrics, checks }, null, 2) + "\n");
++  assert.ok(seeded.requests.length > 0 && seeded.requests.every(request => request.method === "GET" && request.authorized));
++  assert.ok(seeded.requests.some(request => request.provider === "catalog" && request.cursor));
++  await writeFile(join(output, "supplier-api-requests.json"), JSON.stringify({ fixture: true, usedRealModel: false,
++    requests: seeded.requests, paginationRead: true, credentialsInEvidence: false }, null, 2) + "\n");
++  checks.push("supplier API discovery reads all pages with the selected credential");
++  checks.push("a supplier with no configured model discovers an API model and preserves its selection after reload");
+   return checks;
++  } finally { await seeded.close(); }
+ }
+--- before/apps/desktop-client/scripts/smoke-composer-controls.mjs
++++ after/apps/desktop-client/scripts/smoke-composer-controls.mjs
+@@ -2,6 +2,7 @@
+ import { mkdir, writeFile } from "node:fs/promises";
+ import { join } from "node:path";
+ import { DatabaseSync } from "node:sqlite";
++import { createServer } from "node:http";
+ 
+ const MAX_REDUCED_MOTION_SECONDS = 0.00001;
+ 
+@@ -9,19 +10,42 @@
+   assert.equal(initial.fixture, true);
+   const home = join(initial.dataRoot, "fixture-home");
+   await mkdir(join(home, ".cc-switch"), { recursive: true });
++  const directories = new Map([
++    ["first", [{ id: "shared", display_name: "Shared Model" }, { id: "remote-only", display_name: "供应商新增模型" }]],
++    ["second", [{ id: "shared", display_name: "Shared Model" }, { id: "second-only", display_name: "第二供应商模型" }]],
++    ["claude-fixture", [{ id: "claude-opus-5-5" }, { id: "claude-sonnet-5-5" }, { id: "claude-haiku-5-5" }]],
++  ]);
++  const requests = [];
++  const server = createServer((request, response) => {
++    const url = new URL(request.url, "http://127.0.0.1"), provider = url.pathname.match(/^\/([^/]+)\/v1\/models$/)?.[1];
++    const authorized = request.headers.authorization === `Bearer fixture-not-a-real-credential-${provider}`;
++    requests.push({ method: request.method, path: url.pathname, provider, authorized, cursor: url.searchParams.get("after_id") });
++    response.setHeader("Content-Type", "application/json");
++    if (request.method !== "GET" || !provider || !directories.has(provider)) { response.writeHead(404); response.end("{}"); return; }
++    if (!authorized) { response.writeHead(401); response.end("{}"); return; }
++    const models = directories.get(provider), cursor = url.searchParams.get("after_id");
++    const start = cursor ? models.findIndex(model => model.id === cursor) + 1 : 0;
++    if (cursor && start === 0) { response.writeHead(400); response.end("{}"); return; }
++    const data = models.slice(start, start + 12), has_more = start + data.length < models.length;
++    response.end(JSON.stringify({ data, has_more, ...(has_more ? { last_id: data.at(-1).id } : {}) }));
++  });
++  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
++  const origin = `http://127.0.0.1:${server.address().port}`;
++  const close = async () => { await new Promise((resolve, reject) => { server.close(error => error ? reject(error) : resolve()); server.closeAllConnections(); }); };
++  try {
+   const database = new DatabaseSync(join(home, ".cc-switch/cc-switch.db"));
+   try {
+     database.exec("CREATE TABLE providers (id TEXT, app_type TEXT, name TEXT, settings_config TEXT, is_current INTEGER, sort_index INTEGER, created_at INTEGER)");
+     const insert = database.prepare("INSERT INTO providers VALUES (?, ?, ?, ?, ?, ?, 1)");
+     for (const [id, name, levels, current] of [["first", "默认供应商", ["low", "high"], 1], ["second", "研究供应商", ["ultra"], 0]]) {
+       insert.run(id, "codex", name, JSON.stringify({
+-        auth: { OPENAI_API_KEY: "fixture-not-a-real-credential" },
+-        config: 'model = "shared"\nmodel_provider = "fixture"\n[model_providers.fixture]\nbase_url = "https://example.invalid"\nwire_api = "responses"\n',
++        auth: { OPENAI_API_KEY: `fixture-not-a-real-credential-${id}` },
++        config: `model = "shared"\nmodel_provider = "fixture"\n[model_providers.fixture]\nbase_url = "${origin}/${id}/v1"\nwire_api = "responses"\n`,
+         modelCatalog: { models: [{ model: "shared", displayName: "Shared Model", reasoningLevels: levels }] },
+       }), current, current ? 0 : 1);
+     }
+     insert.run("claude-fixture", "claude", "Claude 工作供应商", JSON.stringify({
+-      env: { ANTHROPIC_BASE_URL: "https://example.invalid", ANTHROPIC_AUTH_TOKEN: "fixture-not-a-real-credential", ANTHROPIC_MODEL: "claude-opus-5-5" },
++      env: { ANTHROPIC_BASE_URL: `${origin}/claude-fixture/v1`, ANTHROPIC_AUTH_TOKEN: "fixture-not-a-real-credential-claude-fixture", ANTHROPIC_MODEL: "claude-opus-5-5" },
+       modelCatalog: { models: [{ model: "claude-opus-5-5", reasoningLevels: ["high", "max"] }] },
+     }), 1, 0);
+   } finally { database.close(); }
+@@ -32,12 +56,27 @@
+   await writeFile(join(home, ".dsh/profiles/desktop/cordis.patch.yml"),
+     "- id: llm-pi-ai\n  config:\n    providers:\n      desktop-only:\n        models:\n          - id: deepseek-v4-pro\n            name: DeepSeek V4 Pro\n          - id: deepseek-v4-flash\n            name: DeepSeek V4 Flash\n");
+   await writeFile(join(home, "workbuddy-product.json"), JSON.stringify({ agents: [{ name: "cli", models: ["deepseek-flash", "auto"] }] }));
+-  return home;
++  const nativePath = join(home, "source-codex.py");
++  await writeFile(nativePath, `#!/usr/bin/env python3
++import json, sys
++levels = ['ultra'] if '/second/v1' in ' '.join(sys.argv) else ['low', 'high']
++for line in sys.stdin:
++    request = json.loads(line)
++    method = request.get('method')
++    if method == 'initialize': result = {}
++    elif method == 'initialized': continue
++    elif method == 'model/list': result = {'data': [{'model': 'shared', 'supportedReasoningEfforts': [{'reasoningEffort': value} for value in levels]}], 'nextCursor': None}
++    else: raise RuntimeError('Metadata fixture cannot execute models')
++    print(json.dumps({'id': request['id'], 'result': result}), flush=True)
++`, { mode: 0o700 });
++  return { home, origin, nativePath, directories, requests, close };
++  } catch (error) { await close(); throw error; }
+ }
+ 
+ export async function smokeComposerControls({ page, snapshot, until, output }) {
+   const initial = await snapshot();
+-  const home = await seedSources(initial);
++  const seeded = await seedSources(initial), { home } = seeded;
++  try {
+   const checks = [];
+   const modelRows = [];
+   const command = (method, params) => page.evaluate(async ({ method, params }) => {
+@@ -48,6 +87,8 @@
+   }, { method, params });
+   const privateRole = initial.state.roles.find(role => role.personalAssistant);
+   assert.ok(privateRole);
++  const codex = initial.state.connections.find(connection => connection.id === "codex"); assert.ok(codex);
++  await command("connection.save", { connection: { ...codex, binaryPath: seeded.nativePath, transport: "cli" } });
+   await command("role.patch", { id: privateRole.id, patch: { connectionID: "codex", ccSwitchProviderID: null, model: "shared", effort: "default" } });
+   await command("assistant.settings", { employeeID: privateRole.id, projectID: initial.state.projects[0].id });
+   await until(snapshot, state => state.assistant.settings.employeeID === privateRole.id, "私人 Bot");
+@@ -191,4 +232,5 @@
+   checks.push("long DSH model names and unavailable reasons remain horizontal and readable in light, dark and narrow menus");
+   await writeFile(join(output, "composer-controls-checks.json"), JSON.stringify({ result: "passed", fixture: true, usedRealModel: false, geometry, modelRows, checks }, null, 2) + "\n");
+   return checks;
++  } finally { await seeded.close(); }
+ }
+--- before/third_party/openmausbot-ui/shared/wire.ts
++++ after/third_party/openmausbot-ui/shared/wire.ts
+@@ -65,7 +65,10 @@
+   note: string;
+   providerID?: string;
+   unavailableReason?: string;
+-  models: Array<{ id: string; label: string; levels: string[]; unavailableReason?: string }>;
++  catalogState?: "configured" | "fetched" | "stale";
++  catalogProviderID?: string;
++  apiModelCount?: number;
++  models: Array<{ id: string; label: string; levels: string[]; unavailableReason?: string; catalogOrigin?: "api" | "configured" }>;
+ }
+ 
+ /** Which cloud computer backs computer: "cloud"; absent means Boat. */
+--- before/apps/desktop-client/test/workspace-validation.test.ts
++++ after/apps/desktop-client/test/workspace-validation.test.ts
+@@ -6,6 +6,8 @@
+ import { skillsFixture } from "./workspace-skills.fixture";
+ 
+ const cleanup: (() => Promise<unknown>)[] = [];
++const providerDirectory = (providerID: string, ids = ["fixture"]) => ({ providerID, configurationID: "a".repeat(64),
++  fetchedAt: "2026-11-22T01:00:00Z", models: ids.map(id => ({ id, label: id })) });
+ afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+ const catalog = (levels = ["medium"], unavailableReason?: string): ConnectionModelSources[] => [{
+   connectionID: "model", groups: [{ id: "model", label: "合成模型", note: "合成客户端报告的原生等级。",
+@@ -24,7 +26,8 @@
+   const request = vi.fn(async (method: string, params?: Params) => {
+     if (method === "system.capabilities") return { checkpoints: false };
+     expect(method).toBe("system.connection.models");
+-    return { ids: ["fixture"], source: "synthetic native metadata", reasoningModels: [{ id: "fixture", levels: ["low", "medium", "high", "xhigh", "max", "ultra"],
++    return { ids: ["fixture"], source: "synthetic native metadata", ...(params?.providerID ? { providerCatalog: providerDirectory(String(params.providerID)) } : {}),
++      reasoningModels: [{ id: "fixture", levels: ["low", "medium", "high", "xhigh", "max", "ultra"],
+       ...(params?.providerID ? { providerID: params.providerID } : {}) }] };
+   });
+   const f = await fixture(systemPort(request));
+@@ -38,6 +41,7 @@
+     { id: "fixture", levels: ["low", "medium", "high", "xhigh", "max", "ultra"], providerID: "selected" },
+   ] });
+   expect(f.runtime.data.state().roles).toEqual(roles);
++  expect(f.runtime.data.state().connections[0]?.providerModelCatalogs).toEqual([providerDirectory("selected")]);
+   await f.runtime.request("connection.models", { id: "model" });
+   const saved = f.runtime.data.state().connections[0];
+   expect(saved?.reasoningModels).toHaveLength(3);
+@@ -46,6 +50,56 @@
+   await f.reopen();
+   expect(f.runtime.data.state().connections[0]).toEqual(saved);
+   expect(f.agent.calls).toHaveLength(0);
++});
++
++it.each(["claude-cli", "pi-agent"])("discovers and persists API model names for a selected %s supplier without changing defaults", async kind => {
++  const request = vi.fn(async (_method: string, params?: Params) => ({ ids: ["remote-only"], source: "supplier API", reasoningModels: [],
++    providerCatalog: providerDirectory(String(params?.providerID), ["remote-only"]) }));
++  const f = await fixture(systemPort(request));
++  f.runtime.data.database.atomic(() => f.runtime.data.updateState(state => ({ ...state,
++    connections: state.connections.map(connection => ({ ...connection, kind, configurationSource: "cc-switch-current", models: ["configured-default"] })) })));
++  await f.runtime.request("connection.models", { id: "model", providerID: "selected" });
++  expect(request).toHaveBeenCalledWith("system.connection.models", expect.objectContaining({ providerID: "selected" }));
++  expect(f.runtime.data.state().connections[0]).toMatchObject({ models: ["configured-default"],
++    providerModelCatalogs: [providerDirectory("selected", ["remote-only"])] });
++  expect(f.agent.calls).toHaveLength(0);
++});
++
++it("preserves successful supplier directories after a failed refresh and refuses to write metadata from settings", async () => {
++  let failed = false;
++  const f = await fixture(systemPort(async () => {
++    if (failed) throw new Error("HTTP 429");
++    return { ids: ["remote-only"], source: "supplier API", reasoningModels: [], providerCatalog: providerDirectory("selected", ["remote-only"]) };
++  }));
++  await f.runtime.request("connection.models", { id: "model", providerID: "selected" });
++  const before = f.runtime.data.state(); failed = true;
++  await expect(f.runtime.request("connection.models", { id: "model", providerID: "selected" })).rejects.toThrow("HTTP 429");
++  expect(f.runtime.data.state()).toEqual(before);
++  await expect(f.runtime.request("connection.save", { ...before.connections[0], providerModelCatalogs: [providerDirectory("forged")] }))
++    .rejects.toThrow("探测结果不能由设置请求覆盖");
++  expect(f.runtime.data.state()).toEqual(before);
++});
++
++it("merges simultaneous supplier discoveries without dropping another supplier's successful metadata", async () => {
++  const pending = new Map<string, (value: unknown) => void>();
++  const f = await fixture(systemPort(async (_method: string, params?: Params) => new Promise(resolve => { pending.set(String(params?.providerID), resolve); })));
++  const first = f.runtime.request("connection.models", { id: "model", providerID: "first" });
++  const second = f.runtime.request("connection.models", { id: "model", providerID: "second" });
++  await expect.poll(() => pending.size).toBe(2);
++  pending.get("first")!({ ids: ["first-only"], source: "API", reasoningModels: [], providerCatalog: providerDirectory("first", ["first-only"]) });
++  await first;
++  pending.get("second")!({ ids: ["second-only"], source: "API", reasoningModels: [], providerCatalog: providerDirectory("second", ["second-only"]) });
++  await second;
++  expect(f.runtime.data.state().connections[0]?.providerModelCatalogs?.map(value => value.providerID)).toEqual(["first", "second"]);
++});
++
++it("rejects supplier enumeration without an API directory or with mismatched names", async () => {
++  const f = await fixture(systemPort(async () => ({ ids: ["wrong-model"], source: "API", reasoningModels: [], providerCatalog: providerDirectory("selected") })));
++  const before = f.runtime.data.state();
++  await expect(f.runtime.request("connection.models", { id: "model", providerID: "selected" })).rejects.toThrow("模型名称与供应商目录不一致");
++  expect(f.runtime.data.state()).toEqual(before);
++  const missing = await fixture(systemPort(async () => ({ ids: ["fixture"], source: "native built-in metadata", reasoningModels: [] })));
++  await expect(missing.runtime.request("connection.models", { id: "model", providerID: "selected" })).rejects.toThrow("供应商接口未返回本次选择的完整模型目录");
+ });
+ 
+ it("rejects a native catalog belonging to another supplier without changing state", async () => {
+--- before/third_party/openmausbot-ui/src/components/ModelPicker.tsx
++++ after/third_party/openmausbot-ui/src/components/ModelPicker.tsx
+@@ -346,8 +346,9 @@
+     refreshingRef.current = true;
+     setLoadingInstances(true);
+     setSourceRefreshError(undefined);
++    const sourceName = instance.modelSources?.find(group => group.providerID === providerID)?.label ?? instance.displayName;
+     void refreshModelSourceCatalog(instance, providerID, refreshInstances)
+-      .catch(error => setSourceRefreshError(error instanceof Error ? error.message : String(error)))
++      .catch(error => setSourceRefreshError(`${sourceName}：${error instanceof Error ? error.message : String(error)}`))
+       .finally(() => {
+         refreshingRef.current = false;
+         setLoadingInstances(false);
+--- /dev/null
++++ after/platforms/desktop/Sources/RelayCore/ProviderModelDiscovery.swift
+@@ -0,0 +1,171 @@
++import Foundation
++import CoreFoundation
++
++public struct RelayProviderModelInfo: Codable, Equatable, Sendable {
++    public var id: String
++    public var label: String
++    public init(id: String, label: String) { self.id = id; self.label = label }
++}
++
++/// Safe metadata only. The identity invalidates results when the supplier's configuration changes.
++public struct RelayProviderModelCatalog: Codable, Equatable, Sendable {
++    public var providerID: String
++    public var configurationID: String
++    public var models: [RelayProviderModelInfo]
++    public var fetchedAt: Date
++    public var reasoningIssue: String?
++
++    public init(providerID: String, configurationID: String, models: [RelayProviderModelInfo],
++                fetchedAt: Date = Date(), reasoningIssue: String? = nil) {
++        self.providerID = providerID; self.configurationID = configurationID; self.models = models
++        self.fetchedAt = fetchedAt; self.reasoningIssue = reasoningIssue
++    }
++
++    func validate() throws {
++        guard !providerID.isEmpty, providerID.utf8.count <= 512,
++              configurationID.range(of: #"^[a-f0-9]{64}$"#, options: .regularExpression) != nil,
++              models.count <= RelayProviderModelDiscovery.maximumModels,
++              Set(models.map(\.id)).count == models.count,
++              models.allSatisfy({ RelayProviderModelDiscovery.valid($0) }) else {
++            throw RelayError.configuration("供应商模型目录无效，请重新刷新。")
++        }
++    }
++}
++
++/// Reuses the API catalog boundary previously in RelayProviders. Endpoint conventions were checked
++/// against CC Switch model_fetch.rs (MIT, blob d06056a035a57955cf9790e9ab3fc86eb179ec9c).
++public struct RelayProviderModelDiscovery: Sendable {
++    static let maximumModels = 2048
++    static let maximumResponseBytes = 2 * 1024 * 1024
++    private static let maximumPages = 32
++    private static let requestTimeout: TimeInterval = 15
++    private static let totalTimeout: TimeInterval = 30
++    private static let maximumCredentialBytes = 8192
++    private let session: URLSession
++
++    public init(session: URLSession = URLSession(configuration: .ephemeral)) { self.session = session }
++
++    struct Endpoint: Equatable {
++        var url: URL
++        var anthropic: Bool
++    }
++
++    static func endpoints(baseURL: String, apiKind: RelayAPIKind) throws -> [Endpoint] {
++        let base = try RelayEndpoints.validate(baseURL)
++        let version = base.lastPathComponent.range(of: #"^v[0-9]+$"#, options: .regularExpression) != nil
++        var result = [Endpoint(url: base.appendingPathComponent(version ? "models" : "v1/models"), anthropic: apiKind == .anthropic)]
++        if version && base.lastPathComponent != "v1" {
++            result.append(.init(url: base.appendingPathComponent("v1/models"), anthropic: apiKind == .anthropic))
++        }
++        // Compatibility mounts serve Messages here but may expose model metadata at the same origin's root.
++        if apiKind == .anthropic {
++            let path = base.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
++            for suffix in ["api/anthropic", "apps/anthropic", "anthropic"] where path == suffix || path.hasSuffix("/" + suffix) {
++                var root = base
++                for _ in suffix.split(separator: "/") { root.deleteLastPathComponent() }
++                result += [.init(url: root.appendingPathComponent("v1/models"), anthropic: false),
++                           .init(url: root.appendingPathComponent("models"), anthropic: false)]
++                break
++            }
++        }
++        var seen = Set<URL>()
++        return result.filter { seen.insert($0.url).inserted }
++    }
++
++    public func models(baseURL: String, apiKind: RelayAPIKind, key: String?, bearer: Bool = false) async throws -> [RelayProviderModelInfo] {
++        if let key {
++            guard !key.isEmpty, key.utf8.count <= Self.maximumCredentialBytes,
++                  !key.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
++                throw RelayError.configuration("供应商 API 密钥格式无效，请检查所选配置。")
++            }
++        }
++        let candidates = try Self.endpoints(baseURL: baseURL, apiKind: apiKind)
++        let deadline = Date().addingTimeInterval(Self.totalTimeout)
++        for endpoint in candidates {
++            var result = [RelayProviderModelInfo](), ids = Set<String>(), cursors = Set<String>()
++            var cursor: String?
++            for page in 0..<Self.maximumPages {
++                try Task.checkCancellation()
++                var components = URLComponents(url: endpoint.url, resolvingAgainstBaseURL: false)!
++                var query = endpoint.anthropic ? [URLQueryItem(name: "limit", value: "1000")] : []
++                if let cursor { query.append(.init(name: "after_id", value: cursor)) }
++                if !query.isEmpty { components.queryItems = query }
++                var request = URLRequest(url: components.url!)
++                let remaining = deadline.timeIntervalSinceNow
++                guard remaining > 0 else { throw RelayError.executor("供应商模型目录读取超时，请重试。") }
++                request.timeoutInterval = min(Self.requestTimeout, remaining)
++                request.setValue("application/json", forHTTPHeaderField: "Accept")
++                request.setValue("Dravion", forHTTPHeaderField: "User-Agent")
++                request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
++                if endpoint.anthropic { request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version") }
++                if let key {
++                    if endpoint.anthropic && !bearer { request.setValue(key, forHTTPHeaderField: "x-api-key") }
++                    else { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
++                }
++                let data: Data, response: URLResponse
++                do { (data, response) = try await session.data(for: request, delegate: RelayModelCatalogRedirects()) }
++                catch let error as URLError {
++                    if error.code == .cancelled { throw CancellationError() }
++                    throw RelayError.executor("供应商模型接口连接失败（\(error.code.rawValue)），请检查网络后刷新。")
++                }
++                guard let http = response as? HTTPURLResponse else { throw RelayError.executor("供应商模型接口没有返回 HTTP 响应。") }
++                if page == 0 && [404, 405].contains(http.statusCode) { break }
++                guard (200..<300).contains(http.statusCode) else {
++                    throw RelayError.executor("供应商模型目录请求失败（HTTP \(http.statusCode)），未改用其他供应商。")
++                }
++                let parsed = try Self.parse(data)
++                if let key, parsed.models.contains(where: { $0.id.contains(key) || $0.label.contains(key) }) {
++                    throw RelayError.configuration("供应商模型目录包含凭据，未保存或显示。")
++                }
++                for model in parsed.models where ids.insert(model.id).inserted { result.append(model) }
++                guard result.count <= Self.maximumModels else { throw RelayError.configuration("供应商模型数量超过读取上限，未保存不完整目录。") }
++                guard let next = parsed.cursor else { return result.sorted { $0.id < $1.id } }
++                guard cursors.insert(next).inserted, next != cursor else {
++                    throw RelayError.configuration("供应商模型目录的分页游标重复，未保存不完整目录。")
++                }
++                cursor = next
++                guard page + 1 < Self.maximumPages else { throw RelayError.configuration("供应商模型目录分页超过读取上限，未保存不完整目录。") }
++            }
++        }
++        throw RelayError.executor("供应商未提供可读取的模型接口（HTTP 404／405）。当前仅有本地配置的模型，未将其当作完整目录。")
++    }
++
++    static func valid(_ model: RelayProviderModelInfo) -> Bool {
++        RelayCCSwitchConfiguration.validModelID(model.id) && !model.label.isEmpty && model.label.utf8.count <= 1024
++            && !model.label.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
++    }
++
++    static func parse(_ data: Data) throws -> (models: [RelayProviderModelInfo], cursor: String?) {
++        guard data.count <= maximumResponseBytes,
++              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
++              let rows = (object["data"] ?? object["models"]) as? [[String: Any]], rows.count <= maximumModels else {
++            throw RelayError.configuration("供应商模型目录格式无效或超过读取上限，未保存不完整目录。")
++        }
++        let models = try rows.map { row -> RelayProviderModelInfo in
++            let id = object["data"] == nil ? row["slug"] as? String ?? row["id"] as? String : row["id"] as? String
++            guard let id else { throw RelayError.configuration("供应商模型目录缺少模型 ID。") }
++            let name = row["display_name"] ?? row["displayName"] ?? id
++            guard let name = name as? String else { throw RelayError.configuration("供应商模型目录包含无效模型名称。") }
++            let value = RelayProviderModelInfo(id: id, label: name)
++            guard valid(value) else { throw RelayError.configuration("供应商模型目录包含无效模型 ID 或名称。") }
++            return value
++        }
++        if let more = object["has_more"] {
++            guard let more = more as? NSNumber, CFGetTypeID(more) == CFBooleanGetTypeID() else { throw RelayError.configuration("供应商模型目录包含无效分页状态。") }
++            if more.boolValue {
++                guard !models.isEmpty, let last = object["last_id"] as? String, RelayCCSwitchConfiguration.validModelID(last) else {
++                    throw RelayError.configuration("供应商模型目录缺少下一页游标，未保存不完整目录。")
++                }
++                return (models, last)
++            }
++        }
++        return (models, nil)
++    }
++}
++
++private final class RelayModelCatalogRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
++    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
++                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
++        completionHandler(nil)
++    }
++}
+--- /dev/null
++++ after/platforms/desktop/Tests/RelayCoreTests/ProviderModelDiscoveryTests.swift
+@@ -0,0 +1,175 @@
++import Foundation
++import SQLite3
++import Testing
++@testable import RelayCore
++
++extension ModelSourcesTests {
++    @Test func suppliersWithoutConfiguredModelsCanStillDiscoverTheirApiDirectory() throws {
++        let settings: [String: Any] = ["auth": ["OPENAI_API_KEY": "fixture-key"],
++            "config": "model_provider = \"fixture\"\n[model_providers.fixture]\nbase_url = \"https://fixture.invalid/v1\"\n"]
++        let json = String(decoding: try JSONSerialization.data(withJSONObject: settings), as: UTF8.self)
++        let profile = try RelayCCSwitchConfiguration.parse(providerID: "empty", providerName: "Empty", settingsConfig: json)
++        #expect(profile.models.isEmpty && profile.defaultModel.isEmpty)
++    }
++
++    @Test func reflectedCredentialsNeverEnterTheModelDirectory() async throws {
++        let session = ProviderModelsProtocol.session([.init(body: #"{"data":[{"id":"fixture-key"}]}"#)])
++        defer { session.invalidateAndCancel() }
++        await #expect(throws: Error.self) {
++            try await RelayProviderModelDiscovery(session: session).models(baseURL: "https://chosen.invalid", apiKind: .responses, key: "fixture-key")
++        }
++    }
++    @Test func providerEndpointPathsRespectVersionsAndCompatibilityMounts() throws {
++        #expect(try RelayProviderModelDiscovery.endpoints(baseURL: "https://fixture.invalid", apiKind: .responses).map { $0.url.path } == ["/v1/models"])
++        #expect(try RelayProviderModelDiscovery.endpoints(baseURL: "https://fixture.invalid/api/v1/", apiKind: .responses).map { $0.url.path } == ["/api/v1/models"])
++        #expect(try RelayProviderModelDiscovery.endpoints(baseURL: "https://fixture.invalid/api/anthropic", apiKind: .anthropic).map { $0.url.path }
++                == ["/api/anthropic/v1/models", "/v1/models", "/models"])
++        #expect(throws: Error.self) { try RelayProviderModelDiscovery.endpoints(baseURL: "https://fixture.invalid?key=unsafe", apiKind: .responses) }
++    }
++
++    @Test func providerPaginationReadsEveryPageAndUsesOnlyTheChosenCredential() async throws {
++        let session = ProviderModelsProtocol.session([
++            .init(body: #"{"data":[{"id":"remote-b","display_name":"远程 B"}],"has_more":true,"last_id":"remote-b"}"#),
++            .init(body: #"{"data":[{"id":"remote-a"},{"id":"remote-b"}],"has_more":false}"#),
++        ])
++        defer { session.invalidateAndCancel() }
++        let result = try await RelayProviderModelDiscovery(session: session).models(baseURL: "https://chosen.invalid", apiKind: .anthropic, key: "chosen-fixture-key")
++        #expect(result.map(\.id) == ["remote-a", "remote-b"])
++        #expect(result.last?.label == "远程 B")
++        let requests = ProviderModelsProtocol.requests
++        #expect(requests.count == 2)
++        #expect(requests.allSatisfy { $0.httpMethod == "GET" && $0.url?.host == "chosen.invalid" })
++        #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "x-api-key") == "chosen-fixture-key" && $0.value(forHTTPHeaderField: "Authorization") == nil })
++        #expect(requests.last?.url?.query?.contains("after_id=remote-b") == true)
++    }
++
++    @Test func compatibilityDiscoveryProbesOnlyMissingRoutesAtTheSameOrigin() async throws {
++        let session = ProviderModelsProtocol.session([.init(status: 404, body: ""), .init(body: #"{"data":[{"id":"discovered"}]}"#)])
++        defer { session.invalidateAndCancel() }
++        let result = try await RelayProviderModelDiscovery(session: session).models(baseURL: "https://chosen.invalid/anthropic", apiKind: .anthropic, key: "fixture-key")
++        #expect(result.map(\.id) == ["discovered"])
++        #expect(ProviderModelsProtocol.requests.map { $0.url?.path } == ["/anthropic/v1/models", "/v1/models"])
++        #expect(ProviderModelsProtocol.requests.allSatisfy { $0.url?.host == "chosen.invalid" })
++        #expect(ProviderModelsProtocol.requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key")
++    }
++
++    @Test(arguments: [401, 403, 429, 500, 302]) func providerRefusalsDoNotProbeAnotherRoute(status: Int) async throws {
++        let session = ProviderModelsProtocol.session([.init(status: status, body: ""), .init(body: #"{"data":[{"id":"must-not-be-used"}]}"#)])
++        defer { session.invalidateAndCancel() }
++        await #expect(throws: Error.self) {
++            try await RelayProviderModelDiscovery(session: session).models(baseURL: "https://chosen.invalid/anthropic", apiKind: .anthropic, key: "fixture-key")
++        }
++        #expect(ProviderModelsProtocol.requests.count == 1)
++    }
++
++    @Test(arguments: [#"{"data":[{"id":"valid"},{}]}"#, #"{"data":[{"id":"bad\u0000"}]}"#,
++                      #"{"data":[{"id":"valid"}],"has_more":true}"#, #"{"data":[],"has_more":true,"last_id":"empty"}"#,
++                      #"{"data":{},"models":[]}"#, #"{"data":[],"has_more":1}"#,
++                      #"{"data":[{"id":"valid","display_name":42}]}"#, "<html>unavailable</html>"])
++    func invalidProviderDirectoriesNeverBecomePartialSuccess(body: String) throws {
++        #expect(throws: Error.self) { try RelayProviderModelDiscovery.parse(Data(body.utf8)) }
++    }
++
++    @Test func piCurrentAndPinnedSourcesShareTheSameDiscoveredModelNames() throws {
++        let fixture = try ModelSourceFixture(); defer { fixture.remove() }
++        var connection = RelayConnection(id: "pi", name: "Pi", kind: .piAgent)
++        let profile = try RelayCCSwitchConfiguration.currentCodex(at: fixture.database)
++        connection.providerModelCatalogs = [.init(providerID: profile.providerID, configurationID: profile.configurationID,
++            models: [.init(id: "remote-only", label: "Remote")])]
++        let groups = fixture.sources.catalog(for: connection).groups
++        let dynamic = try #require(groups.first { $0.id == "pi-current" })
++        let pinned = try #require(groups.first { $0.providerID == profile.providerID })
++        #expect(dynamic.models == pinned.models && dynamic.models.map(\.id) == ["remote-only", "shared"])
++        #expect(dynamic.catalogProviderID == profile.providerID && dynamic.providerID == nil)
++        #expect(dynamic.models.first?.levels == [])
++    }
++
++    @Test func repeatedPaginationAndOversizedListsAreRejected() async throws {
++        let page = #"{"data":[{"id":"model"}],"has_more":true,"last_id":"model"}"#
++        let session = ProviderModelsProtocol.session([.init(body: page), .init(body: page)])
++        defer { session.invalidateAndCancel() }
++        await #expect(throws: Error.self) {
++            try await RelayProviderModelDiscovery(session: session).models(baseURL: "https://chosen.invalid", apiKind: .responses, key: "fixture-key")
++        }
++        #expect(ProviderModelsProtocol.requests.count == 2)
++        let rows = (0...2048).map { ["id": "model-\($0)"] }
++        let data = try JSONSerialization.data(withJSONObject: ["data": rows])
++        #expect(throws: Error.self) { try RelayProviderModelDiscovery.parse(data) }
++        #expect(throws: Error.self) { try RelayProviderModelDiscovery.parse(Data(repeating: 32, count: 2 * 1024 * 1024 + 1)) }
++    }
++
++    @Test func emptyApiDirectoryStaysEmptyWhileConfiguredModelsAreLabelledAndSettingsInvalidateIt() throws {
++        let fixture = try ModelSourceFixture(); defer { fixture.remove() }
++        let store = try fixture.store()
++        let connection = try #require(store.state.connections.first { $0.kind == .codex })
++        let profile = try RelayCCSwitchConfiguration.selected("second", app: "codex", at: fixture.database)
++        let empty = RelayProviderModelCatalog(providerID: "second", configurationID: profile.configurationID, models: [], fetchedAt: Date(timeIntervalSince1970: 1_795_305_600))
++        try store.updateReasoningModels([], for: connection, providerID: "second", providerCatalog: empty)
++        let saved = try #require(store.state.connections.first { $0.id == connection.id })
++        let group = try #require(fixture.sources.catalog(for: saved).groups.first { $0.providerID == "second" })
++        #expect(group.catalogState == "fetched" && group.apiModelCount == 0)
++        #expect(group.models.first?.id == "shared" && group.models.first?.catalogOrigin == "configured")
++        #expect(group.note.contains("接口返回 0 个模型"))
++        #expect(try fixture.store().state.connections.first { $0.id == connection.id }?.providerModelCatalogs == [empty])
++        var database: OpaquePointer?
++        try #require(sqlite3_open(fixture.database.path, &database) == SQLITE_OK)
++        defer { sqlite3_close(database) }
++        var statement: OpaquePointer?
++        try #require(sqlite3_prepare_v2(database, "UPDATE providers SET settings_config = settings_config || ? WHERE id = ?", -1, &statement, nil) == SQLITE_OK)
++        defer { sqlite3_finalize(statement) }
++        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
++        sqlite3_bind_text(statement, 1, " ", -1, transient); sqlite3_bind_text(statement, 2, "second", -1, transient)
++        try #require(sqlite3_step(statement) == SQLITE_DONE)
++        let stale = try #require(fixture.sources.catalog(for: saved).groups.first { $0.providerID == "second" })
++        #expect(stale.catalogState == "stale" && stale.models.map(\.id) == ["shared"])
++        #expect(stale.models.first?.levels == [])
++        #expect(throws: Error.self) { try store.updateReasoningModels([], for: saved, providerID: "second", providerCatalog: empty) }
++    }
++
++    @Test func nativeMetadataFailureKeepsTheApiDirectoryAndExposesNoInventedLevels() async throws {
++        let fixture = try ModelSourceFixture(); defer { fixture.remove() }
++        let store = try fixture.store()
++        var connection = try #require(store.state.connections.first { $0.kind == .codex })
++        connection.binaryPath = fixture.root.appendingPathComponent("missing-codex").path
++        try store.saveConnection(connection)
++        let session = ProviderModelsProtocol.session([.init(body: #"{"data":[{"id":"remote-only"}]}"#)])
++        defer { session.invalidateAndCancel() }
++        let result = try await RelayProviders(store: store, sidecars: fixture.root, modelDiscovery: .init(session: session)).models(connection, providerID: "second")
++        #expect(result.ids == ["remote-only"])
++        #expect(result.reasoningModels == [.init(id: "remote-only", levels: [], providerID: "second"), .init(id: "shared", levels: [], providerID: "second")])
++        #expect(result.providerCatalog?.reasoningIssue != nil)
++        try store.updateReasoningModels(result.reasoningModels, for: connection, providerID: "second", providerCatalog: result.providerCatalog)
++        let saved = try #require(store.state.connections.first { $0.id == connection.id })
++        let group = try #require(fixture.sources.catalog(for: saved).groups.first { $0.providerID == "second" })
++        #expect(group.models.first?.levels == [])
++        #expect(group.note.contains("思考等级未读取"))
++    }
++}
++
++/// Every request in this suite is intercepted. These tests cannot reach a real account.
++final class ProviderModelsProtocol: URLProtocol, @unchecked Sendable {
++    struct Reply { var status: Int = 200; var body: String }
++    private static let lock = NSLock()
++    nonisolated(unsafe) private static var replies: [Reply] = []
++    nonisolated(unsafe) private static var observed: [URLRequest] = []
++    static var requests: [URLRequest] { lock.withLock { observed } }
++    static func session(_ values: [Reply]) -> URLSession {
++        lock.withLock { replies = values; observed = [] }
++        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [ProviderModelsProtocol.self]
++        return URLSession(configuration: config)
++    }
++    override class func canInit(with request: URLRequest) -> Bool { true }
++    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
++    override func stopLoading() {}
++    override func startLoading() {
++        let reply = Self.lock.withLock { () -> Reply? in
++            Self.observed.append(request)
++            return Self.replies.isEmpty ? nil : Self.replies.removeFirst()
++        }
++        guard let reply, let url = request.url else { client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return }
++        let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
++        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
++        client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
++        client?.urlProtocolDidFinishLoading(self)
++    }
++}

@@ -1,0 +1,390 @@
+--- apps/desktop-client/host/workspace-claude-accounts.ts (任务修改前)
++++ apps/desktop-client/host/workspace-claude-accounts.ts
+@@ -10,7 +10,7 @@
+ import { canonicalClaudeDirectory, claudeLaunch, parseClaudeAuth, safeClaudeText, claudeDefaultModel, configDirectoryIdentity, type ClaudeProcess } from "./claude-launch";
+ import { WorkspaceDesktopData } from "./workspace-data";
+ import { HostError, type Params } from "./runtime";
+-import { claudeLoginLink } from "../shared/login-links";
++import { claudeLoginCode, claudeLoginLink } from "../shared/login-links";
+ import { detectLocalProxy } from "./local-proxy";
+ import { AnthropicRelay } from "./anthropic-relay";
+ import { LocalSignInStore, normaliseEndpoint } from "./local-signin";
+@@ -382,29 +382,37 @@
+       const action = method.endsWith("logout") ? "logout" : "login", controller = new AbortController();
+       const operation = { state: "running", action, at: this.stamp(), accountKey: claudeLeaseKey(account) } satisfies AuthOperation;
+       this.data.database.atomic(() => this.data.database.put("work:claude-auth", id, operation));
+-      let confirmed = false;
++      let confirmed = false, submittedCode: string | undefined;
+       const done = this.process({ ...launch, args: ["auth", action, ...(action === "login" ? ["--claudeai"] : [])],
+         signal: controller.signal, timeoutMs: action === "login" ? 300_000 : 15_000, maxBytes: 65536,
+-        // The browser flow ends with a one-time code the CLI reads from stdin; closing stdin here
+-        // would make the login impossible to finish.
+-        ...(action === "login" ? { onInput: (write: (text: string) => void) => { this.loginWriters.set(id, write); } } : {}),
++        // Keep stdin open for the CLI's manual callback when the browser's automatic callback is unavailable.
++        ...(action === "login" ? { onInput: (write: (text: string) => void) => {
++          this.loginWriters.set(id, text => { submittedCode = text.trim(); write(text); });
++        } } : {}),
+         onLine: line => {
+           const link = action === "login" ? claudeLoginLink(line) : undefined;
+           if (link && !controller.signal.aborted) { this.loginLinks.set(id, link); this.options.changed?.(); }
+         } }).then(async result => {
++        this.loginWriters.delete(id);
+         confirmed = true;
+-        if (result.code !== 0) throw new HostError("官方登录操作未成功结束，请重新检测。", 409);
++        if (result.code !== 0) throw new HostError(`官方认证失败（退出码 ${result.code}）：${result.stderr.trim() || result.stdout.trim() || "CLI 未提供错误详情。"}`, 409);
+         if (controller.signal.aborted) throw new ProcessError("登录检测已取消。", "cancelled");
+         confirmed = false;
+         const observed = await this.process({ ...launch, args: ["auth", "status", "--json"], signal: controller.signal, timeoutMs: 8000, maxBytes: 65536 });
+         confirmed = true;
+         if (controller.signal.aborted) throw new ProcessError("登录检测已取消。", "cancelled");
+-        this.observe(account, observed.stdout, observed.code, true);
++        const next = this.observe(account, observed.stdout, observed.code, true);
++        if (action === "login" && next.auth !== "observed") throw new HostError("官方 CLI 已结束授权，但所选账号目录仍未报告登录。请重新发起官方登录。", 409);
+       }).catch(error => {
+         confirmed ||= error instanceof ProcessError;
+         const current = this.get(id);
+-        this.saveObservation({ ...current, auth: "check_failed", lastError: { kind: "authentication", at: this.stamp(),
+-          message: error instanceof ProcessError && error.reason === "cancelled" ? "官方登录操作已取消，请重新检测身份。" : "官方登录操作未完成，请检查浏览器授权后重新检测。" } });
++        let message = error instanceof ProcessError && error.reason === "cancelled" ? "官方登录操作已取消，请重新检测身份。"
++          : error instanceof Error ? error.message : String(error);
++        for (const secret of submittedCode?.split("#") ?? []) message = message.replaceAll(secret, "[已隐藏授权码]");
++        message = safeClaudeText(message.replace(/https?:\/\/[^\s<>"']+/g, "[已隐藏链接]"));
++        const kind = error instanceof ProcessError && error.reason === "timeout" ? "timeout"
++          : error instanceof HostError && error.code === "CLAUDE_AUTH_CONFLICT" ? "configuration" : "authentication";
++        this.saveObservation({ ...current, auth: "check_failed", lastError: { kind, at: this.stamp(), message: message.slice(0, 2000) } });
+       }).finally(() => {
+         this.loginLinks.delete(id);
+         this.loginWriters.delete(id);
+@@ -421,15 +429,19 @@
+     if (method === "claude.account.loginCode") {
+       const input = z.object({ id: claudeAccountID,
+         code: z.string().trim().min(1).max(4096).refine(value => !/[\p{Cc}\p{Cf}]/u.test(value)) }).strict().parse(raw);
+-      const write = this.loginWriters.get(input.id);
+-      if (!write) throw new HostError("没有正在等待授权码的登录进程，请先发起官方登录。", 409);
+-      write(input.code + "\n");
++      const write = this.loginWriters.get(id), operation = this.operations.get(id);
++      if (!write || !operation || operation.controller.signal.aborted) throw new HostError("没有正在等待授权码的登录进程，请先发起官方登录。", 409);
++      const code = claudeLoginCode(input.code, this.loginLinks.get(id) ?? "");
++      if (!code) throw new HostError("授权码与本次登录不匹配，请从当前官方授权页面复制完整授权码（含 # 后的内容）。", 400);
++      write(code + "\n");
++      this.loginWriters.delete(id);
+       return { submitted: true };
+     }
+     if (method === "claude.account.cancelLogin") {
+       z.object({ id: claudeAccountID }).strict().parse(raw);
+       const operation = this.operations.get(id);
+       if (!operation) throw new HostError("登录进程状态未知，请先确认外部进程已结束。", 409);
++      this.loginWriters.delete(id);
+       operation.controller.abort(); await operation.done;
+       if (this.data.database.record("work:claude-auth", id)) throw new HostError("登录进程尚未确认结束，请核实外部进程。", 409);
+       return { stopped: true };
+
+--- apps/desktop-client/renderer/ClaudeAccountsPanel.test.tsx (任务修改前)
++++ apps/desktop-client/renderer/ClaudeAccountsPanel.test.tsx
+@@ -270,17 +270,18 @@
+   it("only offers the code box while a login is waiting, then submits it", async () => {
+     await render();
+     expect(container.querySelector('[name="loginCode"]')).toBeNull();
+-    current.claudeAccounts!.accounts[0] = { ...account(), login: "running", loginURL: "https://claude.com/cai/oauth/authorize?code=true" };
++    current.claudeAccounts!.accounts[0] = { ...account(), login: "running", loginURL: "https://claude.com/cai/oauth/authorize?code=true&response_type=code&code_challenge=fixture&state=fixture-state" };
+     await render();
+     const input = field<HTMLInputElement>("loginCode");
+     expect(input).toBeDefined();
+     expect(button("提交授权码").disabled).toBe(true);
+     await act(async () => {
+-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "CODE-123");
++      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "CODE-123#fixture-state");
+       input.dispatchEvent(new Event("input", { bubbles: true }));
+     });
+     await click(button("提交授权码"));
+-    expect(fixture.command).toHaveBeenLastCalledWith("claude.account.loginCode", { id: accountID, code: "CODE-123" });
++    expect(fixture.command).toHaveBeenLastCalledWith("claude.account.loginCode", { id: accountID, code: "CODE-123#fixture-state" });
++    expect(input.type).toBe("password"); expect(input.value).toBe("");
+   });
+ });
+ 
+@@ -320,13 +321,33 @@
+ 
+ describe("Claude login code clipboard", () => {
+   it("fills the code from the clipboard with one click", async () => {
+-    current.claudeAccounts!.accounts[0] = { ...account(), login: "running", loginURL: "https://claude.com/cai/oauth/authorize?code=true" };
+-    const read = vi.fn().mockResolvedValue("CODE-FROM-CLIPBOARD\n");
++    current.claudeAccounts!.accounts[0] = { ...account(), login: "running", loginURL: "https://claude.com/cai/oauth/authorize?code=true&response_type=code&code_challenge=fixture&state=fixture-state" };
++    const read = vi.fn().mockResolvedValue("CODE-FROM-CLIPBOARD#fixture-state\n");
+     vi.stubGlobal("dravionDesktop", { clipboard: read });
+     await render();
+     await click(button("从剪贴板填入"));
+-    expect((field<HTMLInputElement>("loginCode")).value).toBe("CODE-FROM-CLIPBOARD");
++    expect((field<HTMLInputElement>("loginCode")).value).toBe("CODE-FROM-CLIPBOARD#fixture-state");
+     await click(button("提交授权码"));
+-    expect(fixture.command).toHaveBeenLastCalledWith("claude.account.loginCode", { id: accountID, code: "CODE-FROM-CLIPBOARD" });
+-  });
+-});
++    expect(fixture.command).toHaveBeenLastCalledWith("claude.account.loginCode", { id: accountID, code: "CODE-FROM-CLIPBOARD#fixture-state" });
++    expect(field<HTMLInputElement>("loginCode").value).toBe("");
++  });
++
++  it("reports an empty clipboard and keeps the manual paste input available", async () => {
++    current.claudeAccounts!.accounts[0] = { ...account(), login: "running", loginURL: "https://claude.com/cai/oauth/authorize?code=true&response_type=code&code_challenge=fixture&state=fixture-state" };
++    vi.stubGlobal("dravionDesktop", { clipboard: vi.fn().mockResolvedValue("") });
++    await render(); await click(button("从剪贴板填入"));
++    expect(container.querySelector('[role="alert"]')?.textContent).toContain("剪贴板没有授权码");
++    expect(field<HTMLInputElement>("loginCode").disabled).toBe(false);
++    expect(fixture.command).not.toHaveBeenCalled();
++  });
++
++  it("does not retain a pasted code when the login ends or restarts", async () => {
++    current.claudeAccounts!.accounts[0] = { ...account(), login: "running", loginURL: "https://claude.com/cai/oauth/authorize?code=true&response_type=code&code_challenge=fixture&state=fixture-state" };
++    vi.stubGlobal("dravionDesktop", { clipboard: vi.fn().mockResolvedValue("CODE-FROM-CLIPBOARD#fixture-state") });
++    await render(); await click(button("从剪贴板填入"));
++    current.claudeAccounts!.accounts[0] = { ...account(), login: "idle" }; await render();
++    expect(container.querySelector('[name="loginCode"]')).toBeNull();
++    current.claudeAccounts!.accounts[0] = { ...account(), login: "running", loginURL: "https://claude.com/cai/oauth/authorize?code=true&response_type=code&code_challenge=fixture&state=new-state" }; await render();
++    expect(field<HTMLInputElement>("loginCode").value).toBe("");
++  });
++});
+
+--- apps/desktop-client/renderer/ClaudeAccountsPanel.tsx (任务修改前)
++++ apps/desktop-client/renderer/ClaudeAccountsPanel.tsx
+@@ -1,4 +1,4 @@
+-import { useRef, useState } from "react";
++import { useEffect, useRef, useState } from "react";
+ import { Loader2, Plus } from "lucide-react";
+ import { claudeLoginLink } from "../shared/login-links";
+ import { createClaudeAccountSchema, claudeCareInputSchema, type ClaudeAccountsSnapshot } from "../shared/claude-accounts";
+@@ -11,11 +11,11 @@
+ type Account = ClaudeAccountsSnapshot["accounts"][number];
+ type Plan = ClaudeAccountsSnapshot["plans"][number];
+ /** The official page offers a copy button; one click here fills the box without retyping. */
+-async function readLoginCode(apply: (code: string) => void): Promise<void> {
+-  try {
+-    const text = (await window.dravionDesktop?.clipboard?.() ?? await navigator.clipboard.readText()).trim();
+-    if (text) apply(text.slice(0, 4096));
+-  } catch { /* clipboard unavailable: the user can still paste by hand */ }
++async function readLoginCode(): Promise<string> {
++  const text = (await window.dravionDesktop?.clipboard?.() ?? await navigator.clipboard.readText()).trim();
++  if (!text) throw new Error("剪贴板没有授权码，请先从当前官方页面复制。");
++  if (text.length > 4096) throw new Error("剪贴板内容过长，请只复制当前页面的完整授权码。");
++  return text;
+ }
+ 
+ const identityText = (account: Account) => account.localSignIn?.host ?? account.identityLabel
+@@ -51,7 +51,7 @@
+     {snapshot.fixture && <Notice>这是隔离预览，账号操作与模型运行均不可用。</Notice>}
+     {adding && !snapshot.fixture && <AccountForm suggestedProxy={data.suggestedProxy} onSaved={(id, login) => {
+       setSelectedID(id); setAdding(false);
+-      void action.act(() => command(login ? "claude.account.login" : "claude.account.check", { id }), login ? "已启动官方授权，请在浏览器完成登录。" : "已检测账号，请核对身份。");
++      void action.act(() => command(login ? "claude.account.login" : "claude.account.check", { id }), login ? "已发起官方登录。" : "已检测账号，请核对身份。");
+     }} />}
+     {action.status}
+     {!data.accounts.length ? <Empty>还没有接入 Claude 账号。添加时可创建独立目录，或接入本机已有的登录目录。</Empty>
+@@ -136,6 +136,7 @@
+ function AccountDetail({ account, data, snapshot }: { account: Account; data: ClaudeAccountsSnapshot; snapshot: NativeSnapshot }) {  const action = useAction();
+   const [editing, setEditing] = useState(false);
+   const [loginCode, setLoginCode] = useState("");
++  useEffect(() => setLoginCode(""), [account.login, account.loginURL]);
+   const [confirmedStopped, setConfirmedStopped] = useState(false);
+   const connectionIDs = new Set(snapshot.state.connections.filter(connection => connection.claudeAccountID === account.id).map(connection => connection.id));
+   const roles = snapshot.state.roles.filter(role => connectionIDs.has(role.connectionID));
+@@ -187,7 +188,7 @@
+     </p>}
+     <div className="dv-actions">
+       {archived ? <button type="button" className={button} disabled={unavailable} onClick={() => run("claude.account.status", { status: "paused" }, "已恢复管理，新增调用仍暂停。")}>恢复管理</button> : <>
+-        <button type="button" className={button} disabled={unavailable} onClick={() => run("claude.account.login", {}, "已启动官方登录，请在官方流程完成授权；当前目标目录见上方。")}>官方登录</button>
++        <button type="button" className={button} disabled={unavailable} onClick={() => run("claude.account.login", {}, "已发起官方登录。")}>官方登录</button>
+         <button type="button" className={button} disabled={unavailable} onClick={() => run("claude.account.check", {}, "已完成登录检测，请核对身份与认证方式。")}>检测登录</button>
+         <button type="button" className={button} disabled={blocked || (account.status !== "enabled" && account.busy)}
+           onClick={() => run("claude.account.status", { status: account.status === "enabled" ? "paused" : "enabled" })}>{account.status === "enabled" ? "暂停新增调用" : "恢复新增调用"}</button>
+@@ -202,15 +203,17 @@
+       浏览器没有打开？<a className={button} href={account.loginURL} target="_blank" rel="noreferrer">打开 Claude 官方登录</a>
+       <small>登录链接仅在本次认证期间显示。</small>
+     </p>}
+-    {account.login === "running" && account.loginURL && <div className="dv-claude-login-code">
+-      <label>授权码<input name="loginCode" value={loginCode} onChange={event => setLoginCode(event.target.value)}
+-        placeholder="把浏览器页面显示的授权码粘贴到这里" spellCheck={false} maxLength={4096} /></label>
++    {account.login === "running" && account.loginURL && claudeLoginLink(account.loginURL) && <div className="dv-claude-login-code">
++      <label>授权码<input name="loginCode" type="password" autoComplete="off" disabled={blocked} value={loginCode} onChange={event => setLoginCode(event.target.value)}
++        placeholder="粘贴当前页面的完整授权码（含 # 后的内容）" spellCheck={false} maxLength={4096} /></label>
+       <div className="dv-claude-login-actions">
+-        <button type="button" className={button} disabled={blocked} onClick={() => void readLoginCode(setLoginCode)}>从剪贴板填入</button>
++        <button type="button" className={button} disabled={blocked} onClick={() => void action.act(async () => setLoginCode(await readLoginCode()), "已填入授权码，请提交。")}>从剪贴板填入</button>
+         <button type="button" className={button} disabled={blocked || !loginCode.trim()}
+-          onClick={() => run("claude.account.loginCode", { code: loginCode.trim() }, "已提交授权码，正在等待官方登录完成。")}>提交授权码</button>
++          onClick={() => void action.act(async () => {
++            await command("claude.account.loginCode", { id: account.id, code: loginCode.trim() }); setLoginCode("");
++          }, "授权码已提交。")}>提交授权码</button>
+       </div>
+-      <small>在浏览器完成授权后，页面会给出一次性授权码；点“从剪贴板填入”或直接粘贴，再提交，登录就会结束。</small>
++      <small>如果浏览器没有自动返回应用，请复制当前页面的完整授权码，填入后提交；登录结果以官方 CLI 检测为准。</small>
+     </div>}
+     {account.login === "unconfirmed" && <div className="dv-claude-recovery"><Notice>上一次认证操作是否结束尚未确认。核对上方目录对应的外部进程后，才能解除占用。</Notice>
+       <label><input type="checkbox" checked={confirmedStopped} onChange={event => setConfirmedStopped(event.target.checked)} />我已确认该目录的外部认证进程已结束</label>
+
+--- apps/desktop-client/shared/login-links.ts (任务修改前)
++++ apps/desktop-client/shared/login-links.ts
+@@ -36,3 +36,10 @@
+   }
+   return undefined;
+ }
++
++/** The CLI's manual callback returns code#state; a code from another login must never reach this process. */
++export function claudeLoginCode(text: string, authorizationURL: string): string | undefined {
++  const code = text.trim(), link = claudeLoginLink(authorizationURL);
++  if (!link || code.length > 4096 || !/^[A-Za-z0-9._~+/=-]+#[A-Za-z0-9._~+/=-]+$/.test(code)) return undefined;
++  return code.split("#")[1] === new URL(link).searchParams.get("state") ? code : undefined;
++}
+
+--- apps/desktop-client/test/claude-fixture.ts (任务修改前)
++++ apps/desktop-client/test/claude-fixture.ts
+@@ -49,7 +49,12 @@
+       if (!options.onInput) return ok();
+       options.onInput(text => this.loginCodes.push(text));
+       if (!this.loginPending) return ok();
+-      return new Promise<ProcessResult>(resolve => { this.loginDone = () => resolve(ok()); });
++      options.onLine?.("https://claude.com/cai/oauth/authorize?code=true&response_type=code&code_challenge=fixture&state=fixture-state", "stdout");
++      return new Promise<ProcessResult>((resolve, reject) => {
++        const cancel = () => { this.loginDone = undefined; reject(new ProcessError("Fixture login exit confirmed", "cancelled")); };
++        this.loginDone = () => { options.signal?.removeEventListener("abort", cancel); resolve(ok()); };
++        options.signal?.addEventListener("abort", cancel, { once: true });
++      });
+     }
+     if (command === "auth logout") { this.identities.set(directory, { loggedIn: false }); return ok(); }
+     if (!options.args.includes("--output-format")) throw new Error("Unexpected fixture CLI command: " + command);
+
+--- apps/desktop-client/test/claude-login-code.test.ts (任务修改前)
++++ apps/desktop-client/test/claude-login-code.test.ts
+@@ -1,5 +1,4 @@
+-import { expect, it } from "vitest";
+-import type { ClaudeAccount } from "../shared/claude-accounts";
++import { expect, it, vi } from "vitest";
+ import { claudeFixture } from "./claude-fixture";
+ 
+ it("hands the browser's one-time code to the running official login", async () => {
+@@ -7,9 +6,9 @@
+   f.cli.identity(account.configDir, "code-person");
+   f.cli.loginPending = true;
+   await f.runtime.request("claude.account.login", { id: account.id });
+-  await expect.poll(() => f.cli.loginCodes.length >= 0).toBe(true);
+-  await f.runtime.request("claude.account.loginCode", { id: account.id, code: "CODE-123" });
+-  expect(f.cli.loginCodes).toEqual(["CODE-123\n"]);
++  await expect.poll(() => f.runtime.claudeAccounts.snapshot()[0]?.loginURL).toContain("fixture-state");
++  await f.runtime.request("claude.account.loginCode", { id: account.id, code: "CODE-123#fixture-state" });
++  expect(f.cli.loginCodes).toEqual(["CODE-123#fixture-state\n"]);
+   f.cli.finishLogin();
+   await expect.poll(() => f.runtime.claudeAccounts.get(account.id).auth).toBe("observed");
+   await expect.poll(() => f.runtime.claudeAccounts.snapshot()[0]?.login).toBe("idle");
+@@ -30,3 +29,32 @@
+   await expect(f.runtime.request("claude.account.loginCode", { id: account.id, code: "LATE" }))
+     .rejects.toThrow("没有正在等待授权码的登录进程");
+ });
++
++it.each(["CODE-123", "CODE-123#previous-state", "CODE-123#fixture-state#extra"])("refuses incomplete or stale authorization without writing it: %s", async code => {
++  const f = await claudeFixture(), account = await f.account("匹配当前登录");
++  f.cli.loginPending = true;
++  await f.runtime.request("claude.account.login", { id: account.id });
++  await expect(f.runtime.request("claude.account.loginCode", { id: account.id, code })).rejects.toThrow("本次登录");
++  expect(f.cli.loginCodes).toHaveLength(0);
++  f.cli.finishLogin();
++});
++
++it("keeps the official failure reason, hides authorization data, and releases a confirmed failed process", async () => {
++  const f = await claudeFixture(), account = await f.account("认证错误");
++  vi.spyOn(f.runtime.claudeAccounts, "process").mockResolvedValueOnce({ code: 1, stdout: "", stderr:
++    "Login failed: OAuth access token has been revoked https://claude.com/cai/oauth/authorize?state=private-state Bearer private-token account@example.test" });
++  await f.runtime.request("claude.account.login", { id: account.id });
++  await expect.poll(() => f.runtime.claudeAccounts.snapshot()[0]?.login).toBe("idle");
++  const snapshot = f.runtime.claudeAccounts.snapshot()[0]!;
++  expect(snapshot).toMatchObject({ auth: "check_failed", busy: false, lastError: { kind: "authentication" } });
++  expect(snapshot.lastError?.message).toContain("OAuth access token has been revoked");
++  for (const secret of ["private-state", "private-token", "account@example.test"]) expect(JSON.stringify(snapshot)).not.toContain(secret);
++});
++
++it("does not report a zero-exit authorization as logged in when the selected directory remains signed out", async () => {
++  const f = await claudeFixture(), account = await f.account("空目录", undefined, false);
++  f.cli.identities.set(account.configDir, { loggedIn: false });
++  await f.runtime.request("claude.account.login", { id: account.id });
++  await expect.poll(() => f.runtime.claudeAccounts.snapshot()[0]?.login).toBe("idle");
++  expect(f.runtime.claudeAccounts.get(account.id)).toMatchObject({ auth: "check_failed", lastError: { message: expect.stringContaining("所选账号目录仍未报告登录") } });
++});
+
+--- apps/desktop-client/test/fixtures/claude-cli.mjs (任务修改前)
++++ apps/desktop-client/test/fixtures/claude-cli.mjs
+@@ -25,12 +25,33 @@
+   });
+   event("child-ready", { parentPID: process.ppid }); setInterval(() => {}, 1000);
+ } else if (args.join(" ") === "auth status --json") {
+-  row({ loggedIn: true, authMethod: "oauth", apiProvider: "firstParty", accountUuid: config.identity,
+-    email: config.identity + "@example.test", subscriptionType: "pro", configDirectory: config.reportedConfigDirectory ?? realpathSync(directory) });
++  const loggedIn = config.mode !== "manual-login" || config.loginCompleted === true;
++  row({ loggedIn, authMethod: loggedIn ? "oauth" : "none", apiProvider: "firstParty", ...(loggedIn ? { accountUuid: config.identity,
++    email: config.identity + "@example.test", subscriptionType: "pro" } : {}), configDirectory: config.reportedConfigDirectory ?? realpathSync(directory) });
+ } else if (args.join(" ") === "--version") {
+   process.stdout.write("2.1.1 (Claude Code)\n");
+ } else if (args.includes("--help")) {
+   process.stdout.write(config.help ?? "--safe-mode --tools --permission-prompts --strict-mcp-config --max-turns\n");
++} else if (args.join(" ") === "auth login --claudeai" && config.mode === "manual-login") {
++  const state = "fixture-state-" + config.identity;
++  process.stdout.write("If the browser did not open, visit: https://claude.com/cai/oauth/authorize?code=true&response_type=code&code_challenge=fixture&state=" + state + "\n");
++  process.stdout.write("Paste code here if prompted > ");
++  let input = "", completed = false;
++  process.stdin.setEncoding("utf8");
++  process.stdin.on("data", chunk => {
++    input += chunk;
++    if (!input.includes("\n")) return;
++    if (input.trim() !== "synthetic-auth-code#" + state) {
++      process.stderr.write("Login failed: authorization code rejected\n"); process.exit(1);
++    }
++    completed = true;
++    writeFileSync(join(directory, "fixture-settings.json"), JSON.stringify({ ...config, loginCompleted: true }));
++    event("login-code", { accepted: true });
++    process.stdout.write("Login successful.\n"); process.exit(0);
++  });
++  process.stdin.on("end", () => {
++    if (!completed) { process.stderr.write("Input ended before a code was pasted.\n"); process.exit(130); }
++  });
+ } else if (["auth login --claudeai", "auth logout"].includes(args.join(" "))) {
+   process.stdout.write("Synthetic auth process completed\n");
+ } else if (args.includes("--output-format")) {
+
+--- apps/desktop-client/test/workspace-claude-process.test.ts (任务修改前)
++++ apps/desktop-client/test/workspace-claude-process.test.ts
+@@ -96,6 +96,39 @@
+   expect(JSON.stringify(f.runtime.snapshot())).not.toContain(secret);
+ });
+ 
++it("finishes a manual authorization through the same real login process and rejects another account's code", async () => {
++  const f = await fixture(), account = await f.account("manual", "manual-login", false);
++  await f.runtime.request("claude.account.login", { id: account.id });
++  await expect.poll(() => f.runtime.claudeAccounts.snapshot()[0]?.loginURL).toContain("fixture-state-synthetic-manual");
++  const login = f.events().find(event => event.args?.join(" ") === "auth login --claudeai")!;
++  expect(exists(login.pid)).toBe(true);
++  expect(f.runtime.claudeAccounts.snapshot()[0]).toMatchObject({ login: "running", auth: "signed_out", busy: true });
++  await expect(f.runtime.request("claude.account.loginCode", { id: account.id, code: "synthetic-auth-code#another-login" }))
++    .rejects.toThrow("本次登录");
++  expect(f.events().filter(event => event.kind === "login-code")).toHaveLength(0);
++  await f.runtime.request("claude.account.loginCode", { id: account.id, code: "synthetic-auth-code#fixture-state-synthetic-manual" });
++  await expect.poll(() => f.runtime.claudeAccounts.snapshot()[0]?.login).toBe("idle");
++  expect(f.runtime.claudeAccounts.snapshot()[0]).toMatchObject({ auth: "observed", identitySource: "cli-id", busy: false });
++  expect(f.events().filter(event => event.kind === "login-code")).toHaveLength(1);
++  expect(exists(login.pid)).toBe(false);
++  expect(JSON.stringify(f.runtime.snapshot())).not.toContain("synthetic-auth-code");
++  await expect(f.runtime.request("claude.account.loginCode", { id: account.id, code: "synthetic-auth-code#fixture-state-synthetic-manual" }))
++    .rejects.toThrow("没有正在等待");
++});
++
++it("stops a manual login process before releasing its account and refuses a late authorization code", async () => {
++  const f = await fixture(), account = await f.account("cancel", "manual-login", false);
++  await f.runtime.request("claude.account.login", { id: account.id });
++  await expect.poll(() => f.runtime.claudeAccounts.snapshot()[0]?.loginURL).toContain("fixture-state-synthetic-cancel");
++  const login = f.events().find(event => event.args?.join(" ") === "auth login --claudeai")!;
++  await f.runtime.request("claude.account.cancelLogin", { id: account.id });
++  expect(exists(login.pid)).toBe(false);
++  expect(f.runtime.claudeAccounts.snapshot()[0]).toMatchObject({ login: "idle", busy: false, auth: "check_failed" });
++  await expect(f.runtime.request("claude.account.loginCode", { id: account.id, code: "synthetic-auth-code#fixture-state-synthetic-cancel" }))
++    .rejects.toThrow("没有正在等待");
++  expect(f.events().filter(event => event.kind === "login-code")).toHaveLength(0);
++});
++
+ it.skipIf(process.platform === "win32")("does not confirm cancellation until the delayed child and parent have really exited", async () => {
+   const f = await fixture(), account = await f.account("alpha", "delayed-group"); await f.role(account);
+   await f.send("delayed-stop");

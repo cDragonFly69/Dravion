@@ -1,0 +1,444 @@
+--- before/apps/desktop-client/electron/browser.ts
++++ apps/desktop-client/electron/browser.ts
+@@ -2,7 +2,8 @@
+ import { randomUUID } from "node:crypto";
+ import { z } from "zod";
+ import { startBrowserBridge, type BrowserBridge } from "./browser-bridge";
+-import { BROWSER_WORLD, browserAgentRequestSchema, browserOperationScript, browserToolMutates, browserURL, prepareBrowserScript, revokeBrowserScript, type BrowserToolCall } from "./browser-agent";
++import { browserAgentRequestSchema, browserOperationScript, browserToolMutates, browserURL, prepareBrowserScript, revokeBrowserScript, type BrowserToolCall } from "./browser-agent";
++import { executeBrowserScript } from "./browser-script";
+ 
+ export { browserURL } from "./browser-agent";
+ const MAX_TABS = 12;
+@@ -27,7 +28,10 @@
+ export class BrowserController {
+   private readonly tabs = new Map<string, WebContentsView>();
+   private readonly leases = new Map<string, Lease>();
++  private readonly revokedLeases = new Map<string, string>();
+   private readonly usedLeaseIDs = new Set<string>();
++  private readonly readyDocuments = new Set<number>();
++  private readonly documentLoads = new WeakMap<Electron.WebContents, AbortController>();
+   private active: string | undefined;
+   private bounds: Electron.Rectangle | undefined;
+   private obscured = false;
+@@ -151,19 +155,22 @@
+   }
+   private takeOver(message = "你已接管，已有页面授权已撤销；交回后仅新调用可连接。") {
+     this.interactionRevision += 1;
+-    if (this.busy) {
+-      const contents = this.current()?.webContents;
+-      if (contents && !contents.isDestroyed() && contents.isLoadingMainFrame()) contents.stop();
++    const contents = this.current()?.webContents;
++    if (contents && !contents.isDestroyed()) {
++      const loading = this.documentLoads.get(contents);
++      loading?.abort(new Error(message));
++      if ((this.busy || loading) && contents.isLoadingMainFrame()) contents.stop();
+     }
+     this.revoke(message);
+   }
+   private revoke(message: string) {
+     const generation = this.generation;
++    for (const id of this.leases.keys()) this.revokedLeases.set(id, message);
+     this.generation = randomUUID(); this.leases.clear(); this.control = false; this.status = message;
+     for (const view of this.tabs.values()) {
+       const contents = view.webContents;
+       if (!contents || contents.isDestroyed() || !contents.getURL()) continue;
+-      void contents.executeJavaScriptInIsolatedWorld(BROWSER_WORLD, [{ code: revokeBrowserScript(generation) }])
++      void executeBrowserScript(contents, revokeBrowserScript(generation))
+         .catch(error => { if (!this.closed && !contents.isDestroyed() && !contents.isLoadingMainFrame()) this.failed(new Error(`页面撤销脚本未完成：${String(error)}`)); });
+     }
+     this.notify();
+@@ -194,12 +201,22 @@
+     view.webContents.on("will-navigate", validateNavigation);
+     view.webContents.on("will-frame-navigate", event => validateNavigation(event, event.url));
+     view.webContents.on("will-redirect", validateNavigation);
+-    view.webContents.on("did-start-navigation", (_event, _url, _inPlace, mainFrame) => { if (mainFrame && this.active === id) this.revoke("页面已导航，旧授权与元素引用已撤销；下一轮可重新连接。"); });
+-    view.webContents.on("did-navigate-in-page", () => { if (this.active === id) this.revoke("页面地址已变化，旧授权与元素引用已撤销。"); });
++    const contentsID = view.webContents.id;
++    view.webContents.on("did-start-navigation", (_event, _url, inPlace, mainFrame) => {
++      if (!mainFrame) return;
++      if (!inPlace) this.readyDocuments.delete(contentsID);
++      if (this.active === id) this.revoke("页面已导航，旧授权与元素引用已撤销；下一轮可重新连接。");
++    });
++    view.webContents.on("did-navigate-in-page", (_event, _url, mainFrame) => { if (mainFrame && this.active === id) this.revoke("页面地址已变化，旧授权与元素引用已撤销。"); });
++    view.webContents.on("dom-ready", () => this.readyDocuments.add(contentsID));
+     view.webContents.on("before-input-event", () => { if (this.active === id) this.takeOver(); });
+     view.webContents.on("before-mouse-event", (_event, input) => { if (this.active === id && input.type !== "mouseMove" && input.type !== "mouseEnter" && input.type !== "mouseLeave") this.takeOver(); });
+-    view.webContents.on("render-process-gone", () => { if (this.active === id) this.takeOver("页面进程已退出，旧授权已撤销，请刷新重试。"); });
++    view.webContents.on("render-process-gone", () => {
++      this.readyDocuments.delete(contentsID);
++      if (this.active === id) this.takeOver("页面进程已退出，旧授权已撤销，请刷新重试。");
++    });
+     view.webContents.on("destroyed", () => {
++      this.readyDocuments.delete(contentsID);
+       this.tabs.delete(id);
+       if (this.active === id) { this.active = this.tabs.keys().next().value; this.takeOver("页面已卸载，旧授权已撤销。"); this.layout(); }
+     });
+@@ -207,7 +224,7 @@
+     view.webContents.on("did-stop-loading", () => this.notify());
+     view.webContents.on("did-navigate", () => this.notify());
+     view.webContents.on("page-title-updated", () => this.notify());
+-    view.webContents.on("did-fail-load", (_event, code, message, _url, mainFrame) => { if (mainFrame && code !== -3) this.failed(new Error(message)); });
++    view.webContents.on("did-fail-load", (_event, code, message, _url, mainFrame) => { if (mainFrame && code !== -3 && this.active === id) this.failed(new Error(message)); });
+     this.layout();
+   }
+ 
+@@ -215,6 +232,7 @@
+     const request = browserAgentRequestSchema.parse(input);
+     if (!this.script || this.closed) throw new Error("浏览器原生桥接尚未连接。");
+     if (request.operation === "release") {
++      this.revokedLeases.delete(request.leaseID);
+       const lease = this.leases.get(request.leaseID);
+       const released = this.leases.delete(request.leaseID);
+       if (lease?.reading && lease.generation === this.generation && lease.tabID === this.active) {
+@@ -222,10 +240,16 @@
+       } else if (this.activeLease === request.leaseID) this.revoke("原生调用已结束，页面操作已撤销。");
+       return { released };
+     }
+-    if (request.operation === "valid") return { valid: this.leaseValid(request.leaseID) };
++    if (request.operation === "valid") {
++      const valid = this.leaseValid(request.leaseID);
++      return { valid, ...(!valid ? { reason: this.revokedLeases.get(request.leaseID) ?? "页面授权不存在或已释放。" } : {}) };
++    }
+     if (request.operation === "acquire") {
+       const needsOpen = () => !this.pageVisible() || this.scope !== request.scope;
+-      const pageLoading = () => this.current()?.webContents.isLoadingMainFrame() === true;
++      const pageLoading = () => {
++        const contents = this.current()?.webContents;
++        return !!contents && contents.isLoadingMainFrame() && !this.readyDocuments.has(contents.id);
++      };
+       if (request.readURL && (needsOpen() || pageLoading())) {
+         if (needsOpen() && !this.window.isDestroyed() && !this.window.webContents.isDestroyed()) {
+           this.window.webContents.send("dravion:browser-open-request", { scope: request.scope, url: request.readURL });
+@@ -258,7 +282,7 @@
+         await this.waitForMainFrame(contents);
+         browserURL(contents.getURL());
+         const generation = this.generation;
+-        await contents.executeJavaScriptInIsolatedWorld(BROWSER_WORLD, [{ code: prepareBrowserScript(generation) }]);
++        await executeBrowserScript(contents, prepareBrowserScript(generation));
+         if (generation !== this.generation || interaction !== this.interactionRevision || tabID !== this.active || request.scope !== this.scope || !this.pageVisible()) throw new Error("页面授权期间已切换或被接管。");
+         const readOnly = request.readOnly || !!request.readURL;
+         this.leases.set(request.leaseID, { tabID, scope: request.scope, generation, readOnly, reading: !!request.readURL, previousTabID });
+@@ -304,6 +328,7 @@
+     if (browserToolMutates(call.tool) && (lease.readOnly || !this.control)) throw new Error(lease.readOnly ? "本轮只读，不能操作页面。" : "用户正在控制页面，请等待交给 Agent。");
+     if (call.tool === "video_frame" && !this.control && !lease.reading) throw new Error("读取视频画面前请先交给 Agent。");
+     await this.waitForMainFrame(contents);
++    this.requireLease(id);
+     browserURL(contents.getURL());
+     this.busy = true;
+     this.activeLease = id;
+@@ -324,9 +349,9 @@
+         content = [{ type: "image", mimeType: "image/png", data: data.toString("base64") }];
+       } else {
+         // Only this fixed native-owned script reads the public runtime fields. Its result is data in the isolated world.
+-        const pageArticle: unknown = call.tool === "article" ? await contents.executeJavaScript(this.articleScript!) : null;
++        const pageArticle: unknown = call.tool === "article" ? await contents.mainFrame.executeJavaScript(this.articleScript!) : null;
+         this.requireLease(id);
+-        const value: unknown = await contents.executeJavaScriptInIsolatedWorld(BROWSER_WORLD, [{ code: browserOperationScript(this.script!, call, lease.generation, pageArticle) }]);
++        const value: unknown = await executeBrowserScript(contents, browserOperationScript(this.script!, call, lease.generation, pageArticle));
+         if (call.tool === "video_frame") {
+           const point = z.object({ x: z.number().finite(), y: z.number().finite(), width: z.number().finite().positive(), height: z.number().finite().positive() }).strict();
+           const frame = z.object({ dataURL: z.string().startsWith("data:image/jpeg;base64,").optional(), rect: point.optional(),
+@@ -358,24 +383,53 @@
+   private failed(error: Error) { this.error = error.message; this.notify(); }
+   private async loadPage(view: WebContentsView, url: string) {
+     const contents = view.webContents;
+-    let timer: NodeJS.Timeout | undefined;
++    this.documentLoads.get(contents)?.abort(new Error("页面加载已被新的导航替代。"));
++    const loading = new AbortController(), interaction = this.interactionRevision;
++    this.documentLoads.set(contents, loading);
+     this.error = undefined;
+     try {
+-      await Promise.race([contents.loadURL(url), new Promise<never>((_resolve, reject) => {
+-        timer = setTimeout(() => {
++      // loadURL waits for every subresource; DOM readiness only describes the main
++      // document. Image/video tools still validate their own actual content later.
++      await new Promise<void>((resolve, reject) => {
++        let finished = false;
++        const finish = (error?: Error) => {
++          if (finished) return;
++          finished = true;
++          clearTimeout(timer);
++          contents.off("dom-ready", ready);
++          contents.off("destroyed", unavailable);
++          contents.off("render-process-gone", unavailable);
++          loading.signal.removeEventListener("abort", aborted);
++          if (error) reject(error); else resolve();
++        };
++        const ready = () => finish();
++        const unavailable = () => finish(new Error("页面已关闭或进程已退出，无法完成加载。"));
++        const aborted = () => finish(loading.signal.reason instanceof Error ? loading.signal.reason : new Error("页面加载已取消。"));
++        const timer = setTimeout(() => {
++          finish(new Error("页面主文档 10 秒内未就绪；请检查地址和网络后手动重试。"));
+           if (!contents.isDestroyed()) contents.stop();
+-          reject(new Error("页面 10 秒内未加载完成；请检查地址和网络后手动重试。"));
+         }, LOAD_TIMEOUT_MS);
+-      })]);
+-    } catch (error) { this.failed(error instanceof Error ? error : new Error(String(error))); throw error; }
+-    finally { clearTimeout(timer); }
++        contents.once("dom-ready", ready);
++        contents.once("destroyed", unavailable);
++        contents.once("render-process-gone", unavailable);
++        loading.signal.addEventListener("abort", aborted, { once: true });
++        void contents.loadURL(url).then(() => finish(), error => finish(error));
++      });
++    } catch (error) {
++      if (this.documentLoads.get(contents) === loading && this.current()?.webContents === contents && interaction === this.interactionRevision) {
++        this.failed(error instanceof Error ? error : new Error(String(error)));
++      }
++      throw error;
++    } finally {
++      if (this.documentLoads.get(contents) === loading) this.documentLoads.delete(contents);
++    }
+   }
+   private async waitForMainFrame(contents: Electron.WebContents) {
+     const deadline = Date.now() + 2_000;
+-    while (!contents.isDestroyed() && contents.isLoadingMainFrame() && Date.now() < deadline) {
++    while (!contents.isDestroyed() && !this.readyDocuments.has(contents.id) && Date.now() < deadline) {
+       await new Promise(resolve => setTimeout(resolve, 25));
+     }
+-    if (contents.isDestroyed() || contents.isLoadingMainFrame()) throw new Error("页面尚未就绪，请等加载完成。");
++    if (contents.isDestroyed() || !this.readyDocuments.has(contents.id)) throw new Error("页面主文档尚未就绪，请等加载完成。");
+   }
+   private layout() {
+     for (const [id, view] of this.tabs) { const shown = !this.obscured && !!this.bounds && this.bounds.width > 0 && this.bounds.height > 0 && id === this.active; view.setVisible(shown); if (shown) view.setBounds(this.bounds!); }
+--- /dev/null
++++ apps/desktop-client/electron/browser-script.ts
+@@ -0,0 +1,25 @@
++import type { WebContents } from "electron";
++import { z } from "zod";
++import { BROWSER_WORLD } from "./browser-agent";
++
++// The Page.getFrameTree/createIsolatedWorld/Runtime.evaluate sequence follows
++// packs/rea/upstream/scripts/lib/browser-runtime-world-e2e.mjs (MIT, 1173c0a9d).
++// WebContents.executeJavaScriptInIsolatedWorld waits for did-stop-loading, even
++// after DOM readiness. Use the owned page's debugger without opening a TCP port.
++export async function executeBrowserScript(contents: WebContents, expression: string): Promise<unknown> {
++  if (!contents.debugger.isAttached()) contents.debugger.attach("1.3");
++  const tree = z.object({ frameTree: z.object({ frame: z.object({ id: z.string().min(1) }) }) })
++    .parse(await contents.debugger.sendCommand("Page.getFrameTree"));
++  const world = z.object({ executionContextId: z.number().int().positive() })
++    .parse(await contents.debugger.sendCommand("Page.createIsolatedWorld", {
++      frameId: tree.frameTree.frame.id, worldName: `dravion-browser-${BROWSER_WORLD}`,
++    }));
++  const reply = z.object({
++    result: z.object({ value: z.unknown().optional() }),
++    exceptionDetails: z.object({ text: z.string(), exception: z.object({ description: z.string().optional() }).optional() }).optional(),
++  }).parse(await contents.debugger.sendCommand("Runtime.evaluate", {
++    contextId: world.executionContextId, expression, awaitPromise: true, returnByValue: true,
++  }));
++  if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
++  return reply.result.value;
++}
+--- before/apps/desktop-client/native/Sources/DravionDesktopHost/DesktopBrowser.swift
++++ apps/desktop-client/native/Sources/DravionDesktopHost/DesktopBrowser.swift
+@@ -5,7 +5,12 @@
+ /// RelayCore retains execution policy; Electron owns only the visible page and revocable DOM work.
+ @MainActor final class DesktopBrowser: RelayBrowserServing {
+     typealias Transport = @MainActor (URL, String, [String: Any]) async throws -> [String: Any]
+-    private struct Lease { let readOnly: Bool; let generation: UUID; let learning: RelaySourceLearning? }
++    private struct Lease {
++        let readOnly: Bool
++        let generation: UUID
++        let learning: RelaySourceLearning?
++        var revokedReason: String?
++    }
+     private let server = RelayBrowserHTTP()
+     private let transport: Transport?
+     private var session: URLSession?
+@@ -138,9 +143,14 @@
+     func handle(token: String, rpc: [String: Any]) async -> [String: Any]? {
+         guard pluginEnabled(), let lease = leases[token], lease.generation == generation else { return ["unauthorized": true] }
+         do {
++            if let reason = lease.revokedReason { return revoked(rpc, reason: reason) }
+             let validity = try await post(["operation": "valid", "leaseID": token])
+-            guard pluginEnabled(), validity["valid"] as? Bool == true, leases[token]?.generation == generation else {
+-                leases[token] = nil; return ["unauthorized": true]
++            guard pluginEnabled(), leases[token]?.generation == generation else { return ["unauthorized": true] }
++            if validity["valid"] as? Bool != true || leases[token]?.revokedReason != nil {
++                let detail = (validity["reason"] as? String).map { String($0.prefix(512)) }
++                let reason = leases[token]?.revokedReason ?? detail ?? "页面已切换、关闭或被接管。"
++                leases[token]?.revokedReason = reason
++                return revoked(rpc, reason: reason)
+             }
+             guard let method = rpc["method"] as? String else { return failure(rpc, -32600, "缺少方法。") }
+             guard rpc["id"] != nil else { return nil }
+@@ -164,7 +174,8 @@
+                     return ["jsonrpc": "2.0", "id": rpc["id"]!, "result": ["content": try learning.statusContent(), "isError": false]]
+                 }
+                 let reply = try await post(["operation": "perform", "leaseID": token, "call": ["tool": name, "arguments": args]])
+-                guard pluginEnabled(), lease.generation == generation, leases[token] != nil else { return ["unauthorized": true] }
++                guard pluginEnabled(), lease.generation == generation, let current = leases[token] else { return ["unauthorized": true] }
++                if let reason = current.revokedReason { return revoked(rpc, reason: reason) }
+                 let content: [[String: Any]]
+                 if tool == .image {
+                     guard reply["revoked"] as? Bool == false, let blocks = reply["content"] as? [[String: Any]], let raw = blocks.first?["text"] as? String else {
+@@ -220,6 +231,15 @@
+     private func failure(_ rpc: [String: Any], _ code: Int, _ message: String) -> [String: Any] {
+         ["jsonrpc": "2.0", "id": rpc["id"] ?? NSNull(), "error": ["code": code, "message": message]]
+     }
++
++    private func revoked(_ rpc: [String: Any], reason: String) -> [String: Any]? {
++        guard let id = rpc["id"] else { return nil }
++        let message = "页面授权已撤销：\(reason) 旧调用不能恢复，请在原会话发起下一轮。"
++        lastStatus = message
++        guard rpc["method"] as? String == "tools/call" else { return failure(rpc, -32000, message) }
++        return ["jsonrpc": "2.0", "id": id,
++            "result": ["content": [["type": "text", "text": message]], "isError": true]]
++    }
+ }
+ 
+ private final class DesktopBrowserHTTPDelegate: NSObject, URLSessionTaskDelegate {
+--- before/apps/desktop-client/native/Tests/DesktopHostTests/DesktopBrowserTests.swift
++++ apps/desktop-client/native/Tests/DesktopHostTests/DesktopBrowserTests.swift
+@@ -146,12 +146,52 @@
+         defer { browser.close() }; try connect(browser)
+         let access = try #require(await browser.acquire(request()))
+         valid = false
+-        #expect(await browser.handle(token: access.token, rpc: rpc("tools/list"))?["unauthorized"] as? Bool == true)
++        #expect(await browser.handle(token: access.token, rpc: rpc("tools/list"))?["error"] != nil)
+         valid = true
+-        #expect(await browser.handle(token: access.token, rpc: rpc("tools/list"))?["unauthorized"] as? Bool == true)
++        #expect(await browser.handle(token: access.token, rpc: rpc("tools/list"))?["error"] != nil)
+         let next = try #require(await browser.acquire(request()))
+         browser.close(); try connect(browser)
+         #expect(await browser.handle(token: next.token, rpc: rpc("tools/list"))?["unauthorized"] as? Bool == true)
++    }
++    @Test func pageRevocationReturnsAnActionableMCPErrorWithoutRevivingCredentials() async throws {
++        var valid = true, operations = 0
++        let browser = DesktopBrowser { _, _, params in
++            switch params["operation"] as? String {
++            case "acquire": return ["available": true, "readOnly": false]
++            case "perform": operations += 1; return ["content": [["type": "text", "text": "fixture"]], "revoked": false]
++            default: return ["valid": valid, "reason": "你已接管，已有页面授权已撤销。"]
++            }
++        }
++        defer { browser.close() }; try connect(browser)
++        let access = try #require(await browser.acquire(request()))
++        let config = URLSessionConfiguration.ephemeral
++        config.connectionProxyDictionary = [:]
++        let client = URLSession(configuration: config)
++        defer { client.invalidateAndCancel() }
++        func send(_ token: String) async throws -> (Int, Data) {
++            var message = URLRequest(url: try #require(URL(string: access.endpoint)))
++            message.httpMethod = "POST"
++            message.timeoutInterval = 3
++            message.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
++            message.setValue("application/json", forHTTPHeaderField: "Content-Type")
++            message.httpBody = try JSONSerialization.data(withJSONObject: rpc("tools/call", ["name": "screenshot", "arguments": [:]]))
++            let (body, response) = try await client.data(for: message)
++            return (try #require(response as? HTTPURLResponse).statusCode, body)
++        }
++        valid = false
++        let (status, body) = try await send(access.token)
++        #expect(status == 200)
++        let reply = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
++        let result = try #require(reply["result"] as? [String: Any])
++        #expect(result["isError"] as? Bool == true)
++        let content = try #require(result["content"] as? [[String: Any]])
++        #expect((content.first?["text"] as? String)?.contains("你已接管") == true)
++        valid = true
++        #expect(try await send(access.token).0 == 200)
++        #expect(operations == 0)
++        #expect(try await send("unknown-token").0 == 401)
++        browser.release(access)
++        #expect(try await send(access.token).0 == 401)
+     }
+     @Test func successfulNavigationReportsRevocationAndDoesNotRestoreOldToken() async throws {
+         let browser = DesktopBrowser { _, _, params in
+--- before/apps/desktop-client/test/browser-electron.fixture.ts
++++ apps/desktop-client/test/browser-electron.fixture.ts
+@@ -12,6 +12,7 @@
+ app.setPath("userData", fixtureRoot);
+ app.setName("Dravion Browser Fixture");
+ const checks: string[] = [];
++const timings: Record<string, number> = {};
+ process.on("unhandledRejection", error => { console.error("Unhandled fixture rejection:", error); process.exitCode = 1; });
+ const record = (label: string) => checks.push(label);
+ const evidence = process.env.DRAVION_BROWSER_EVIDENCE;
+@@ -105,7 +106,7 @@
+   async function bridge(input: unknown, expectedStatus = 200) {
+     const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` }, body: JSON.stringify(input) });
+     const value = await response.json() as { result?: Record<string, any>; error?: string };
+-    assert.equal(response.status, expectedStatus, JSON.stringify(value));
++    assert.equal(response.status, expectedStatus, JSON.stringify({ ...value, browserStatus: browser!.state().status }));
+     return value;
+   }
+   async function acquire(readOnly = false, chosenScope = scope) {
+@@ -168,22 +169,66 @@
+       await frameView.webContents.executeJavaScript('location.hash = "different-main-location"');
+       await mainChanged;
+       assert.equal(await valid(frameLease), false, "main-document address changes still revoke the old lease");
++      const replacementLease = await acquire(true);
++      const revokedStatus = await bridge({ operation: "valid", leaseID: frameLease });
++      assert.match(revokedStatus.result?.reason, /导航|地址已变化/);
++      assert.doesNotMatch(revokedStatus.result?.reason, /员工已连接/);
++      await bridge({ operation: "release", leaseID: replacementLease });
+       record("background iframe navigation preserves main-page reads; main-document navigation still revokes them");
+     } finally { await bridge({ operation: "release", leaseID: frameLease }); }
+   } catch (error) { navigationFailures.push(`iframe navigation: ${String(error)}`); }
+   try {
+     const started = Date.now();
+     await browser.command({ type: "navigate", url: `${origin}/slow-subresource` });
++    timings.slowImageDocumentReadyMs = Date.now() - started;
+     assert(Date.now() - started < 3000, "ready main document must not wait for a hanging image");
+     assert.equal(browser.state().nav.loading, true, "the fixture really keeps a subresource loading");
+     const readyLease = await acquire(true);
+     try {
+       assert(text(await perform(readyLease, "article")).text.includes("Main document is ready"));
+-      assert.equal((await perform(readyLease, "screenshot")).result!.content[0].mimeType, "image/png");
++      const screenshot = (await perform(readyLease, "screenshot")).result!.content[0];
++      assert.equal(screenshot.mimeType, "image/png");
++      if (evidence) writeFileSync(evidence + ".slow-image.png", Buffer.from(screenshot.data, "base64"));
+     } finally { await bridge({ operation: "release", leaseID: readyLease }); }
+     record("DOM-ready article and screenshot work while an unrelated image is still loading");
+   } catch (error) { navigationFailures.push(`document readiness: ${String(error)}`); }
+   assert.deepEqual(navigationFailures, [], "browser navigation regressions");
++
++  const slowReadTab = browser.state().tabs.find(tab => tab.active)!.tabId;
++  const slowReadLease = randomUUID(), slowReadStarted = Date.now();
++  assert.equal((await bridge({ operation: "acquire", leaseID: slowReadLease, scope, readOnly: true, readURL: `${origin}/slow-subresource` })).result?.available, true);
++  timings.slowImageLearningAcquireMs = Date.now() - slowReadStarted;
++  assert(Date.now() - slowReadStarted < 3000);
++  assert(text(await perform(slowReadLease, "article")).text.includes("Main document is ready"));
++  await bridge({ operation: "release", leaseID: slowReadLease });
++  assert.equal(browser.state().tabs.find(tab => tab.active)?.tabId, slowReadTab);
++  assert.equal(await valid(slowReadLease), false);
++  record("automatic learning also acquires a DOM-ready document without waiting for slow images, then releases its temporary tab");
++
++  const pendingLease = randomUUID(), pendingStarted = Date.now();
++  const pendingRead = await bridge({ operation: "acquire", leaseID: pendingLease, scope, readOnly: true, readURL: `${origin}/pending-resource` }, 400);
++  timings.unresponsiveDocumentTimeoutMs = Date.now() - pendingStarted;
++  assert.match(pendingRead.error!, /主文档 10 秒内未就绪/);
++  assert(Date.now() - pendingStarted >= 9000 && Date.now() - pendingStarted < 12000);
++  assert.equal(browser.state().tabs.find(tab => tab.active)?.tabId, slowReadTab);
++  assert.equal(await valid(pendingLease), false);
++  record("a genuinely unresponsive main document still times out and closes only its temporary tab");
++
++  await browser.command({ type: "navigate", url: `${origin}/page` });
++  await browser.command({ type: "navigate", url: `${origin}/page#section` });
++  const anchorLease = await acquire(true);
++  assert(text(await perform(anchorLease, "snapshot")).text.includes("Visible fixture page"));
++  await bridge({ operation: "release", leaseID: anchorLease });
++  record("an explicit same-document navigation retains readiness and grants only a fresh lease");
++
++  const cancelledLoad = browser.command({ type: "navigate", url: `${origin}/pending-resource` });
++  const cancelledResult = assert.rejects(cancelledLoad, /接管|替代|ABORTED/);
++  await new Promise(resolve => setTimeout(resolve, 80));
++  await browser.command({ type: "takeOver" });
++  await cancelledResult;
++  await browser.command({ type: "navigate", url: `${origin}/page` });
++  assert.equal(browser.state().error, undefined);
++  record("human takeover cancels pending navigation immediately; its late result cannot overwrite the new page");
+ 
+   await browser.command({ type: "navigate", url: `${origin}/article` });
+   const articleLease = await acquire(true);
+@@ -415,7 +460,7 @@
+   assert.equal(browser.state().agentControl, false);
+   await assert.rejects(fetch(endpoint));
+   record("disconnect closes the private bridge endpoint");
+-  const report = { ok: true, checks, backend: "Electron WebContentsView + shared RelayBrowserScript", modelsCalled: 0 };
++  const report = { ok: true, checks, timings, backend: "Electron WebContentsView + shared RelayBrowserScript", modelsCalled: 0 };
+   if (evidence) writeFileSync(evidence + ".json", JSON.stringify(report, null, 2));
+   console.log(JSON.stringify(report));
+  } catch (error) {

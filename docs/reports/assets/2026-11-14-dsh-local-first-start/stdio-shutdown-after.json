@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-14",
+  "phase": "after-fix",
+  "runtime": {
+    "version": "0.2.2-rc.3",
+    "upstreamCommit": "39163dd30f703a79079e2d2446545cff3c453738"
+  },
+  "command": "node --test apps/runtime-host/dsh/tests/shutdown.integration.test.mjs",
+  "processGroupHardTimeoutSeconds": 55,
+  "exitCode": 0,
+  "observations": {
+    "explicitShutdownStoppedResponse": true,
+    "parentKeptStdinOpenDuringExitCheck": true,
+    "pidExitObservedWithin2000ms": true,
+    "hostLockAbsentAfterExit": true,
+    "elapsedShutdownToExitMs": 24,
+    "sdkCloseAfterExitMs": 0,
+    "sdkCleanupCloseMs": 0,
+    "testDurationMs": 811.924708,
+    "processGroupDurationMs": 1015.138
+  },
+  "change": "The product IPC plugin stops and flushes owned runs, then pauses/destroys its owned stdin handle during disposal. DSH CLI sets exitCode and now exits naturally. No upstream SDK change or shorter timeout was used.",
+  "scope": "Built, pinned DSH with official local mock provider; only the PID created in this test's private directory was observed; no paid provider or user credential was used.",
+  "sourceSha256": {
+    "apps/runtime-host/dsh/plugin.mjs": "72a24eea7cc8da1226ff3e2d893ae3df18b9afe697640dd9750a7f1aac3c5b47",
+    "apps/runtime-host/dsh/wire.mjs": "2017a58a73274061c6f64bfd97eef4a85ea7c264777f51e29051ce0ff8120447",
+    "apps/runtime-host/dsh/tests/shutdown.integration.test.mjs": "cf6ce6ad0bacf712899efbc1d6cfd3fce64e205ea863d90209746b9ad4633c27",
+    "apps/runtime-host/dsh/tests/integration-support.mjs": "e4d0db9f283438b143d8761bf7ddaed3e0a9d97417f86bdf4774fa25d0e19741"
+  },
+  "output": "✔ explicit shutdown exits the actual host while the parent keeps stdin open (811.924708ms)\nℹ runtime timings: [{\"label\":\"host.open\",\"milliseconds\":664},{\"label\":\"explicit-shutdown-to-process-exit\",\"milliseconds\":24},{\"label\":\"sdk-close-after-exit\",\"milliseconds\":0},{\"label\":\"cleanup.close\",\"milliseconds\":0}]\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 1015.138\n"
+}

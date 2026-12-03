@@ -1,0 +1,139 @@
+--- before/src/main/code-workbench/code-server-install-bridge.ts
++++ after/src/main/code-workbench/code-server-install-bridge.ts
+@@ -1,5 +1,4 @@
+-import { strToU8, zip } from 'fflate'
+-import { readFile, rm, writeFile } from 'node:fs/promises'
++import { mkdtemp, readFile, rm } from 'node:fs/promises'
+ import { dirname, join } from 'node:path'
+ import { runCodeExtensionCli, withCodeExtensionLock } from './code-server-extension-cli'
+ import type { PreparedCodeRuntime } from './code-server-runtime'
+@@ -34,29 +33,52 @@
+   ) {
+     throw new Error('The bundled Code bridge manifest is invalid.')
+   }
+-  const version = metadata.version
+-  const archive = await new Promise<Uint8Array>((resolve, reject) => {
+-    zip(
+-      {
+-        'extension/package.json': manifest,
+-        'extension/extension.cjs': source,
+-        'extension.vsixmanifest': strToU8(
+-          `<?xml version="1.0"?><PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011"><Metadata><Identity Language="en-US" Id="dravion-workbench" Version="${version}" Publisher="dravion"/><DisplayName>Dravion Workbench</DisplayName><Description>Connects Code to its owning Dravion window.</Description></Metadata><Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation><Dependencies/><Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/></Assets></PackageManifest>`
+-        ),
+-        '[Content_Types].xml': strToU8(
+-          '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="cjs" ContentType="application/javascript"/><Default Extension="vsixmanifest" ContentType="text/xml"/></Types>'
+-        )
+-      },
+-      (error, data) => (error ? reject(error) : resolve(data))
++  const builtin = join(dirname(runtime.program), 'vscode', 'extensions', 'dravion-workbench')
++  const [builtinManifest, builtinSource] = await Promise.all([
++    readFile(join(builtin, 'package.json')),
++    readFile(join(builtin, 'extension.cjs'))
++  ])
++  if (!manifest.equals(builtinManifest) || !source.equals(builtinSource)) {
++    throw new Error('The built-in Code bridge does not match this application. Rebuild Dravion.')
++  }
++  signal.throwIfAborted()
++  let profile: unknown
++  try {
++    profile = JSON.parse(
++      await readFile(join(runtime.extensionsDirectory, 'extensions.json'), 'utf8')
+     )
+-  })
+-  signal.throwIfAborted()
+-  const vsix = join(dirname(runtime.configPath), 'dravion-workbench.vsix')
+-  await writeFile(vsix, archive, { mode: 0o600 })
+-  try {
+-    // The official installer maintains profile indexes; copying a folder silently loses the bridge.
+-    await runCodeExtensionCli(runtime, ['--install-extension', vsix, '--force'], signal)
+-  } finally {
+-    await rm(vsix, { force: true })
++  } catch (error) {
++    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
++      return
++    }
++    throw error
++  }
++  if (!Array.isArray(profile)) {
++    throw new Error('The Code extension profile index is invalid.')
++  }
++  if (
++    profile.some(
++      (entry: unknown) =>
++        isCodeServerRecord(entry) &&
++        isCodeServerRecord(entry.identifier) &&
++        entry.identifier.id === 'dravion.dravion-workbench'
++    )
++  ) {
++    // A profile copy inside the opened folder is blocked in Restricted Mode and shadows the builtin.
++    const emptyBuiltins = await mkdtemp(join(dirname(runtime.configPath), 'bridge-migration-'))
++    try {
++      await runCodeExtensionCli(
++        runtime,
++        [
++          '--builtin-extensions-dir',
++          emptyBuiltins,
++          '--uninstall-extension',
++          'dravion.dravion-workbench'
++        ],
++        signal
++      )
++    } finally {
++      await rm(emptyBuiltins, { recursive: true, force: true })
++    }
+   }
+ }
+--- before/config/electron-builder.config.cjs
++++ after/config/electron-builder.config.cjs
+@@ -203,6 +203,10 @@
+   {
+     from: 'resources/code-workbench-extension',
+     to: 'code-workbench-extension'
++  },
++  {
++    from: 'resources/code-workbench-extension',
++    to: `${codeServerRuntimePin.packagedDirectory}/lib/vscode/extensions/dravion-workbench`
+   },
+   {
+     from: `${journalFileLockBuildDir}/\${arch}`,
+--- before/config/build-plugins/code-workbench-assets.ts
++++ after/config/build-plugins/code-workbench-assets.ts
+@@ -1,12 +1,27 @@
+ import { existsSync } from 'node:fs'
++import { mkdir, readFile, writeFile } from 'node:fs/promises'
+ import { resolve } from 'node:path'
+ import { runProcess } from '@orca/process-host'
+ import type { Plugin } from 'vite'
++import runtimePin from '../code-server-runtime.json'
+ 
+ export function createCodeWorkbenchAssetsPlugin(): Plugin {
+   return {
+     name: 'orca-code-workbench-assets',
+     async buildStart() {
++      const builtin = resolve(
++        runtimePin.runtimeDirectory,
++        'lib/vscode/extensions/dravion-workbench'
++      )
++      if (existsSync(resolve(runtimePin.runtimeDirectory, 'runtime.json'))) {
++        await mkdir(builtin, { recursive: true })
++        for (const file of ['package.json', 'extension.cjs']) {
++          await writeFile(
++            resolve(builtin, file),
++            await readFile(resolve('resources/code-workbench-extension', file))
++          )
++        }
++      }
+       const directory = resolve('src/code-workbench')
+       const cli = resolve(directory, 'node_modules/vite/bin/vite.js')
+       if (!existsSync(cli)) {
+--- before/resources/code-workbench-extension/package.json
++++ after/resources/code-workbench-extension/package.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "dravion-workbench",
+   "displayName": "Dravion Workbench",
+-  "version": "1.1.0",
++  "version": "1.1.1",
+   "description": "Connects this Code workspace to its owning Dravion window.",
+   "license": "MIT",
+   "publisher": "dravion",

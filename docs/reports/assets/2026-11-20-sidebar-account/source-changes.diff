@@ -1,0 +1,1024 @@
+--- before/apps/desktop-client/renderer/DravionSidebarFooter.tsx
++++ after/apps/desktop-client/renderer/DravionSidebarFooter.tsx
+@@ -1,66 +1,41 @@
+-import { useState, type ReactNode } from "react";
+-import { ChevronRight, CircleHelp, Gauge, Grid2X2, Palette, Plug, Puzzle, SlidersHorizontal, Users } from "lucide-react";
++import type { ComponentProps } from "react";
++import { Grid2X2, Puzzle, SlidersHorizontal } from "lucide-react";
+ import { useStore } from "@/state/store";
+-import { appVersion } from "@/lib/app-links";
+-import { AboutDialog } from "@/components/AboutDialog";
+-import { SidebarPopoverMenu, type SidebarMenuItem } from "@/components/SidebarPopoverMenu";
+-import { useUpdateItem } from "@/components/SidebarProfileMenu";
+-import { UpdateIndicator } from "@/components/UpdateIndicator";
+-import { providerAvatar } from "../shared/brand-avatars";
++import type { SidebarMenuItem } from "@/components/SidebarPopoverMenu";
++import { SidebarProfileMenu } from "@/components/SidebarProfileMenu";
+ import { connectionProviderNames, connectionStatus } from "../shared/connection-status";
+-import { ProviderIcon } from "./BrandAvatar";
++import type { WorkspacePageID } from "../shared/dravion-workspace";
+ import { useDesktopSnapshot } from "./api";
++import { workspacePages } from "./workspace-pages";
+ import "./sidebar-footer.css";
+ 
+-const openPage = (name: string) => window.dispatchEvent(new CustomEvent("dravion:open", { detail: name }));
++const openPage = (name: WorkspacePageID) => window.dispatchEvent(new CustomEvent("dravion:open", { detail: name }));
++const accountPages: WorkspacePageID[] = ["connections", "quota", "appearance"];
+ 
+-export function DravionSidebarFooter({ children }: { children: ReactNode }) {
++export function DravionSidebarFooter(props: Omit<NonNullable<ComponentProps<typeof SidebarProfileMenu>>, "managementItems" | "accountTitle">) {
+   const { state, dispatch } = useStore();
+   const { snapshot, error } = useDesktopSnapshot();
+-  const update = useUpdateItem();
+-  const [about, setAbout] = useState(false);
+   const selectedRole = snapshot?.state.roles.find(role => role.id === state.selectedId);
+   const role = selectedRole ?? snapshot?.state.roles.find(role => role.id === snapshot.assistant.settings?.employeeID);
+   const connection = snapshot?.state.connections.find(connection => connection.id === role?.connectionID);
+-  const account = connection?.claudeAccountID ? snapshot?.claudeAccounts?.accounts.find(account => account.id === connection.claudeAccountID) : undefined;
+-  const brand = providerAvatar(connection, role?.model);
+   const provider = connection ? connectionProviderNames[connection.kind] ?? connection.name : "模型与连接";
+   const status = error ? { status: "failed", label: "连接中断", message: error }
+     : connection && snapshot ? connectionStatus(connection, snapshot)
+     : { status: "pending", label: snapshot ? "选择模型连接" : "正在读取连接", message: snapshot ? "配置 Bot 或员工使用的模型连接。" : "正在读取宿主状态。" };
+-  const identity = account?.identityLabel || account?.name || connection?.name;
+-  const scope = selectedRole?.name || snapshot?.assistant.name || "Bot";
+-  const version = window.ogb?.app?.version || appVersion();
++  const pageItem = ([id, name, Icon]: typeof workspacePages[number]): SidebarMenuItem => ({
++    key: id, label: name, icon: <Icon size={16} />, onSelect: () => openPage(id),
++    ...(id === "connections" ? { subtitle: `${provider} · ${status.label}`, title: status.message } : {}),
++  });
+   const menu: SidebarMenuItem[] = [
+-    { key: "connections", label: "模型与连接", icon: <Plug size={16} />, onSelect: () => openPage("connections") },
+-    { key: "quota", label: "额度与用量", icon: <Gauge size={16} />, onSelect: () => openPage("quota") },
++    ...accountPages.flatMap(id => workspacePages.filter(page => page[0] === id).map(pageItem)),
+     { key: "plugins", label: "本地插件", icon: <Puzzle size={16} />, separatorBefore: true,
+       onSelect: () => dispatch({ type: "togglePlugins", open: true, surface: "mcp" }) },
+     { key: "apps", label: "连接应用", icon: <Grid2X2 size={16} />, onSelect: () => dispatch({ type: "togglePlugins", open: true, surface: "apps" }) },
+-    { key: "employees", label: "员工管理", icon: <Users size={16} />, separatorBefore: true, onSelect: () => openPage("employees") },
+-    { key: "settings", label: "调度与设置", icon: <SlidersHorizontal size={16} />, onSelect: () => openPage("scheduling") },
+-    { key: "appearance", label: "外观与主题", icon: <Palette size={16} />, onSelect: () => openPage("appearance") },
+-    ...(update ? [{ ...update.item, separatorBefore: true }] : []),
+-    { key: "about", label: "关于 Dravion", icon: <CircleHelp size={16} />, separatorBefore: !update, onSelect: () => setAbout(true) },
++    { key: "workspace", label: "工作空间功能", icon: <SlidersHorizontal size={16} />,
++      submenu: workspacePages.filter(([id]) => !accountPages.includes(id)).map(pageItem), onSelect: () => {} },
+   ];
+-  return <div className="dv-sidebar-footer" data-dravion-sidebar-footer>
+-    <button type="button" className="dv-sidebar-connection" data-sidebar-connection data-state={status.status}
+-      aria-label={`${scope}的模型与连接：${provider}，${status.label}`}
+-      title={[scope, role?.model, identity, status.message].filter(Boolean).join(" · ")} onClick={() => openPage("connections")}>
+-      <span className={`dv-sidebar-connection-icon${brand ? ` dv-brand-${brand}` : ""}`} aria-hidden="true">{brand && brand !== "dravion"
+-        ? <ProviderIcon brand={brand} size={19} label="" /> : <Plug size={17} />}</span>
+-      <span className="dv-sidebar-connection-content">
+-        <span className="dv-sidebar-connection-heading"><strong>{provider}</strong>{identity && <span>{identity}</span>}</span>
+-        <span className="dv-sidebar-connection-status"><i aria-hidden="true" />{status.label}<span className="dv-sidebar-connection-scope"> · {scope}</span></span>
+-      </span>
+-      <ChevronRight className="dv-sidebar-connection-chevron" size={13} aria-hidden="true" />
+-    </button>
+-    <div className="dv-sidebar-account-row">
+-      <div className="dv-sidebar-profile">{children}</div>
+-      <UpdateIndicator className="size-7" />
+-      <SidebarPopoverMenu items={menu} ariaLabel="Dravion 功能" triggerLabel="Dravion 功能与版本" triggerClassName="dv-sidebar-version"
+-        renderTrigger={() => <span data-sidebar-version><span>v{version}</span><small>{update?.label || "本地版本"}</small></span>} />
+-    </div>
+-    <AboutDialog open={about} onClose={() => setAbout(false)} />
++  return <div className={props.iconOnly ? "dv-sidebar-account-compact" : "dv-sidebar-footer"} data-dravion-sidebar-footer>
++    <SidebarProfileMenu {...props} accountTitle="账号管理" managementItems={menu}
++      summary={props.iconOnly ? undefined : state.config?.team?.name || (state.config?.cloudHome ? "云工作区" : "本地工作区")} />
+   </div>;
+ }
+--- before/apps/desktop-client/renderer/sidebar-footer.css
++++ after/apps/desktop-client/renderer/sidebar-footer.css
+@@ -1,21 +1,4 @@
+-.dv-sidebar-footer { border-top: 1px solid var(--color-hairline); padding: 12px 0 0; }
+-.dv-sidebar-connection { width: 100%; display: flex; align-items: center; gap: 9px; padding: 10px; border: 1px solid color-mix(in srgb, var(--color-hairline) 65%, transparent); border-radius: 9px; background: color-mix(in srgb, var(--color-ink) 3%, transparent); text-align: left; cursor: pointer; transition: background-color 140ms; }
+-.dv-sidebar-connection:hover { background: color-mix(in srgb, var(--color-ink) 6%, transparent); }
+-.dv-sidebar-connection-icon { width: 22px; flex: 0 0 22px; display: flex; justify-content: center; color: var(--color-ink-secondary); }
+-.dv-sidebar-connection-content { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 3px; }
+-.dv-sidebar-connection-heading { display: flex; align-items: baseline; gap: 7px; line-height: 17px; font-size: 12px; color: var(--color-ink); }
+-.dv-sidebar-connection-heading strong { flex-shrink: 0; font-weight: 550; }
+-.dv-sidebar-connection-heading > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-secondary); font-size: 11px; }
+-.dv-sidebar-connection-status { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; color: var(--color-ink-secondary); }
+-.dv-sidebar-connection-status i { display: inline-block; width: 5px; height: 5px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; background: currentColor; }
+-.dv-sidebar-connection[data-state="failed"] .dv-sidebar-connection-status { color: var(--color-warning, #b86622); }
+-.dv-sidebar-connection-scope, .dv-sidebar-connection-chevron { color: var(--color-ink-secondary); }
+-.dv-sidebar-account-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; min-height: 38px; }
+-.dv-sidebar-profile { min-width: 0; flex: 1; }
+-.dv-sidebar-profile > button { max-width: 100%; }
+-.dv-sidebar-version { flex-shrink: 0; max-width: 104px; padding: 4px 2px 4px 6px; border-radius: 5px; color: var(--color-ink-secondary); text-align: right; cursor: pointer; transition: color 140ms, background-color 140ms; }
+-.dv-sidebar-version:hover { background: color-mix(in srgb, var(--color-ink) 4%, transparent); color: var(--color-ink); }
+-.dv-sidebar-version [data-sidebar-version] { display: flex; flex-direction: column; gap: 2px; font-size: 11px; line-height: 15px; }
+-.dv-sidebar-version small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+-.dv-sidebar-connection:focus-visible, .dv-sidebar-version:focus-visible { outline: 2px solid var(--color-ink-secondary); outline-offset: 2px; }
+-@media (prefers-reduced-motion: reduce) { .dv-sidebar-connection, .dv-sidebar-version { transition: none; } }
++.dv-sidebar-footer { border-top: 1px solid var(--color-hairline); padding-top: 8px; }
++.dv-sidebar-footer > div > button { width: 100%; border-radius: 9px; text-align: left; }
++.dv-sidebar-footer [data-sidebar-account] { padding: 8px 6px; }
++.dv-sidebar-footer > div > button:focus-visible, .dv-sidebar-account-compact > div > button:focus-visible { outline: 2px solid var(--color-ink-secondary); outline-offset: 2px; }
+--- before/apps/desktop-client/renderer/MuseActivityRail.tsx
++++ after/apps/desktop-client/renderer/MuseActivityRail.tsx
+@@ -1,5 +1,5 @@
+ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+-import { BookOpen, CheckSquare, Grid2X2, ImagePlus, Lightbulb, Menu, MessageCircle, PlusSquare, Search, type LucideIcon } from "lucide-react";
++import { BookOpen, CheckSquare, Grid2X2, ImagePlus, Lightbulb, MessageCircle, PlusSquare, Search, type LucideIcon } from "lucide-react";
+ import { useStore } from "@/state/store";
+ import { openCommandPalette } from "@/components/CommandPalette";
+ import "./muse-activity-rail.css";
+@@ -22,9 +22,8 @@
+     { id: "knowledge", label: "知识库", Icon: Lightbulb, active: page === "knowledge", click: () => open("knowledge") },
+     { id: "workflow", label: "工作流", Icon: CheckSquare, active: !page && state.activeView === "routines", click: () => dispatch({ type: "showRoutines", view: "list" }) },
+     { id: "plugins", label: "本地插件", Icon: Grid2X2, active: state.pluginsOpen, click: () => dispatch({ type: "togglePlugins", open: true, surface: "mcp" }) },
+-    { id: "image-studio", label: "生图区", Icon: ImagePlus, active: page === "image-studio", click: () => open("image-studio") },
++    { id: "image-studio", label: "生图区", Icon: ImagePlus, active: !page && state.activeView === "image-studio", click: () => open("image-studio") },
+     { id: "employees", label: "员工管理", Icon: PlusSquare, active: page === "employees", click: () => open("employees") },
+-    { id: "settings", label: "调度与设置", Icon: Menu, active: !!page && !["knowledge", "employees", "connections", "image-studio"].includes(page), click: () => open("scheduling") },
+   ];
+   const active = items.find(item => item.active)?.id;
+   useEffect(() => {
+@@ -47,7 +46,7 @@
+   };
+   return <nav ref={root} className="dv-activity-rail" aria-label="工作空间快捷导航" onKeyDown={navigate}>
+     <span className="dv-rail-marker" aria-hidden="true" style={{ transform: `translateY(${marker ?? 0}px)`, opacity: marker === undefined ? 0 : 1 }} />
+-    {items.map(({ id, label, Icon, click, active }) => <div key={id} className={id === "settings" ? "dv-rail-bottom" : id === "employees" ? "dv-rail-separated" : undefined}>
++    {items.map(({ id, label, Icon, click, active }) => <div key={id} className={id === "employees" ? "dv-rail-separated" : undefined}>
+       <button type="button" data-rail-id={id} aria-label={label} aria-current={active ? "page" : undefined}
+         onClick={() => { window.dispatchEvent(new Event("dravion:close-page")); click(); }}>
+         <Icon size={21} strokeWidth={1.65} aria-hidden="true" /><span className="dv-rail-tooltip" aria-hidden="true">{label}</span>
+--- before/apps/desktop-client/renderer/muse-activity-rail.css
++++ after/apps/desktop-client/renderer/muse-activity-rail.css
+@@ -7,7 +7,6 @@
+ .dv-rail-marker { width: var(--rail-size); height: var(--rail-size); position: absolute; top: 0; left: 8px; border-radius: 50%; background: var(--color-control); box-shadow: inset 0 0 0 1px var(--color-hairline); z-index: -1; pointer-events: none; transition: transform 260ms cubic-bezier(.2,.8,.2,1), opacity 120ms; }
+ .dv-rail-separated { margin-top: 10px; padding-top: 14px; position: relative; }
+ .dv-rail-separated::before { content: ""; width: 24px; height: 1px; background: var(--color-hairline); position: absolute; left: 9px; top: 0; }
+-.dv-rail-bottom { margin-top: auto; }
+ .dv-rail-tooltip { position: absolute; left: calc(100% + 14px); white-space: nowrap; border: 1px solid var(--color-edge); background: var(--color-menu); color: var(--color-ink); box-shadow: var(--shadow-lg); padding: 6px 10px; border-radius: 7px; font-size: 12px; pointer-events: none; opacity: 0; transform: translateX(-4px); transition: opacity 140ms, transform 140ms; }
+ .dv-activity-rail button:hover .dv-rail-tooltip, .dv-activity-rail button:focus-visible .dv-rail-tooltip { opacity: 1; transform: translateX(0); transition-delay: 350ms; }
+ @media (max-width: 767px) { .dv-activity-rail { display: none; } }
+--- before/apps/desktop-client/renderer/DravionExtension.tsx
++++ after/apps/desktop-client/renderer/DravionExtension.tsx
+@@ -1,5 +1,5 @@
+ import { useEffect, useRef, useState } from "react";
+-import { BookOpen, CalendarClock, Gauge, Github, ImagePlus, Monitor, Network, Palette, PanelRightClose, Plug, Puzzle, SlidersHorizontal, Users, X, type LucideIcon } from "lucide-react";
++import { BookOpen, PanelRightClose, X } from "lucide-react";
+ import ReactMarkdown from "react-markdown";
+ import remarkGfm from "remark-gfm";
+ import { useStore } from "@/state/store";
+@@ -13,8 +13,9 @@
+ import { TerminalWorkspace } from "./terminal";
+ import { CompanionPage, QuotaPage } from "./desktop-settings";
+ import { AppearancePage } from "./appearance";
+-import { ImageStudioPage } from "./image-studio";
++export { ImageStudioWorkspace } from "./image-studio";
+ import { isWorkspacePageID, workspaceRouteForNavigation, type WorkspacePageID } from "../shared/dravion-workspace";
++import { workspacePages } from "./workspace-pages";
+ import "./desktop-api";
+ import { label, object, useDesktopSnapshot, type RecordValue } from "./api";
+ import { Notice, button } from "./controls";
+@@ -39,25 +40,11 @@
+ export { MuseActivityRail } from "./MuseActivityRail";
+ export { DravionSidebarFooter } from "./DravionSidebarFooter";
+ 
+-const pages = [
+-  ["employees", "员工管理", Users], ["knowledge", "知识库", BookOpen],
+-  ["image-studio", "生图区", ImagePlus],
+-  ["connections", "模型与连接", Plug],
+-  ["scheduling", "调度设置", CalendarClock], ["appearance", "外观与主题", Palette], ["github", "GitHub", Github],
+-  ["quota", "额度与用量", Gauge], ["companion", "桌面组件", Monitor],
+-] as const satisfies ReadonlyArray<readonly [WorkspacePageID, string, LucideIcon]>;
++const pages = workspacePages.filter(([id]) => id !== "image-studio");
+ type Page = typeof pages[number][0];
+-export function openDravion(page: Page | "assistant" | "browser" = "employees") {
++const isDialogPage = (value: unknown): value is Page => isWorkspacePageID(value) && value !== "image-studio";
++export function openDravion(page: WorkspacePageID | "assistant" | "browser" = "employees") {
+   window.dispatchEvent(new CustomEvent("dravion:open", { detail: page }));
+-}
+-export function DravionNavigation({ compact = false }: { compact?: boolean }) {
+-  const { dispatch } = useStore();
+-  return <><button type="button" className="dv-sidebar-button" title="本地插件" aria-label="本地插件" data-local-plugins-entry
+-    onClick={() => dispatch({ type: "togglePlugins", open: true, surface: "mcp" })}>
+-    <Puzzle size={17} aria-hidden="true" />{!compact && <span>本地插件</span>}
+-  </button><button type="button" className="dv-sidebar-button" title="Dravion 功能" onClick={() => openDravion()}>
+-    <SlidersHorizontal size={17} aria-hidden="true" />{!compact && <><span>Dravion 功能</span><Network size={13} className="opacity-50" /></>}
+-  </button></>;
+ }
+ export function DravionKnowledgeNavigation({ icons = false, large = false, onOpened }: {
+   icons?: boolean;
+@@ -125,7 +112,8 @@
+       setChange(undefined);
+       if (name === "assistant") showAssistantDetails();
+       else if (name === "browser") setPage(null);
+-      else if (isWorkspacePageID(name)) setPage(name);
++      else if (name === "image-studio") { setPage(null); dispatch({ type: "showImageStudio" }); }
++      else if (isDialogPage(name)) setPage(name);
+       else setPage("employees");
+     };
+     const read = (event: Event) => { setDocument(object((event as CustomEvent<unknown>).detail)); setTrajectoryOpen(false); setArtifact(undefined); setChange(undefined); setPage(null); };
+@@ -257,7 +245,7 @@
+       const route = workspaceRouteForNavigation(event.target as "projects" | "new-task" | "workflows" | "inbox");
+       if (route.kind === "project") { setPage(null); setNewProject(true); }
+       else showAccountAutomations();
+-    } else if (isWorkspacePageID(event.target)) setPage(event.target);
++    } else if (isDialogPage(event.target)) setPage(event.target);
+     else setOperationError("这个 Dravion 入口已调整或不存在。");
+     });
+   }, [!!snapshot]);
+@@ -271,7 +259,6 @@
+         <div className="dv-content">{operationError && <Notice>{operationError}</Notice>}{page === "appearance" ? <AppearancePage /> : !snapshot ? <div className="dv-loading"><ShimmerLabel>连接 Dravion 宿主…</ShimmerLabel></div> : <>
+           {page === "employees" && <EmployeesPage snapshot={snapshot} chat={chat} />}
+           {page === "knowledge" && <KnowledgePage snapshot={snapshot} />}
+-          {page === "image-studio" && <ImageStudioPage snapshot={snapshot} />}
+           {page === "connections" && <ConnectionsPage snapshot={snapshot} />}
+           {page === "scheduling" && <SchedulingPage snapshot={snapshot} />}
+           {page === "github" && <GitHubPage snapshot={snapshot} />}
+--- before/third_party/openmausbot-ui/src/components/Sidebar.tsx
++++ after/third_party/openmausbot-ui/src/components/Sidebar.tsx
+@@ -1,6 +1,6 @@
+ /* Modified by Dravion, 2026-11-11. See DRAVION-PATCHES.md; original Apache-2.0 license retained. */
+ import { OrganizationIdentity } from "./OrganizationIdentity";
+-import { DravionKnowledgeNavigation, DravionNavigation, openProjectCreator } from "@dravion/desktop-extension";
++import { DravionKnowledgeNavigation, DravionSidebarFooter, openProjectCreator } from "@dravion/desktop-extension";
+ import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type Dispatch } from "react";
+ import { createPortal } from "react-dom";
+ import { Archive, Bot as BotIcon, Check, ChevronRight, ClipboardCopy, Crown, FolderPlus, LayoutTemplate, Loader2, MessageSquarePlus, MoreHorizontal, Pencil, Phone, Pin, Plus, Search, SquarePen, TextQuote, Trash2, Users, X } from "lucide-react";
+@@ -68,7 +68,6 @@
+ import { SidebarWorkspaceTabs } from "../../../../apps/desktop-client/renderer/SidebarWorkspaceTabs";
+ import { SidebarFooter } from "./SidebarFooter";
+ import { SidebarPhoneBar } from "./SidebarPhoneBar";
+-import { SidebarProfileMenu } from "./SidebarProfileMenu";
+ import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
+ import { GlassBar, GlassScrollFrame, GlassScroller } from "./GlassScrollFrame";
+ import { DesktopWorkspaceSwitcher, endCloudHowTo } from "./DesktopWorkspaceSwitcher"; import { PlaceTint } from "./PlaceTint"; import { ChromeRailToggle } from "./ChromeRailToggle";
+@@ -1330,7 +1329,7 @@
+         style={corner ? undefined : density !== "icons" && lights && !simpleDesk ? { ...windowDragStyle, height: MAC_TRAFFIC_LIGHT_CENTER_Y * 2 } : windowDragStyle}
+       >
+         {phone ? (
+-          <div className="shrink-0" style={windowNoDragStyle}><SidebarProfileMenu iconOnly circle /></div>
++          <div className="shrink-0" style={windowNoDragStyle}><DravionSidebarFooter iconOnly circle /></div>
+         ) : lights ? (
+           // The traffic lights span 16-76px of the window; nothing clickable starts before 88px, with the window's rail
+           // beside the page or not.
+@@ -1548,7 +1547,6 @@
+       </p>
+ 
+       <GlassBar edge="bottom">
+-      {!simpleDesk && <DravionNavigation compact={density === "icons"} />}
+       <LiveCallPill
+         currentBotId={state.activeView === "chat" ? state.selectedId : null}
+         onOpen={(botId, threadId) => openThread(dispatch, { botId, threadId }, state, showThreads)}
+--- before/third_party/openmausbot-ui/src/components/SidebarFooter.tsx
++++ after/third_party/openmausbot-ui/src/components/SidebarFooter.tsx
+@@ -1,3 +1,4 @@
++// Modified by Dravion, 2026-11-20: consolidate desktop controls into the account menu.
+ import { useRef } from "react";
+ import { DravionSidebarFooter } from "@dravion/desktop-extension";
+ 
+@@ -11,7 +12,7 @@
+ import { endCloudHowTo, useWorkspacePlace, type WorkspacePlace } from "./DesktopWorkspaceSwitcher";
+ import { SidebarBottomButtons, SidebarFooterNav } from "./SidebarFooterNav";
+ import { phoneSettingsAction, SidebarPhoneButton } from "./SidebarPhoneButton";
+-import { SidebarProfileMenu, useSimpleAccount, type ArchivedBots } from "./SidebarProfileMenu";
++import { useSimpleAccount, type ArchivedBots } from "./SidebarProfileMenu";
+ import { UpdateIndicator } from "./UpdateIndicator";
+ 
+ export function useSimplePlace(): WorkspacePlace {
+@@ -39,9 +40,7 @@
+       <CloudUsageCard />
+       <SidebarPlaceStatus place={place} className="mb-2 px-1" />
+       <AccountMoveStatus kind={move.kind} place={move.place} retry={move.retry} onOpen={openAccount} className="ps-1" />
+-      <DravionSidebarFooter>
+-        <SidebarProfileMenu simple={account} summary={state.config?.team?.name || (state.config?.cloudHome ? "云工作区" : "本地工作区")} />
+-      </DravionSidebarFooter>
++      <DravionSidebarFooter simple={account} />
+     </div>
+   );
+ }
+@@ -64,7 +63,7 @@
+           <SidebarPhoneButton density={density} onOpen={() => dispatch(phoneSettingsAction())} />
+           <div className="flex flex-col items-center justify-center gap-1">
+             <UpdateIndicator />
+-            <SidebarProfileMenu iconOnly />
++            <DravionSidebarFooter iconOnly />
+           </div>
+         </>
+       ) : (
+@@ -73,7 +72,7 @@
+           <CloudUsageCard />
+           <div className="flex items-center gap-1 not-first:mt-3">
+             <div className="min-w-0 flex-1">
+-              <SidebarProfileMenu />
++              <DravionSidebarFooter />
+             </div>
+             <SidebarBottomButtons />
+           </div>
+--- before/third_party/openmausbot-ui/src/components/SidebarProfileMenu.tsx
++++ after/third_party/openmausbot-ui/src/components/SidebarProfileMenu.tsx
+@@ -1,9 +1,11 @@
++// Modified by Dravion, 2026-11-20: account management entries and a shared account trigger.
+ import { useEffect, useRef, useState } from "react";
+ import {
+   Archive,
+   ArrowDownToLine,
+   ArrowLeftRight,
+   Check,
++  ChevronDown,
+   CircleUserRound,
+   Cloud,
+   Download,
+@@ -456,6 +458,7 @@
+   move = [],
+   account,
+   accounts = [],
++  management = [],
+   simple,
+   onUsage,
+   onSettings,
+@@ -473,6 +476,7 @@
+   account: string | null;
+   /** who is signed in on this device: the last rows, next to where the menu opens */
+   accounts?: SidebarMenuItem[];
++  management?: SidebarMenuItem[];
+   simple?: { tools: SidebarMenuItem[]; places: SidebarMenuItem[] };
+   onUsage: () => void;
+   onSettings: () => void;
+@@ -504,7 +508,7 @@
+   const accountItem: SidebarMenuItem | null = account ? { key: "account", label: account, icon: <CircleUserRound size={18} />, onSelect: onAccount } : null;
+   const present = (...items: Array<SidebarMenuItem | null | false>) => items.filter((item): item is SidebarMenuItem => Boolean(item));
+   if (!simple) {
+-    const rest = [...present(usageItem), ...phone, support, settings, ...present(update), ...(accountItem ? [{ ...accountItem, separatorBefore: true }] : []), ...accounts.map((item, index) => (index === 0 ? { ...item, separatorBefore: true } : item))];
++    const rest = [...management, ...present(usageItem), ...phone, support, settings, ...present(update), ...(accountItem ? [{ ...accountItem, separatorBefore: true }] : []), ...accounts.map((item, index) => (index === 0 ? { ...item, separatorBefore: true } : item))];
+     return [...move, ...rest.map((item, index) => (move.length && index === 0 ? { ...item, separatorBefore: true } : item))];
+   }
+   const raised: SidebarMenuItem | null = update && updateTop ? {
+@@ -517,6 +521,7 @@
+   const groups = [
+     move,
+     present(raised),
++    management,
+     // Places you go first, then the app's own settings, then getting the phone app and support.
+     simple.tools,
+     [...present(usageItem), settings],
+@@ -544,14 +549,15 @@
+ }
+ 
+ /** `circle` is the phone's round avatar button at the top of the bot list. */
+-export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = false, simple: account, summary }: {
++export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = false, simple: account, summary, accountTitle, managementItems }: {
+   iconOnly?: boolean; rail?: boolean; circle?: boolean; simple?: SimpleAccount; summary?: string;
++  accountTitle?: string; managementItems?: SidebarMenuItem[];
+ } = {}) {
+   const { state, dispatch } = useStore();
+   const simple = account !== undefined;
+   const [menuOpen, setMenuOpen] = useState(false);
+   const cloudUsage = cloudUsageSummary(useCloudPlanSnapshot(simple ? usageBridge(state.config?.cloudHome === true) : undefined));
+-  const engineUsage = usePlanUsageSummary(simple && menuOpen && cloudUsage === null && window.ogb?.remoteClient?.active !== true);
++  const engineUsage = usePlanUsageSummary(!managementItems && simple && menuOpen && cloudUsage === null && window.ogb?.remoteClient?.active !== true);
+   const phone = useSidebarPhoneStatus();
+   const connectPhone = useConnectPhoneEntry(state.config?.cloudHome === true);
+   const cloudPhone = useCloudPhoneDestination(connectPhone?.target === "computer");
+@@ -592,7 +598,8 @@
+         onConnect: connectTo,
+         onGetApp: () => setPhoneAppOpen(true),
+       }),
+-    usage: !remote,
++    usage: !remote && !managementItems,
++    management: managementItems,
+     usageSummary: cloudUsage ?? engineUsage,
+     update: update?.item ?? null,
+     updateTop: simple ? simpleUpdateTop(update) : null,
+@@ -623,7 +630,7 @@
+   const needsYou = account?.automationsNeedYou === true;
+   const initials = profileInitials(profile);
+   const nameless = simple && initials === "?" ? <UserRound size={18} strokeWidth={1.75} aria-hidden /> : undefined;
+-  const label = accountLabel(name, { automationsNeedYou: needsYou, update: simple && noteworthy && update ? update.label : null, move: move.kind });
++  const label = accountLabel(accountTitle || name, { automationsNeedYou: needsYou, update: simple && noteworthy && update ? update.label : null, move: move.kind });
+   const dot = accountDot({ automationsNeedYou: needsYou, update: noteworthy ? (update.phase === "error" ? "failed" : "news") : null, move: move.kind });
+   // Advanced's full row has its own update badge: its avatar's dot is the move's alone.
+   const moveDot = accountDot({ automationsNeedYou: false, update: null, move: move.kind });
+@@ -632,7 +639,7 @@
+     <>
+       <SidebarPopoverMenu
+         items={items}
+-        ariaLabel={name}
++        ariaLabel={accountTitle || name}
+         onOpenChange={simple ? setMenuOpen : undefined}
+         triggerClassName={simple && summary ? "w-full min-w-0 rounded-lg text-left" : iconOnly || simple ? cn("shrink-0", circle || simple ? "rounded-full" : "rounded-xl") : "w-full"}
+         triggerTitle={iconOnly || simple ? label : undefined}
+@@ -649,7 +656,7 @@
+               <InitialsAvatar initials={initials} avatarUrl={profile?.avatarUrl} size={summary ? 28 : 36} fallback={nameless} fontSize={summary ? 12 : 14} className="ring-1 ring-inset ring-ink/[0.04]" />
+               {dot && <span aria-hidden data-account-dot={dot} className={cn("absolute -right-0.5 -top-0.5 size-2.5 rounded-full ring-2 ring-panel", DOT_COLOR[dot])} />}
+             </span>
+-            {summary && <span className="flex min-w-0 flex-col gap-0.5"><span className="truncate text-[12px] font-medium leading-4 text-ink">{name}</span><span className="truncate text-[10px] leading-3.5 text-ink-secondary">{summary}</span></span>}
++            {summary && <><span className="flex min-w-0 flex-1 flex-col gap-0.5"><span className="truncate text-[13px] font-medium leading-4 text-ink">{accountTitle || name}</span><span className="truncate text-[11px] leading-4 text-ink-secondary">{accountTitle ? `${name} · ${summary}` : summary}</span></span>{accountTitle && <ChevronDown size={14} className="shrink-0 text-ink-secondary" aria-hidden />}</>}
+           </span>
+         ) : iconOnly ? (
+           <span
+@@ -677,7 +684,7 @@
+               {moveDot && <span aria-hidden data-account-dot={moveDot} className={cn("absolute -right-0.5 -top-0.5 size-2 rounded-full ring-2 ring-app", DOT_COLOR[moveDot])} />}
+             </span>
+             <span className="flex min-w-0 flex-1 flex-col">
+-              <span className="truncate text-[14px] font-medium leading-5 text-ink">{name}</span>
++              <span className="truncate text-[14px] font-medium leading-5 text-ink">{accountTitle || name}</span>
+               <AccountMoveStatus kind={move.kind} place={move.place} />
+             </span>
+             {noteworthy && (
+--- before/third_party/openmausbot-ui/src/components/SidebarSimpleRail.tsx
++++ after/third_party/openmausbot-ui/src/components/SidebarSimpleRail.tsx
+@@ -1,6 +1,8 @@
++// Modified by Dravion, 2026-11-20: keep account management available in the compact sidebar.
++import { DravionSidebarFooter } from "@dravion/desktop-extension";
+ import { SidebarConnectApps } from "./SidebarConnectApps";
+ import { SidebarPlaceStatus, useSimplePlace } from "./SidebarFooter";
+-import { SidebarProfileMenu, useSimpleAccount, type ArchivedBots } from "./SidebarProfileMenu";
++import { useSimpleAccount, type ArchivedBots } from "./SidebarProfileMenu";
+ import { UpdateIndicator } from "./UpdateIndicator";
+ 
+ export function SidebarRailSeparator() {
+@@ -17,7 +19,7 @@
+     <div data-sidebar-rail-footer="" className="relative flex flex-col items-center gap-2 px-2 pb-4 pt-2">
+       <SidebarConnectApps circle />
+       <UpdateIndicator />
+-      <SidebarProfileMenu iconOnly rail simple={account} />
++      <DravionSidebarFooter iconOnly rail simple={account} />
+       <SidebarPlaceStatus place={place} className="absolute bottom-3 left-full z-40 ml-2 w-56 rounded-md bg-menu px-2 py-1 text-[11px] shadow-lg" />
+     </div>
+   );
+--- before/apps/desktop-client/scripts/smoke-window-lifecycle.mjs
++++ after/apps/desktop-client/scripts/smoke-window-lifecycle.mjs
+@@ -9,6 +9,7 @@
+ import { chromium } from "playwright";
+ import { smokeChatBottom } from "./smoke-chat-bottom.mjs";
+ import { smokeProjectWorkspace } from "./smoke-project-workspace.mjs";
++import { smokeSidebarAccount } from "./smoke-sidebar-account.mjs";
+ 
+ assert.equal(process.platform, "darwin", "Window activation smoke requires macOS.");
+ const root = fileURLToPath(new URL("..", import.meta.url));
+@@ -16,10 +17,11 @@
+ const boundsOnly = process.argv.includes("--bounds");
+ const chatLayout = process.argv.includes("--chat-layout");
+ const projectWorkspace = process.argv.includes("--project-workspace");
+-assert.ok([boundsOnly, chatLayout, projectWorkspace].filter(Boolean).length <= 1, "Select one window verification suite.");
++const sidebarAccount = process.argv.includes("--sidebar-account");
++assert.ok([boundsOnly, chatLayout, projectWorkspace, sidebarAccount].filter(Boolean).length <= 1, "Select one window verification suite.");
+ await mkdir(output, { recursive: true });
+ const env = { ...process.env, DRAVION_FIXTURE: "1" };
+-if (projectWorkspace) env.DRAVION_WORKSPACE_FIXTURE = "1";
++if (projectWorkspace || sidebarAccount) env.DRAVION_WORKSPACE_FIXTURE = "1";
+ delete env.ELECTRON_RUN_AS_NODE;
+ delete env.DRAVION_DEV_URL;
+ const binary = process.env.DRAVION_SMOKE_BINARY ?? electron;
+@@ -85,7 +87,7 @@
+   await until(() => evaluate("return win.webContents.executeJavaScript(\"document.body.textContent.includes('隔离预览')\");"), Boolean, "fixture renderer");
+   const initial = await state();
+   const checks = [];
+-  if (chatLayout || projectWorkspace) {
++  if (chatLayout || projectWorkspace || sidebarAccount) {
+     browser = await chromium.connectOverCDP(origin);
+     const page = browser.contexts().flatMap(context => context.pages()).find(page => page.url().startsWith("http://127.0.0.1:"));
+     assert.ok(page);
+@@ -106,7 +108,8 @@
+       const png = await evaluate("return (await win.webContents.capturePage()).toPNG().toString('base64');");
+       await writeFile(join(output, name), Buffer.from(png, "base64"));
+     };
+-    const labels = projectWorkspace ? await smokeProjectWorkspace({ page, snapshot, until, output, evaluate })
++    const labels = sidebarAccount ? await smokeSidebarAccount({ page, snapshot, output, resizeWindow })
++      : projectWorkspace ? await smokeProjectWorkspace({ page, snapshot, until, output, evaluate })
+       : await smokeChatBottom({ page, snapshot, until, output, resizeWindow, capture });
+     for (const label of labels) checks.push({ label, passed: true });
+     checks.push({ label: "no renderer exceptions", passed: pageErrors.length === 0, errors: pageErrors });
+--- before/apps/desktop-client/scripts/smoke-local-plugins.mjs
++++ after/apps/desktop-client/scripts/smoke-local-plugins.mjs
+@@ -1,4 +1,5 @@
+ import assert from "node:assert/strict";
++import { openAccountMenu } from "./account-navigation.mjs";
+ import { readFile, writeFile } from "node:fs/promises";
+ import { join } from "node:path";
+ 
+@@ -12,7 +13,7 @@
+   const panel = page.getByRole("dialog", { name: "本地插件", exact: true });
+   const card = id => panel.locator(`[data-local-plugin="${id}"]`);
+   const open = async () => {
+-    await page.getByRole("button", { name: "Dravion 功能与版本", exact: true }).click();
++    await openAccountMenu(page);
+     await page.getByRole("menuitem", { name: "本地插件", exact: true }).click();
+     await panel.waitFor();
+   };
+--- before/apps/desktop-client/scripts/smoke-appearance.mjs
++++ after/apps/desktop-client/scripts/smoke-appearance.mjs
+@@ -1,4 +1,5 @@
+ import assert from "node:assert/strict";
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import { writeFile } from "node:fs/promises";
+ import { join } from "node:path";
+ 
+@@ -6,6 +7,18 @@
+ const luminance = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(value => value / 255)
+   .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+   .reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
++const contrastRatio = (foreground, background) => {
++  const rgba = foreground.match(/[\d.]+/g).map(Number), base = background.match(/[\d.]+/g).map(Number);
++  const alpha = rgba[3] ?? 1;
++  const visible = `rgb(${rgba.slice(0, 3).map((value, index) => value * alpha + base[index] * (1 - alpha)).join(", ")})`;
++  const a = luminance(visible), b = luminance(background);
++  return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
++};
++const assertWarm = color => {
++  assert.match(color, /^rgb\(/);
++  const [red, green, blue] = color.match(/[\d.]+/g).map(Number);
++  assert.ok(red > green && green > blue, `Expected a warm interaction color: ${color}`);
++};
+ 
+ export async function smokeAppearance({ page, snapshot, until, output }) {
+   assert.equal((await snapshot()).fixture, true);
+@@ -15,17 +28,29 @@
+   const appearance = dialog.getByRole("region", { name: "外观与主题", exact: true });
+   const radio = name => appearance.getByRole("radio", { name, exact: true });
+   const card = skin => appearance.locator(`button:has([data-skin-preview][data-skin="${skin}"])`);
++  const readPalette = async id => {
++    const colors = await card(id).evaluate(async node => {
++      await Promise.all(node.getAnimations({ subtree: true })
++        .filter(animation => animation.effect.getTiming().iterations !== Infinity).map(animation => animation.finished));
++      const preview = node.querySelector("[data-skin-preview]"), swatch = preview.querySelector(".bg-accent");
++      return { border: getComputedStyle(node).borderColor, marker: getComputedStyle(node.querySelector("svg")).color,
++        background: getComputedStyle(node).backgroundColor, preview: getComputedStyle(swatch).backgroundColor,
++        scheme: getComputedStyle(preview).colorScheme };
++    });
++    for (const color of [colors.border, colors.marker, colors.preview]) assertWarm(color);
++    assert.ok(contrastRatio(colors.marker, colors.background) >= 4.5, `${id}: ${JSON.stringify(colors)}`);
++    metrics.push({ skin: id, ...colors });
++  };
+   const skin = () => page.locator("html").getAttribute("data-skin");
+   const choice = () => page.evaluate(() => localStorage.getItem("omb-skin"));
+   const close = () => dialog.getByRole("button", { name: "关闭 Dravion 功能", exact: true }).click();
+   const fromSettings = async () => {
+-    await page.locator('[data-rail-id="settings"]').click();
++    await openWorkspacePage(page, "scheduling");
+     await dialog.getByRole("navigation", { name: "Dravion 功能导航" }).getByRole("button", { name: "外观与主题", exact: true }).click();
+     await appearance.waitFor();
+   };
+   const fromMenu = async () => {
+-    await page.getByRole("button", { name: "Dravion 功能与版本", exact: true }).click();
+-    await page.getByRole("menuitem", { name: "外观与主题", exact: true }).click();
++    await openWorkspacePage(page, "appearance");
+     await appearance.waitFor();
+   };
+   await page.setViewportSize({ width: 1440, height: 960 });
+@@ -53,6 +78,7 @@
+     assert.equal(await choice(), id);
+     assert.equal(await card(id).getAttribute("aria-pressed"), "true");
+     assert.equal(await appearance.locator('button[aria-pressed="true"]:has([data-skin-preview])').count(), 1);
++    await readPalette(id);
+   }
+   await card("atelier").click();
+   await page.emulateMedia({ colorScheme: "dark" });
+@@ -68,7 +94,46 @@
+   await fromSettings(); assert.equal(await radio("深色").getAttribute("aria-checked"), "true");
+   for (const [name, expected, expectedColor] of [["浅色", "daylight", "rgb(184, 75, 10)"], ["深色", "midnight", "rgb(255, 138, 52)"]]) {
+     await page.setViewportSize({ width: 1440, height: 960 });
+-    await radio(name).click(); await close(); await page.mouse.move(1, 1);
++    await radio(name).click();
++    await readPalette(expected);
++    await page.emulateMedia({ contrast: "more" });
++    await readPalette(expected);
++    await page.emulateMedia({ contrast: "no-preference" });
++    await dialog.getByRole("navigation", { name: "Dravion 功能导航" }).getByRole("button", { name: "调度设置", exact: true }).click();
++    const primary = dialog.locator(".dv-page > .dv-form").getByRole("button", { name: "保存", exact: true });
++    const readButton = () => primary.evaluate(async node => {
++      await Promise.all(node.getAnimations().map(animation => animation.finished));
++      const style = getComputedStyle(node), selected = getComputedStyle(node, "::selection");
++      return { color: style.color, background: style.backgroundColor, outline: style.outlineColor,
++        outlineStyle: style.outlineStyle, selection: selected.backgroundColor, selectionInk: selected.color };
++    });
++    await page.mouse.move(1, 1);
++    const buttonStates = { rest: await readButton() };
++    await primary.hover(); buttonStates.hover = await readButton();
++    await page.mouse.down(); buttonStates.pressed = await readButton();
++    await page.mouse.move(1, 1); await page.mouse.up();
++    await page.evaluate(() => window.getSelection()?.removeAllRanges());
++    await primary.focus(); await page.keyboard.press("Tab"); await page.keyboard.press("Shift+Tab");
++    buttonStates.focus = await readButton();
++    assert.notEqual(buttonStates.focus.outlineStyle, "none");
++    for (const state of Object.values(buttonStates)) {
++      assertWarm(state.background); assertWarm(state.selection);
++      assert.ok(contrastRatio(state.color, state.background) >= 4.5, `${name}: ${JSON.stringify(state)}`);
++      assert.ok(contrastRatio(state.selectionInk, state.selection) >= 4.5);
++    }
++    const checkboxColor = await dialog.locator('input[type="checkbox"]').first().evaluate(node => getComputedStyle(node).accentColor);
++    assertWarm(checkboxColor);
++    await page.screenshot({ path: join(output, `warm-controls-${expected}.png`), animations: "disabled" });
++    // This isolated presentation probe exercises disabled CSS without saving settings.
++    await primary.evaluate(node => { node.disabled = true; });
++    try {
++      buttonStates.disabled = await readButton();
++      assert.notEqual(buttonStates.disabled.background, buttonStates.rest.background);
++      assert.ok(contrastRatio(buttonStates.disabled.color, buttonStates.disabled.background) >= 4.5);
++      await primary.screenshot({ path: join(output, `warm-disabled-${expected}.png`), animations: "disabled" });
++    } finally { await primary.evaluate(node => { node.disabled = false; }); }
++    metrics.push({ name, buttonStates, checkboxColor });
++    await close(); await page.mouse.move(1, 1);
+     const composer = page.locator('[data-tour="composer"]').first();
+     const chip = composer.locator('[data-approval-chip="full"]');
+     await chip.waitFor();
+@@ -115,6 +180,10 @@
+   await until(() => card("daylight").getAttribute("aria-pressed"), value => value === "true", "重开后系统跟随");
+   await close();
+   const checks = ["settings navigation and sidebar version menu open appearance", "all 13 palettes apply immediately and persist",
++    "all palettes and previews use warm selection markers with readable contrast",
++    "light and dark primary buttons retain readable warm colors at rest, hover, press and keyboard focus",
++    "disabled presentation probe and text selection retain readable contrast",
++    "increased contrast does not restore blue interaction colors",
+     "system changes update both the page and selected preview without pinning a palette", "keyboard arrows and Home move focus and select modes",
+     "existing application settings share the same theme state", "custom palette and system choice restore after reload",
+     "900×640 layouts keep controls and last palette reachable without horizontal overflow",
+--- before/apps/desktop-client/scripts/smoke-codex-composer-reference.ts
++++ after/apps/desktop-client/scripts/smoke-codex-composer-reference.ts
+@@ -1,4 +1,5 @@
+ import assert from "node:assert/strict";
++import { openAccountMenu, openWorkspacePage } from "./account-navigation.mjs";
+ import { createHash, randomBytes } from "node:crypto";
+ import { existsSync } from "node:fs";
+ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+@@ -74,23 +75,24 @@
+   const closeSettings = page.getByRole("button", { name: "关闭设置", exact: true }); if (await closeSettings.isVisible()) await closeSettings.click();
+   const footer = page.locator("[data-dravion-sidebar-footer]"); await footer.waitFor();
+   assert.equal(await page.locator('[data-rail-id="connections"]').count(), 0);
+-  assert.equal(await page.locator('.dv-activity-rail .dv-rail-bottom [data-rail-id="settings"]').count(), 1);
+-  await footer.locator("[data-sidebar-connection]").click();
++  assert.equal(await page.locator('[data-rail-id="settings"]').count(), 0);
++  assert.equal(await footer.locator("[data-sidebar-connection]").count(), 0);
++  await openWorkspacePage(page, "connections");
+   await page.getByRole("heading", { name: "模型连接", exact: true }).waitFor();
+   await page.getByRole("button", { name: "关闭 Dravion 功能", exact: true }).click();
+-  await footer.getByRole("button", { name: "Dravion 功能与版本", exact: true }).click();
+-  for (const name of ["模型与连接", "额度与用量", "本地插件", "连接应用", "员工管理", "调度与设置", "关于 Dravion"]) {
++  await openAccountMenu(page);
++  for (const name of ["额度与用量", "本地插件", "连接应用", "工作空间功能"]) {
+     assert.ok(await page.getByRole("menuitem", { name, exact: true }).isVisible(), name);
+   }
+   await page.screenshot({ path: join(output, "sidebar-menu.png"), animations: "disabled" });
+   await page.getByRole("menuitem", { name: "本地插件", exact: true }).click();
+   await page.getByRole("button", { name: "关闭本地插件", exact: true }).click();
+-  await footer.getByRole("button", { name: "Dravion 功能与版本", exact: true }).click();
++  await openAccountMenu(page);
+   await page.getByRole("menuitem", { name: "连接应用", exact: true }).click();
+   await page.getByRole("button", { name: "关闭连接扩展", exact: true }).click();
+   await footer.locator("[data-sidebar-account]").click();
+   await page.getByRole("menu").waitFor(); await page.keyboard.press("Escape");
+-  checks.push("重复登录箭头已移除，设置按钮保持贴底；Muyu 式连接卡打开真实设置，版本菜单与原账号菜单均可用");
++  checks.push("侧栏账号管理集中连接、额度与工作空间功能，插件和应用打开原面板；独立连接卡、版本按钮和横杠入口已移除");
+   const composer = page.locator('[data-tour="composer"]').first(), input = composer.locator("textarea");
+   await input.fill("按参考界面更新聊天输入区，并保留真实的文件回执。"); await composer.locator(".dv-send-button").click();
+   await until(() => calls.length === 1 && finishes.has(calls[0]!.currentAttemptId), "第一条调用开始");
+--- before/apps/desktop-client/renderer/sidebar-workspace.test.tsx
++++ after/apps/desktop-client/renderer/sidebar-workspace.test.tsx
+@@ -16,7 +16,7 @@
+   fetch: vi.fn(async (input: RequestInfo | URL) => { throw new Error(`Unexpected sidebar fixture fetch: ${String(input)}`); }),
+ }));
+ vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: fixture.api }));
+-vi.mock("@dravion/desktop-extension", () => ({ DravionNavigation: () => null, DravionKnowledgeNavigation: () => null, openProjectCreator: fixture.createProject }));
++vi.mock("@dravion/desktop-extension", () => ({ DravionSidebarFooter: () => null, DravionKnowledgeNavigation: () => null, openProjectCreator: fixture.createProject }));
+ vi.mock("./EmployeeActivity", () => ({ EmployeeActivity: ({ children }: { children: React.ReactNode }) => children }));
+ vi.mock("@/lib/interface-mode", async (original) => ({ ...await original<typeof import("@/lib/interface-mode")>(), useAdvancedMode: () => fixture.advanced }));
+ vi.mock("@/lib/thread-preferences", async (original) => ({ ...await original<typeof import("@/lib/thread-preferences")>(), useShowThreads: () => false }));
+--- before/apps/desktop-client/scripts/smoke-claude-accounts.ts
++++ after/apps/desktop-client/scripts/smoke-claude-accounts.ts
+@@ -1,3 +1,4 @@
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import assert from "node:assert/strict";
+ import { randomBytes, randomUUID } from "node:crypto";
+ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+@@ -59,7 +60,7 @@
+   const page = await context.newPage(); page.setDefaultTimeout(8000);
+   page.on("pageerror", error => pageErrors.push(error.message));
+   await page.goto(server.origin);
+-  await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++  await openWorkspacePage(page);
+   const dialog = page.getByRole("dialog", { name: "Dravion 功能" });
+   await dialog.getByRole("button", { name: "模型与连接", exact: true }).click();
+   const panel = page.getByRole("region", { name: "Claude 账号", exact: true });
+@@ -127,7 +128,7 @@
+   await page.getByRole("menuitem", { name: "设置", exact: true }).click();
+   await page.getByRole("radio", { name: "深色", exact: true }).click();
+   await page.keyboard.press("Escape");
+-  await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++  await openWorkspacePage(page);
+   await dialog.getByRole("button", { name: "模型与连接", exact: true }).click();
+   await panel.locator('.dv-claude-directory button').filter({ hasText: "观察账号 B" }).click();
+   await panel.getByRole("heading", { name: "观察账号 B", exact: true }).waitFor();
+--- before/apps/desktop-client/scripts/smoke-electron.mjs
++++ after/apps/desktop-client/scripts/smoke-electron.mjs
+@@ -1,3 +1,4 @@
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import assert from "node:assert/strict";
+ import { spawn } from "node:child_process";
+ import { once } from "node:events";
+@@ -300,7 +301,7 @@
+   await page.getByRole("radio", { name: "深色", exact: true }).click();
+   await page.keyboard.press("Escape");
+   await page.screenshot({ path: join(output, "packaged-chat-dark.png") });
+-  await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++  await openWorkspacePage(page);
+   const panel = page.getByRole("dialog", { name: "Dravion 功能" });
+   await panel.getByRole("button", { name: "员工管理", exact: true }).click();
+   const employees = (await snapshot()).employees;
+--- before/apps/desktop-client/scripts/smoke-employee-workbench.mjs
++++ after/apps/desktop-client/scripts/smoke-employee-workbench.mjs
+@@ -1,3 +1,4 @@
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import assert from "node:assert/strict";
+ import { writeFile } from "node:fs/promises";
+ import { join } from "node:path";
+@@ -8,7 +9,7 @@
+   const checks = [], geometry = [];
+   const projected = () => page.evaluate(async () => (await fetch("/api/bots")).json());
+   const bindings = [];
+-  await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++  await openWorkspacePage(page);
+   const settings = page.getByRole("dialog", { name: "Dravion 功能", exact: true });
+   await settings.getByRole("button", { name: "模型与连接", exact: true }).click();
+   const ids = new Set(initial.state.roles.filter(role => ["engineer", "architect"].includes(role.id)).map(role => role.connectionID));
+--- before/apps/desktop-client/scripts/smoke-local-dsh.mjs
++++ after/apps/desktop-client/scripts/smoke-local-dsh.mjs
+@@ -1,3 +1,4 @@
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import assert from "node:assert/strict";
+ import { createHash } from "node:crypto";
+ import { mkdir, writeFile } from "node:fs/promises";
+@@ -38,7 +39,7 @@
+       await page.keyboard.press("Escape");
+     };
+     await theme("浅色");
+-    await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++    await openWorkspacePage(page);
+     const panel = page.getByRole("dialog", { name: "Dravion 功能" });
+     await panel.getByRole("button", { name: "模型与连接", exact: true }).click();
+     await panel.getByRole("button", { name: "添加本地 DSH", exact: true }).click();
+@@ -57,7 +58,7 @@
+     assert.equal(connection.hasSecret, false);
+     await panel.getByRole("button", { name: "关闭 Dravion 功能", exact: true }).click();
+     await theme("深色");
+-    await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++    await openWorkspacePage(page);
+     await panel.getByRole("button", { name: "模型与连接", exact: true }).click();
+     await panel.locator(`[data-connection-id="${connection.id}"]`).getByRole("button", { name: "编辑", exact: true }).click();
+     await form.locator('[name="name"]').fill("隔离本地 DSH 已编辑");
+--- before/apps/desktop-client/scripts/smoke-mac-features.mjs
++++ after/apps/desktop-client/scripts/smoke-mac-features.mjs
+@@ -1,3 +1,4 @@
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import assert from "node:assert/strict";
+ import { spawnSync } from "node:child_process";
+ import { join } from "node:path";
+@@ -9,7 +10,7 @@
+   const panel = page.getByRole("dialog", { name: "Dravion 功能" });
+   const browserPanel = page.getByRole("complementary", { name: "浏览器" });
+   const openPage = async name => {
+-    if (!await panel.isVisible()) await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++    if (!await panel.isVisible()) await openWorkspacePage(page);
+     await panel.getByRole("button", { name, exact: true }).click();
+   };
+   const closePanel = async () => {
+--- before/apps/desktop-client/scripts/smoke-project-team.mjs
++++ after/apps/desktop-client/scripts/smoke-project-team.mjs
+@@ -1,3 +1,4 @@
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import assert from "node:assert/strict";
+ import { writeFile } from "node:fs/promises";
+ import { join } from "node:path";
+@@ -106,7 +107,7 @@
+   assert.ok(current.assignments.filter(assignment => assignment.routeParentID === secondRun.assignmentID).every(assignment => assignment.state === "cancelled" && assignment.callState === "idle"));
+   checks.push("stop control cancels the actual running worker and does not schedule a summary or retry");
+ 
+-  await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++  await openWorkspacePage(page);
+   const panel = page.getByRole("dialog", { name: "Dravion 功能" });
+   await panel.getByRole("button", { name: "调度设置", exact: true }).click();
+   const settings = panel.locator("[data-dravion-project-team-settings]");
+--- before/apps/desktop-client/scripts/smoke-regressions.mjs
++++ after/apps/desktop-client/scripts/smoke-regressions.mjs
+@@ -1,3 +1,4 @@
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import assert from "node:assert/strict";
+ import { writeFile } from "node:fs/promises";
+ import { join } from "node:path";
+@@ -8,7 +9,7 @@
+   const panel = page.getByRole("dialog", { name: "Dravion 功能" });
+   const browserPanel = page.getByRole("complementary", { name: "浏览器" });
+   const openPage = async name => {
+-    if (!await panel.isVisible()) await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++    if (!await panel.isVisible()) await openWorkspacePage(page);
+     await panel.getByRole("button", { name, exact: true }).click();
+   };
+   const closePanel = async () => {
+--- before/apps/desktop-client/scripts/smoke-ui-refinement.mjs
++++ after/apps/desktop-client/scripts/smoke-ui-refinement.mjs
+@@ -1,3 +1,4 @@
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import assert from "node:assert/strict";
+ import { writeFile } from "node:fs/promises";
+ import { join } from "node:path";
+@@ -10,7 +11,7 @@
+     if (await panel.isVisible()) await page.getByRole("button", { name: "关闭 Dravion 功能", exact: true }).click();
+   };
+   const openPanel = async (pageName) => {
+-    if (!(await panel.isVisible())) await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++    if (!(await panel.isVisible())) await openWorkspacePage(page);
+     await panel.getByRole("button", { name: pageName, exact: true }).click();
+   };
+   const setTheme = async (name) => {
+--- before/apps/desktop-client/scripts/smoke-workspace-entry.mjs
++++ after/apps/desktop-client/scripts/smoke-workspace-entry.mjs
+@@ -1,3 +1,4 @@
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import assert from "node:assert/strict";
+ import { _electron as electron } from "playwright";
+ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+@@ -14,7 +15,7 @@
+ let root;
+ try {
+   const page = await app.firstWindow(); page.setDefaultTimeout(10_000);
+-  await page.getByRole("button", { name: "Dravion 功能", exact: true }).waitFor();
++  await page.locator('[data-dravion-sidebar-footer] button[aria-haspopup="menu"]:visible').waitFor();
+   const snapshot = await page.evaluate(async () => (await fetch("/api/dravion/snapshot")).json());
+   root = snapshot.dataRoot;
+   assert.equal(snapshot.authority, "workspace"); assert.equal(snapshot.fixture, true);
+@@ -23,7 +24,7 @@
+   assert.equal(authority.authority, "workspace");
+   assert.equal(existsSync(join(root, "state.json")), false);
+   assert.equal(existsSync(join(root, "workforce", "workforce.sqlite")), false);
+-  await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++  await openWorkspacePage(page);
+   await page.getByRole("dialog", { name: "Dravion 功能" }).getByRole("button", { name: "模型与连接", exact: true }).click();
+   await page.getByRole("region", { name: "Claude 账号" }).waitFor();
+   assert.equal(await page.getByRole("button", { name: "添加 Claude 账号", exact: true }).isDisabled(), true);
+--- before/apps/desktop-client/scripts/smoke-workspace.mjs
++++ after/apps/desktop-client/scripts/smoke-workspace.mjs
+@@ -1,3 +1,4 @@
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import assert from "node:assert/strict";
+ import { writeFile } from "node:fs/promises";
+ import { join } from "node:path";
+@@ -34,7 +35,7 @@
+   await page.getByRole("button", { name: "应用设置", exact: true }).click();
+   await page.getByRole("radio", { name: "深色", exact: true }).click();
+   await page.keyboard.press("Escape");
+-  await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++  await openWorkspacePage(page);
+   await panel.getByRole("button", { name: "知识库", exact: true }).click();
+   await panel.getByText(/共 \d+ 条知识。当前显示(?:全部知识|最近 \d+ 条)。/).waitFor();
+   await page.screenshot({ path: join(output, "knowledge-entry-dark.png"), animations: "disabled" });
+@@ -67,7 +68,7 @@
+   checks.push("the assistant detail saves and clears its work project while preserving the private Bot identity");
+   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+ 
+-  await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++  await openWorkspacePage(page);
+   const nav = panel.getByRole("navigation", { name: "Dravion 功能导航" });
+   for (const removed of ["私人助手", "项目与任务", "收件箱", "后台工作", "自动化", "工作流", "浏览器"]) {
+     assert.equal(await nav.getByRole("button", { name: removed, exact: true }).count(), 0, removed + " 应退出管理导航");
+--- before/apps/desktop-client/scripts/walkthrough-features.mjs
++++ after/apps/desktop-client/scripts/walkthrough-features.mjs
+@@ -1,3 +1,4 @@
++import { openWorkspacePage } from "./account-navigation.mjs";
+ import assert from "node:assert/strict";
+ import { mkdir, readFile, writeFile } from "node:fs/promises";
+ import { dirname, join } from "node:path";
+@@ -202,7 +203,7 @@
+   check("本地插件目录展示七类能力，权限说明可展开");
+ 
+   await step("usage");
+-  await page.getByRole("button", { name: "Dravion 功能", exact: true }).click();
++  await openWorkspacePage(page);
+   await modal.getByRole("button", { name: "额度与用量", exact: true }).click();
+   await until(snapshot, state => state.desktop.quota.spend.report?.tokens > 0, "隔离用量读数");
+   await modal.getByRole("button", { name: "Token 消耗", exact: true }).click();
+--- /dev/null
++++ after/apps/desktop-client/renderer/workspace-pages.ts
+@@ -0,0 +1,9 @@
++import { BookOpen, CalendarClock, Gauge, Github, ImagePlus, Monitor, Palette, Plug, Users, type LucideIcon } from "lucide-react";
++import type { WorkspacePageID } from "../shared/dravion-workspace";
++
++export const workspacePages = [
++  ["employees", "员工管理", Users], ["knowledge", "知识库", BookOpen],
++  ["image-studio", "生图区", ImagePlus], ["connections", "模型与连接", Plug],
++  ["scheduling", "调度设置", CalendarClock], ["appearance", "外观与主题", Palette],
++  ["github", "GitHub", Github], ["quota", "额度与用量", Gauge], ["companion", "桌面组件", Monitor],
++] as const satisfies ReadonlyArray<readonly [WorkspacePageID, string, LucideIcon]>;
+--- /dev/null
++++ after/apps/desktop-client/scripts/account-navigation.mjs
+@@ -0,0 +1,21 @@
++async function waitForMenu(menu) {
++  await menu.waitFor();
++  await menu.evaluate(async node => {
++    await Promise.all(node.getAnimations().map(animation => animation.finished));
++  });
++}
++
++export async function openAccountMenu(page) {
++  await page.locator('[data-dravion-sidebar-footer] button[aria-haspopup="menu"]:visible').click();
++  await waitForMenu(page.getByRole("menu", { name: "账号管理", exact: true }));
++}
++
++export async function openWorkspacePage(page, id = "employees") {
++  await openAccountMenu(page);
++  const item = page.locator(`[role="menuitem"][data-menu-key="${id}"]:visible`);
++  if (!await item.count()) {
++    await page.getByRole("menuitem", { name: "工作空间功能", exact: true }).click();
++    await waitForMenu(page.getByRole("menu", { name: "工作空间功能", exact: true }));
++  }
++  await item.click();
++}
+--- /dev/null
++++ after/apps/desktop-client/scripts/smoke-sidebar-account.mjs
+@@ -0,0 +1,93 @@
++import assert from "node:assert/strict";
++import { writeFile } from "node:fs/promises";
++import { join } from "node:path";
++import { openAccountMenu, openWorkspacePage } from "./account-navigation.mjs";
++
++export async function smokeSidebarAccount({ page, snapshot, output, resizeWindow }) {
++  const initial = await snapshot();
++  assert.equal(initial.fixture, true);
++  assert.equal(initial.authority, "workspace");
++  const checks = [], geometry = [];
++  const trigger = page.locator('[data-dravion-sidebar-footer] button[aria-haspopup="menu"]:visible');
++  const menu = page.getByRole("menu", { name: "账号管理", exact: true });
++  const panel = page.getByRole("dialog", { name: "Dravion 功能", exact: true });
++  const closePanel = () => panel.getByRole("button", { name: "关闭 Dravion 功能", exact: true }).click();
++  const capture = name => page.screenshot({ path: join(output, name), animations: "disabled" });
++  await trigger.waitFor();
++  assert.equal(await trigger.count(), 1);
++  assert.equal(await page.locator('[data-sidebar-connection], [data-sidebar-version], [data-rail-id="settings"]').count(), 0);
++  await page.locator('[data-sidebar-bot-row="engineer"]').click();
++  const composer = page.locator('[data-composer-row] textarea');
++  await composer.fill("保留这条未发送的草稿");
++  await openAccountMenu(page);
++  const keys = await menu.locator('[role="menuitem"]').evaluateAll(nodes => nodes.map(node => node.dataset.menuKey));
++  assert.equal(new Set(keys).size, keys.length);
++  for (const key of ["connections", "quota", "appearance", "plugins", "apps", "workspace", "settings", "support"]) assert.ok(keys.includes(key), key);
++  assert.ok(!keys.includes("usage"));
++  await capture("account-menu-light.png");
++  await page.keyboard.press("Escape");
++  checks.push("侧栏只有一个账号管理入口，模型账号、额度、设置和原菜单功能齐全，无重复旧用量入口");
++
++  const destinations = [["connections", "模型与连接"], ["quota", "额度与用量"], ["appearance", "外观与主题"],
++    ["employees", "员工管理"], ["knowledge", "知识库"], ["scheduling", "调度设置"], ["github", "GitHub"], ["companion", "桌面组件"]];
++  for (const [id, label] of destinations) {
++    await openWorkspacePage(page, id);
++    await panel.waitFor();
++    assert.equal(await panel.getByRole("navigation").getByRole("button", { name: label, exact: true }).getAttribute("aria-current"), "page");
++    if (id === "connections") {
++      await panel.getByRole("heading", { name: "模型连接", exact: true }).waitFor();
++      if (initial.codexAccounts) await panel.getByRole("heading", { name: "Codex 账号", exact: true }).waitFor();
++      if (initial.claudeAccounts) await panel.getByRole("heading", { name: "Claude 账号", exact: true }).waitFor();
++    }
++    if (id === "quota") await capture("account-quota.png");
++    await closePanel();
++  }
++  checks.push("账号中的八个功能入口实际打开对应原页面，Codex 与 Claude 账号面板仍可访问");
++  for (const [id, closeName] of [["plugins", "关闭本地插件"], ["apps", "关闭连接扩展"]]) {
++    await openAccountMenu(page); await menu.locator(`[data-menu-key="${id}"]`).click();
++    await page.getByRole("button", { name: closeName, exact: true }).click();
++  }
++  await openWorkspacePage(page, "image-studio");
++  await page.getByRole("heading", { name: "生图区", exact: true }).waitFor();
++  await page.getByRole("button", { name: "聊天", exact: true }).click();
++  assert.equal(await composer.inputValue(), "保留这条未发送的草稿");
++  checks.push("插件、连接应用和生图区沿用原入口；打开与关闭管理页面后当前聊天草稿保持");
++
++  await trigger.focus(); await page.keyboard.press("ArrowUp");
++  await menu.waitFor();
++  assert.equal(await menu.locator('[data-menu-key="connections"]').evaluate(node => node === document.activeElement), true);
++  const workspace = menu.getByRole("menuitem", { name: "工作空间功能", exact: true });
++  await workspace.focus(); await page.keyboard.press("ArrowRight");
++  const submenu = page.getByRole("menu", { name: "工作空间功能", exact: true });
++  await submenu.waitFor();
++  await capture("account-workspace-menu.png");
++  await page.keyboard.press("Escape");
++  assert.equal(await workspace.evaluate(node => node === document.activeElement), true);
++  await page.keyboard.press("Escape");
++  assert.equal(await trigger.evaluate(node => node === document.activeElement), true);
++  await openAccountMenu(page); await menu.locator('[data-menu-key="settings"]').click();
++  await page.getByRole("dialog").filter({ has: page.getByRole("radio", { name: "深色", exact: true }) }).waitFor();
++  await page.getByRole("radio", { name: "深色", exact: true }).click(); await page.keyboard.press("Escape");
++  await openAccountMenu(page); await capture("account-menu-dark.png"); await page.keyboard.press("Escape");
++  checks.push("主菜单和子菜单支持方向键与 Escape 焦点返回，原设置仍能切换主题");
++
++  await resizeWindow({ width: 900, height: 640 });
++  await openAccountMenu(page); await workspace.click(); await submenu.waitFor();
++  for (const sheet of [menu, submenu]) {
++    const box = await sheet.evaluate(node => {
++      const box = node.getBoundingClientRect();
++      return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: innerWidth, height: innerHeight, horizontalOverflow: node.scrollWidth > node.clientWidth };
++    });
++    assert.ok(box.left >= 0 && box.right <= box.width && box.top >= 0 && box.bottom <= box.height);
++    assert.equal(box.horizontalOverflow, false); geometry.push(box);
++  }
++  await capture("account-menu-narrow.png");
++  await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
++  await page.evaluate(() => localStorage.setItem("openmausbot.sidebarDensity", "avatars"));
++  await page.reload(); await trigger.waitFor(); await openAccountMenu(page);
++  assert.equal(await menu.locator('[data-menu-key="quota"]').count(), 1);
++  await capture("account-menu-compact.png"); await page.keyboard.press("Escape");
++  checks.push("900×640 主菜单与子菜单不出窗口，折叠侧栏和重载仍可打开同一账号菜单");
++  await writeFile(join(output, "account-checks.json"), JSON.stringify({ fixture: true, usedRealModel: false, checks, geometry }, null, 2) + "\n");
++  return checks;
++}

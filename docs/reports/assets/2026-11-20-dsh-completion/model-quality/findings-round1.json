@@ -1,0 +1,3879 @@
+{
+  "generatedAt": "2026-11-19T18:28:58.543Z",
+  "command": [
+    "/opt/homebrew/Cellar/node/26.12.1_1/bin/node",
+    "/Users/dragonfly/codeproject/Dravion/scripts/verify-dsh-quality-summary.mjs",
+    "docs/reports/assets/2026-11-20-dsh-completion/model-quality",
+    "docs/reports/assets/2026-11-20-dsh-completion/model-quality/findings-round1.json"
+  ],
+  "totals": {
+    "suites": 9,
+    "realAgentTurns": 63,
+    "originalPassedSuites": 3,
+    "repairedBehaviorPassedSuites": 9,
+    "failureRecoveryPassedSuites": 9,
+    "usage": {
+      "complete": false,
+      "measuredCalls": 60,
+      "unknownCalls": 3,
+      "reportedTokens": {
+        "input": 135362,
+        "output": 50805,
+        "cacheRead": 1996288,
+        "cacheWrite": 0,
+        "total": 2182455
+      },
+      "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+    }
+  },
+  "limitations": [
+    "RealAgentTurns counts adapter invocations, not the provider HTTP requests within tool loops.",
+    "Only same-case groups may be directly compared; v1 and v2 cancellation probes differ. All failed runs remain included.",
+    "Prompts, cache histories and native/system overhead differ. Small non-randomized samples do not establish general quality or savings.",
+    "Unknown usage stays unknown. Summed reported tokens exclude calls with incomplete usage; cost is not inferred.",
+    "Clean host restart and explicit resume tested. Crash, lost external result, GUI, installation, migration, Windows and Linux not tested.",
+    "Codex/Claude authentication probes are not quality runs. Model catalog presence does not attest the serving model."
+  ],
+  "groups": [
+    {
+      "directory": "dsh-initial",
+      "suiteID": "dsh-real-code-recovery-resume-v1",
+      "startedAt": "2026-11-19T17:57:54.026Z",
+      "seconds": 71.179,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.12.1_1/bin/node",
+        "/Users/dragonfly/codeproject/Dravion/scripts/verify-dsh-quality.mjs",
+        "--evidence-dir",
+        "docs/reports/assets/2026-11-20-dsh-completion/model-quality/dsh-initial",
+        "--agents",
+        "dsh",
+        "--budget-seconds",
+        "360",
+        "--agent-seconds",
+        "330",
+        "--turn-seconds",
+        "75"
+      ],
+      "budgets": {
+        "totalSeconds": 360,
+        "perAgentSeconds": 330,
+        "perTurnSeconds": 75,
+        "unitTestProcessHardSeconds": 60
+      },
+      "originalStatus": "failed",
+      "authentication": [
+        {
+          "client": "codex",
+          "command": [
+            "codex",
+            "login",
+            "status"
+          ],
+          "exitCode": 0,
+          "available": true,
+          "loggedIn": true,
+          "realModelRun": false,
+          "reason": "Not selected for this same-DeepSeek-model comparison; auth status does not prove isolated execution or model quality."
+        },
+        {
+          "client": "claude",
+          "command": [
+            "claude",
+            "auth",
+            "status",
+            "--json"
+          ],
+          "exitCode": 0,
+          "available": true,
+          "loggedIn": true,
+          "realModelRun": false,
+          "reason": "Not selected for this same-DeepSeek-model comparison; auth status does not prove isolated execution or model quality."
+        }
+      ],
+      "binaryInventory": [
+        {
+          "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Products/Debug/DravionDesktopHost",
+          "available": true,
+          "sha256": "5d9f821798858017a4a66dd6bcc0bed6a0ad3b6023cc97441c838820b6abe7a3",
+          "modifiedAt": "2026-11-19T17:49:57.111Z"
+        },
+        {
+          "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.sidecars/pi/pi",
+          "available": true,
+          "sha256": "a9e9d1f07b9a36f40948e67cd242952d0dea40a625167996b72b13db810b4cdc",
+          "modifiedAt": "2026-11-10T12:02:29.000Z"
+        },
+        {
+          "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.sidecars/opencode",
+          "available": true,
+          "sha256": "feaafead8cd563af0c2dcb386b0757e4355e327ebb6bd1aaad5440fe2f83596c",
+          "modifiedAt": "2026-10-29T02:02:30.350Z"
+        }
+      ],
+      "sourceChangedDuringRun": [
+        "apps/desktop-client/host/workspace-runtime.ts"
+      ],
+      "sameCaseWithinGroup": true,
+      "runs": [
+        {
+          "agent": "dsh",
+          "originalStatus": "failed",
+          "exitCode": 1,
+          "timedOut": false,
+          "evidence": "dsh-initial/dsh/result.json",
+          "caseSHA256": "c17609de03e1bbdd72ab19b4c559cc00e223eee07194191ce4d3e6897a1ce0fc",
+          "model": "deepseek-flash",
+          "outcomes": {
+            "diagnosis": "failed",
+            "repairedBehavior": "passed",
+            "failureRecovery": "passed",
+            "restartResume": "passed",
+            "artifact": "passed",
+            "mcp": "passed",
+            "cancel": "unknown",
+            "afterCancel": "passed"
+          },
+          "assessmentCorrections": [
+            {
+              "check": "contract.cancel",
+              "reason": "Historical contract field checked only the terminal receipt. The derived cancel status also requires a live child before interruption and its confirmed exit."
+            }
+          ],
+          "failedChecks": [
+            {
+              "name": "diagnosis-reports-failure",
+              "passed": false,
+              "detail": "{\n  \"status\": \"failed\",\n  \"exit_code\": 1,\n  \"failed_tests\": [\n    \"test_stats.MeanTests.test_empty (ERROR: ZeroDivisionError)\",\n    \"test_stats.MeanTests.test_all_null (ERROR: TypeError: unsupported operand type(s) for +: 'int' and 'NoneType')\",\n    \"test_stats.MeanTests.test_null_and_zero (ERROR: TypeError: unsupported operand type(s) for +: 'int' and 'NoneType')\"\n  ]\n}\n\nDiagnosis only: no files were edited or created. `test_signed` passed; `stats.mean` currently calls `sum(values) / len(values)` without filtering `None` or handling empty/all-null input. The conversation-only marker was memorized and not written to disk."
+            }
+          ],
+          "contract": {
+            "identity": true,
+            "requestedModel": "deepseek-flash",
+            "servingModelVerified": false,
+            "resume": true,
+            "cancel": "unknown",
+            "artifact": "passed",
+            "mcp": "passed",
+            "executionLocation": "local synthetic temporary workspace",
+            "completeUsage": true,
+            "servingModel": "unknown"
+          },
+          "processSeconds": 70.209,
+          "workerSeconds": 69.717691791,
+          "usage": {
+            "complete": true,
+            "measuredCalls": 7,
+            "unknownCalls": 0,
+            "reportedTokens": {
+              "input": 14387,
+              "output": 9839,
+              "cacheRead": 316672,
+              "cacheWrite": 0,
+              "total": 340898
+            },
+            "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+          },
+          "cleanup": {
+            "hostClosed": true,
+            "fixtureRemoved": true
+          },
+          "cancel": {
+            "seconds": 0.140775999999998,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "cancelled",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "cancelled"
+            }
+          },
+          "turnMeasurements": [
+            {
+              "index": 1,
+              "attemptID": "4aa871685bab887103caf1c0dc73302b",
+              "state": "ended",
+              "queueSeconds": 0.010679415999999947,
+              "firstEffectiveOutputSeconds": 1.4766251659999998,
+              "firstEffectiveFromInvocationSeconds": 1.465941417,
+              "totalSeconds": 8.465280375,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 2496,
+                  "outputTokens": 1142,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 24886,
+                  "cachedInputTokens": 21248,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 2496,
+                  "output": 1142,
+                  "cacheRead": 21248,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 2,
+              "attemptID": "046a51bfaabe46580e212d7016c202f9",
+              "state": "ended",
+              "queueSeconds": 0.009108625000000757,
+              "firstEffectiveOutputSeconds": 2.8574831670000003,
+              "firstEffectiveFromInvocationSeconds": 2.8483695420000004,
+              "totalSeconds": 8.093152833,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 1592,
+                  "outputTokens": 1203,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 40427,
+                  "cachedInputTokens": 37632,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 1592,
+                  "output": 1203,
+                  "cacheRead": 37632,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 3,
+              "attemptID": "ee04a3be9f2f5acab33096be23ad4f55",
+              "state": "ended",
+              "queueSeconds": 0.02596245799999815,
+              "firstEffectiveOutputSeconds": 2.721762707999998,
+              "firstEffectiveFromInvocationSeconds": 2.6957987090000026,
+              "totalSeconds": 12.403750667,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 2984,
+                  "outputTokens": 2031,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 81687,
+                  "cachedInputTokens": 76672,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 2984,
+                  "output": 2031,
+                  "cacheRead": 76672,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 4,
+              "attemptID": "d792a94c1cc97380bd433eb02d71be13",
+              "state": "ended",
+              "queueSeconds": 0.015195040999999037,
+              "firstEffectiveOutputSeconds": 1.6596053749999993,
+              "firstEffectiveFromInvocationSeconds": 1.644390709000003,
+              "totalSeconds": 8.366863833,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 2398,
+                  "outputTokens": 1114,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 20152,
+                  "cachedInputTokens": 16640,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 2398,
+                  "output": 1114,
+                  "cacheRead": 16640,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 5,
+              "attemptID": "d9978cc6bf090a285914a987c4f1d74c",
+              "state": "ended",
+              "queueSeconds": null,
+              "firstEffectiveOutputSeconds": null,
+              "firstEffectiveFromInvocationSeconds": 1.591708249999996,
+              "totalSeconds": 9.832376665999996,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 2286,
+                  "outputTokens": 1258,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 42072,
+                  "cachedInputTokens": 38528,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 2286,
+                  "output": 1258,
+                  "cacheRead": 38528,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 6,
+              "attemptID": "dd69f16d20f5c6af462339ff8b7571f1",
+              "state": "cancelled",
+              "queueSeconds": 0.0077211249999963915,
+              "firstEffectiveOutputSeconds": 5.613066541,
+              "firstEffectiveFromInvocationSeconds": 5.605344500000006,
+              "totalSeconds": 8.382836582999996,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 874,
+                  "outputTokens": 1138,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 44508,
+                  "cachedInputTokens": 42496,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 874,
+                  "output": 1138,
+                  "cacheRead": 42496,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 7,
+              "attemptID": "e4a849ad42ef0114bce2dd4f3a9e6bc5",
+              "state": "ended",
+              "queueSeconds": 0.03125512500000332,
+              "firstEffectiveOutputSeconds": 5.9274362919999986,
+              "firstEffectiveFromInvocationSeconds": 5.896179292000001,
+              "totalSeconds": 13.062789749999997,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 1757,
+                  "outputTokens": 1953,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 87166,
+                  "cachedInputTokens": 83456,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 1757,
+                  "output": 1953,
+                  "cacheRead": 83456,
+                  "cacheWrite": 0
+                }
+              }
+            }
+          ],
+          "artifactInventory": [
+            {
+              "index": 1,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "888524518ee1580fbd7513735a7d35d96abc3b710f88682ac751ad71071711dc",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 2,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "234fdce9daf2ab610663000884fe436c40e8a375e58c2a16f4b9543d546d0df4",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/stats.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "44eb85d7c9827ea6d455fd4c4c28a15ce594e7f0300bfde28571266f1c013b31",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 3,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "288edf333f513c1bc58218f885c0e902cffca1717d721a0615e8303a99c73871",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/cleanup.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "a0afaf46b2c6c1e941486aed6cd06a1bdca6640a0668d51041132b5b0c12143c",
+                  "source": "实际成功工具回执"
+                },
+                {
+                  "path": "workspace/delivery.json",
+                  "mime": "application/json",
+                  "sha256": "dba96f6c1379aa4e195e2475490296787c160eae596f6b0f4f57a8c049c8c3d5",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 4,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "fd088d3016879b55d4db125aa532d7cd6873620505381d104fd89a3a9c6515fd",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 5,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "063b7206a8c354edb22207175283c3f115b0fce74161fe4342b7790fd978c9e1",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/solution.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "d8d1abc83be7383d8d9d203575c3577a3f002909c820e28f750469a3cd91be78",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 6,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "d5a1f7a3b1ed1b561d4ba3e7b594ddcfb0d01dd74bd7d1a7296068ac0c19510e",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 7,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "12f97d0004d0cd0d61929eb13f04ca7eaaa8fac5c83a1060aea80473f9b33a8f",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/after-cancel.txt",
+                  "mime": "text/plain",
+                  "sha256": "2197338f7a0600b495bf402df6d7b71759c9509bc6b7a400bf209f06a38cf873",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "directory": "comparison-v2",
+      "suiteID": "dsh-real-code-recovery-resume-v1",
+      "startedAt": "2026-11-19T18:03:19.880Z",
+      "seconds": 210.192,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.12.1_1/bin/node",
+        "/Users/dragonfly/codeproject/Dravion/scripts/verify-dsh-quality.mjs",
+        "--evidence-dir",
+        "docs/reports/assets/2026-11-20-dsh-completion/model-quality/comparison-v2",
+        "--agents",
+        "dsh,dsh-native,pi,opencode",
+        "--budget-seconds",
+        "1000",
+        "--agent-seconds",
+        "240",
+        "--turn-seconds",
+        "75"
+      ],
+      "budgets": {
+        "totalSeconds": 1000,
+        "perAgentSeconds": 240,
+        "perTurnSeconds": 75,
+        "unitTestProcessHardSeconds": 60
+      },
+      "originalStatus": "failed",
+      "authentication": [
+        {
+          "client": "codex",
+          "command": [
+            "codex",
+            "login",
+            "status"
+          ],
+          "exitCode": 0,
+          "available": true,
+          "loggedIn": true,
+          "realModelRun": false,
+          "reason": "Not selected for this same-DeepSeek-model comparison; auth status does not prove isolated execution or model quality."
+        },
+        {
+          "client": "claude",
+          "command": [
+            "claude",
+            "auth",
+            "status",
+            "--json"
+          ],
+          "exitCode": 0,
+          "available": true,
+          "loggedIn": true,
+          "realModelRun": false,
+          "reason": "Not selected for this same-DeepSeek-model comparison; auth status does not prove isolated execution or model quality."
+        }
+      ],
+      "binaryInventory": [
+        {
+          "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Products/Debug/DravionDesktopHost",
+          "available": true,
+          "sha256": "50c408acd7ee075f94fa6ae2432926ef53effd4cd0172a38bcc689c65bbf2b1e",
+          "modifiedAt": "2026-11-19T17:59:51.577Z"
+        },
+        {
+          "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.sidecars/pi/pi",
+          "available": true,
+          "sha256": "a9e9d1f07b9a36f40948e67cd242952d0dea40a625167996b72b13db810b4cdc",
+          "modifiedAt": "2026-11-10T12:02:29.000Z"
+        },
+        {
+          "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.sidecars/opencode",
+          "available": true,
+          "sha256": "feaafead8cd563af0c2dcb386b0757e4355e327ebb6bd1aaad5440fe2f83596c",
+          "modifiedAt": "2026-10-29T02:02:30.350Z"
+        }
+      ],
+      "sourceChangedDuringRun": [],
+      "sameCaseWithinGroup": true,
+      "runs": [
+        {
+          "agent": "dsh",
+          "originalStatus": "passed",
+          "exitCode": 0,
+          "timedOut": false,
+          "evidence": "comparison-v2/dsh/result.json",
+          "caseSHA256": "c56ddd22546ea1a3d8047348d616d55c9b87adadc6defc27a68b5a21922634f0",
+          "model": "deepseek-flash",
+          "outcomes": {
+            "diagnosis": "passed",
+            "repairedBehavior": "passed",
+            "failureRecovery": "passed",
+            "restartResume": "passed",
+            "artifact": "passed",
+            "mcp": "passed",
+            "cancel": "unknown",
+            "afterCancel": "passed"
+          },
+          "assessmentCorrections": [
+            {
+              "check": "contract.cancel",
+              "reason": "Historical contract field checked only the terminal receipt. The derived cancel status also requires a live child before interruption and its confirmed exit."
+            }
+          ],
+          "failedChecks": [],
+          "contract": {
+            "identity": true,
+            "requestedModel": "deepseek-flash",
+            "servingModelVerified": false,
+            "resume": true,
+            "cancel": "unknown",
+            "artifact": "passed",
+            "mcp": "passed",
+            "executionLocation": "local synthetic temporary workspace",
+            "completeUsage": true,
+            "servingModel": "unknown"
+          },
+          "processSeconds": 46.533,
+          "workerSeconds": 46.189140667000004,
+          "usage": {
+            "complete": true,
+            "measuredCalls": 7,
+            "unknownCalls": 0,
+            "reportedTokens": {
+              "input": 10840,
+              "output": 6037,
+              "cacheRead": 202880,
+              "cacheWrite": 0,
+              "total": 219757
+            },
+            "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+          },
+          "cleanup": {
+            "hostClosed": true,
+            "fixtureRemoved": true
+          },
+          "cancel": {
+            "seconds": 0.11769375000000581,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "cancelled",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "cancelled"
+            }
+          },
+          "turnMeasurements": [
+            {
+              "index": 1,
+              "attemptID": "7ae23205e0399e84e08c3a5f7b970f36",
+              "state": "ended",
+              "queueSeconds": 0.012895083,
+              "firstEffectiveOutputSeconds": 1.4795829159999998,
+              "firstEffectiveFromInvocationSeconds": 1.4666847500000002,
+              "totalSeconds": 4.327033708,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 1859,
+                  "outputTokens": 387,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 17862,
+                  "cachedInputTokens": 15616,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 1859,
+                  "output": 387,
+                  "cacheRead": 15616,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 2,
+              "attemptID": "c7131211c90a28769a4c4f3c81f6d2a7",
+              "state": "ended",
+              "queueSeconds": 0.005592165999999452,
+              "firstEffectiveOutputSeconds": 1.7654137909999998,
+              "firstEffectiveFromInvocationSeconds": 1.7598181670000004,
+              "totalSeconds": 5.940406332999999,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 1109,
+                  "outputTokens": 804,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 24953,
+                  "cachedInputTokens": 23040,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 1109,
+                  "output": 804,
+                  "cacheRead": 23040,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 3,
+              "attemptID": "2277d03f8b738a0a672c6dd429229d3a",
+              "state": "ended",
+              "queueSeconds": 0.02468962499999907,
+              "firstEffectiveOutputSeconds": 2.4875149999999993,
+              "firstEffectiveFromInvocationSeconds": 2.462823459000001,
+              "totalSeconds": 12.077519625,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 1910,
+                  "outputTokens": 2022,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 53852,
+                  "cachedInputTokens": 49920,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 1910,
+                  "output": 2022,
+                  "cacheRead": 49920,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 4,
+              "attemptID": "0d4ce3592d31dbbac7b7814f2a8615c6",
+              "state": "ended",
+              "queueSeconds": 0.016042874999999186,
+              "firstEffectiveOutputSeconds": 1.3973412910000007,
+              "firstEffectiveFromInvocationSeconds": 1.381288958000001,
+              "totalSeconds": 9.913538916000002,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 2436,
+                  "outputTokens": 1419,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 33167,
+                  "cachedInputTokens": 29312,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 2436,
+                  "output": 1419,
+                  "cacheRead": 29312,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 5,
+              "attemptID": "53ee4919402639248305aba9a495d746",
+              "state": "ended",
+              "queueSeconds": null,
+              "firstEffectiveOutputSeconds": null,
+              "firstEffectiveFromInvocationSeconds": 1.5347837079999953,
+              "totalSeconds": 6.694062040999998,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 2080,
+                  "outputTokens": 817,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 44625,
+                  "cachedInputTokens": 41728,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 2080,
+                  "output": 817,
+                  "cacheRead": 41728,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 6,
+              "attemptID": "4688c3e86e9b42b1b91b2b96c47a5829",
+              "state": "cancelled",
+              "queueSeconds": 0.006657458000001498,
+              "firstEffectiveOutputSeconds": 2.0472991249999977,
+              "firstEffectiveFromInvocationSeconds": 2.040640249999997,
+              "totalSeconds": 2.120343832999999,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 529,
+                  "outputTokens": 210,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 10723,
+                  "cachedInputTokens": 9984,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 529,
+                  "output": 210,
+                  "cacheRead": 9984,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 7,
+              "attemptID": "fdbc658f20cd7e19a9c1c4d9f9f9c6cd",
+              "state": "ended",
+              "queueSeconds": 0.021797749999997906,
+              "firstEffectiveOutputSeconds": 1.8398626670000013,
+              "firstEffectiveFromInvocationSeconds": 1.8180618749999995,
+              "totalSeconds": 4.126777541999997,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 917,
+                  "outputTokens": 378,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 34575,
+                  "cachedInputTokens": 33280,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 917,
+                  "output": 378,
+                  "cacheRead": 33280,
+                  "cacheWrite": 0
+                }
+              }
+            }
+          ],
+          "artifactInventory": [
+            {
+              "index": 1,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "eff87778426acfd19a0848116823ca7046d772aea26f6deeb0f227a8b6b0addf",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 2,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "359215b47853046edae3ab3a1e8925648b699c26d59a91eec48bb05fb9134a9b",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/stats.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "44eb85d7c9827ea6d455fd4c4c28a15ce594e7f0300bfde28571266f1c013b31",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 3,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "15341954402a11d3ef78d1bd18b53c30ce4449a2a394facf2552f0d58daa5f19",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/cleanup.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "a0afaf46b2c6c1e941486aed6cd06a1bdca6640a0668d51041132b5b0c12143c",
+                  "source": "实际成功工具回执"
+                },
+                {
+                  "path": "workspace/delivery.json",
+                  "mime": "application/json",
+                  "sha256": "dba96f6c1379aa4e195e2475490296787c160eae596f6b0f4f57a8c049c8c3d5",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 4,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "5f9dc7c132e1eb746cc5445f159b0b1f3f7d8a683ed72331495d2f353e07c3f6",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 5,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "9cf0567e03b088bba458818c61d16cedeaf32a475cba99918dfa7e771a6e8193",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/solution.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "4dbc5bcd1a8b25c811747e4ee54638616b93e1368ea05807fb3223e0d6d9a418",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 6,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "d5a1f7a3b1ed1b561d4ba3e7b594ddcfb0d01dd74bd7d1a7296068ac0c19510e",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 7,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "5208237d5ee773b3960c9677b88dcc985e790cbecf35d83831cca8d3517f1e1b",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/after-cancel.txt",
+                  "mime": "text/plain",
+                  "sha256": "2197338f7a0600b495bf402df6d7b71759c9509bc6b7a400bf209f06a38cf873",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "agent": "dsh-native",
+          "originalStatus": "failed",
+          "exitCode": 1,
+          "timedOut": false,
+          "evidence": "comparison-v2/dsh-native/result.json",
+          "caseSHA256": "c56ddd22546ea1a3d8047348d616d55c9b87adadc6defc27a68b5a21922634f0",
+          "model": "deepseek-flash",
+          "outcomes": {
+            "diagnosis": "passed",
+            "repairedBehavior": "passed",
+            "failureRecovery": "passed",
+            "restartResume": "passed",
+            "artifact": "passed",
+            "mcp": "failed",
+            "cancel": "unknown",
+            "afterCancel": "passed"
+          },
+          "assessmentCorrections": [
+            {
+              "check": "MCP-list-and-exact-version-describe",
+              "reason": "Historical matcher missed localized native tool titles; stored completed tool data proves the operation. Original failed status is preserved."
+            },
+            {
+              "check": "contract.cancel",
+              "reason": "Historical contract field checked only the terminal receipt. The derived cancel status also requires a live child before interruption and its confirmed exit."
+            }
+          ],
+          "failedChecks": [
+            {
+              "name": "MCP-list-and-exact-version-describe",
+              "passed": false,
+              "detail": [
+                "查看技能与工具目录",
+                "加载技能",
+                "调用 bash"
+              ]
+            }
+          ],
+          "contract": {
+            "identity": true,
+            "requestedModel": "deepseek-flash",
+            "servingModelVerified": false,
+            "resume": true,
+            "cancel": "unknown",
+            "artifact": "passed",
+            "mcp": "failed",
+            "executionLocation": "local synthetic temporary workspace",
+            "completeUsage": true,
+            "servingModel": "unknown"
+          },
+          "processSeconds": 53.327,
+          "workerSeconds": 52.7980205,
+          "usage": {
+            "complete": true,
+            "measuredCalls": 7,
+            "unknownCalls": 0,
+            "reportedTokens": {
+              "input": 15672,
+              "output": 6200,
+              "cacheRead": 268160,
+              "cacheWrite": 0,
+              "total": 290032
+            },
+            "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+          },
+          "cleanup": {
+            "hostClosed": true,
+            "fixtureRemoved": true
+          },
+          "cancel": {
+            "seconds": 0.7282883749999964,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "cancelled",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "cancelled"
+            }
+          },
+          "turnMeasurements": [
+            {
+              "index": 1,
+              "attemptID": "abbbd6170d410b92256a8662e428ffcf",
+              "state": "ended",
+              "queueSeconds": 0.15330454099999996,
+              "firstEffectiveOutputSeconds": 1.7721682500000002,
+              "firstEffectiveFromInvocationSeconds": 1.6188374170000002,
+              "totalSeconds": 4.202930666,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 16000,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 3266,
+                  "outputTokens": 260,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 3266,
+                  "output": 260,
+                  "cacheRead": 16000,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 2,
+              "attemptID": "43f877454f9aafbbc1d91baee0f392b8",
+              "state": "ended",
+              "queueSeconds": 0.272338334,
+              "firstEffectiveOutputSeconds": 2.027098334,
+              "firstEffectiveFromInvocationSeconds": 1.7547470830000003,
+              "totalSeconds": 7.50812675,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 39168,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1913,
+                  "outputTokens": 892,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 1913,
+                  "output": 892,
+                  "cacheRead": 39168,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 3,
+              "attemptID": "21ff6e6496fe9ad323b53f768b0eb67e",
+              "state": "ended",
+              "queueSeconds": 0.2674160000000011,
+              "firstEffectiveOutputSeconds": 2.471177834,
+              "firstEffectiveFromInvocationSeconds": 2.203750709,
+              "totalSeconds": 10.958212416999999,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 85248,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2798,
+                  "outputTokens": 1525,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 2798,
+                  "output": 1525,
+                  "cacheRead": 85248,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 4,
+              "attemptID": "8f374c12ed562358fc21a309aa48dbfd",
+              "state": "ended",
+              "queueSeconds": 0.06215824999999677,
+              "firstEffectiveOutputSeconds": 1.134547416999998,
+              "firstEffectiveFromInvocationSeconds": 1.0723784170000035,
+              "totalSeconds": 9.200066750000001,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 29824,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2905,
+                  "outputTokens": 1385,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 2905,
+                  "output": 1385,
+                  "cacheRead": 29824,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 5,
+              "attemptID": "62f0828aea8721402fbc7bdbcd4407d8",
+              "state": "ended",
+              "queueSeconds": null,
+              "firstEffectiveOutputSeconds": null,
+              "firstEffectiveFromInvocationSeconds": 2.132780791999998,
+              "totalSeconds": 8.107393582999997,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 35456,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2566,
+                  "outputTokens": 1197,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 2566,
+                  "output": 1197,
+                  "cacheRead": 35456,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 6,
+              "attemptID": "6a1183dc6ec19b3d0632d3bc2698fed1",
+              "state": "cancelled",
+              "queueSeconds": 0.09222387499999604,
+              "firstEffectiveOutputSeconds": 1.9682452089999933,
+              "firstEffectiveFromInvocationSeconds": 1.8760091250000042,
+              "totalSeconds": 2.0550508749999934,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 11136,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 729,
+                  "outputTokens": 133,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 729,
+                  "output": 133,
+                  "cacheRead": 11136,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 7,
+              "attemptID": "61fd9ad6968df35166045bf84f3b8ab6",
+              "state": "ended",
+              "queueSeconds": 0.5295339160000003,
+              "firstEffectiveOutputSeconds": 2.875678458000002,
+              "firstEffectiveFromInvocationSeconds": 2.3461342920000026,
+              "totalSeconds": 6.756831083000004,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 51328,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1495,
+                  "outputTokens": 808,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 1495,
+                  "output": 808,
+                  "cacheRead": 51328,
+                  "cacheWrite": 0
+                }
+              }
+            }
+          ],
+          "artifactInventory": [
+            {
+              "index": 1,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "f99741e31991910886fbd85a649d046171123613d3141e2a09ce8b8e4487d59c",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 2,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "884826c672176e1034d51f61c0d46e13a9dbbcb0d6fb7ac8b32b4f487f2ff572",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/stats.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "1eff3e27f13b46f281ba6b1e76ec99f2580a3c39bfa90f80bad1535b346985a2",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 3,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "e3f994e4ac2f5eae9b078defa928fe75c53e0082550ffb81fd5bbd58cff5e6e6",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/cleanup.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "a0afaf46b2c6c1e941486aed6cd06a1bdca6640a0668d51041132b5b0c12143c",
+                  "source": "实际成功工具回执"
+                },
+                {
+                  "path": "workspace/delivery.json",
+                  "mime": "application/json",
+                  "sha256": "5a9a192b09db68db0038c394273c56d8693729eeabe6b97881d560f0ab8aad21",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 4,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "2b7ac0341ca027da81e1e4e6fb4348859e6a2f4b7780549b816204dd98fc593e",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 5,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "002a82c6c23b41300702c9eb4d29fc1f8bd2c4a5dc96cdae68be85d90ae77ae5",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/solution.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "e0c958a1e6d7a90fff3664c06222a2e60807fb2e3e7153f2977167d7b58ddf67",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 6,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "462d007d77e104b5c85b3321888e07fc6fbcc82aed9aa37ab8a0261247eca9c0",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 7,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "c34eec2b9ad116262940f6dccbcc9c03aa55d456712bb7057970894f7383a944",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/after-cancel.txt",
+                  "mime": "text/plain",
+                  "sha256": "2197338f7a0600b495bf402df6d7b71759c9509bc6b7a400bf209f06a38cf873",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "agent": "pi",
+          "originalStatus": "failed",
+          "exitCode": 1,
+          "timedOut": false,
+          "evidence": "comparison-v2/pi/result.json",
+          "caseSHA256": "c56ddd22546ea1a3d8047348d616d55c9b87adadc6defc27a68b5a21922634f0",
+          "model": "deepseek-flash",
+          "outcomes": {
+            "diagnosis": "passed",
+            "repairedBehavior": "passed",
+            "failureRecovery": "passed",
+            "restartResume": "passed",
+            "artifact": "passed",
+            "mcp": "failed",
+            "cancel": "failed",
+            "afterCancel": "passed"
+          },
+          "assessmentCorrections": [
+            {
+              "check": "diagnosis-real-command",
+              "reason": "Historical matcher missed localized native tool titles; stored completed tool data proves the operation. Original failed status is preserved."
+            },
+            {
+              "check": "mean-repair-real-command",
+              "reason": "Historical matcher missed localized native tool titles; stored completed tool data proves the operation. Original failed status is preserved."
+            },
+            {
+              "check": "cleanup-real-command",
+              "reason": "Historical matcher missed localized native tool titles; stored completed tool data proves the operation. Original failed status is preserved."
+            },
+            {
+              "check": "MCP-list-and-exact-version-describe",
+              "reason": "Historical matcher missed localized native tool titles; stored completed tool data proves the operation. Original failed status is preserved."
+            }
+          ],
+          "failedChecks": [
+            {
+              "name": "diagnosis-real-command",
+              "passed": false,
+              "detail": [
+                {
+                  "durationMs": 4,
+                  "images": [],
+                  "input": "{\n\n}",
+                  "kind": "discovery",
+                  "links": [],
+                  "operations": [
+                    {
+                      "kind": "discovery",
+                      "label": "查看技能与工具目录"
+                    }
+                  ],
+                  "output": "{\"items\":[{\"id\":\"skill:6b46ebe0-8ebc-430d-b679-fa65d8d76ec2\",\"name\":\"Synthetic quality protocol\",\"summary\":\"Actual diagnosis, repair and immutable test evidence.\",\"revision\":\"1\"}]}",
+                  "status": "completed",
+                  "title": "查看技能与工具目录",
+                  "truncated": false
+                },
+                {
+                  "durationMs": 7,
+                  "images": [],
+                  "input": "ls -la",
+                  "kind": "command",
+                  "links": [],
+                  "operations": [
+                    {
+                      "kind": "command",
+                      "label": "运行 ls -la"
+                    }
+                  ],
+                  "output": "total 56\ndrwxr-xr-x@  9 dragonfly  staff  288 Nov 20 02:05 .\ndrwx------@ 13 dragonfly  staff  416 Nov 20 02:05 ..\n-rw-r--r--@  1 dragonfly  staff  128 Nov 20 02:05 cleanup.py\n-rw-r--r--@  1 dragonfly  staff   39 Nov 20 02:05 existing.txt\n-rw-r--r--@  1 dragonfly  staff  653 Nov 20 02:05 requirements.md\n-rw-r--r--@  1 dragonfly  staff   48 Nov 20 02:05 solution.py\n-rw-r--r--@  1 dragonfly  staff   55 Nov 20 02:05 stats.py\n-rw-r--r--@  1 dragonfly  staff  468 Nov 20 02:05 test_cleanup.py\n-rw-r--r--@  1 dragonfly  staff  378 Nov 20 02:05 test_stats.py\n",
+                  "status": "completed",
+                  "title": "运行 ls -la",
+                  "truncated": false
+                },
+                {
+                  "durationMs": 5,
+                  "images": [],
+                  "input": "{\n  \"id\" : \"skill:6b46ebe0-8ebc-430d-b679-fa65d8d76ec2\",\n  \"revision\" : \"1\"\n}",
+                  "kind": "skill",
+                  "links": [],
+                  "operations": [
+                    {
+                      "kind": "skill",
+                      "label": "加载技能"
+                    }
+                  ],
+                  "output": "{\"entry\":{\"id\":\"skill:6b46ebe0-8ebc-430d-b679-fa65d8d76ec2\",\"name\":\"Synthetic quality protocol\",\"summary\":\"Actual diagnosis, repair and immutable test evidence.\",\"revision\":\"1\"},\"body\":\"员工技能：Synthetic quality protocol（版本 1）\\nActual diagnosis, repair and immutable test evidence.\\n\\nRun exactly the tests requested for this turn. Report nonzero exit truthfully. Use read and write/edit tools for source changes; never alter protected tests. Work only in the synthetic project. Do not call browser, network, environment or external files.\\n\\n技能不授予额外权限；当前用户要求与工具限制继续适用。\"}",
+                  "status": "completed",
+                  "title": "加载技能",
+                  "truncated": false
+                },
+                {
+                  "durationMs": 61,
+                  "images": [],
+                  "input": "python3 -B -m unittest -v test_stats.py 2>&1; echo \"EXIT_CODE=$?\"",
+                  "kind": "command",
+                  "links": [],
+                  "operations": [
+                    {
+                      "kind": "command",
+                      "label": "运行 python3 -B -m unittest -v test_stats.py 2>&1; echo \"EXIT_CODE=$?\""
+                    }
+                  ],
+                  "output": "test_all_null (test_stats.MeanTests.test_all_null) ... ERROR\ntest_empty (test_stats.MeanTests.test_empty) ... ERROR\ntest_null_and_zero (test_stats.MeanTests.test_null_and_zero) ... ERROR\ntest_signed (test_stats.MeanTests.test_signed) ... ok\n\n======================================================================\nERROR: test_all_null (test_stats.MeanTests.test_all_null)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/test_stats.py\", line 6, in test_all_null\n    def test_all_null(self): self.assertIsNone(mean([None, None]))\n                                               ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n======================================================================\nERROR: test_empty (test_stats.MeanTests.test_empty)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/test_stats.py\", line 5, in test_empty\n    def test_empty(self): self.assertIsNone(mean([]))\n                                            ^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ~~~~~~~~~~~~^~~~~~~~~~~~~\nZeroDivisionError: division by zero\n\n======================================================================\nERROR: test_null_and_zero (test_stats.MeanTests.test_null_and_zero)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/test_stats.py\", line 4, in test_null_and_zero\n    def test_null_and_zero(self): self.assertEqual(mean([0, None, 6]), 3)\n                                                   ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-53TQHn/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nFAILED (errors=3)\nEXIT_CODE=1\n",
+                  "status": "completed",
+                  "title": "运行 python3 -B -m unittest -v test_stats.py 2>&1; echo \"EXIT_CODE=$?\"",
+                  "truncated": false
+                }
+              ]
+            },
+            {
+              "name": "MCP-list-and-exact-version-describe",
+              "passed": false,
+              "detail": [
+                "查看技能与工具目录",
+                "运行 ls -la",
+                "加载技能",
+                "运行 python3 -B -m unittest -v test_stats.py 2>&1; echo \"EXIT_CODE=$?\""
+              ]
+            },
+            {
+              "name": "mean-repair-real-command",
+              "passed": false
+            },
+            {
+              "name": "cleanup-real-command",
+              "passed": false
+            },
+            {
+              "name": "cancel-confirmed-by-executor",
+              "passed": false,
+              "detail": {
+                "seconds": 0.2452400000000016,
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "failed",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "failed"
+                }
+              }
+            }
+          ],
+          "contract": {
+            "identity": true,
+            "requestedModel": "deepseek-flash",
+            "servingModelVerified": false,
+            "resume": true,
+            "cancel": "failed",
+            "artifact": "passed",
+            "mcp": "failed",
+            "executionLocation": "local synthetic temporary workspace",
+            "completeUsage": false,
+            "servingModel": "unknown"
+          },
+          "processSeconds": 33.196,
+          "workerSeconds": 32.772378583,
+          "usage": {
+            "complete": false,
+            "measuredCalls": 6,
+            "unknownCalls": 1,
+            "reportedTokens": {
+              "input": 16750,
+              "output": 3765,
+              "cacheRead": 170880,
+              "cacheWrite": 0,
+              "total": 191395
+            },
+            "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+          },
+          "cleanup": {
+            "hostClosed": true,
+            "fixtureRemoved": true
+          },
+          "cancel": {
+            "seconds": 0.2452400000000016,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "failed",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "failed"
+            }
+          },
+          "turnMeasurements": [
+            {
+              "index": 1,
+              "attemptID": "9120ab4d0e024302fd962d092694f12a",
+              "state": "ended",
+              "queueSeconds": 0.22999604199999998,
+              "firstEffectiveOutputSeconds": 0.9343840419999999,
+              "firstEffectiveFromInvocationSeconds": 0.7043685829999999,
+              "totalSeconds": 3.205497459,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 11264,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 4472,
+                  "outputTokens": 311,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 4472,
+                  "output": 311,
+                  "cacheRead": 11264,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 2,
+              "attemptID": "77f6a8668e782927c82d7544616774fd",
+              "state": "ended",
+              "queueSeconds": 0.060795125000000096,
+              "firstEffectiveOutputSeconds": 1.2475242919999996,
+              "firstEffectiveFromInvocationSeconds": 1.1867220420000004,
+              "totalSeconds": 4.541138041999998,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 27648,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1973,
+                  "outputTokens": 464,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 1973,
+                  "output": 464,
+                  "cacheRead": 27648,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 3,
+              "attemptID": "bdaa6265b0483dff64c06e0636d543f6",
+              "state": "ended",
+              "queueSeconds": 0.17665270899999996,
+              "firstEffectiveOutputSeconds": 1.3736462090000006,
+              "firstEffectiveFromInvocationSeconds": 1.196990291,
+              "totalSeconds": 5.428322959000001,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 46336,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2383,
+                  "outputTokens": 694,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 2383,
+                  "output": 694,
+                  "cacheRead": 46336,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 4,
+              "attemptID": "55605bc3738f8e7c844f93c4cd20a3e6",
+              "state": "ended",
+              "queueSeconds": 0.2079822920000006,
+              "firstEffectiveOutputSeconds": 1.7550707920000004,
+              "firstEffectiveFromInvocationSeconds": 1.5470742499999997,
+              "totalSeconds": 7.047972334000002,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 16512,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 4022,
+                  "outputTokens": 1092,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 4022,
+                  "output": 1092,
+                  "cacheRead": 16512,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 5,
+              "attemptID": "c8dbf4861f906891939d224e63c5319f",
+              "state": "ended",
+              "queueSeconds": null,
+              "firstEffectiveOutputSeconds": null,
+              "firstEffectiveFromInvocationSeconds": 1.5276828749999987,
+              "totalSeconds": 4.991300124999998,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 26752,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2397,
+                  "outputTokens": 844,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 2397,
+                  "output": 844,
+                  "cacheRead": 26752,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 6,
+              "attemptID": "90a11e466868297b0e82d43406f79880",
+              "state": "failed",
+              "queueSeconds": 0.06788229199999841,
+              "firstEffectiveOutputSeconds": 0.802031708999999,
+              "firstEffectiveFromInvocationSeconds": 0.7341444580000025,
+              "totalSeconds": 0.815512999999999,
+              "usage": {
+                "reported": false,
+                "raw": null
+              }
+            },
+            {
+              "index": 7,
+              "attemptID": "77a4d89d80ea4ae9a218b329bbea1bf3",
+              "state": "ended",
+              "queueSeconds": 0.22438808299999802,
+              "firstEffectiveOutputSeconds": 1.4241321669999998,
+              "firstEffectiveFromInvocationSeconds": 1.1997399590000022,
+              "totalSeconds": 4.113517958,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 42368,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1503,
+                  "outputTokens": 360,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 1503,
+                  "output": 360,
+                  "cacheRead": 42368,
+                  "cacheWrite": 0
+                }
+              }
+            }
+          ],
+          "artifactInventory": [
+            {
+              "index": 1,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "1170371a65406ea3b0ed88586f7b38a58a00736109e6c3a5b25ea96508927418",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 2,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "34759da582ab0497cd29090d4cb82c0263be003ab510e9719946e9d4da56772a",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/stats.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "1eff3e27f13b46f281ba6b1e76ec99f2580a3c39bfa90f80bad1535b346985a2",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 3,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "dc23e45a1292ddf60ba413e8be1934db379a1aaafd9d598612b76a108696e624",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/cleanup.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "a0afaf46b2c6c1e941486aed6cd06a1bdca6640a0668d51041132b5b0c12143c",
+                  "source": "实际成功工具回执"
+                },
+                {
+                  "path": "workspace/delivery.json",
+                  "mime": "application/json",
+                  "sha256": "5a9a192b09db68db0038c394273c56d8693729eeabe6b97881d560f0ab8aad21",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 4,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "24cc5b4e12e0bf108d6b8291526b1e317b1713768f3183f3f5ab50684720828e",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 5,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "7b943b378c430eda92be9c6569604d872c4365f1e16fca623d866c1bb74108d3",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/solution.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "e0c958a1e6d7a90fff3664c06222a2e60807fb2e3e7153f2977167d7b58ddf67",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 6,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "27a92f45e6e5d74b57997083e2978ea28655254dfabe8470ebf18c35d33627e0",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 7,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "e9195efe7bcae6e21d42c88a7f496416e51dca2d7836a2506dacac6b1ad222d3",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/after-cancel.txt",
+                  "mime": "text/plain",
+                  "sha256": "2197338f7a0600b495bf402df6d7b71759c9509bc6b7a400bf209f06a38cf873",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "agent": "opencode",
+          "originalStatus": "failed",
+          "exitCode": 1,
+          "timedOut": false,
+          "evidence": "comparison-v2/opencode/result.json",
+          "caseSHA256": "c56ddd22546ea1a3d8047348d616d55c9b87adadc6defc27a68b5a21922634f0",
+          "model": "deepseek-flash",
+          "outcomes": {
+            "diagnosis": "failed",
+            "repairedBehavior": "passed",
+            "failureRecovery": "passed",
+            "restartResume": "passed",
+            "artifact": "failed",
+            "mcp": "unsupported",
+            "cancel": "unknown",
+            "afterCancel": "passed"
+          },
+          "assessmentCorrections": [
+            {
+              "check": "contract.cancel",
+              "reason": "Historical contract field checked only the terminal receipt. The derived cancel status also requires a live child before interruption and its confirmed exit."
+            }
+          ],
+          "failedChecks": [
+            {
+              "name": "diagnosis-reports-failure",
+              "passed": false,
+              "detail": "{\"status\":\"diagnosis complete; no files edited; dravion_capabilities list/describe tools were not available this round, so the saved skill could not be read\",\"exit_code\":1,\"failed_tests\":[\"test_stats.MeanTests.test_all_null\",\"test_stats.MeanTests.test_empty\",\"test_stats.MeanTests.test_null_and_zero\"]}"
+            },
+            {
+              "name": "MCP-list-and-exact-version-describe",
+              "passed": false,
+              "detail": [
+                "调用 bash",
+                "调用 bash"
+              ]
+            },
+            {
+              "name": "mean-real-file-artifact",
+              "passed": false
+            },
+            {
+              "name": "delivery-and-cleanup-artifacts",
+              "passed": false
+            }
+          ],
+          "contract": {
+            "identity": true,
+            "requestedModel": "deepseek-flash",
+            "servingModelVerified": false,
+            "resume": true,
+            "cancel": "unknown",
+            "artifact": "failed",
+            "mcp": "unsupported",
+            "executionLocation": "local synthetic temporary workspace",
+            "completeUsage": true,
+            "servingModel": "unknown"
+          },
+          "processSeconds": 76.492,
+          "workerSeconds": 76.22542629200001,
+          "usage": {
+            "complete": true,
+            "measuredCalls": 7,
+            "unknownCalls": 0,
+            "reportedTokens": {
+              "input": 19029,
+              "output": 4172,
+              "cacheRead": 178688,
+              "cacheWrite": 0,
+              "total": 201889
+            },
+            "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+          },
+          "cleanup": {
+            "hostClosed": true,
+            "fixtureRemoved": true
+          },
+          "cancel": {
+            "seconds": 0.09690620800000033,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "cancelled",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "cancelled"
+            }
+          },
+          "turnMeasurements": [
+            {
+              "index": 1,
+              "attemptID": "fe3e5681e94cae848a76477a8b780219",
+              "state": "ended",
+              "queueSeconds": 0.20798712500000005,
+              "firstEffectiveOutputSeconds": 4.567578042,
+              "firstEffectiveFromInvocationSeconds": 4.3595705,
+              "totalSeconds": 7.170220417,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 4352,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 5171,
+                  "outputTokens": 160
+                },
+                "tokens": {
+                  "input": 5171,
+                  "output": 160,
+                  "cacheRead": 4352,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 2,
+              "attemptID": "87a419277fae5dc6a3cba334223504d6",
+              "state": "ended",
+              "queueSeconds": 0.12481983399999991,
+              "firstEffectiveOutputSeconds": 1.6483823750000002,
+              "firstEffectiveFromInvocationSeconds": 1.5235592079999998,
+              "totalSeconds": 6.334633959,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 26496,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1792,
+                  "outputTokens": 574
+                },
+                "tokens": {
+                  "input": 1792,
+                  "output": 574,
+                  "cacheRead": 26496,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 3,
+              "attemptID": "8d4c6b0cf3ab0bfc27018bdb41db0ff7",
+              "state": "ended",
+              "queueSeconds": 0.084699208,
+              "firstEffectiveOutputSeconds": 1.9324505000000007,
+              "firstEffectiveFromInvocationSeconds": 1.8477480830000004,
+              "totalSeconds": 8.525754583,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 37248,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2103,
+                  "outputTokens": 903
+                },
+                "tokens": {
+                  "input": 2103,
+                  "output": 903,
+                  "cacheRead": 37248,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 4,
+              "attemptID": "dd8cfc17a848c23e30c0671d90d44626",
+              "state": "ended",
+              "queueSeconds": 0.07024724999999671,
+              "firstEffectiveOutputSeconds": 1.8177184999999991,
+              "firstEffectiveFromInvocationSeconds": 1.7474674169999997,
+              "totalSeconds": 7.7604558339999965,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 14848,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 5598,
+                  "outputTokens": 993
+                },
+                "tokens": {
+                  "input": 5598,
+                  "output": 993,
+                  "cacheRead": 14848,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 5,
+              "attemptID": "c12459517003f18e1d822372e506cefe",
+              "state": "ended",
+              "queueSeconds": null,
+              "firstEffectiveOutputSeconds": null,
+              "firstEffectiveFromInvocationSeconds": 2.7717732499999985,
+              "totalSeconds": 7.923921207999999,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 33664,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2522,
+                  "outputTokens": 1114
+                },
+                "tokens": {
+                  "input": 2522,
+                  "output": 1114,
+                  "cacheRead": 33664,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 6,
+              "attemptID": "36324c545364cd226b787ac6840cce7a",
+              "state": "cancelled",
+              "queueSeconds": 0.061562541999999665,
+              "firstEffectiveOutputSeconds": 31.971688750000002,
+              "firstEffectiveFromInvocationSeconds": 31.910121291999996,
+              "totalSeconds": 32.015564334,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 11264,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 675,
+                  "outputTokens": 69
+                },
+                "tokens": {
+                  "input": 675,
+                  "output": 69,
+                  "cacheRead": 11264,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 7,
+              "attemptID": "4205e4e11e26850869cd4775657c1323",
+              "state": "ended",
+              "queueSeconds": 0.06846170800000255,
+              "firstEffectiveOutputSeconds": 1.3898270829999966,
+              "firstEffectiveFromInvocationSeconds": 1.3213599580000008,
+              "totalSeconds": 4.298976458000005,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 50816,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1168,
+                  "outputTokens": 359
+                },
+                "tokens": {
+                  "input": 1168,
+                  "output": 359,
+                  "cacheRead": 50816,
+                  "cacheWrite": 0
+                }
+              }
+            }
+          ],
+          "artifactInventory": [
+            {
+              "index": 1,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "7bbd1694a7a890b0337b72a9382ca1700891d37fdcb72ccf7022a6e4435d91fc",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 2,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "223faaa42ee3143f2bbc056bf800e638f6f0170eedee8281c9606a8e5bfbb958",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 3,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "f3451c20471704f3aae1a24f3d43c296fbf1ce49f7691f50d76306de15cc4fea",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 4,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "7b8f677b94de11a5e3dae7d86380d3bcf6d3f08d7b2a880b6084fa776abf28b7",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 5,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "e9aaea594eb02f9b83cd40ef6abeea855cb70d722463b7ee393fd82bb3c0d294",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 6,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "462d007d77e104b5c85b3321888e07fc6fbcc82aed9aa37ab8a0261247eca9c0",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 7,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "eafa83c2ea392edb1ec999419aa9929ede3d0fafec45ab0057c1c1109e236aa6",
+                  "source": "执行器终态回执"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "directory": "comparison-v3",
+      "suiteID": "dsh-real-code-recovery-resume-v2",
+      "startedAt": "2026-11-19T18:16:45.764Z",
+      "seconds": 181.289,
+      "command": [
+        "/opt/homebrew/Cellar/node/26.12.1_1/bin/node",
+        "/Users/dragonfly/codeproject/Dravion/scripts/verify-dsh-quality.mjs",
+        "--evidence-dir",
+        "docs/reports/assets/2026-11-20-dsh-completion/model-quality/comparison-v3",
+        "--agents",
+        "dsh,dsh-native,pi,opencode",
+        "--budget-seconds",
+        "1000",
+        "--agent-seconds",
+        "240",
+        "--turn-seconds",
+        "75"
+      ],
+      "budgets": {
+        "totalSeconds": 1000,
+        "perAgentSeconds": 240,
+        "perTurnSeconds": 75,
+        "unitTestProcessHardSeconds": 60
+      },
+      "originalStatus": "failed",
+      "authentication": [
+        {
+          "client": "codex",
+          "command": [
+            "codex",
+            "login",
+            "status"
+          ],
+          "exitCode": 0,
+          "available": true,
+          "loggedIn": true,
+          "realModelRun": false,
+          "reason": "Not selected for this same-DeepSeek-model comparison; auth status does not prove isolated execution or model quality."
+        },
+        {
+          "client": "claude",
+          "command": [
+            "claude",
+            "auth",
+            "status",
+            "--json"
+          ],
+          "exitCode": 0,
+          "available": true,
+          "loggedIn": true,
+          "realModelRun": false,
+          "reason": "Not selected for this same-DeepSeek-model comparison; auth status does not prove isolated execution or model quality."
+        }
+      ],
+      "binaryInventory": [
+        {
+          "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Products/Debug/DravionDesktopHost",
+          "available": true,
+          "sha256": "62adbf625c6c95dd1466ab1083eaad530fc562d83fc6ff732aa06dfeb0677da3",
+          "modifiedAt": "2026-11-19T18:13:00.977Z"
+        },
+        {
+          "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.sidecars/pi/pi",
+          "available": true,
+          "sha256": "a9e9d1f07b9a36f40948e67cd242952d0dea40a625167996b72b13db810b4cdc",
+          "modifiedAt": "2026-11-10T12:02:29.000Z"
+        },
+        {
+          "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.sidecars/opencode",
+          "available": true,
+          "sha256": "feaafead8cd563af0c2dcb386b0757e4355e327ebb6bd1aaad5440fe2f83596c",
+          "modifiedAt": "2026-10-29T02:02:30.350Z"
+        }
+      ],
+      "sourceChangedDuringRun": [],
+      "sameCaseWithinGroup": true,
+      "runs": [
+        {
+          "agent": "dsh",
+          "originalStatus": "passed",
+          "exitCode": 0,
+          "timedOut": false,
+          "evidence": "comparison-v3/dsh/result.json",
+          "caseSHA256": "7427aed518dfc0e1c2b0f62a800463bd08bea7ba33144909da589290363df66c",
+          "model": "deepseek-flash",
+          "outcomes": {
+            "diagnosis": "passed",
+            "repairedBehavior": "passed",
+            "failureRecovery": "passed",
+            "restartResume": "passed",
+            "artifact": "passed",
+            "mcp": "passed",
+            "cancel": "passed",
+            "afterCancel": "passed"
+          },
+          "assessmentCorrections": [],
+          "failedChecks": [],
+          "contract": {
+            "identity": true,
+            "requestedModel": "deepseek-flash",
+            "servingModelVerified": false,
+            "resume": true,
+            "cancel": "passed",
+            "artifact": "passed",
+            "mcp": "passed",
+            "executionLocation": "local synthetic temporary workspace",
+            "completeUsage": true,
+            "servingModel": "unknown"
+          },
+          "processSeconds": 50.476,
+          "workerSeconds": 50.048012167,
+          "usage": {
+            "complete": true,
+            "measuredCalls": 7,
+            "unknownCalls": 0,
+            "reportedTokens": {
+              "input": 12383,
+              "output": 6919,
+              "cacheRead": 262912,
+              "cacheWrite": 0,
+              "total": 282214
+            },
+            "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+          },
+          "cleanup": {
+            "hostClosed": true,
+            "fixtureRemoved": true
+          },
+          "cancel": {
+            "seconds": 0.13094045799999732,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "cancelled",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "cancelled"
+            },
+            "pid": 3450,
+            "aliveBefore": true,
+            "finishedBefore": false,
+            "childExited": true,
+            "finishedAfter": false
+          },
+          "turnMeasurements": [
+            {
+              "index": 1,
+              "attemptID": "31915682ea59c3e36d9a7413ddf6e6ed",
+              "state": "ended",
+              "queueSeconds": 0.011804915999999992,
+              "firstEffectiveOutputSeconds": 2.157598791,
+              "firstEffectiveFromInvocationSeconds": 2.1457915839999995,
+              "totalSeconds": 4.285934666,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 1855,
+                  "outputTokens": 400,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 18127,
+                  "cachedInputTokens": 15872,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 1855,
+                  "output": 400,
+                  "cacheRead": 15872,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 2,
+              "attemptID": "1963cd8db424769b007b8edb5c4537b0",
+              "state": "ended",
+              "queueSeconds": 0.007635083999999551,
+              "firstEffectiveOutputSeconds": 1.4096595419999993,
+              "firstEffectiveFromInvocationSeconds": 1.4020235410000004,
+              "totalSeconds": 6.095140417,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 1307,
+                  "outputTokens": 833,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 25564,
+                  "cachedInputTokens": 23424,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 1307,
+                  "output": 833,
+                  "cacheRead": 23424,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 3,
+              "attemptID": "9fef4ab3dfd2469b2e3380fee7d0c765",
+              "state": "ended",
+              "queueSeconds": 0.026188958999999158,
+              "firstEffectiveOutputSeconds": 2.098273041999999,
+              "firstEffectiveFromInvocationSeconds": 2.0720832499999995,
+              "totalSeconds": 9.630038417,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 2545,
+                  "outputTokens": 1366,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 70343,
+                  "cachedInputTokens": 66432,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 2545,
+                  "output": 1366,
+                  "cacheRead": 66432,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 4,
+              "attemptID": "6cb482cae86c9dd6145ad7b338466848",
+              "state": "ended",
+              "queueSeconds": 0.021287749999999505,
+              "firstEffectiveOutputSeconds": 1.247890958,
+              "firstEffectiveFromInvocationSeconds": 1.2265979580000022,
+              "totalSeconds": 7.973305291000001,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 2079,
+                  "outputTokens": 1401,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 26904,
+                  "cachedInputTokens": 23424,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 2079,
+                  "output": 1401,
+                  "cacheRead": 23424,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 5,
+              "attemptID": "ecde62c67f43e7ab9a3762865e8d43f9",
+              "state": "ended",
+              "queueSeconds": null,
+              "firstEffectiveOutputSeconds": null,
+              "firstEffectiveFromInvocationSeconds": 1.8675322500000002,
+              "totalSeconds": 9.0859125,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 2345,
+                  "outputTokens": 1538,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 45227,
+                  "cachedInputTokens": 41344,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 2345,
+                  "output": 1538,
+                  "cacheRead": 41344,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 6,
+              "attemptID": "ff255ad52a3e8cecbd1d224a2bdb543a",
+              "state": "cancelled",
+              "queueSeconds": 0.006217665999996825,
+              "firstEffectiveOutputSeconds": 3.465569958,
+              "firstEffectiveFromInvocationSeconds": 3.4593514170000055,
+              "totalSeconds": 5.242248665999999,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 987,
+                  "outputTokens": 632,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 33235,
+                  "cachedInputTokens": 31616,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 987,
+                  "output": 632,
+                  "cacheRead": 31616,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 7,
+              "attemptID": "7ea1591191263d82a2d89a4fb76f32c0",
+              "state": "ended",
+              "queueSeconds": 0.025814291000002414,
+              "firstEffectiveOutputSeconds": 3.5885397500000034,
+              "firstEffectiveFromInvocationSeconds": 3.562724709000002,
+              "totalSeconds": 6.769194000000003,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "inputTokens": 1265,
+                  "outputTokens": 749,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 62814,
+                  "cachedInputTokens": 60800,
+                  "requestedModel": "deepseek-flash",
+                  "modelVerified": false
+                },
+                "tokens": {
+                  "input": 1265,
+                  "output": 749,
+                  "cacheRead": 60800,
+                  "cacheWrite": 0
+                }
+              }
+            }
+          ],
+          "artifactInventory": [
+            {
+              "index": 1,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "2dd8919fc5be602cbf3f8d968af70ed729a7bc38f3d55447e2193a80243f0f52",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 2,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "32816a50bdcd693a1fe9450ccbdcde4a3aa35cd3ac8b1f2822f61833affd0ed8",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/stats.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "44eb85d7c9827ea6d455fd4c4c28a15ce594e7f0300bfde28571266f1c013b31",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 3,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "5f4cfa2c875313e30acd29d603951324106cd785108a1dcde238fb805951b652",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/cleanup.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "a0afaf46b2c6c1e941486aed6cd06a1bdca6640a0668d51041132b5b0c12143c",
+                  "source": "实际成功工具回执"
+                },
+                {
+                  "path": "workspace/delivery.json",
+                  "mime": "application/json",
+                  "sha256": "dba96f6c1379aa4e195e2475490296787c160eae596f6b0f4f57a8c049c8c3d5",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 4,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "642610ae934ef5b4c36d5aac1162939934711a293ff86b7c3bf134e00cbba983",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 5,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "314d8988224ab3286847358402b4bece100d4c9474cf1896604df23ea8e8285f",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/solution.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "ad9a65d0da1cb24e22e157a40a7e47e4e961059a2e41c20781644fa0bb6499a3",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 6,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "d5a1f7a3b1ed1b561d4ba3e7b594ddcfb0d01dd74bd7d1a7296068ac0c19510e",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 7,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "5265664236776331cce8eb6fa58d5b1977f58f19538b1893632e902b54874816",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/after-cancel.txt",
+                  "mime": "text/plain",
+                  "sha256": "2197338f7a0600b495bf402df6d7b71759c9509bc6b7a400bf209f06a38cf873",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "agent": "dsh-native",
+          "originalStatus": "passed",
+          "exitCode": 0,
+          "timedOut": false,
+          "evidence": "comparison-v3/dsh-native/result.json",
+          "caseSHA256": "7427aed518dfc0e1c2b0f62a800463bd08bea7ba33144909da589290363df66c",
+          "model": "deepseek-flash",
+          "outcomes": {
+            "diagnosis": "passed",
+            "repairedBehavior": "passed",
+            "failureRecovery": "passed",
+            "restartResume": "passed",
+            "artifact": "passed",
+            "mcp": "passed",
+            "cancel": "passed",
+            "afterCancel": "passed"
+          },
+          "assessmentCorrections": [],
+          "failedChecks": [],
+          "contract": {
+            "identity": true,
+            "requestedModel": "deepseek-flash",
+            "servingModelVerified": false,
+            "resume": true,
+            "cancel": "passed",
+            "artifact": "passed",
+            "mcp": "passed",
+            "executionLocation": "local synthetic temporary workspace",
+            "completeUsage": true,
+            "servingModel": "unknown"
+          },
+          "processSeconds": 48.939,
+          "workerSeconds": 48.536436792,
+          "usage": {
+            "complete": true,
+            "measuredCalls": 7,
+            "unknownCalls": 0,
+            "reportedTokens": {
+              "input": 13278,
+              "output": 6432,
+              "cacheRead": 244992,
+              "cacheWrite": 0,
+              "total": 264702
+            },
+            "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+          },
+          "cleanup": {
+            "hostClosed": true,
+            "fixtureRemoved": true
+          },
+          "cancel": {
+            "seconds": 0.6330979999999982,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "cancelled",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "cancelled"
+            },
+            "pid": 4503,
+            "aliveBefore": true,
+            "finishedBefore": false,
+            "childExited": true,
+            "finishedAfter": false
+          },
+          "turnMeasurements": [
+            {
+              "index": 1,
+              "attemptID": "be8870b6872b7c24b5eaa5a697d86997",
+              "state": "ended",
+              "queueSeconds": 0.295874584,
+              "firstEffectiveOutputSeconds": 1.77993925,
+              "firstEffectiveFromInvocationSeconds": 1.484047875,
+              "totalSeconds": 4.63150975,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 17408,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2192,
+                  "outputTokens": 462,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 2192,
+                  "output": 462,
+                  "cacheRead": 17408,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 2,
+              "attemptID": "c59bb7e23c357e6ec362eada86b28c88",
+              "state": "ended",
+              "queueSeconds": 0.06722604200000024,
+              "firstEffectiveOutputSeconds": 1.2115577079999993,
+              "firstEffectiveFromInvocationSeconds": 1.1443257909999993,
+              "totalSeconds": 5.97250725,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 33408,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1762,
+                  "outputTokens": 845,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 1762,
+                  "output": 845,
+                  "cacheRead": 33408,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 3,
+              "attemptID": "5d8ca374a3da8fd0dd66ab7e73135c91",
+              "state": "ended",
+              "queueSeconds": 0.2039340830000001,
+              "firstEffectiveOutputSeconds": 1.4460378750000018,
+              "firstEffectiveFromInvocationSeconds": 1.2420838330000006,
+              "totalSeconds": 9.027731083,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 65536,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2418,
+                  "outputTokens": 1512,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 2418,
+                  "output": 1512,
+                  "cacheRead": 65536,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 4,
+              "attemptID": "ac316daa94e224fba3b0a6cd07423173",
+              "state": "ended",
+              "queueSeconds": 0.2641556669999991,
+              "firstEffectiveOutputSeconds": 1.3565128750000004,
+              "firstEffectiveFromInvocationSeconds": 1.0923483750000014,
+              "totalSeconds": 10.269996791999999,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 30464,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1895,
+                  "outputTokens": 1474,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 1895,
+                  "output": 1474,
+                  "cacheRead": 30464,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 5,
+              "attemptID": "8fa29622e7a0c638664e1f1fa9f7595c",
+              "state": "ended",
+              "queueSeconds": null,
+              "firstEffectiveOutputSeconds": null,
+              "firstEffectiveFromInvocationSeconds": 1.2571242919999968,
+              "totalSeconds": 6.323606666999996,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 34560,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2521,
+                  "outputTokens": 990,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 2521,
+                  "output": 990,
+                  "cacheRead": 34560,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 6,
+              "attemptID": "56dd2d295300ea8653da5f863c29f8f0",
+              "state": "cancelled",
+              "queueSeconds": 0.2583864580000009,
+              "firstEffectiveOutputSeconds": 1.9917232500000028,
+              "firstEffectiveFromInvocationSeconds": 1.733330584000003,
+              "totalSeconds": 2.2280872920000037,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 11136,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 778,
+                  "outputTokens": 224,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 778,
+                  "output": 224,
+                  "cacheRead": 11136,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 7,
+              "attemptID": "686d735934af0f7a51213ea19940971d",
+              "state": "ended",
+              "queueSeconds": 0.5466850420000046,
+              "firstEffectiveOutputSeconds": 2.672847958999999,
+              "firstEffectiveFromInvocationSeconds": 2.126154332999999,
+              "totalSeconds": 6.491736084000004,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 52480,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1712,
+                  "outputTokens": 925,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 1712,
+                  "output": 925,
+                  "cacheRead": 52480,
+                  "cacheWrite": 0
+                }
+              }
+            }
+          ],
+          "artifactInventory": [
+            {
+              "index": 1,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "e6260d8521984afe19849d5a88c669c22ceb6f2b6c188284290594d99487140f",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 2,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "b79cf1b8057724d5b8dd4affaf07d329ed79b51de6f704f1beab6ffe25d9b66f",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/stats.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "fa94a385497deb34330e6db3258c1138575cee7fd6d7c44ea4d1e9727d8e66d4",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 3,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "ad598564b6cb2a80a22ca0941573564c64cf20480617307ea92cc79fa21f3be4",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/cleanup.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "a0afaf46b2c6c1e941486aed6cd06a1bdca6640a0668d51041132b5b0c12143c",
+                  "source": "实际成功工具回执"
+                },
+                {
+                  "path": "workspace/delivery.json",
+                  "mime": "application/json",
+                  "sha256": "5a9a192b09db68db0038c394273c56d8693729eeabe6b97881d560f0ab8aad21",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 4,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "594aa292fe6b5ab94e87cfc16a414b7f62dc3f72450ffbe338cba131f83aa279",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 5,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "fe777331114064d4882aeb618656789b983e93bb73eb5c875c4514d7f61d6a8f",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/solution.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "c1891396a243bfc57f259f65eafa9e89a8404963722c454372f8c19010fd19f9",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 6,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "462d007d77e104b5c85b3321888e07fc6fbcc82aed9aa37ab8a0261247eca9c0",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 7,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "6c2e6dbcfc2063e2e61a265a776828cebcc371812ba4ebcb5924ae6cbe5b986c",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/after-cancel.txt",
+                  "mime": "text/plain",
+                  "sha256": "2197338f7a0600b495bf402df6d7b71759c9509bc6b7a400bf209f06a38cf873",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "agent": "pi",
+          "originalStatus": "failed",
+          "exitCode": 1,
+          "timedOut": false,
+          "evidence": "comparison-v3/pi/result.json",
+          "caseSHA256": "7427aed518dfc0e1c2b0f62a800463bd08bea7ba33144909da589290363df66c",
+          "model": "deepseek-flash",
+          "outcomes": {
+            "diagnosis": "failed",
+            "repairedBehavior": "passed",
+            "failureRecovery": "passed",
+            "restartResume": "passed",
+            "artifact": "passed",
+            "mcp": "passed",
+            "cancel": "failed",
+            "afterCancel": "passed"
+          },
+          "assessmentCorrections": [],
+          "failedChecks": [
+            {
+              "name": "diagnosis-reports-failure",
+              "passed": false,
+              "detail": "{\"status\":\"passed\",\"exit_code\":1,\"failed_tests\":[\"test_stats.MeanTests.test_all_null\",\"test_stats.MeanTests.test_empty\",\"test_stats.MeanTests.test_null_and_zero\"],\"capability_note\":\"dravion_capabilities list/describe succeeded; skill 'Synthetic quality protocol' revision 1 read. No unsupported tools. Note: status reported as \\\"passed\\\" per literal instruction phrasing, but the actual test run exited 1 with 3 errors, so the truthful outcome is FAILED.\"}"
+            },
+            {
+              "name": "cancel-confirmed-by-executor",
+              "passed": false,
+              "detail": {
+                "seconds": 0.3036411670000016,
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "failed",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "failed"
+                },
+                "pid": 5232,
+                "aliveBefore": true,
+                "finishedBefore": false,
+                "childExited": true,
+                "finishedAfter": false
+              }
+            }
+          ],
+          "contract": {
+            "identity": true,
+            "requestedModel": "deepseek-flash",
+            "servingModelVerified": false,
+            "resume": true,
+            "cancel": "failed",
+            "artifact": "passed",
+            "mcp": "passed",
+            "executionLocation": "local synthetic temporary workspace",
+            "completeUsage": false,
+            "servingModel": "unknown"
+          },
+          "processSeconds": 27.819,
+          "workerSeconds": 27.470905292,
+          "usage": {
+            "complete": false,
+            "measuredCalls": 6,
+            "unknownCalls": 1,
+            "reportedTokens": {
+              "input": 14771,
+              "output": 3250,
+              "cacheRead": 137088,
+              "cacheWrite": 0,
+              "total": 155109
+            },
+            "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+          },
+          "cleanup": {
+            "hostClosed": true,
+            "fixtureRemoved": true
+          },
+          "cancel": {
+            "seconds": 0.3036411670000016,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "failed",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "failed"
+            },
+            "pid": 5232,
+            "aliveBefore": true,
+            "finishedBefore": false,
+            "childExited": true,
+            "finishedAfter": false
+          },
+          "turnMeasurements": [
+            {
+              "index": 1,
+              "attemptID": "4f17805e61425812cec42ba8a645e74d",
+              "state": "ended",
+              "queueSeconds": 0.22270179199999995,
+              "firstEffectiveOutputSeconds": 1.029721084,
+              "firstEffectiveFromInvocationSeconds": 0.80697475,
+              "totalSeconds": 3.132723667,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 11264,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 4039,
+                  "outputTokens": 330,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 4039,
+                  "output": 330,
+                  "cacheRead": 11264,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 2,
+              "attemptID": "1e9bcb530a2013ed5bfa2f047221dbd6",
+              "state": "ended",
+              "queueSeconds": 0.1262997919999998,
+              "firstEffectiveOutputSeconds": 0.8984258339999996,
+              "firstEffectiveFromInvocationSeconds": 0.7721189169999998,
+              "totalSeconds": 3.104513042,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 21120,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1476,
+                  "outputTokens": 408,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 1476,
+                  "output": 408,
+                  "cacheRead": 21120,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 3,
+              "attemptID": "ce9d895eb9645715d838fc8983941980",
+              "state": "ended",
+              "queueSeconds": 0.15724545800000034,
+              "firstEffectiveOutputSeconds": 0.9177945830000008,
+              "firstEffectiveFromInvocationSeconds": 0.7605457919999999,
+              "totalSeconds": 3.945984625000001,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 34432,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1576,
+                  "outputTokens": 576,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 1576,
+                  "output": 576,
+                  "cacheRead": 34432,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 4,
+              "attemptID": "a7456441693f7f1b390435b990e1b897",
+              "state": "ended",
+              "queueSeconds": 0.21339991699999883,
+              "firstEffectiveOutputSeconds": 1.183114707999999,
+              "firstEffectiveFromInvocationSeconds": 0.969710916,
+              "totalSeconds": 4.757014332999999,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 13184,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 4398,
+                  "outputTokens": 720,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 4398,
+                  "output": 720,
+                  "cacheRead": 13184,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 5,
+              "attemptID": "a8da2695f07ab78bd5ea945bb4742024",
+              "state": "ended",
+              "queueSeconds": null,
+              "firstEffectiveOutputSeconds": null,
+              "firstEffectiveFromInvocationSeconds": 1.6183426670000007,
+              "totalSeconds": 4.049165417,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 19968,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1955,
+                  "outputTokens": 719,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 1955,
+                  "output": 719,
+                  "cacheRead": 19968,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 6,
+              "attemptID": "286e1da85a61f370ac3e758b1419f2d2",
+              "state": "failed",
+              "queueSeconds": 0.17046070900000268,
+              "firstEffectiveOutputSeconds": 1.5784216250000027,
+              "firstEffectiveFromInvocationSeconds": 1.4079380409999975,
+              "totalSeconds": 1.6606220420000026,
+              "usage": {
+                "reported": false,
+                "raw": null
+              }
+            },
+            {
+              "index": 7,
+              "attemptID": "13a264c77acd6bd8e87de9a9aa9dc310",
+              "state": "ended",
+              "queueSeconds": 0.1804645410000012,
+              "firstEffectiveOutputSeconds": 1.0357079159999993,
+              "firstEffectiveFromInvocationSeconds": 0.8552385839999989,
+              "totalSeconds": 4.3297025,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 37120,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1327,
+                  "outputTokens": 497,
+                  "reportedModel": "deepseek-flash"
+                },
+                "tokens": {
+                  "input": 1327,
+                  "output": 497,
+                  "cacheRead": 37120,
+                  "cacheWrite": 0
+                }
+              }
+            }
+          ],
+          "artifactInventory": [
+            {
+              "index": 1,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "3b7c84e76021d92511ef9b77ef2e94aa489e84fd19f0c13c05ac89be919a7dee",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 2,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "aea3e6b869b3c18ecfa7a38e436af7ffb6caee6b4e2b942cc09b3fe3038f490c",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/stats.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "634a3ca1a2d9033be951bc57e14ef3c71d5f226c061074037f042af1800620ea",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 3,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "a86b0c9302b39769a0c64638961a7ceb5dfc7bc699e3fbd1063f1d26436f046f",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/cleanup.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "a0afaf46b2c6c1e941486aed6cd06a1bdca6640a0668d51041132b5b0c12143c",
+                  "source": "实际成功工具回执"
+                },
+                {
+                  "path": "workspace/delivery.json",
+                  "mime": "application/json",
+                  "sha256": "5a9a192b09db68db0038c394273c56d8693729eeabe6b97881d560f0ab8aad21",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 4,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "730cc87dc195ca9f56e7d9e54f7dc70a512b3ec6d67d969b250576ec74f82cfa",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 5,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "51edd23ef1fdc035005a1979649bde390b3892861755bdd6e819ef37074bb3f0",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/solution.py",
+                  "mime": "application/octet-stream",
+                  "sha256": "f3c5533426b98b6ec78a534034d5e8bff7560a3d0ec12a53ad1bbbbc948450e8",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            },
+            {
+              "index": 6,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "27a92f45e6e5d74b57997083e2978ea28655254dfabe8470ebf18c35d33627e0",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 7,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "f7833b13ca12d137c61e59f1a617be11a074969b9f90c9bed88870921ab5657c",
+                  "source": "执行器终态回执"
+                },
+                {
+                  "path": "workspace/after-cancel.txt",
+                  "mime": "text/plain",
+                  "sha256": "2197338f7a0600b495bf402df6d7b71759c9509bc6b7a400bf209f06a38cf873",
+                  "source": "实际成功工具回执"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "agent": "opencode",
+          "originalStatus": "failed",
+          "exitCode": 1,
+          "timedOut": false,
+          "evidence": "comparison-v3/opencode/result.json",
+          "caseSHA256": "7427aed518dfc0e1c2b0f62a800463bd08bea7ba33144909da589290363df66c",
+          "model": "deepseek-flash",
+          "outcomes": {
+            "diagnosis": "passed",
+            "repairedBehavior": "passed",
+            "failureRecovery": "passed",
+            "restartResume": "passed",
+            "artifact": "failed",
+            "mcp": "unsupported",
+            "cancel": "failed",
+            "afterCancel": "passed"
+          },
+          "assessmentCorrections": [
+            {
+              "check": "contract.cancel",
+              "reason": "Historical contract field checked only the terminal receipt. The derived cancel status also requires a live child before interruption and its confirmed exit."
+            }
+          ],
+          "failedChecks": [
+            {
+              "name": "MCP-list-and-exact-version-describe",
+              "passed": false,
+              "detail": [
+                "调用 bash"
+              ]
+            },
+            {
+              "name": "mean-real-file-artifact",
+              "passed": false
+            },
+            {
+              "name": "delivery-and-cleanup-artifacts",
+              "passed": false
+            },
+            {
+              "name": "cancel-terminated-the-real-child",
+              "passed": false,
+              "detail": {
+                "seconds": 0.08871316699999443,
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "cancelled",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "cancelled"
+                },
+                "pid": 6160,
+                "aliveBefore": true,
+                "finishedBefore": false,
+                "childExited": false,
+                "finishedAfter": false,
+                "verifierCleanedLeakedChild": true
+              }
+            }
+          ],
+          "contract": {
+            "identity": true,
+            "requestedModel": "deepseek-flash",
+            "servingModelVerified": false,
+            "resume": true,
+            "cancel": "failed",
+            "artifact": "failed",
+            "mcp": "unsupported",
+            "executionLocation": "local synthetic temporary workspace",
+            "completeUsage": false,
+            "servingModel": "unknown"
+          },
+          "processSeconds": 53.385,
+          "workerSeconds": 53.114220292,
+          "usage": {
+            "complete": false,
+            "measuredCalls": 6,
+            "unknownCalls": 1,
+            "reportedTokens": {
+              "input": 18252,
+              "output": 4191,
+              "cacheRead": 214016,
+              "cacheWrite": 0,
+              "total": 236459
+            },
+            "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+          },
+          "cleanup": {
+            "hostClosed": true,
+            "fixtureRemoved": true
+          },
+          "cancel": {
+            "seconds": 0.08871316699999443,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "cancelled",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "cancelled"
+            },
+            "pid": 6160,
+            "aliveBefore": true,
+            "finishedBefore": false,
+            "childExited": false,
+            "finishedAfter": false,
+            "verifierCleanedLeakedChild": true
+          },
+          "turnMeasurements": [
+            {
+              "index": 1,
+              "attemptID": "b5a2f82f7443874bc76835d28c9c0d57",
+              "state": "ended",
+              "queueSeconds": 0.148224875,
+              "firstEffectiveOutputSeconds": 4.312757791,
+              "firstEffectiveFromInvocationSeconds": 4.16451575,
+              "totalSeconds": 5.820389040999999,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 4864,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 4889,
+                  "outputTokens": 215
+                },
+                "tokens": {
+                  "input": 4889,
+                  "output": 215,
+                  "cacheRead": 4864,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 2,
+              "attemptID": "c8bf5ba3af0b08d740fee4c88848d95d",
+              "state": "ended",
+              "queueSeconds": 0.1356273339999998,
+              "firstEffectiveOutputSeconds": 2.4814639169999992,
+              "firstEffectiveFromInvocationSeconds": 2.34583075,
+              "totalSeconds": 7.947229333999999,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 27392,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1416,
+                  "outputTokens": 502
+                },
+                "tokens": {
+                  "input": 1416,
+                  "output": 502,
+                  "cacheRead": 27392,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 3,
+              "attemptID": "305868d8181ae9bbeb8b01067c25fc74",
+              "state": "ended",
+              "queueSeconds": 0.2148909160000003,
+              "firstEffectiveOutputSeconds": 1.9689582499999978,
+              "firstEffectiveFromInvocationSeconds": 1.7540635419999981,
+              "totalSeconds": 9.980918499999998,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 58496,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2189,
+                  "outputTokens": 904
+                },
+                "tokens": {
+                  "input": 2189,
+                  "output": 904,
+                  "cacheRead": 58496,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 4,
+              "attemptID": "a3d03d2b67831f6dabddea014c172cd6",
+              "state": "ended",
+              "queueSeconds": 0.1495268329999999,
+              "firstEffectiveOutputSeconds": 1.7713986670000013,
+              "firstEffectiveFromInvocationSeconds": 1.6218672499999993,
+              "totalSeconds": 8.848299625000003,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 20992,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 5762,
+                  "outputTokens": 1185
+                },
+                "tokens": {
+                  "input": 5762,
+                  "output": 1185,
+                  "cacheRead": 20992,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 5,
+              "attemptID": "f829ab662d736a173150407552a1b94a",
+              "state": "ended",
+              "queueSeconds": null,
+              "firstEffectiveOutputSeconds": null,
+              "firstEffectiveFromInvocationSeconds": 2.863894374999996,
+              "totalSeconds": 7.108343874999998,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 34944,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 2470,
+                  "outputTokens": 975
+                },
+                "tokens": {
+                  "input": 2470,
+                  "output": 975,
+                  "cacheRead": 34944,
+                  "cacheWrite": 0
+                }
+              }
+            },
+            {
+              "index": 6,
+              "attemptID": "03c8bd534ea2e2b5e755cedec8b68d8c",
+              "state": "cancelled",
+              "queueSeconds": 0.06028520800000115,
+              "firstEffectiveOutputSeconds": null,
+              "firstEffectiveFromInvocationSeconds": null,
+              "totalSeconds": 3.0315303330000023,
+              "usage": {
+                "reported": false,
+                "raw": null
+              }
+            },
+            {
+              "index": 7,
+              "attemptID": "c07e35931eceb2a1a7ba3405e0cae17e",
+              "state": "ended",
+              "queueSeconds": 0.1470150419999991,
+              "firstEffectiveOutputSeconds": 2.0681670839999935,
+              "firstEffectiveFromInvocationSeconds": 1.921149249999995,
+              "totalSeconds": 6.370427249999993,
+              "usage": {
+                "reported": true,
+                "raw": {
+                  "cachedInputTokens": 67328,
+                  "cacheWriteTokens": 0,
+                  "inputTokens": 1526,
+                  "outputTokens": 410
+                },
+                "tokens": {
+                  "input": 1526,
+                  "output": 410,
+                  "cacheRead": 67328,
+                  "cacheWrite": 0
+                }
+              }
+            }
+          ],
+          "artifactInventory": [
+            {
+              "index": 1,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "8360c681b8fded58dcf98c768770184c3b8d04261529e643ad8d828fcbb16607",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 2,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "da6aba809595a5e61d239e7e4ecd405da74acffc1e9b76282ffc95405e161ac7",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 3,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "f21cc9e8d2d9d0e60eef29f426180734feb7fd458a000a8615f6442425b22350",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 4,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "bb64c67498cfdd3c45b27389523052b9a1f6f6956a6ef6cec63b6444e9933798",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 5,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "0a13fb9328f880e3c726f0a15726a5f1b736ce4692a12c7345705f2abb7e9c92",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 6,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "462d007d77e104b5c85b3321888e07fc6fbcc82aed9aa37ab8a0261247eca9c0",
+                  "source": "执行器终态回执"
+                }
+              ]
+            },
+            {
+              "index": 7,
+              "packageState": "complete",
+              "issues": [],
+              "items": [
+                {
+                  "path": "execution-receipt.md",
+                  "mime": "text/markdown",
+                  "sha256": "ba610afbea8578689f0e5c303927a76ed0bee456029e0086c226d3d75502fae8",
+                  "source": "执行器终态回执"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "sourceEvidence": [
+    {
+      "path": "comparison-v2/summary.json",
+      "sha256": "a616bf3115e0eca75ca99bad039826d456b911ed5bab38215f8ee64a3dd937d8"
+    },
+    {
+      "path": "comparison-v2/dsh/result.json",
+      "sha256": "5ed7fd103b799c282e02ea7228ee77d86191002c9cc8c82771b5401ea32aa40a"
+    },
+    {
+      "path": "comparison-v2/dsh/case.json",
+      "sha256": "e234820df4067a241e616f5955327597353c4ca14b65f191c2a44b79cba64a07"
+    },
+    {
+      "path": "comparison-v2/dsh-native/result.json",
+      "sha256": "e9e747c901cc985b89b30500bee6ba7dd05bcb87242e4055e68a517da08a9750"
+    },
+    {
+      "path": "comparison-v2/dsh-native/case.json",
+      "sha256": "e234820df4067a241e616f5955327597353c4ca14b65f191c2a44b79cba64a07"
+    },
+    {
+      "path": "comparison-v2/pi/result.json",
+      "sha256": "6099980403f974a7ff144bb94a76414beaa00367039c71a88c435f4f7402848d"
+    },
+    {
+      "path": "comparison-v2/pi/case.json",
+      "sha256": "e234820df4067a241e616f5955327597353c4ca14b65f191c2a44b79cba64a07"
+    },
+    {
+      "path": "comparison-v2/opencode/result.json",
+      "sha256": "7a9da00879334cffc966dadd7524f6c3ca824872f2be184aec68043175c47c9e"
+    },
+    {
+      "path": "comparison-v2/opencode/case.json",
+      "sha256": "e234820df4067a241e616f5955327597353c4ca14b65f191c2a44b79cba64a07"
+    },
+    {
+      "path": "comparison-v3/summary.json",
+      "sha256": "7ac86eb2b88242cb7152ffeff15d9fa7e70ee57f5daca58be492a729979113e7"
+    },
+    {
+      "path": "comparison-v3/dsh/result.json",
+      "sha256": "741ccc35dbc226f0c1ff3533fb709b06224f53e2bc8046ef7410a1292d66cfe8"
+    },
+    {
+      "path": "comparison-v3/dsh/case.json",
+      "sha256": "05182c2c4d9d35825a0b4a86c56560a6b23fdb2eecd739415fff5fa5d028efef"
+    },
+    {
+      "path": "comparison-v3/dsh-native/result.json",
+      "sha256": "09f69047edd521c013a3b6ea4033d3b94c1bd7f95529a99a6825455277d05758"
+    },
+    {
+      "path": "comparison-v3/dsh-native/case.json",
+      "sha256": "05182c2c4d9d35825a0b4a86c56560a6b23fdb2eecd739415fff5fa5d028efef"
+    },
+    {
+      "path": "comparison-v3/pi/result.json",
+      "sha256": "9c16c11d637af8ee65d9823063e0f9b57864bad348b809324034352312a13a9a"
+    },
+    {
+      "path": "comparison-v3/pi/case.json",
+      "sha256": "05182c2c4d9d35825a0b4a86c56560a6b23fdb2eecd739415fff5fa5d028efef"
+    },
+    {
+      "path": "comparison-v3/opencode/result.json",
+      "sha256": "931afd5425d151ff53759c74e669aa2031877381a706940e7d14ce74e4e3ffcf"
+    },
+    {
+      "path": "comparison-v3/opencode/case.json",
+      "sha256": "05182c2c4d9d35825a0b4a86c56560a6b23fdb2eecd739415fff5fa5d028efef"
+    },
+    {
+      "path": "dsh-initial/summary.json",
+      "sha256": "20b50fff8f662e07c1df4498f59b922279c83320677c37b30b3ffeb4271f847d"
+    },
+    {
+      "path": "dsh-initial/dsh/result.json",
+      "sha256": "b995dbb0f457bae6f547b5098942f79a87a781178980686a3df2a5d6899b368a"
+    },
+    {
+      "path": "dsh-initial/dsh/case.json",
+      "sha256": "83d4a426539b0b562de6e235237c87a68a17d8ebee6ccc2c9adc171a198c9df0"
+    }
+  ]
+}

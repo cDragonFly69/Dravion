@@ -1,0 +1,375 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 591]
+[Planning 585 / 591]
+[Planning deferred tasks]
+[12 / 88] RelayNative_Relay
+[15 / 78] RelayWidgetShared
+[18 / 81] RelayWidgetShared
+[35 / 93] RelayCore
+[37 / 108] RelayCore
+[39 / 108] RelayCore
+[43 / 108] RelayCore
+[44 / 108] RelayCore
+[49 / 105] SwiftTerm
+[51 / 105] SwiftTerm
+/Users/dragonfly/codeproject/Dravion/third_party/swiftterm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift:1908:22: warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+1906 |                 return nil
+1907 |             }
+1908 |             vertices.withUnsafeBytes { raw in
+     |                      `- warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+1909 |                 memcpy(buffer.contents(), raw.baseAddress!, byteCount)
+1910 |             }
+
+/Users/dragonfly/codeproject/Dravion/third_party/swiftterm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift:2132:18: warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+2130 |             return (nil, 0)
+2131 |         }
+2132 |         vertices.withUnsafeBytes { raw in
+     |                  `- warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+2133 |             memcpy(buffer.contents(), raw.baseAddress!, byteCount)
+2134 |         }
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[54 / 105] RelayCore
+[55 / 105] SwiftTerm
+[56 / 105]
+[58 / 105] SwiftTerm
+[58 / 105] RelayCore
+[65 / 114] RelayCore
+[70 / 117] RelaySmoke-product
+[73 / 120] RelaySmoke-product
+[74 / 120] DravionKit
+[78 / 125] DravionKit
+[79 / 125] RelayCore
+[79 / 125] RelaySmoke-product
+[80 / 125] RelayCore
+[80 / 125] Relay
+[92 / 147] Relay
+[93 / 147] Relay
+[94 / 147] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceDatabase.swift:257:17: warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+255 |         try run("UPDATE receipt_batches SET body = ?, wake = ?, delivered_at = ? WHERE batch_id = ?",
+256 |                 String(decoding: try RelayJSON.encoder().encode(record), as: UTF8.self), wake.rawValue,
+257 |                 record.deliveredAt?.timeIntervalSince1970, id)
+    |                 |                   |- note: provide a default value to avoid this warning
+    |                 |                   |- note: force-unwrap the value to avoid this warning
+    |                 |                   `- note: explicitly cast to 'Any' with 'as Any' to silence this warning
+    |                 `- warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+258 |     }
+259 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:339:17: warning: result of 'try?' is unused [#NoUsage]
+ 337 |             let last = try? database.get(Date.self, "heartbeat", role.id)
+ 338 |             guard let previous = last else {
+ 339 |                 try? database.put("heartbeat", role.id, now)
+     |                 `- warning: result of 'try?' is unused [#NoUsage]
+ 340 |                 continue
+ 341 |             }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:346:13: warning: result of 'try?' is unused [#NoUsage]
+ 344 |             guard scheduled <= now else { continue }
+ 345 |             // Record the attempt even when skipped: the user asked for no catch-up queue.
+ 346 |             try? database.put("heartbeat", role.id, now)
+     |             `- warning: result of 'try?' is unused [#NoUsage]
+ 347 |             // QR6：周期身份由员工、日程版本与规范化后的计划时间决定，重启或重复 tick 都算同一个周期。
+ 348 |             // 先过不在岗、当日预算、模型时段这些便宜判断，再认领周期：被挡下的心跳不该白白消耗一个槽位。
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:542:9: warning: result of 'try?' is unused [#NoUsage]
+ 540 |             .flatMap { try? RelayInitiative.transition($0, to: .failed) } ?? .failed
+ 541 |         current.reason = reason; current.decidedAt = Date()
+ 542 |         try? database.put("initiative", current.id, current)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+ 543 |         revision += 1
+ 544 |     }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:1867:9: warning: result of 'try?' is unused [#NoUsage]
+1865 |         if result.usageReported { budget.tokens = budget.tokens.adding(result.usage) } else { budget.usageUnreported = true }
+1866 |         budget.updatedAt = now
+1867 |         try? database.put("duty-budget", key, budget)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+1868 |     }
+1869 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[95 / 147] RelayCore
+[97 / 147] Relay
+[99 / 147] Relay
+[100 / 147] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/Status/ServiceStatus+IncidentIO.swift:25:35: warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 23 | 
+ 24 |         async let summary = fetch(url)
+ 25 |         async let impacts = fetch(history?.url)
+    |                                   `- warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 26 |         guard let feed = await summary.flatMap(incidentIOSummary) else { return nil }
+ 27 |         var components = feed.components.filter(rule.matches)
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:224:96: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+222 | 
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+    |                                                                                                `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+226 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:225:94: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+    |                                                                                              `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+226 | 
+227 |         let (codingResult, agentResult) = await (coding, agent)
+
+[#SendableClosureCaptures]: <https://docs.swift.org/compiler/documentation/diagnostics/sendable-closure-captures>
+[101 / 147] Relay
+[102 / 147] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[103 / 147] Relay
+[103 / 147]
+[104 / 147] RelayCore
+[106 / 147] RelayCrashProbe-product
+[107 / 147] WorkBuddyBridgeTests-product
+[111 / 146] WorkBuddyBridgeTests-product
+[112 / 146] WorkBuddyBridgeTests-product
+[115 / 147] WorkBuddyBridgeTests-product
+[117 / 148] RelayCore-product
+[118 / 148] RelaySmoke-product
+[121 / 148] RelayCoreTests-product
+[124 / 158] RelayCoreTests-product
+[125 / 158] RelayCoreTests-product
+[126 / 158] RelayCoreTests-product
+[127 / 158] RelayCoreTests-product
+[128 / 158] RelayCoreTests-product
+[129 / 158] RelayCoreTests-product
+[129 / 158] Relay
+[131 / 158] RelayCoreTests-product
+macro expansion #expect:1:94: warning: main actor-isolated class property 'maxDetailBytes' can not be referenced from a nonisolated autoclosure; this is an error in the Swift 6 language mode
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/LocalSkillsTests.swift:106:82: note: expanded code originates here
+104 |         #expect(detail.body.contains(skill.file.path))
+105 |         #expect(!detail.body.contains("BODY_ONLY_IN_FILE"))
+106 |         #expect(detail.body.utf8.count < RelayCapabilityDiscovery.maxDetailBytes)
+    |         `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkBinaryOperation(detail.body.utf8.count,{ $0 < $1() },RelayCapabilityDiscovery.maxDetailBytes,expression: .__fromBinaryOperation(.__fromSyntaxNode("detail.body.utf8.count"),"<",.__fromSyntaxNode("RelayCapabilityDiscovery.maxDetailBytes")),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                                                                                              `- warning: main actor-isolated class property 'maxDetailBytes' can not be referenced from a nonisolated autoclosure; this is an error in the Swift 6 language mode
+    +-------------------------------------------------------------------
+107 |         let receipt = RelayToolActivity.parse(["type": "pi_tool", "tool": "mcp__dravion_capabilities__describe",
+108 |             "status": "completed", "result": ["content": [["type": "text", "text": detail.body]]]])
+
+RelayCore.RelayCapabilityDiscovery.maxDetailBytes:2:31: note: class property declared here
+1 | class RelayCapabilityDiscovery {
+2 | @MainActor internal class let maxDetailBytes: Int}
+  |                               `- note: class property declared here
+3 | 
+[135 / 160] RelayCoreTests-product
+[137 / 160] RelayCoreTests-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[139 / 160] Relay
+[143 / 169] Relay-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/Browser/RelayBrowserWorkspace.swift:48:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 46 |         let identity = page.id
+ 47 |         if starting == nil {
+ 48 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 49 |                 guard let self else { return ["unauthorized": true] }
+ 50 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler/documentation/diagnostics/implicit-strong-capture>
+[145 / 169] Relay
+[146 / 169] Relay
+[146 / 169]
+[147 / 169] Relay
+[153 / 164] RelayDesktop-product
+[153 / 164] RelayBrowserTests-product
+[156 / 163] RelaySessionTests-product
+[158 / 165] Relay-product
+[159 / 165] Relay-product
+[160 / 166] RelaySessionTests-product
+[160 / 166] RelayBrowserTests-product
+[162 / 167] RelayBrowserTests-product
+[162 / 167] RelaySessionTests-product
+[166 / 167] RelaySessionTests-product
+[167 / 168] RelaySessionTests-product
+[168 / 168] RelaySessionTests-product
+Build complete! (53.32秒)
+◇ Test run started.
+↳ Testing Library Version: 2403
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite CapabilityDiscoveryTests started.
+◇ Suite PersonalAssistantTests started.
+◇ Suite ProjectTeamTests started.
+◇ Suite ConversationRoutingTests started.
+◇ Suite AssistantInboxTests started.
+◇ Test projectTeamToolUsesStrictArgumentsAndRevocableLease() started.
+◇ Test answerNowUsesTheSameMessageOnceAndOnlyOverridesThisEmployeesHours() started.
+◇ Test ordinaryEmployeeCreatesTeamRunsOnlyInviteesAndSummarizesOnce() started.
+◇ Test userInstructionAuthorizesOnlyExplicitAffirmativeRecipient() started.
+◇ Test eachReplyKeepsItsOwnProgressAndFileEvidenceAcrossRetryAndRestart() started.
+✔ Test userInstructionAuthorizesOnlyExplicitAffirmativeRecipient() passed after 0.149 seconds.
+◇ Test composerPauseFollowsMentionedRecipientWhileHeaderControlsNamedEmployee() started.
+✔ Test answerNowUsesTheSameMessageOnceAndOnlyOverridesThisEmployeesHours() passed after 0.354 seconds.
+◇ Test answerNowClearsLegacyEmployeeRoutingFromPrivateBot() started.
+✔ Test eachReplyKeepsItsOwnProgressAndFileEvidenceAcrossRetryAndRestart() passed after 0.462 seconds.
+◇ Test nativeAcceptanceIsDistinctFromQueueAndCallLaunchAndSurvivesRestart() started.
+✔ Test answerNowClearsLegacyEmployeeRoutingFromPrivateBot() passed after 0.202 seconds.
+◇ Test employeeDetailsCanStartQueuedDirectWorkOnceWithoutChangingHours() started.
+✔ Test nativeAcceptanceIsDistinctFromQueueAndCallLaunchAndSurvivesRestart() passed after 0.260 seconds.
+◇ Test activityWarningIsOncePerEpisodeAndDoesNotStartOrStopCalls() started.
+✔ Test activityWarningIsOncePerEpisodeAndDoesNotStartOrStopCalls() passed after 0.095 seconds.
+◇ Test retriesAndUnconfirmedExecutionDoNotInheritAcceptance() started.
+✔ Test projectTeamToolUsesStrictArgumentsAndRevocableLease() passed after 0.850 seconds.
+◇ Test toolFailuresDistinguishArgumentsPermissionAndUnknownExecution() started.
+✔ Test retriesAndUnconfirmedExecutionDoNotInheritAcceptance() passed after 0.206 seconds.
+◇ Test stopOnlyCancelsCurrentBatchAndQueuedMessagesStillRunOnce() started.
+✔ Test stopOnlyCancelsCurrentBatchAndQueuedMessagesStillRunOnce() passed after 0.138 seconds.
+◇ Test employeeRepliesAndSystemReceiptsCannotWakeAnotherModelTurn() started.
+✔ Test employeeRepliesAndSystemReceiptsCannotWakeAnotherModelTurn() passed after 0.088 seconds.
+◇ Test botAttachesExplicitLinkAndKeepsActivityAfterReopen() started.
+✔ Test toolFailuresDistinguishArgumentsPermissionAndUnknownExecution() passed after 0.431 seconds.
+◇ Test realHTTPPagesContainMetadataAndNeverReadSkillBodies() started.
+✔ Test botAttachesExplicitLinkAndKeepsActivityAfterReopen() passed after 0.204 seconds.
+◇ Test queuedBurstUsesOneCallAndKeepsEveryMessage() started.
+BOT_BATCH_BENCHMARK [{"promptEstimatedTokens":6652,"backgroundEstimatedTokens":430,"calls":6,"messages":6},{"promptEstimatedTokens":1228,"calls":1,"messages":6,"backgroundEstimatedTokens":0}]
+✔ Test queuedBurstUsesOneCallAndKeepsEveryMessage() passed after 0.459 seconds.
+◇ Test countAndByteCapsSplitWithoutTruncatingUserInput() started.
+✔ Test employeeDetailsCanStartQueuedDirectWorkOnceWithoutChangingHours() passed after 1.535 seconds.
+◇ Test switchingQueuedEmployeeKeepsRequestAndProjectWithoutAnotherUserMessage() started.
+✔ Test switchingQueuedEmployeeKeepsRequestAndProjectWithoutAnotherUserMessage() passed after 0.254 seconds.
+◇ Test answerNowStillHonorsModelWindowsDisabledEmployeesAndCallCapacity() started.
+✔ Test composerPauseFollowsMentionedRecipientWhileHeaderControlsNamedEmployee() passed after 2.475 seconds.
+◇ Test routesToDeepSeekThenResumesOriginalSessionBeforeNextMessage() started.
+✔ Test answerNowStillHonorsModelWindowsDisabledEmployeesAndCallCapacity() passed after 0.315 seconds.
+◇ Test queuedControlsRejectInvalidTargetsAndUnconfirmedCalls() started.
+✔ Test countAndByteCapsSplitWithoutTruncatingUserInput() passed after 0.975 seconds.
+✔ Test queuedControlsRejectInvalidTargetsAndUnconfirmedCalls() passed after 0.231 seconds.
+◇ Test scopeAndExplicitOverridesAreHardBatchBoundaries() started.
+◇ Test oneReplyOverrideSurvivesRestartAndIsClearedOnEmployeeChange() started.
+✔ Test scopeAndExplicitOverridesAreHardBatchBoundaries() passed after 0.045 seconds.
+◇ Test runningInputIsFrozenAndFollowingMessagesFormTheNextBatch() started.
+✔ Test realHTTPPagesContainMetadataAndNeverReadSkillBodies() passed after 1.676 seconds.
+◇ Test realHTTPDescriptionRechecksRevisionOwnershipAndEnabledState() started.
+✔ Test oneReplyOverrideSurvivesRestartAndIsClearedOnEmployeeChange() passed after 0.106 seconds.
+◇ Test memorySurvivesReopenWithEvidenceAndRevision() started.
+✔ Test memorySurvivesReopenWithEvidenceAndRevision() passed after 0.079 seconds.
+◇ Test rejectsInventedEvidenceAndStaleUpdates() started.
+✔ Test runningInputIsFrozenAndFollowingMessagesFormTheNextBatch() passed after 0.160 seconds.
+◇ Test failedBatchRetriesAllRequestsOnceWithoutDuplicatingUserMessages() started.
+✔ Test rejectsInventedEvidenceAndStaleUpdates() passed after 0.075 seconds.
+◇ Test disabledDeletedAndPrivateMemoriesAreNotRecalled() started.
+✔ Test disabledDeletedAndPrivateMemoriesAreNotRecalled() passed after 0.065 seconds.
+◇ Test naturalChineseQueryFindsARelevantRecipe() started.
+✔ Test failedBatchRetriesAllRequestsOnceWithoutDuplicatingUserMessages() passed after 0.179 seconds.
+✔ Test naturalChineseQueryFindsARelevantRecipe() passed after 0.056 seconds.
+◇ Test claimedBatchSurvivesRestartAsUnconfirmedAndCannotReplay() started.
+◇ Test entireRetrievedContextStaysBounded() started.
+✔ Test claimedBatchSurvivesRestartAsUnconfirmedAndCannotReplay() passed after 0.220 seconds.
+◇ Test uncertainExecutorResultBlocksTheWholeBatchAndLaterMessages() started.
+✔ Test entireRetrievedContextStaysBounded() passed after 0.228 seconds.
+◇ Test secretPatternsDoNotLeakIntoMemoryMetadata() started.
+✔ Test secretPatternsDoNotLeakIntoMemoryMetadata() passed after 0.073 seconds.
+◇ Test malformedMemoryIsReportedWithoutLosingNormalReply() started.
+✔ Test uncertainExecutorResultBlocksTheWholeBatchAndLaterMessages() passed after 0.123 seconds.
+◇ Test cancellationEndsEveryMemberWithoutSuccessOrReplay() started.
+✔ Test ordinaryEmployeeCreatesTeamRunsOnlyInviteesAndSummarizesOnce() passed after 3.656 seconds.
+✔ Test malformedMemoryIsReportedWithoutLosingNormalReply() passed after 0.076 seconds.
+◇ Test privateBotKeepsSummarySeparateFromPendingBatches(pi:) started.
+◇ Test learnedKnowledgeRequiresASourceAndCannotUseTheMemoryBackdoor() started.
+◇ Test case passing 1 argument pi → false to privateBotKeepsSummarySeparateFromPendingBatches(pi:) started.
+✔ Test learnedKnowledgeRequiresASourceAndCannotUseTheMemoryBackdoor() passed after 0.099 seconds.
+◇ Test modelHoursApplyToAssistantCalls() started.
+✔ Test cancellationEndsEveryMemberWithoutSuccessOrReplay() passed after 0.163 seconds.
+◇ Test partialUsageSurvivesFailureAndNativeCancellation() started.
+✔ Test partialUsageSurvivesFailureAndNativeCancellation() passed after 0.107 seconds.
+◇ Test cancellingReservedBatchBeforeTheWorkerStartsDoesNotCallTheExecutor() started.
+✔ Test modelHoursApplyToAssistantCalls() passed after 0.178 seconds.
+◇ Test assistantWorksWithoutProjectUsesFreshBoundedContextAndCannotDispatch() started.
+✔ Test cancellingReservedBatchBeforeTheWorkerStartsDoesNotCallTheExecutor() passed after 0.051 seconds.
+◇ Test memoryEvidenceKeepsItsOriginalMessageAndRejectsBatchInstructions() started.
+✔ Test memoryEvidenceKeepsItsOriginalMessageAndRejectsBatchInstructions() passed after 0.095 seconds.
+◇ Test legacyQueuedMessagesRecoverTheirSequenceAndSettingsPersist() started.
+✔ Test assistantWorksWithoutProjectUsesFreshBoundedContextAndCannotDispatch() passed after 0.226 seconds.
+◇ Test changingAnsweringEmployeePreservesTheSameConversation() started.
+✔ Test legacyQueuedMessagesRecoverTheirSequenceAndSettingsPersist() passed after 0.184 seconds.
+◇ Test immediateAnswerDoesNotGrantOtherQueuedMessagesAnException() started.
+✔ Test immediateAnswerDoesNotGrantOtherQueuedMessagesAnException() passed after 0.090 seconds.
+✔ Suite AssistantInboxTests passed after 4.315 seconds.
+✔ Test changingAnsweringEmployeePreservesTheSameConversation() passed after 0.196 seconds.
+◇ Test recentMessagesDoNotStopAtTheFirst500() started.
+✔ Test recentMessagesDoNotStopAtTheFirst500() passed after 0.016 seconds.
+◇ Test queuedMessagesCannotHidePastContextOrLeakFutureInstructions() started.
+✔ Test queuedMessagesCannotHidePastContextOrLeakFutureInstructions() passed after 0.006 seconds.
+◇ Test assistantIsCalledBotUntilRenamedAndTheNameReachesThePrompt() started.
+✔ Test assistantIsCalledBotUntilRenamedAndTheNameReachesThePrompt() passed after 0.082 seconds.
+◇ Test longRepliesHaveNoLengthLimit() started.
+◇ Test case passing 1 argument pi → true to privateBotKeepsSummarySeparateFromPendingBatches(pi:) started.
+✔ Test longRepliesHaveNoLengthLimit() passed after 0.145 seconds.
+◇ Test aFailedReplyCanBeRetriedWithoutRepeatingTheMessage() started.
+✔ Test realHTTPDescriptionRechecksRevisionOwnershipAndEnabledState() passed after 1.692 seconds.
+◇ Test realHTTPRejectsMismatchedDocumentsAndChecksUTF8ByteLimit() started.
+✔ Test aFailedReplyCanBeRetriedWithoutRepeatingTheMessage() passed after 0.071 seconds.
+✔ Suite PersonalAssistantTests passed after 4.681 seconds.
+✔ Test realHTTPRejectsMismatchedDocumentsAndChecksUTF8ByteLimit() passed after 0.045 seconds.
+◇ Test stoppedLeaseClosesHTTPAndOldTokenCannotAccessRestartedListener() started.
+✔ Test stoppedLeaseClosesHTTPAndOldTokenCannotAccessRestartedListener() passed after 0.006 seconds.
+◇ Test fakeClaudeReadsInjectedMCPOnDemandAndLeaseClosesOnSuccessOrFailure(fail:) started.
+◇ Test case passing 1 argument fail → false to fakeClaudeReadsInjectedMCPOnDemandAndLeaseClosesOnSuccessOrFailure(fail:) started.
+✔ Test routesToDeepSeekThenResumesOriginalSessionBeforeNextMessage() passed after 2.232 seconds.
+◇ Test collaboratorFailureStillProducesOneBoundedSummary() started.
+✔ Test privateBotKeepsSummarySeparateFromPendingBatches(pi:) with 2 test cases passed after 1.303 seconds.
+◇ Test repeatedProposalIsIdempotentAndChangedOrExpiredProposalIsRejected() started.
+◇ Test case passing 1 argument fail → true to fakeClaudeReadsInjectedMCPOnDemandAndLeaseClosesOnSuccessOrFailure(fail:) started.
+✔ Test fakeClaudeReadsInjectedMCPOnDemandAndLeaseClosesOnSuccessOrFailure(fail:) with 2 test cases passed after 0.509 seconds.
+◇ Test pinnedPiDiscoversLocalSkillRunsItsScriptAndVerifiesTheFileThroughProviders() started.
+✔ Test pinnedPiDiscoversLocalSkillRunsItsScriptAndVerifiesTheFileThroughProviders() passed after 0.450 seconds.
+✔ Suite CapabilityDiscoveryTests passed after 5.662 seconds.
+✔ Test collaboratorFailureStillProducesOneBoundedSummary() passed after 0.947 seconds.
+◇ Test disabledOrRestrictedEmployeeCannotExpandRoutingAuthority() started.
+✔ Test repeatedProposalIsIdempotentAndChangedOrExpiredProposalIsRejected() passed after 1.019 seconds.
+◇ Test maliciousOrDisallowedRosterIsRejectedWithoutPartialWrites() started.
+✔ Test maliciousOrDisallowedRosterIsRejectedWithoutPartialWrites() passed after 0.226 seconds.
+◇ Test disabledEmployeeAndRevokedPolicyRejectPreviouslyOfferedCapability() started.
+✔ Test disabledOrRestrictedEmployeeCannotExpandRoutingAuthority() passed after 0.811 seconds.
+◇ Test pausePreservesAllEmployeeConversationsQueueOrderAndOriginalSession() started.
+✔ Test disabledEmployeeAndRevokedPolicyRejectPreviouslyOfferedCapability() passed after 0.722 seconds.
+◇ Test collaboratorLimitAndRemainingCallBudgetAreCheckedBeforeCreation() started.
+✔ Test collaboratorLimitAndRemainingCallBudgetAreCheckedBeforeCreation() passed after 0.190 seconds.
+◇ Test collaboratorAndSummaryCannotRecursivelyCreateTeams() started.
+✔ Test collaboratorAndSummaryCannotRecursivelyCreateTeams() passed after 0.747 seconds.
+◇ Test stopCancelsQueuedChildrenWithoutStartingThemOrCreatingSummary() started.
+✔ Test pausePreservesAllEmployeeConversationsQueueOrderAndOriginalSession() passed after 1.300 seconds.
+◇ Test pausedCollaboratorWaitsAndUnknownCallPreventsResume() started.
+✔ Test stopCancelsQueuedChildrenWithoutStartingThemOrCreatingSummary() passed after 0.283 seconds.
+◇ Test employeeAndSystemGroupMessagesDoNotBroadcastOrWakeNewAssignments() started.
+✔ Test pausedCollaboratorWaitsAndUnknownCallPreventsResume() passed after 0.562 seconds.
+◇ Test parentFailureCancelsUnstartedCollaboratorWithoutSummary() started.
+✔ Test parentFailureCancelsUnstartedCollaboratorWithoutSummary() passed after 0.176 seconds.
+◇ Test taskConversationCollaboratorInheritsOriginalRunLockScope() started.
+✔ Test employeeAndSystemGroupMessagesDoNotBroadcastOrWakeNewAssignments() passed after 0.630 seconds.
+◇ Test explicitDeclarationWorksWhenCapabilityDiscoveryIsUnavailable() started.
+✔ Test taskConversationCollaboratorInheritsOriginalRunLockScope() passed after 0.610 seconds.
+◇ Test routeMCPLeaseAdvertisesOnlyScopedToolAndRevokesAtStop() started.
+✔ Test routeMCPLeaseAdvertisesOnlyScopedToolAndRevokesAtStop() passed after 0.001 seconds.
+✔ Suite ConversationRoutingTests passed after 9.267 seconds.
+✔ Test explicitDeclarationWorksWhenCapabilityDiscoveryIsUnavailable() passed after 0.866 seconds.
+◇ Test stopKeepsUnconfirmedChildVisibleAndNeverRelaunchesIt() started.
+✔ Test stopKeepsUnconfirmedChildVisibleAndNeverRelaunchesIt() passed after 0.259 seconds.
+◇ Test declarationRequiresExactlyOneCompleteBlock() started.
+✔ Test declarationRequiresExactlyOneCompleteBlock() passed after 0.001 seconds.
+◇ Test declarationRejectsUnknownAuthorityKeysAndInvalidTaskShape() started.
+✔ Test declarationRejectsUnknownAuthorityKeysAndInvalidTaskShape() passed after 0.001 seconds.
+✔ Suite ProjectTeamTests passed after 9.907 seconds.
+✔ Test run with 74 tests in 5 suites passed after 9.907 seconds.

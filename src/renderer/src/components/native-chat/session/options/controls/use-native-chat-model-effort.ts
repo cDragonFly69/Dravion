@@ -1,0 +1,239 @@
+import type { Translate } from '@/i18n/use-translate'
+import {
+  useCcSwitchModelCatalog,
+  useOfficialModelCatalog
+} from '@/hooks/use-cc-switch-model-catalog'
+import type {
+  CcSwitchApp,
+  CcSwitchModel,
+  CcSwitchProvider,
+  CcSwitchRoute
+} from '../../../../../../../shared/cc-switch/cc-switch-types'
+import type { SessionOptionDescriptor } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+import {
+  nativeChatModelPillLabel,
+  nativeChatSessionChoiceLabel
+} from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
+import { orderEffortLevels } from '../../../../../../../shared/agent-session/options/view/effort-level-order'
+import { nativeChatFastModeState } from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-speed-tiers'
+import { resolveOfficialModelReasoningLevels } from '../../../../../../../shared/cc-switch/official-model-reasoning-levels'
+import { defaultRoutedEffort, nativeChatModelSettings } from './native-chat-model-settings'
+import {
+  agentModelBrand,
+  clientModelBrand,
+  modelBrandPublisher,
+  nativeChatModelBrand
+} from './native-chat-model-brand'
+import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
+import type { NativeChatCcSwitchControl } from './use-native-chat-cc-switch'
+
+const DEFAULT_TRIGGER_METER_CHOICES = [
+  { value: 'low' },
+  { value: 'medium' },
+  { value: 'high' },
+  { value: 'xhigh' },
+  { value: 'max' }
+] as const
+
+export function useNativeChatModelEffort(args: {
+  app: CcSwitchApp | undefined
+  agent?: string
+  antigravityAccountLabel?: string
+  providerId: string | undefined
+  route: CcSwitchRoute | null | undefined
+  provider: CcSwitchProvider | undefined
+  model: SessionOptionDescriptor
+  options: readonly SessionOptionDescriptor[]
+  selection: NativeChatCcSwitchControl['selection']
+  currentModel: string | undefined
+  apiProviderRoute: boolean
+  editingCurrentSource: boolean
+  t: Translate
+}) {
+  const {
+    app,
+    agent,
+    antigravityAccountLabel,
+    providerId,
+    route,
+    provider,
+    model,
+    options,
+    selection,
+    currentModel,
+    apiProviderRoute,
+    editingCurrentSource,
+    t
+  } = args
+  const catalog = useCcSwitchModelCatalog(app, providerId)
+  const currentBrand = nativeChatModelBrand(currentModel)
+  const selectedCatalog = useOfficialModelCatalog(
+    app,
+    currentBrand === 'other' && app ? clientModelBrand(app) : currentBrand
+  )
+  const ccModel = selectedCatalog.models.find((entry) => entry.id === currentModel)
+  const apiCatalogModel = catalog.models.find((entry) => entry.id === currentModel)
+  const configuredCatalogModel = provider?.models.find(
+    (entry) => entry.id === currentModel && entry.reasoningConfigured
+  )
+  const declaredApiModel =
+    apiCatalogModel &&
+    (apiCatalogModel.reasoningLevels.length > 0 || apiCatalogModel.reasoningUnavailable)
+      ? apiCatalogModel
+      : undefined
+  const effortModel = apiProviderRoute
+    ? (declaredApiModel ?? configuredCatalogModel ?? apiCatalogModel)
+    : route
+      ? provider?.authentication === 'official'
+        ? ccModel
+        : undefined
+      : ccModel
+  const settings = nativeChatModelSettings(
+    model,
+    options,
+    selection,
+    effortModel,
+    !route || provider?.authentication === 'official',
+    t,
+    Boolean(apiProviderRoute && catalog.error)
+  )
+  const message = effortCatalogMessage({
+    apiProviderRoute,
+    editingCurrentSource,
+    loading: catalog.loading,
+    error: catalog.error,
+    currentModel,
+    apiCatalogModel,
+    configuredCatalogModel,
+    t
+  })
+  const label = ccModel?.label ?? route?.model ?? nativeChatModelPillLabel(model, say)
+  const detectedBrand = nativeChatModelBrand(currentModel, label)
+  const resolvedBrand = detectedBrand !== 'other' ? detectedBrand : agentModelBrand(agent)
+  const brand = modelBrandPublisher(resolvedBrand, t)
+  const providerLabel =
+    provider?.name ??
+    antigravityAccountLabel ??
+    (route
+      ? brand
+      : app
+        ? t('modelRoute.nativeSource', 'Client configuration')
+        : brand || t('modelRoute.nativeSource', 'Client configuration'))
+  const { effort, effortLabel, speed } = settings
+  const orderedEffortChoices =
+    effort?.kind.type === 'select'
+      ? orderEffortLevels(
+          effort.kind.choices.filter((choice) => choice.value !== 'default' && !choice.unlisted)
+        )
+      : []
+  const explicitEffortValue =
+    effort?.kind.type === 'select' &&
+    effort.kind.currentValue &&
+    effort.kind.currentValue !== 'default'
+      ? effort.kind.currentValue
+      : undefined
+  const activeMeterValue =
+    orderedEffortChoices.length >= 2
+      ? (explicitEffortValue ?? defaultRoutedEffort(orderedEffortChoices))
+      : undefined
+  const meter =
+    orderedEffortChoices.length >= 2
+      ? {
+          choices: orderedEffortChoices,
+          currentValue: activeMeterValue
+        }
+      : {
+          choices: DEFAULT_TRIGGER_METER_CHOICES,
+          currentValue: undefined
+        }
+  const activeEffortChoice = activeMeterValue
+    ? orderedEffortChoices.find((choice) => choice.value === activeMeterValue)
+    : undefined
+  const resolvedEffortLabel =
+    effortLabel ??
+    (activeEffortChoice
+      ? nativeChatSessionChoiceLabel(activeEffortChoice, say, 'effort')
+      : 'Standard')
+  const trigger = {
+    picked: Boolean(
+      currentModel &&
+      (route
+        ? selection?.modelPicked
+        : model.modelPicked &&
+          (!model.fallbackModel || model.fallbackModel === model.kind.currentValue))
+    ),
+    detail: [providerLabel, resolvedEffortLabel].filter(Boolean).join(' · '),
+    sourceLabel: providerLabel,
+    effortLabel: resolvedEffortLabel,
+    meter,
+    fast: nativeChatFastModeState(speed)
+  }
+  const summary = [
+    label,
+    trigger.detail || resolvedEffortLabel,
+    trigger.fast ? say('fast') : undefined
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return { ...settings, label, trigger, summary, catalog, message }
+}
+
+function effortCatalogMessage(args: {
+  apiProviderRoute: boolean
+  editingCurrentSource: boolean
+  loading: boolean
+  error: string | null
+  currentModel: string | undefined
+  apiCatalogModel: CcSwitchModel | undefined
+  configuredCatalogModel: CcSwitchModel | undefined
+  t: Translate
+}): string | null {
+  const {
+    apiProviderRoute,
+    editingCurrentSource,
+    loading,
+    error,
+    currentModel,
+    apiCatalogModel,
+    configuredCatalogModel,
+    t
+  } = args
+  if (!apiProviderRoute || !editingCurrentSource) {
+    return null
+  }
+  if (loading) {
+    return t('modelRoute.loadingProviderModels', 'Fetching provider models…')
+  }
+  if (error) {
+    // Keep the slider usable with fallback levels when the provider's /models endpoint is unreachable.
+    return null
+  }
+  const officialSpec = resolveOfficialModelReasoningLevels(currentModel)
+  if (
+    apiCatalogModel?.reasoningUnavailable ||
+    configuredCatalogModel?.reasoningUnavailable ||
+    officialSpec?.unavailable
+  ) {
+    return t('modelRoute.noEffort', 'This provider has no adjustable reasoning level')
+  }
+  if (officialSpec && officialSpec.levels.length > 0) {
+    return null
+  }
+  if (
+    apiCatalogModel &&
+    !apiCatalogModel.reasoningLevels.length &&
+    !configuredCatalogModel?.reasoningConfigured
+  ) {
+    return t(
+      'modelRoute.effortLevelsNotDeclared',
+      'This model’s catalog does not declare adjustable reasoning levels.'
+    )
+  }
+  if (!apiCatalogModel && !configuredCatalogModel?.reasoningConfigured) {
+    return t(
+      'modelRoute.effortModelNotListed',
+      'This model is not in the selected provider’s catalog.'
+    )
+  }
+  return null
+}

@@ -1,0 +1,138 @@
+--- before/apps/desktop-client/renderer/translation.tsx
++++ after/apps/desktop-client/renderer/translation.tsx
+@@ -67,7 +67,7 @@
+     } else if (translation.error || result && ["failed", "cancelled", "unconfirmed"].includes(result.state)) pending.current = null;
+   }, [result, translation.busy, translation.error, key]);
+   if (!snapshot || !channelID) return null;
+-  const toggleLabel = saving ? "保存中…" : settings.enabled ? "翻译已开" : "翻译已关";
++  const toggleLabel = settings.enabled ? "翻译已开" : "翻译已关";
+   return <div className="dv-composer-translation" data-enabled={settings.enabled}>
+     <button type="button" className="dv-translation-toggle" aria-label={`${toggleLabel}，${settings.enabled ? "关闭双向翻译" : "开启双向翻译"}`}
+       aria-pressed={settings.enabled} aria-busy={saving} disabled={saving || translation.busy || disabled}
+--- before/apps/desktop-client/renderer/translation.css
++++ after/apps/desktop-client/renderer/translation.css
+@@ -4,13 +4,14 @@
+ .dv-composer-translation > .dv-translation-toggle:hover:not(:disabled) { background:var(--color-control); color:var(--color-ink); }
+ .dv-composer-translation[data-enabled=true] .dv-translation-toggle { color:var(--color-ink); }
+ .dv-translation-label { min-width:4em; text-align:left; }
+-.dv-translation-switch { position:relative; flex:none; width:24px; height:14px; box-sizing:border-box; border:1px solid var(--color-ink-secondary); border-radius:7px; background:transparent; }
+-.dv-translation-switch::after { content:""; position:absolute; top:1px; left:1px; width:10px; height:10px; border-radius:50%; background:var(--color-ink-secondary); transition:transform 120ms ease; }
++.dv-translation-switch { position:relative; flex:none; width:24px; height:14px; box-sizing:border-box; border:1px solid var(--color-ink-secondary); border-radius:7px; background:transparent; transition:background-color 180ms ease, border-color 180ms ease; }
++.dv-translation-switch::after { content:""; position:absolute; top:1px; left:1px; width:10px; height:10px; border-radius:50%; background:var(--color-ink-secondary); transition:transform 240ms cubic-bezier(.22,1,.36,1), background-color 180ms ease; }
+ .dv-composer-translation[data-enabled=true] .dv-translation-switch { background:var(--color-ink); border-color:var(--color-ink); }
+ .dv-composer-translation[data-enabled=true] .dv-translation-switch::after { background:var(--color-card); transform:translateX(10px); }
+-@media (prefers-reduced-motion:reduce) { .dv-translation-switch::after { transition:none; } }
++@media (prefers-reduced-motion:reduce) { .dv-translation-switch, .dv-translation-switch::after { transition:none; } }
+ .dv-composer-translation button:focus-visible { outline:2px solid var(--color-accent); outline-offset:2px; }
+ .dv-composer-translation button:disabled { opacity:.65; cursor:wait; }
++.dv-composer-translation > .dv-translation-toggle[aria-busy=true]:disabled { opacity:1; cursor:default; }
+ .dv-composer-translation-status > button { padding:0; font:inherit; color:inherit; background:none; border:0; text-decoration:underline; text-underline-offset:3px; }
+ .dv-reply-translation button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; }
+ .dv-composer-translation-status button:hover, .dv-reply-translation button:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
+--- before/apps/desktop-client/renderer/translation.test.tsx
++++ after/apps/desktop-client/renderer/translation.test.tsx
+@@ -129,7 +129,7 @@
+   expect(container.querySelector('[role="alert"]')?.textContent).toContain("账号不可用");
+ });
+ 
+-it.each([false, true])("shows saving without changing the confirmed %s state, then follows the snapshot", async enabled => {
++it.each([false, true])("keeps only the confirmed %s on/off label while saving, then follows the snapshot", async enabled => {
+   settings = { enabled };
+   let finish!: (value: unknown) => void;
+   vi.mocked(command).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+@@ -137,7 +137,8 @@
+   const toggle = container.querySelector<HTMLButtonElement>('.dv-translation-toggle')!;
+   expect(toggle.textContent).toBe(enabled ? "翻译已开" : "翻译已关");
+   await act(async () => toggle.click());
+-  expect(toggle.textContent).toBe("保存中…");
++  expect(toggle.textContent).toBe(enabled ? "翻译已开" : "翻译已关");
++  expect(container.textContent).not.toMatch(/保存中|已保存/);
+   expect(toggle.getAttribute('aria-busy')).toBe("true");
+   expect(toggle.getAttribute('aria-pressed')).toBe(String(enabled));
+   expect(toggle.disabled).toBe(true);
+--- before/apps/desktop-client/scripts/smoke-right-panel.mjs
++++ after/apps/desktop-client/scripts/smoke-right-panel.mjs
+@@ -113,7 +113,10 @@
+     await page.route('**/api/dravion/command', failedSave);
+     try {
+       await pendingToggle.click(); await requestedSave;
+-      await until(() => pendingToggle.textContent(), value => value === '保存中…', '等待保存时显示明确状态');
++      await until(() => pendingToggle.getAttribute('aria-busy'), value => value === 'true', '等待开关保存请求');
++      assert.equal(await pendingToggle.textContent(), '翻译已关');
++      assert.doesNotMatch(await composer.innerText(), /保存中|已保存/);
++      assert.equal(await pendingToggle.evaluate(node => getComputedStyle(node).opacity), '1', '保存期间开关不闪灰');
+       assert.equal(await pendingToggle.isDisabled(), true);
+       assert.equal(await pendingToggle.getAttribute('aria-pressed'), 'false');
+       assert.equal(await pendingToggle.getAttribute('aria-busy'), 'true');
+@@ -125,13 +128,27 @@
+       assert.equal(await pendingToggle.getAttribute('aria-pressed'), 'false');
+       assert.match(await composer.locator('[role="alert"]').innerText(), /翻译开关操作未确认：隔离验收：保存被拒绝/);
+       await composer.screenshot({ path:join(output, 'translation-save-failed.png'), animations:'disabled' });
+-      geometry.push({ translationSave:{ savingVisible:true, falseWhileSaving:true, widthStable:true, rejectedStatus:403, falseAfterFailure:true } });
+-      checks.push('保存中状态可见且防重复点击；隔离的 403 保存失败保留关闭状态并明确报错');
++      geometry.push({ translationSave:{ onOffOnly:true, noOpacityFlash:true, falseWhileSaving:true, widthStable:true, rejectedStatus:403, falseAfterFailure:true } });
++      checks.push('保存期间仅显示开关状态且防重复提交；隔离的 403 保存失败保留关闭状态并明确报错');
+     } finally {
+       releaseSave(); await page.unroute('**/api/dravion/command', failedSave);
+     }
+-    await composer.getByRole("button", { name: "翻译已关，开启双向翻译", exact: true }).click();
+     const translationToggle = composer.locator('.dv-translation-toggle');
++    const translationMotion = await translationToggle.evaluate(async node => {
++      const track = node.querySelector('.dv-translation-switch'), frames = [];
++      const start = performance.now();
++      node.click();
++      while (performance.now() - start < 700) {
++        await new Promise(resolve => requestAnimationFrame(resolve));
++        frames.push({ ms:performance.now() - start, x:new DOMMatrix(getComputedStyle(track, '::after').transform).m41,
++          text:node.textContent });
++      }
++      return { frames, duration:getComputedStyle(track, '::after').transitionDuration };
++    });
++    assert.ok(translationMotion.frames.some(frame => frame.x > 0 && frame.x < 10), '滑块存在连续的中间帧');
++    assert.ok(translationMotion.frames.every(frame => frame.x >= 0 && frame.x <= 10 && ['翻译已开','翻译已关'].includes(frame.text)));
++    assert.equal(translationMotion.frames.at(-1).x, 10);
++    geometry.push({ translationMotion });
+     await until(() => translationToggle.getAttribute("aria-pressed"), value => value === "true", "首次点击直接开启双向翻译");
+     assert.equal(await composer.getByRole("dialog").count(), 0, "开启翻译无需配置弹窗");
+     const inspectTranslation = async theme => {
+@@ -204,7 +221,7 @@
+     await capture("translation-settings-light.png");
+     await closeWorkspacePage(page);
+     await openWorkspacePage(page, "network");
+-    await settings.locator("[data-settings-scroll]").getByRole("heading", { name: "网络", exact: true }).waitFor();
++    await settings.getByRole("region", { name: "网络设置", exact: true }).waitFor();
+     await page.getByRole("button", { name: "保存网络设置", exact: true }).click();
+     await settings.getByRole("status").filter({ hasText: /^已保存$/ }).waitFor();
+     await capture("network-settings-light.png");
+@@ -306,6 +323,10 @@
+     checks.push("翻译入口透明无边框，浅深色均以已开／已关文字和开关位置区分；Space 切换与键盘焦点可用");
+     await page.emulateMedia({ reducedMotion:"reduce" });
+     assert.ok(await panel.evaluate(node => getComputedStyle(node).transitionDuration.split(',').every(value => parseFloat(value) <= 0.001)));
++    assert.equal(await translationToggle.evaluate(node => {
++      const track = node.querySelector('.dv-translation-switch');
++      return [getComputedStyle(track), getComputedStyle(track, '::after')].every(style => style.transitionProperty === 'none');
++    }), true, '减少动态效果时取消轨道和滑块动画');
+     await page.setViewportSize({ width:900,height:640 });
+     await capture("panel-small.png");
+     const bounds = await panel.boundingBox();
+@@ -326,6 +347,9 @@
+     assert.equal(await input.inputValue(), "展开侧栏后仍保留这段草稿");
+     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+     await capture('composer-phone-dark.png');
++    await page.reload();
++    await until(() => translationToggle.getAttribute('aria-pressed'), value => value === 'false', '刷新后保留已关闭状态');
++    assert.equal(await translationToggle.textContent(), '翻译已关');
+     checks.push("workspace toolbar sits below composer without background, border or corners; local device menu opens upward and Escape restores focus in light/dark/760px layouts; draft retained without overflow");
+     await writeFile(join(output,"right-panel-geometry.json"), JSON.stringify(geometry,null,2)+"\n");
+     return checks;
+--- before/third_party/openmausbot-ui/src/state/store.tsx
++++ after/third_party/openmausbot-ui/src/state/store.tsx
+@@ -137,7 +137,7 @@
+   goalRun?: GroupGoalRunCardData;
+   call?: import("../../shared/wire").LiveCallRecord;
+   channelMode?: "chat" | "goal";
+-  tool?: { name: string; ok?: boolean; spoken?: string; setup?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; partial?: boolean; summary?: string; input?: string; output?: string ; itemId?: string; outputPath?: string; fullResult?: boolean; clipped?: boolean; nameCode?: string; nameParams?: Record<string, string | number>; summaryCode?: string; summaryParams?: Record<string, string | number>; rescue?: import("../../shared/first-reply-rescue").FirstReplyRescue; step?: import("../../shared/turn-progress").LiveStep; whose?: { person: string; app: string }; label?: string; problem?: string } & Pick<import("../../shared/wire-tool").WireTool, "imagePreviews" | "imagePreviewError" | "running">;
++  tool?: { name: string; ok?: boolean; spoken?: string; setup?: boolean; claudeUpdate?: boolean; place?: PlaceRow; limitResetsAt?: number; partial?: boolean; summary?: string; input?: string; output?: string ; itemId?: string; outputPath?: string; fullResult?: boolean; clipped?: boolean; nameCode?: string; nameParams?: Record<string, string | number>; summaryCode?: string; summaryParams?: Record<string, string | number>; rescue?: import("../../shared/first-reply-rescue").FirstReplyRescue; step?: import("../../shared/turn-progress").LiveStep; whose?: { person: string; app: string }; label?: string; problem?: string } & Pick<import("../../shared/wire-tool").WireTool, "imagePreviews" | "imagePreviewError" | "running" | "interrupted">;
+   steered?: boolean;
+   via?: "api" | "call";
+   callId?: string;

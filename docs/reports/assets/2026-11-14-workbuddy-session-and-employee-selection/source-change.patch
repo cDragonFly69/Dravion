@@ -1,0 +1,518 @@
+--- a/platforms/desktop/Tests/RelayCoreTests/WorkBuddyAppTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/WorkBuddyAppTests.swift
+@@ -193,6 +193,33 @@
+         #expect(events.isEmpty)
+         #expect(gateway.prompts == [fixture.message])
+         #expect(session == "dravion-session")
++    }
++
++    @Test func backgroundSessionIsPublishedBeforeFailureAndReusedAfterRestart() async throws {
++        let fixture = try WorkBuddyFixture(); defer { fixture.remove() }
++        let gateway = BackgroundWorkBuddyGateway()
++        gateway.failure = RelayWorkBuddyPendingResponse(cause: URLError(.networkConnectionLost))
++        let app = RelayWorkBuddyApp(sidecars: fixture.directory, dataDirectory: fixture.state, backgroundRunner: gateway)
++        var published: String?
++        do {
++            let database = try RelayWorkforceDatabase(directory: fixture.state)
++            _ = try await app.execute(fixture.request(), emit: { _, _ in }, session: { id in
++                published = id
++                let thread = RelayThread(id: "thread-fixture", employeeID: "engineer", kind: .direct,
++                                         scopeID: "fixture", sessionID: id, connectionID: "workbuddy")
++                do { try database.put("thread", thread.id, thread) }
++                catch { Issue.record(error) }
++            })
++            Issue.record("The interrupted call must fail")
++        } catch { #expect(error is RelayUnconfirmedExternalExecution) }
++        let conversation = try #require(published)
++        #expect(gateway.sessions == [conversation])
++        let database = try RelayWorkforceDatabase(directory: fixture.state)
++        let restored = try #require(database.get(RelayThread.self, "thread", "thread-fixture")?.sessionID)
++        let restarted = RelayWorkBuddyApp(sidecars: fixture.directory, dataDirectory: fixture.state, backgroundRunner: gateway)
++        gateway.failure = nil
++        _ = try await restarted.execute(fixture.request(sessionID: restored), emit: { _, _ in }, session: { _ in })
++        #expect(gateway.sessions == [conversation, conversation])
+     }
+ 
+     @Test(.enabled(if: ProcessInfo.processInfo.environment["DRAVION_LIVE_WORKBUDDY"] == "1"))
+@@ -489,9 +516,13 @@
+ 
+ private final class BackgroundWorkBuddyGateway: RelayWorkBuddyBackgroundRunning, @unchecked Sendable {
+     nonisolated(unsafe) var prompts: [String] = []
++    nonisolated(unsafe) var sessions: [String] = []
++    nonisolated(unsafe) var failure: (any Error)?
+     func probe() async throws -> String { "WorkBuddy 后台自动化已连接" }
+     func execute(prompt: String, sessionID: String, timeout: TimeInterval) async throws -> RelayAgentResult {
+         prompts.append(prompt)
++        sessions.append(sessionID)
++        if let failure { throw failure }
+         return .init(text: "后台回复", sessionID: "dravion-session")
+     }
+ }
+--- a/platforms/desktop/Tests/RelayCoreTests/SourceLearningTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/SourceLearningTests.swift
+@@ -104,6 +104,27 @@
+         let afterFailure = try RelayStore(directory: directory, secrets: MemorySecrets())
+         #expect(afterFailure.state.connections.first { $0.id == connection.id }?.appConversationID == "123456")
+     }
++    @Test(arguments: [RelayConnectorTransport.cli, .workbuddyApp])
++    func workBuddyLearningExplainsTransportLimitAndOrdinaryChatRemainsAllowed(_ transport: RelayConnectorTransport) throws {
++        var connection = RelayConnection(id: "workbuddy-fixture", name: "WorkBuddy fixture", kind: .workbuddy)
++        connection.transport = transport
++        let role = RelayRole(id: "fixture", name: "fixture", stage: .executor, connectionID: connection.id)
++        var request = RelayAgentRequest(role: role, connection: connection, stage: .executor,
++            directory: NSTemporaryDirectory(), artifactDirectory: FileManager.default.temporaryDirectory,
++            prompt: "学习资料", timeout: 1)
++        request.sourceLearning = RelaySourceLearning(urls: [url])
++        let reason = try #require(RelayBrowserAccess.unavailabilityReason(for: request))
++        #expect(reason.contains("WorkBuddy"))
++        #expect(reason.contains("当前接入方式不能读取 Dravion 浏览器中的资料"))
++        #expect(!reason.contains("请打开本会话浏览器"))
++        do {
++            _ = try RelayBrowserAccess.unavailable(reason, for: request)
++            Issue.record("Unsupported learning must stop")
++        } catch { #expect(error.localizedDescription.contains("未调用模型、未入库")) }
++        request.sourceLearning = nil
++        #expect(try RelayBrowserAccess.unavailable(reason, for: request) == nil)
++    }
++
+     @Test func incompletePaginationAndImagesCannotBeReplacedByModelClaims() throws {
+         let learning = RelaySourceLearning(urls: [url])
+         try article(learning, text: "原文😀", total: 6)
+--- a/platforms/desktop/Sources/RelayCore/WorkBuddyApp.swift
++++ b/platforms/desktop/Sources/RelayCore/WorkBuddyApp.swift
+@@ -10,7 +10,7 @@
+ struct RelayWorkBuddyPendingResponse: RelayUnconfirmedExternalExecution, LocalizedError {
+     let cause: any Error
+     var errorDescription: String? {
+-        "WorkBuddy 的原消息可能仍在执行，结果尚未接回。已保留原会话和项目锁，未重新发送。请在 WorkBuddy 确认原调用已结束，再恢复读取原结果。\n" + cause.localizedDescription
++        "WorkBuddy 的原消息可能仍在执行，结果尚未接回。已保留原会话和项目锁，未重新发送。请在 WorkBuddy 核对原调用及结果，再确认恢复。\n" + cause.localizedDescription
+     }
+ }
+ 
+@@ -111,6 +111,7 @@
+         if background, let backgroundRunner {
+             guard maySend else { throw RelayError.invalid("后台自动化没有可恢复的原调用。") }
+             let conversationID = request.sessionID ?? "dravion-\(request.role.id)-\(UUID().uuidString.lowercased())"
++            session(conversationID)
+             let result = try await backgroundRunner.execute(prompt: full, sessionID: conversationID, timeout: request.timeout)
+             session(result.sessionID ?? conversationID)
+             return result
+--- a/platforms/desktop/Sources/RelayCore/WorkBuddyGateway.swift
++++ b/platforms/desktop/Sources/RelayCore/WorkBuddyGateway.swift
+@@ -3,9 +3,11 @@
+ struct RelayWorkBuddyGatewayFailure: Error, LocalizedError {
+     let message: String
+     let status: Int?
+-    init(message: String, status: Int? = nil) {
++    let executionEnded: Bool
++    init(message: String, status: Int? = nil, executionEnded: Bool = false) {
+         self.message = message
+         self.status = status
++        self.executionEnded = executionEnded
+     }
+     var errorDescription: String? { message }
+ }
+@@ -19,7 +21,7 @@
+ /// authenticated loopback endpoint owned by the signed-in WorkBuddy app, so
+ /// Dravion never activates or edits the WorkBuddy window.
+ final class RelayWorkBuddyGateway: RelayWorkBuddyBackgroundRunning, @unchecked Sendable {
+-    private struct Connection {
++    struct Connection: Sendable {
+         let port: Int
+         let password: String
+     }
+@@ -31,18 +33,21 @@
+ 
+     private let runner: RelayProcessRunner
+     private let session: URLSession
++    private let connectionProvider: (@Sendable () async throws -> Connection)?
+     private static let streamStartupTimeout: TimeInterval = 10
+     private static let replayEventLimit = 200
+     /// WorkBuddy stores this value in a Node timer. Values above 2^31-1 milliseconds wrap and fire immediately.
+     private static let maximumGatewayTimeoutMilliseconds = 2_147_000_000
+ 
+-    init(runner: RelayProcessRunner = .init()) {
++    init(runner: RelayProcessRunner = .init(), session: URLSession? = nil,
++         connectionProvider: (@Sendable () async throws -> Connection)? = nil) {
+         self.runner = runner
++        self.connectionProvider = connectionProvider
+         let configuration = URLSessionConfiguration.ephemeral
+         configuration.timeoutIntervalForRequest = 30
+         configuration.timeoutIntervalForResource = 15 * 60
+         configuration.waitsForConnectivity = false
+-        session = URLSession(configuration: configuration)
++        self.session = session ?? URLSession(configuration: configuration)
+     }
+ 
+     func probe() async throws -> String {
+@@ -70,29 +75,35 @@
+             "payload": ["text": prompt],
+             "timeoutMs": Self.gatewayTimeoutMilliseconds(timeout)
+         ]
+-        let accepted = try await requestJSON(
+-            connection: connection,
+-            path: "/api/v1/runs",
+-            method: "POST",
+-            body: body,
+-            timeout: 15
+-        )
++        try Task.checkCancellation()
++        let accepted: [String: Any]
++        do {
++            accepted = try await requestJSON(connection: connection, path: "/api/v1/runs",
++                                             method: "POST", body: body, timeout: 15)
++        } catch let failure as RelayWorkBuddyGatewayFailure
++            where failure.status.map({ (400..<500).contains($0) && $0 != 408 }) == true {
++            throw failure
++        } catch { throw RelayWorkBuddyPendingResponse(cause: error) }
+         guard let data = accepted["data"] as? [String: Any],
+               let runID = data["runId"] as? String, !runID.isEmpty else {
+-            throw RelayWorkBuddyGatewayFailure(message: "WorkBuddy 后台自动化没有返回运行标识。")
++            throw RelayWorkBuddyPendingResponse(cause:
++                RelayWorkBuddyGatewayFailure(message: "WorkBuddy 后台自动化没有返回运行标识。"))
+         }
+ 
+         do {
+-            return try await readStream(connection: connection, runID: runID, sessionID: sessionID, timeout: timeout)
+-        } catch let failure as RelayWorkBuddyGatewayFailure where failure.status == 404 {
+-            guard let baseline else {
+-                throw RelayWorkBuddyGatewayFailure(
+-                    message: "WorkBuddy 已接受任务，但无法确认本次会话基线，未采用历史中的旧回复。"
+-                )
+-            }
+-            return try await replayReply(connection: connection, prompt: prompt, sessionID: sessionID,
+-                                         baseline: baseline, timeout: timeout)
+-        }
++            do {
++                return try await readStream(connection: connection, runID: runID, sessionID: sessionID, timeout: timeout)
++            } catch let failure as RelayWorkBuddyGatewayFailure where failure.status == 404 {
++                guard let baseline else {
++                    throw RelayWorkBuddyGatewayFailure(
++                        message: "WorkBuddy 已接受任务，但无法确认本次会话基线，未采用历史中的旧回复。"
++                    )
++                }
++                return try await replayReply(connection: connection, prompt: prompt, sessionID: sessionID,
++                                             baseline: baseline, timeout: timeout)
++            }
++        } catch let failure as RelayWorkBuddyGatewayFailure where failure.executionEnded { throw failure }
++        catch { throw RelayWorkBuddyPendingResponse(cause: error) }
+     }
+ 
+     nonisolated static func listeningPorts(_ output: String) -> [Int] {
+@@ -111,6 +122,7 @@
+     }
+ 
+     private func discover() async throws -> Connection {
++        if let connectionProvider { return try await connectionProvider() }
+         let processes = try await runner.run(.init(
+             command: "/bin/ps",
+             arguments: ["-axo", "pid=,command="],
+@@ -213,13 +225,15 @@
+                 if status == "error" {
+                     let content = event["content"] as? [String: Any]
+                     let error = content?["error"] as? [String: Any]
+-                    throw RelayWorkBuddyGatewayFailure(message: error?["message"] as? String ?? "WorkBuddy 后台自动化执行失败。")
++                    throw RelayWorkBuddyGatewayFailure(message: error?["message"] as? String ?? "WorkBuddy 后台自动化执行失败。",
++                                                       executionEnded: true)
+                 }
+                 guard status == "completed" else { continue }
+                 let content = event["content"] as? [String: Any]
+                 let text = content?["markdown"] as? String ?? content?["text"] as? String ?? ""
+                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+-                    throw RelayWorkBuddyGatewayFailure(message: "WorkBuddy 后台自动化完成了，但没有返回正文。")
++                    throw RelayWorkBuddyGatewayFailure(message: "WorkBuddy 后台自动化完成了，但没有返回正文。",
++                                                       executionEnded: true)
+                 }
+                 var result = RelayAgentResult(text: text, usageReported: false)
+                 result.sessionID = sessionID
+@@ -384,7 +398,7 @@
+         let (data, response) = try await session.data(for: request)
+         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+-            throw RelayWorkBuddyGatewayFailure(message: "WorkBuddy 后台自动化请求失败（HTTP \(status)）。")
++            throw RelayWorkBuddyGatewayFailure(message: "WorkBuddy 后台自动化请求失败（HTTP \(status)）。", status: status)
+         }
+         guard let decoded = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+             throw RelayWorkBuddyGatewayFailure(message: "WorkBuddy 后台自动化返回了无效 JSON。")
+--- a/third_party/openmausbot-ui/DRAVION-PATCHES.md
++++ b/third_party/openmausbot-ui/DRAVION-PATCHES.md
+@@ -1,4 +1,6 @@
+ # Dravion 对 OpenMausBot 前端的适配
++
++2026-11-14 的员工选择修复将 `Sidebar.tsx` 员工行的头像恢复为整行聊天入口的一部分，移除单独打开详情的按钮和事件。鼠标点击、Enter 和空格统一走既有聊天选择；顶部聊天标题、菜单和私人 Bot 的明确详情入口继续保留。复用原头像、工作状态与导航，不增加详情状态。验证见 `docs/reports/2026-11-14-workbuddy-session-and-employee-selection.md`。
+ 
+ 本目录来自 OpenMausBot 0.1.151，提交 f9c25dd2400c62e7e322c894cef32b5203096cbf，初次导入于 2026-11-10。source-manifest.json 保存原始 2190 个文件的 SHA-256，不能用修改后的摘要覆盖；patch-manifest.json 单独记录当前变更。
+ 
+--- a/third_party/openmausbot-ui/src/components/Sidebar.tsx
++++ b/third_party/openmausbot-ui/src/components/Sidebar.tsx
+@@ -61,7 +61,6 @@
+ } from "@/lib/sidebar-layout";
+ import { stepKey, type BotDropPlace } from "@/lib/sidebar-bot-drop";
+ import { BotDropLine, botRowDropClass, useSidebarBotDrag, type BotRowDrag } from "./SidebarBotDrag";
+-import { openBotSettings } from "./bot-panel/panel-link";
+ import { useSidebarSections } from "./SidebarSections";
+ import { departmentNames, moveBotsToSection } from "./bot-sections";
+ import { sidebarSectionAttention } from "@/lib/sidebar-attention";
+@@ -746,17 +745,10 @@
+   const onLiveCall = liveBadgeFor(bot.id, liveMedia, liveCall);
+   const body = (
+     <>
+-      <button
+-        type="button"
+-        data-bot-avatar-open={bot.id}
+-        aria-label={`打开 ${bot.name} 的详情`}
++      <span
++        data-sidebar-bot-avatar={bot.id}
+         title={iconOnly || simpleList ? undefined : [bot.name, ...details].join(" · ")}
+-        onPointerDown={(event) => event.stopPropagation()}
+-        onClick={(event) => {
+-          event.stopPropagation();
+-          openBotSettings(dispatch, "overview", { botId: bot.id });
+-        }}
+-        className={cn("relative flex shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-accent/65 focus-visible:ring-offset-2 focus-visible:ring-offset-panel", simpleRow && "-m-[3px]")}
++        className={cn("relative flex shrink-0 rounded-full", simpleRow && "-m-[3px]")}
+       >
+         <BotAvatar
+           bot={bot}
+@@ -800,7 +792,7 @@
+             </Phone>
+           </span>
+         )}
+-      </button>
++      </span>
+       <div className={cn("min-w-0 flex-1", iconOnly && "hidden")}>
+         <div className={cn("flex items-baseline justify-between gap-2", simpleRow && "pr-7")}>
+           <span className={cn("flex min-w-0 grow items-center gap-1.5 truncate text-ink", simpleRow ? "text-[14px] font-medium leading-5" : "text-[15px] font-semibold leading-5")}>
+--- a/apps/desktop-client/renderer/sidebar-workspace.test.tsx
++++ b/apps/desktop-client/renderer/sidebar-workspace.test.tsx
+@@ -138,6 +138,8 @@
+     expect(currentState.selectedId).toBe("designer");
+     expect(currentState.settingsOpen).toBe(false);
+ 
++    expect(actions.filter((action) => action.type === "select")).toEqual([{ type: "select", id: "designer" }]);
++    expect(actions.some((action) => action.type === "toggleSettings")).toBe(false);
+     await click(employeeRow());
+     expect(currentState.selectedId).toBe("designer");
+     expect(currentState.settingsOpen).toBe(false);
+--- a/apps/desktop-client/scripts/smoke-electron.mjs
++++ b/apps/desktop-client/scripts/smoke-electron.mjs
+@@ -31,6 +31,7 @@
+ import { smokeKnowledgeReceipt } from "./smoke-knowledge-receipt.mjs";
+ import { smokeExecutionNotices } from "./smoke-execution-notices.mjs";
+ import { recordExecutionNotices } from "./record-execution-notices.mjs";
++import { smokeEmployeeSelection } from "./smoke-employee-selection.mjs";
+ 
+ const root = fileURLToPath(new URL("..", import.meta.url));
+ const output = resolve(process.env.DRAVION_SMOKE_OUTPUT ?? join(root, ".build/electron-smoke"));
+@@ -57,7 +58,8 @@
+ const executionNotices = process.argv.includes("--execution-notices");
+ const recordExecution = process.argv.includes("--record-execution-notices");
+ const recordWalkthrough = process.argv.includes("--record-walkthrough");
+-if ([macFeatures,avatarGreetings,interactionEffects,characterAvatars,composerControls,regressionFixes,workspace,browserOverlays,uiRefinement,projectTeam,botSkills,projectCard,githubConnector,messageActions,artifacts,toolImages,turnChanges,localPlugins,knowledgeReceipt,executionNotices,recordExecution,recordWalkthrough].filter(Boolean).length > 1) throw new Error("每次运行只选择一组专项验收。");
++const employeeSelection = process.argv.includes("--employee-selection");
++if ([macFeatures,avatarGreetings,interactionEffects,characterAvatars,composerControls,regressionFixes,workspace,browserOverlays,uiRefinement,projectTeam,botSkills,projectCard,githubConnector,messageActions,artifacts,toolImages,turnChanges,localPlugins,knowledgeReceipt,executionNotices,recordExecution,recordWalkthrough,employeeSelection].filter(Boolean).length > 1) throw new Error("每次运行只选择一组专项验收。");
+ const ownedPIDs = new Set();
+ if (development && process.env.DRAVION_SMOKE_BINARY) throw new Error("开发验收与打包验收不能同时指定。");
+ await mkdir(output, { recursive: true });
+@@ -131,7 +133,9 @@
+   assert.match(basename(candidateDirectory), /^dravion-universal-preview-[A-Za-z0-9]+$/);
+   fixtureDirectory = candidateDirectory;
+   let checks;
+-  if (recordExecution || recordWalkthrough) {
++  if (employeeSelection) {
++    checks = await smokeEmployeeSelection({ page, snapshot, until, output });
++  } else if (recordExecution || recordWalkthrough) {
+     checks = await recordExecutionNotices({ page, snapshot, until, output, hostPID: child.pid, ownedPIDs, includeFeatures: recordWalkthrough });
+   } else if (executionNotices) {
+     checks = await smokeExecutionNotices({ page, snapshot, until, output });
+@@ -237,7 +241,7 @@
+   assert.equal(permissions.host.packaged, Boolean(process.env.DRAVION_SMOKE_BINARY));
+   assert.deepEqual(pageErrors, []);
+   result = { result: "passed", platform: process.platform, packaged: permissions.host.packaged, development, fixture: true, usedRealModel: false,
+-    suite: recordWalkthrough ? "record-walkthrough" : recordExecution ? "record-execution-notices" : executionNotices ? "execution-notices" : knowledgeReceipt ? "knowledge-receipt" : macFeatures ? "mac-features" : avatarGreetings ? "avatar-greetings" : interactionEffects ? "interaction-effects" : characterAvatars ? "character-avatars" : composerControls ? "composer-controls" : regressionFixes ? "regression-fixes" : workspace ? "workspace" : browserOverlays ? "browser-overlays" : uiRefinement ? "ui-refinement" : projectTeam ? "project-team" : botSkills ? "bot-skills" : projectCard ? "project-card" : githubConnector ? "github-connector" : messageActions ? "message-actions" : artifacts ? "artifacts" : toolImages ? "tool-images" : turnChanges ? "turn-changes" : localPlugins ? "local-plugins" : "baseline", checks: [...checks, "no renderer exceptions"] };
++    suite: employeeSelection ? "employee-selection" : recordWalkthrough ? "record-walkthrough" : recordExecution ? "record-execution-notices" : executionNotices ? "execution-notices" : knowledgeReceipt ? "knowledge-receipt" : macFeatures ? "mac-features" : avatarGreetings ? "avatar-greetings" : interactionEffects ? "interaction-effects" : characterAvatars ? "character-avatars" : composerControls ? "composer-controls" : regressionFixes ? "regression-fixes" : workspace ? "workspace" : browserOverlays ? "browser-overlays" : uiRefinement ? "ui-refinement" : projectTeam ? "project-team" : botSkills ? "bot-skills" : projectCard ? "project-card" : githubConnector ? "github-connector" : messageActions ? "message-actions" : artifacts ? "artifacts" : toolImages ? "tool-images" : turnChanges ? "turn-changes" : localPlugins ? "local-plugins" : "baseline", checks: [...checks, "no renderer exceptions"] };
+ } catch (error) {
+   const page = browser?.contexts().flatMap(context => context.pages()).find(page => page.url().startsWith("http://127.0.0.1:"));
+   if (page && fixtureDirectory) {
+--- a/apps/desktop-client/scripts/smoke-regressions.mjs
++++ b/apps/desktop-client/scripts/smoke-regressions.mjs
+@@ -14,17 +14,22 @@
+   const closePanel = async () => {
+     if (await panel.isVisible()) await page.getByRole("button", { name: "关闭 Dravion 功能", exact: true }).click();
+   };
++  const openEmployeeDetails = async id => {
++    await page.getByRole("tab", { name: "员工", exact: true }).click();
++    await page.locator(`[data-sidebar-bot-row="${id}"]`).click();
++    await page.locator("[data-chathead-pill]").click();
++  };
+ 
+   const employees = (await snapshot()).employees;
+   const firstEmployee = employees[0];
+   for (const employee of employees) {
+-    await page.locator(`[data-bot-avatar-open="${employee.role.id}"]`).click();
++    await openEmployeeDetails(employee.role.id);
+     const employeeAvailability = page.locator('[data-panel-card="dravion-availability"]');
+     await employeeAvailability.waitFor();
+     assert.match(await employeeAvailability.innerText(), /工作状态/);
+     await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+   }
+-  await page.locator(`[data-bot-avatar-open="${firstEmployee.role.id}"]`).click();
++  await openEmployeeDetails(firstEmployee.role.id);
+   const availability = page.locator('[data-panel-card="dravion-availability"]');
+   await availability.waitFor();
+   assert.match(await availability.innerText(), /工作状态/);
+@@ -39,7 +44,7 @@
+   await page.keyboard.press("Escape");
+   await hoursDialog.waitFor({ state: "hidden" });
+   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+-  checks.push("every employee avatar opens work status, immediate work and a modal work-hours editor without order-taking wording");
++  checks.push("every employee's explicit chat header opens work status, immediate work and a modal work-hours editor without order-taking wording");
+ 
+   const composer = page.locator('[data-tour="composer"] textarea').first();
+   await composer.fill("这是用于检查输入框全选反馈的长文本。".repeat(18));
+@@ -118,7 +123,7 @@
+   await page.keyboard.press("Meta+A");
+   await page.screenshot({ path: join(output, "composer-selection-dark.png"), animations: "disabled" });
+   await darkComposer.fill("");
+-  await page.locator(`[data-bot-avatar-open="${firstEmployee.role.id}"]`).click();
++  await openEmployeeDetails(firstEmployee.role.id);
+   await page.locator('[data-panel-card="dravion-availability"]').waitFor();
+   await page.screenshot({ path: join(output, "employee-work-status-dark.png"), animations: "disabled" });
+   await page.locator('[data-panel-card="dravion-availability"]').getByRole("button", { name: "设置时间", exact: true }).click();
+--- a/platforms/desktop/Tests/RelayCoreTests/WorkBuddyGatewayTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/WorkBuddyGatewayTests.swift
+@@ -0,0 +1,91 @@
++import Foundation
++import Testing
++@testable import RelayCore
++
++@Suite(.serialized) struct WorkBuddyGatewayTests {
++    @Test(arguments: [400, 401, 403, 429, 408, 500, 501, 502, 503, 504, 505, 506, 507, 508])
++    func submissionAndReplyFailuresKeepTheirActualOutcome(_ scenario: Int) async throws {
++        let configuration = URLSessionConfiguration.ephemeral
++        configuration.protocolClasses = [WorkBuddyGatewayProtocol.self]
++        let session = URLSession(configuration: configuration)
++        defer { session.invalidateAndCancel() }
++        WorkBuddyGatewayProtocol.reset()
++        let gateway = RelayWorkBuddyGateway(session: session, connectionProvider: {
++            .init(port: scenario, password: "fixture-only")
++        })
++        do {
++            let result = try await gateway.execute(prompt: "fixture message", sessionID: "fixture-session", timeout: 1)
++            #expect(scenario == 506)
++            #expect(result.text == "本轮最终回复")
++            #expect(result.sessionID == "fixture-session")
++        } catch {
++            let unconfirmed = [408, 500, 501, 502, 503, 504, 507, 508].contains(scenario)
++            #expect((error is RelayUnconfirmedExternalExecution) == unconfirmed)
++            if scenario == 505 { #expect(error.localizedDescription.contains("fixture execution failed")) }
++            if scenario == 501 { #expect(error.localizedDescription.contains("没有返回运行标识")) }
++            if scenario == 508 { #expect(error.localizedDescription.contains("完整会话回放")) }
++            #expect(scenario != 506)
++        }
++        #expect(WorkBuddyGatewayProtocol.postCount == 1)
++    }
++
++    @Test func discoveryFailureDoesNotSubmitOrClaimExternalExecution() async throws {
++        let gateway = RelayWorkBuddyGateway(connectionProvider: { throw URLError(.cannotConnectToHost) })
++        do {
++            _ = try await gateway.execute(prompt: "fixture", sessionID: "fixture", timeout: 1)
++            Issue.record("Unavailable gateway must fail")
++        } catch { #expect(!(error is RelayUnconfirmedExternalExecution)) }
++    }
++}
++
++/// Intercepts every injected request; no fixture request can reach WorkBuddy or a real account.
++private final class WorkBuddyGatewayProtocol: URLProtocol, @unchecked Sendable {
++    private static let lock = NSLock()
++    nonisolated(unsafe) private static var posts = 0
++    static var postCount: Int { lock.withLock { posts } }
++    static func reset() { lock.withLock { posts = 0 } }
++    override class func canInit(with request: URLRequest) -> Bool { true }
++    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
++    override func stopLoading() {}
++    override func startLoading() {
++        guard let url = request.url, let scenario = url.port else {
++            client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
++        }
++        var status = 200
++        let body: String
++        switch (request.httpMethod, url.path) {
++        case ("GET", "/api/v1/sessions/live"):
++            body = #"{"data":{"sessionId":"fixture-native"}}"#
++        case ("GET", "/api/v1/status"):
++            body = #"{"data":{"busy":false}}"#
++        case ("GET", "/api/v1/sessions/fixture-native/replay"):
++            body = #"{"data":{"events":[]}}"#
++        case ("POST", "/api/v1/runs"):
++            Self.lock.withLock { Self.posts += 1 }
++            if scenario == 500 {
++                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost)); return
++            }
++            if scenario < 500 { status = scenario }
++            body = scenario == 501 ? #"{"data":{}}"# : #"{"data":{"runId":"fixture-run"}}"#
++        case ("GET", "/api/v1/runs/fixture-run/stream"):
++            switch scenario {
++            case 502:
++                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost)); return
++            case 503: status = 401; body = ""
++            case 504: body = "data: {\"status\":\"running\"}\n\n"
++            case 505: body = "data: {\"status\":\"error\",\"content\":{\"error\":{\"message\":\"fixture execution failed\"}}}\n\n"
++            case 506: body = "data: {\"status\":\"completed\",\"content\":{\"text\":\"本轮最终回复\"}}\n\n"
++            case 507: status = 500; body = ""
++            case 508: status = 404; body = ""
++            default: body = ""
++            }
++        default:
++            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL)); return
++        }
++        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
++            headerFields: ["Content-Type": url.path.hasSuffix("/stream") ? "text/event-stream" : "application/json"])!
++        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
++        client?.urlProtocol(self, didLoad: Data(body.utf8))
++        client?.urlProtocolDidFinishLoading(self)
++    }
++}
+--- a/apps/desktop-client/scripts/smoke-employee-selection.mjs
++++ b/apps/desktop-client/scripts/smoke-employee-selection.mjs
+@@ -0,0 +1,40 @@
++import assert from "node:assert/strict";
++import { join } from "node:path";
++
++export async function smokeEmployeeSelection({ page, snapshot, until, output }) {
++  assert.equal((await snapshot()).fixture, true);
++  const checks = [];
++  const header = page.locator("[data-chathead-pill]");
++  const employee = page.locator('[data-sidebar-bot-row="engineer"]');
++  const other = page.locator('[data-sidebar-bot-row="architect"]');
++  const assertClosed = async () => {
++    await until(() => header.getAttribute("aria-expanded"), value => value === "false", "员工详情保持关闭");
++    assert.equal(await page.locator("#bot-panel:visible").count(), 0);
++  };
++  for (const theme of ["浅色", "深色"]) {
++    await page.getByRole("button", { name: "应用设置", exact: true }).click();
++    await page.getByRole("radio", { name: theme, exact: true }).click();
++    await page.keyboard.press("Escape");
++    await page.getByRole("tab", { name: "员工", exact: true }).click();
++    await other.click();
++    await employee.locator("[data-sidebar-bot-avatar]").click();
++    await until(() => employee.getAttribute("aria-current"), value => value === "page", "头像切换员工聊天");
++    await assertClosed();
++    await employee.click();
++    await assertClosed();
++    await other.focus();
++    await page.keyboard.press("Enter");
++    await employee.focus();
++    await page.keyboard.press("Space");
++    await assertClosed();
++    const suffix = theme === "浅色" ? "light" : "dark";
++    await page.screenshot({ path: join(output, `employee-chat-${suffix}.png`), animations: "disabled" });
++    await header.click();
++    await until(() => header.getAttribute("aria-expanded"), value => value === "true", "明确打开员工详情");
++    await page.screenshot({ path: join(output, `employee-details-${suffix}.png`), animations: "disabled" });
++    await header.click();
++    await assertClosed();
++    checks.push(`${theme}：头像、整行、Enter 和空格只切换聊天；顶部明确打开与关闭详情`);
++  }
++  return checks;
++}

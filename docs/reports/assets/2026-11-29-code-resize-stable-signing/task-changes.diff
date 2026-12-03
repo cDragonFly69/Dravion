@@ -1,0 +1,1038 @@
+--- before/src/main/code-workbench/code-conversation-slot-observer.ts
++++ src/main/code-workbench/code-conversation-slot-observer.ts
+@@ -14,12 +14,16 @@
+     const channel = ${JSON.stringify(CODE_CONVERSATION_SLOT_CHANNEL)};
+     const containerId = ${JSON.stringify(CODE_CONVERSATION_CONTAINER_ID)};
+     const sessionId = ${JSON.stringify(sessionId)};
++    const parentOrigin = ${JSON.stringify(parentOrigin)};
+     const targetOrigin = ${JSON.stringify(parentOrigin === 'null' ? '*' : parentOrigin)};
+     let previous = '';
+     let pending = 0;
+     let body = null;
++    let resizing = false;
+     const publish = () => {
++      cancelAnimationFrame(pending);
+       pending = 0;
++      resizing = Boolean(document.querySelector('.monaco-sash.active'));
+       const container = document.getElementById(containerId);
+       const next = container?.querySelector('.pane-body');
+       if (next !== body) {
+@@ -32,7 +36,7 @@
+       if (bounds?.width > 0 && bounds.height > 0 && body.checkVisibility()) {
+         const blocked = [...document.querySelectorAll('.quick-input-widget, .context-view, .monaco-dialog-modal-block, .notifications-center')]
+           .some(element => element.checkVisibility() && element.getBoundingClientRect().width > 0);
+-        slot = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, visible: !blocked };
++        slot = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, visible: !blocked, resizing };
+       }
+       const content = JSON.stringify(slot);
+       if (content === previous) return;
+@@ -40,16 +44,39 @@
+       parent.postMessage({ channel, sessionId, slot }, targetOrigin);
+     };
+     const schedule = () => { if (!pending) pending = requestAnimationFrame(publish); };
++    const endResize = () => {
++      if (document.querySelector('.monaco-sash.active')) {
++        dispatchEvent(new MouseEvent('mouseup', { bubbles: true, view: window }));
++      }
++    };
++    const receive = event => {
++      if (event.source === parent && event.origin === parentOrigin &&
++          event.data?.channel === channel && event.data?.sessionId === sessionId &&
++          event.data?.action === 'endResize') endResize();
++    };
++    const recoverReleasedMouse = event => { if (event.buttons === 0) endResize(); };
+     const resize = new ResizeObserver(schedule);
+-    const mutations = new MutationObserver(schedule);
++    // Release the host overlay before the next mouse move can cross out of this frame.
++    const mutations = new MutationObserver(() => {
++      if (resizing !== Boolean(document.querySelector('.monaco-sash.active'))) publish();
++      else schedule();
++    });
+     mutations.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'aria-hidden'] });
+     addEventListener('resize', schedule);
++    addEventListener('message', receive);
++    addEventListener('blur', endResize);
++    addEventListener('pointercancel', endResize);
++    addEventListener('mousemove', recoverReleasedMouse);
+     schedule();
+     addEventListener('pagehide', () => {
+       cancelAnimationFrame(pending);
+       mutations.disconnect();
+       resize.disconnect();
+       removeEventListener('resize', schedule);
++      removeEventListener('message', receive);
++      removeEventListener('blur', endResize);
++      removeEventListener('pointercancel', endResize);
++      removeEventListener('mousemove', recoverReleasedMouse);
+       parent.postMessage({ channel, sessionId, slot: null }, targetOrigin);
+     }, { once: true });
+   })()`)
+--- before/src/shared/code-workbench/code-conversation-slot.ts
++++ src/shared/code-workbench/code-conversation-slot.ts
+@@ -7,6 +7,7 @@
+   width: number
+   height: number
+   visible: boolean
++  resizing: boolean
+ }
+ 
+ /** A Code frame may describe its own view rectangle, never draw outside its viewport. */
+@@ -27,11 +28,13 @@
+     !('height' in value) ||
+     typeof value.height !== 'number' ||
+     !('visible' in value) ||
+-    typeof value.visible !== 'boolean'
++    typeof value.visible !== 'boolean' ||
++    !('resizing' in value) ||
++    typeof value.resizing !== 'boolean'
+   ) {
+     return null
+   }
+-  const { x, y, width, height, visible } = value
++  const { x, y, width, height, visible, resizing } = value
+   if (
+     ![x, y, width, height].every(Number.isFinite) ||
+     x < 0 ||
+@@ -43,5 +46,5 @@
+   ) {
+     return null
+   }
+-  return { x, y, width, height, visible }
++  return { x, y, width, height, visible, resizing }
+ }
+--- before/src/shared/code-workbench/code-conversation-slot.test.ts
++++ src/shared/code-workbench/code-conversation-slot.test.ts
+@@ -4,8 +4,12 @@
+ describe('native conversation view boundary', () => {
+   it('accepts a finite view inside Code and rejects rectangles outside its viewport', () => {
+     const viewport = { width: 1440, height: 900 }
+-    const slot = { x: 1000, y: 36, width: 440, height: 840, visible: true }
++    const slot = { x: 1000, y: 36, width: 440, height: 840, visible: true, resizing: false }
+     expect(parseCodeConversationSlot(slot, viewport)).toEqual(slot)
++    expect(parseCodeConversationSlot({ ...slot, resizing: true }, viewport)).toEqual({
++      ...slot,
++      resizing: true
++    })
+     for (const invalid of [
+       null,
+       {},
+@@ -15,7 +19,9 @@
+       { ...slot, height: 900 },
+       { ...slot, width: 0 },
+       { ...slot, x: '1000' },
+-      { ...slot, visible: 'true' }
++      { ...slot, visible: 'true' },
++      { ...slot, resizing: 'false' },
++      { ...slot, resizing: undefined }
+     ]) {
+       expect(parseCodeConversationSlot(invalid, viewport)).toBeNull()
+     }
+--- before/src/renderer/src/components/code-mode/CodeConversationPanel.tsx
++++ src/renderer/src/components/code-mode/CodeConversationPanel.tsx
+@@ -41,6 +41,7 @@
+         width: slot?.width ?? 0,
+         height: slot?.height ?? 0,
+         visibility: slot?.visible ? 'visible' : 'hidden',
++        pointerEvents: slot?.resizing ? 'none' : undefined,
+         '--background': theme?.tokens['--sidebar'],
+         '--tab-bar': theme?.tokens['--sidebar'],
+         '--left-titlebar-overhang': '0px'
+@@ -89,6 +90,7 @@
+       data-code-conversations=""
+       aria-label={t('codeMode.conversations', 'Agent conversations')}
+       data-code-native-slot={embedded ? '' : undefined}
++      inert={embedded && slot?.resizing}
+       className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-background"
+       style={style}
+     >
+--- before/config/electron-builder.config.cjs
++++ config/electron-builder.config.cjs
+@@ -20,6 +20,10 @@
+ const {
+   giveMacExecutableUniqueUuid
+ } = require('./scripts/desktop-distribution/macos/macos-executable-uuid.cjs')
++const {
++  prepareLocalMacSigning,
++  verifyLocalMacSignature
++} = require('./scripts/desktop-distribution/macos/local-mac-signing.cjs')
+ const electronBuilderNativeRebuild = require('./scripts/desktop-distribution/runtime-verification/electron-builder-native-rebuild.cjs')
+ const {
+   assertPackagedDaemonEntryExists,
+@@ -125,6 +129,8 @@
+ const isWinAdhoc = process.env.ORCA_WIN_ADHOC === '1'
+ const isWinDevChannel = isWinHourly || isWinDaily || isWinAdhoc
+ const isMacRelease = process.env.ORCA_MAC_RELEASE === '1' || isMacHourly || isMacDaily || isMacAdhoc
++const localMacSigners = new Map()
++const localMacSignatureChecks = new Map()
+ const isLinuxArm64Release = process.env.ORCA_LINUX_ARM64_RELEASE === '1'
+ const localBuildVersion =
+   isMacRelease || isWinDevChannel ? undefined : process.env.ORCA_LOCAL_BUILD_VERSION
+@@ -471,6 +477,16 @@
+     orcadTemplateDir = join(__dirname, '..', orcadTemplateExtraResource.from),
+     ensureProviderExec = ensureBundledProviderExec
+   ) => {
++    if (context.electronPlatformName === 'darwin' && !isMacRelease) {
++      localMacSigners.set(
++        context.packager,
++        prepareLocalMacSigning(
++          context.packager,
++          resolve(__dirname, '../.dravion/macos-signing-identity.json')
++        )
++      )
++      localMacSignatureChecks.set(context.appOutDir, false)
++    }
+     assertCodeServerRuntimeInstalled(
+       undefined,
+       `${context.electronPlatformName}-${normalizeElectronArchitecture(context.arch)}`
+@@ -749,7 +765,27 @@
+     // Avoid fileAssociations: it would steal default .md ownership; see the include’s header.
+     include: resolve(__dirname, 'nsis', 'orca-installer-hooks.nsh')
+   },
++  afterSign: (context) => {
++    const identity = localMacSigners.get(context.packager)
++    if (!identity) {
++      return
++    }
++    const appPath = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
++    verifyLocalMacSignature(appPath, identity, appId)
++    localMacSignatureChecks.set(context.appOutDir, true)
++  },
++  afterAllArtifactBuild: () => {
++    for (const [directory, verified] of localMacSignatureChecks) {
++      if (!verified) {
++        throw new Error(
++          `Local macOS signing was skipped; refusing unverified package: ${directory}`
++        )
++      }
++    }
++    return []
++  },
+   mac: {
++    forceCodeSigning: true,
+     // Alternate rank preserves Finder’s default; one entry per extension because app-builder globs the value as a string.
+     fileAssociations: [
+       ...MARKDOWN_FILE_EXTENSIONS.map((ext) => ({
+@@ -773,9 +809,7 @@
+     icon: 'resources/build/icon.icns',
+     entitlements: 'resources/build/entitlements.mac.plist',
+     entitlementsInherit: 'resources/build/entitlements.mac.plist',
+-    ...(isMacRelease
+-      ? { sign: resolve(__dirname, './scripts/desktop-distribution/macos/sign-mac-app.mjs') }
+-      : {}),
++    sign: resolve(__dirname, './scripts/desktop-distribution/macos/sign-mac-app.mjs'),
+     signIgnore: [
+       ...bundledRipgrepMacSignIgnore,
+       ...orcadTemplateMacSignIgnore,
+@@ -788,7 +822,7 @@
+       CFBundleName: productIdentity.compatibility.macKeychainName,
+       CFBundleDisplayName: productIdentity.name
+     },
+-    // Local macOS builds need no release credentials; hardening/notarization stay on explicit release paths.
++    // Local certificates preserve identity; distribution hardening/notarization stay on release paths.
+     hardenedRuntime: isMacRelease,
+     // Dev notarization preserves TCC identifier/team identity across cdhash changes; unticketed hourly updates otherwise lose folder grants with EPERM and no prompt.
+     notarize: isMacRelease,
+@@ -854,7 +888,7 @@
+   },
+   // Why: release builds should fail if signing is unavailable instead of
+   // silently downgrading to ad-hoc artifacts that look shippable in CI logs.
+-  forceCodeSigning: isMacRelease,
++  ...(isMacRelease ? { forceCodeSigning: true } : {}),
+   dmg: {
+     artifactName: '${productName}-macos-${arch}.${ext}'
+   },
+@@ -998,10 +1032,11 @@
+       ? await packager.codeSigningInfo.value
+       : null
+   const identity =
++    localMacSigners.get(packager)?.sha1 ??
+     process.env.ORCA_COMPUTER_MACOS_SIGN_IDENTITY ??
+     process.env.CSC_NAME ??
+     findInstalledMacSigningIdentity(codeSigningInfo?.keychainFile) ??
+-    (isMacRelease ? null : '-')
++    null
+   if (!identity) {
+     throw new Error('Missing signing identity for Tavro Computer Use helper app')
+   }
+@@ -1059,9 +1094,10 @@
+       ? await packager.codeSigningInfo.value
+       : null
+   const identity =
++    localMacSigners.get(packager)?.sha1 ??
+     process.env.CSC_NAME ??
+     findInstalledMacSigningIdentity(codeSigningInfo?.keychainFile) ??
+-    (isMacRelease ? null : '-')
++    null
+   if (!identity) {
+     throw new Error(`Missing signing identity for ${helperName} helper`)
+   }
+--- before/config/scripts/desktop-distribution/macos/build-mac-local.mjs
++++ config/scripts/desktop-distribution/macos/build-mac-local.mjs
+@@ -33,7 +33,14 @@
+   console.log(`[build:mac] local update version ${identity.version}`)
+   execFileSync(
+     process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm',
+-    ['exec', 'electron-builder', '--config', 'config/electron-builder.config.cjs', '--mac'],
++    [
++      'exec',
++      'electron-builder',
++      '--config',
++      'config/electron-builder.config.cjs',
++      '--mac',
++      ...process.argv.slice(2)
++    ],
+     {
+       env: {
+         ...process.env,
+--- before/docs/requirements.md
++++ docs/requirements.md
+@@ -11,6 +11,14 @@
+ 用户反馈 Code 反复提示未连接，退出时要求保存却不说明文件。这里的连接是 Tavro 与内嵌编辑器的内部通信，无需用户连接账号或配置网络；状态读取失败不得等同于存在未保存文件。沿用内置连接桥与旧副本迁移，保持工作区信任保护。
+ 
+ 真实存在编辑时，顶部与退出确认须显示文件名，支持保存全部、保存全部并关闭和继续编辑；取消、保存失败或保存后新增编辑均保留窗口。未知状态提供明确原因与可取消的重启恢复，不能当作干净状态放行。实现、包内真实验收和安装状态见[报告](reports/2026-11-29-code-save-state.md)。
++
++<a id="r97-code-resize-stable-signing-20261129"></a>
++
++### 2026-11-29 Code 双向拖动与本机固定签名
++
++用户要求修复 Code 与原生智能体会话之间的分隔条只能向左拖动，并长期解决升级、重启后的钥匙串反复授权。继续使用 VS Code 的分隔条及布局权威；拖动期间原生会话让出指针事件，反向、快速移动、移出编辑器后松手和取消都应恢复操作，会话实例与草稿保留。
++
++本机安装用 macOS 构建固定同一个有效证书，主包及提前签名的 Helper 共用身份，打包前拒绝无签名、临时签名和身份冲突，打包后核验证书、指定要求与完整性。证书指纹只存本机忽略目录；保留 `orca Safe Storage` 与原加密数据，不导出私钥、不降低钥匙串 ACL。首次从临时签名切换到证书签名可能需要用户再次授权，证书到期须明确维护，不能承诺永久免授权。实施与证据见[报告](reports/2026-11-29-code-resize-stable-signing.md)。
+ 
+ <a id="r97-keychain-prompts-20261129"></a>
+ 
+--- before/docs/milestones/OT-desktop.md
++++ docs/milestones/OT-desktop.md
+@@ -15,6 +15,22 @@
+ 已替换 `/Applications/Tavro.app` 并保留上一包备份。用户明确允许强制结束旧 Dravion 后，核验 executable 并结束 PID 12748；旧 Dravion 及本轮临时定位实例均已退出。新版已从访达启动，但实际主窗口仍等待系统钥匙串授权；主线程采样停在 Security 解密调用，尚未宣称真实用户窗口验证成功。安装及后续启动状态见[安装回执](../reports/assets/2026-11-29-code-save-state/installation.json)。
+ 
+ 早期失败保留在证据目录：沙箱 socket EPERM、测试 DOM 环境遗漏、pnpm 参数错误、类型与 lint 问题及夹具固定旧 executable。对应修正或在正常环境重跑后的结果以上述最终回执为准；没有绕过检查、关闭信任或修改用户钥匙串授权。
++
++<a id="code-resize-stable-signing-20261129"></a>
++
++## 2026-11-29 Code 双向拖动与固定签名
++
++对应 [R97](../requirements.md#r97-code-resize-stable-signing-20261129)。已安装旧包的隐藏实测：左拖 180px 正常，右拖 120px 实际位移 0px，松手后 sash 仍为 active。原因是父页面原生会话覆盖 iframe，截获内部 VS Code 的 mousemove／mouseup。修复复用 slot 通道传递严格布尔 resizing，拖动期间覆盖层 inert／pointer-events none，结束时保留会话并恢复输入；移出 iframe 松手、失焦与取消经校验消息通知原 sash 结束。[基线](../reports/assets/2026-11-29-code-resize-stable-signing/baseline-installed/result.json) · [开发版实测](../reports/assets/2026-11-29-code-resize-stable-signing/final-development-2/result.json)
++
++本机固定证书的两版最小应用签名实验通过：内容 CDHash 不同，指定要求相同，team 为 GLW4LC32UW；未导出私钥或修改 ACL。构建入口固定证书指纹，Helper 共用选择，签后比对公开证书及指定要求；实际 electron-builder 以旧 identity=- 参数运行，在复制包前明确拒绝，退出码 1 是此负例的成功条件。[签名实验](../reports/assets/2026-11-29-code-resize-stable-signing/certificate-result.json) · [拒绝临时签名](../reports/assets/2026-11-29-code-resize-stable-signing/verification/reject-adhoc.result.json)
++
++定向 parser 与签名身份测试各 1 项通过，用时 3.601 秒、硬超时 60 秒；Electron 主进程／preload／renderer 构建以及网页投影通过。独立临时 Git 元数据门禁 42 类中 33 类通过，包含格式、lint、四工程类型、关联测试、代码质量和导入边界；9 类既有失败保留，失败路径与本轮修改路径无交集，真实 index SHA256 仍为 `a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`。[定向测试](../reports/assets/2026-11-29-code-resize-stable-signing/verification/security-tests.result.json) · [门禁分析](../reports/assets/2026-11-29-code-resize-stable-signing/gate-analysis.json)
++
++最终 ARM64 包 60.016 秒完成，版本 `1.4.214-local.1795956643420.c276d0b22a8a`，ASAR SHA256 `5bb6fb3b4a3e09e3010ff383b9d5c658b5911bb3ef38db52eb5f3079ee1864a2`。1,342 个渲染资源、468 个主进程文件、1 个 preload 文件和 3 个许可文件与构建输出一致，包内 PTY 自检及固定证书签名核验通过。[打包回执](../reports/assets/2026-11-29-code-resize-stable-signing/verification/package-verified.result.json) · [包核验](../reports/assets/2026-11-29-code-resize-stable-signing/package-result.json)
++
++最终签名包隐藏实测通过左移 180px、右移 120px、按住反向、快速右移、移到顶部工具栏松手及恢复后输入／模型菜单。Tiptap 实例、React owner／fiber、会话 portal 与草稿保留；输入后的 DOM 更新未被误判为会话重建。临时 HOME、合成会话、1440×960 视口，未调用真实模型，观察到的测试进程 remaining 为空、临时目录已删除。[包内验收](../reports/assets/2026-11-29-code-resize-stable-signing/packaged/result.json)
++
++用户确认退出旧版后已替换 `/Applications/Tavro.app`，安装前后深度严格签名校验通过，ASAR 与验收包相同；安装程序未强杀进程、未修改用户数据，上一包保留为本轮回滚副本。真实钥匙串首次授权由用户操作，本轮没有代替用户解密、修改 ACL 或进行公证；固定证书记录不得作为缓存清理。[安装](../reports/assets/2026-11-29-code-resize-stable-signing/installation.json) · [安装后核验](../reports/assets/2026-11-29-code-resize-stable-signing/installed-verification.json) · [报告](../reports/2026-11-29-code-resize-stable-signing.md)
+ 
+ <a id="keychain-prompts-20261129"></a>
+ 
+--- before/docs/decisions.md
++++ docs/decisions.md
+@@ -11,6 +11,8 @@
+ 同日钥匙串排查纠正：当前 Electron 45.4.1 从包内 `productName`／`name` 初始化应用名称，因此生产包实际使用 `orca Safe Storage`，不能仅凭 `CFBundleName: Dravion` 推断服务名。保留名称与 UUID 也不能稳定 ad-hoc 签名的 cdhash；升级后免于重复授权需要固定的证书签名身份。此次只核实原因，尚未更换签名。[诊断与证据](reports/2026-11-29-keychain-prompts.md)
+ 
+ Electron 按主包的 `CFBundleName` 查找 Helper。因此打包签名前同步 Helper 的内部目录和可执行文件名，显示名称继续为 Tavro，bundle ID 不变；包内检查必须确认四个 Helper 都能按主包名解析，并通过真实隐藏启动验收。
++
++同日长期签名修复：安装用本机包必须使用固定的有效 Apple Development、Mac Developer 或 Developer ID Application 证书；首次无歧义选择后，将证书指纹及已验证的 team／指定要求保存到 `.dravion/macos-signing-identity.json`，该文件不得作为构建缓存清理。多个证书需明确选择，已固定证书不可被环境或命令行悄悄替换，临时签名和跳过签名均拒绝。Helper 与主包使用同一选择，签后比对实际公开证书并验证指定要求，不更改加密名或授权规则。证书过期／撤销时构建明确失败；续期需核对身份再更新本机固定记录，不静默换证。原诊断只读，实施状态以[本轮报告](reports/2026-11-29-code-resize-stable-signing.md)为准。
+ 
+ macOS 顶部应用菜单还会读取本地化的应用名称。打包时为随 Electron 分发的语言写入 `InfoPlist.strings`，让系统显示 Tavro；主 `Info.plist` 的原始 `CFBundleName` 保持 Dravion。原生 `NSBundle` 检查必须同时证明本地化名和原始名各自正确，不用迁移 Keychain 来修正菜单文案。
+ 
+--- before/docs/source-provenance.md
++++ docs/source-provenance.md
+@@ -7,6 +7,12 @@
+ 复用已登记 MIT 来源的 VS Code 文本、notebook 与 tab 脏稿状态、`workspace.saveAll(true)`，以及仓内 Code WebSocket 桥、窗口关闭协调器、确认弹窗、Tooltip 和国际化入口。没有引入新依赖或复制外部实现；文件名只作有界展示，不作为读写权限依据。
+ 
+ 隐藏验收复用 Code exit／theme 夹具和内置桥迁移验证，新增保存流程断言；命令记录复用既有超时 runner。验证使用临时 HOME 和合成文件，不读取真实凭据或调用模型。来源、边界及证据见[报告](reports/2026-11-29-code-save-state.md)。
++
++## 2026-11-29 Code 拖动与固定签名
++
++继续扩展仓内 Code conversation slot 的几何观察器、受校验消息通道及持久会话停靠组件。核对已随包复用的 VS Code `monaco-sash` 实现：它以 `active` 类标识拖动，并在窗口监听 `mousemove`／`mouseup`；没有复制或修改压缩后的 VS Code 源码，也没有另写尺寸算法。
++
++签名继续使用仓内 `build-mac-local.mjs`、`sign-mac-app.mjs`、electron-builder 26.15.3 与系统 `security`／`codesign`，集中本机身份选择及签后检查；不引入新依赖或第三方片段。隐藏验证复用既有 Code theme／model picker 隔离 fixture 和进程清理。官方依据核对 Apple TN2206、electron-builder v26 文档及已安装工具源码；来源与证据见[报告](reports/2026-11-29-code-resize-stable-signing.md)。
+ 
+ <a id="gemini-model-routing-20261129"></a>
+ 
+--- before/src/renderer/src/components/code-mode/use-code-conversation-slot.ts
++++ src/renderer/src/components/code-mode/use-code-conversation-slot.ts
+@@ -17,6 +17,7 @@
+       return
+     }
+     const origin = new URL(url, location.href).origin
++    let resizing = false
+     const receive = (event: MessageEvent): void => {
+       const element = frame.current
+       if (
+@@ -33,10 +34,34 @@
+         width: element.clientWidth,
+         height: element.clientHeight
+       })
++      resizing = !!slot?.resizing
+       setCurrent(slot ? { url, slot } : null)
+     }
++    const endResize = (): void => {
++      if (!resizing || useCodeMode.getState().session?.id !== sessionId) {
++        return
++      }
++      frame.current?.contentWindow?.postMessage(
++        { channel: CODE_CONVERSATION_SLOT_CHANNEL, sessionId, action: 'endResize' },
++        origin
++      )
++    }
++    const recoverReleasedMouse = (event: MouseEvent): void => {
++      if (event.buttons === 0) {
++        endResize()
++      }
++    }
+     window.addEventListener('message', receive)
+-    return () => window.removeEventListener('message', receive)
++    window.addEventListener('mouseup', endResize, true)
++    window.addEventListener('blur', endResize)
++    window.addEventListener('mousemove', recoverReleasedMouse)
++    return () => {
++      endResize()
++      window.removeEventListener('message', receive)
++      window.removeEventListener('mouseup', endResize, true)
++      window.removeEventListener('blur', endResize)
++      window.removeEventListener('mousemove', recoverReleasedMouse)
++    }
+   }, [frame, sessionId, url])
+   return current?.url === url ? current.slot : null
+ }
+--- before/config/scripts/desktop-distribution/macos/local-mac-signing.cjs
++++ config/scripts/desktop-distribution/macos/local-mac-signing.cjs
+@@ -0,0 +1,137 @@
++const { execFileSync, spawnSync } = require('node:child_process')
++const { createHash } = require('node:crypto')
++const {
++  existsSync,
++  mkdirSync,
++  mkdtempSync,
++  readFileSync,
++  rmSync,
++  writeFileSync
++} = require('node:fs')
++const { tmpdir } = require('node:os')
++const { dirname, join } = require('node:path')
++
++function parseSigningIdentities(output) {
++  return [...output.matchAll(/^\s*\d+\) ([A-F0-9]{40}) "([^"]+)"\s*$/gm)]
++    .map(([, sha1, name]) => ({ sha1, name }))
++    .filter(({ name }) =>
++      /^(Apple Development|Mac Developer|Developer ID Application): /.test(name)
++    )
++}
++
++function selectLocalSigningIdentity(identities, pinned, selectors = []) {
++  if (pinned && (pinned.version !== 1 || !/^[A-F0-9]{40}$/.test(pinned.sha1))) {
++    throw new Error('Invalid local signing pin. Inspect .dravion/macos-signing-identity.json.')
++  }
++  let candidates = identities
++  if (pinned) {
++    candidates = candidates.filter(({ sha1 }) => sha1 === pinned.sha1)
++  }
++  for (const selector of selectors) {
++    if (selector === undefined) {
++      continue
++    }
++    if (typeof selector !== 'string' || !selector.trim() || selector === '-') {
++      throw new Error(
++        'Installable macOS builds require a certificate; unsigned/ad-hoc signing is forbidden.'
++      )
++    }
++    candidates = candidates.filter(({ sha1, name }) => selector === sha1 || selector === name)
++  }
++  if (candidates.length !== 1) {
++    throw new Error(
++      'No unique stable macOS signing identity. Install/unlock the pinned certificate, or select one exact name/SHA-1 with CSC_NAME. Inspect .dravion/macos-signing-identity.json before intentionally changing identity.'
++    )
++  }
++  return candidates[0]
++}
++
++function prepareLocalMacSigning(packager, pinPath, env = process.env) {
++  if (process.platform !== 'darwin') {
++    throw new Error('Local macOS signing requires a macOS host.')
++  }
++  const mac = packager.platformSpecificBuildOptions
++  if (mac.forceCodeSigning === false || packager.config.forceCodeSigning === false) {
++    throw new Error('Installable macOS builds cannot disable forceCodeSigning.')
++  }
++  const pinned = existsSync(pinPath) ? JSON.parse(readFileSync(pinPath, 'utf8')) : null
++  const output = execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], {
++    encoding: 'utf8',
++    timeout: 15000
++  })
++  const identity = selectLocalSigningIdentity(parseSigningIdentities(output), pinned, [
++    mac.identity,
++    env.CSC_NAME,
++    env.ORCA_COMPUTER_MACOS_SIGN_IDENTITY
++  ])
++  if (!pinned) {
++    mkdirSync(dirname(pinPath), { recursive: true })
++    writeFileSync(pinPath, `${JSON.stringify({ version: 1, ...identity }, null, 2)}\n`, {
++      flag: 'wx',
++      mode: 0o600
++    })
++  }
++  mac.identity = identity.sha1
++  mac.type = identity.name.startsWith('Developer ID Application:') ? 'distribution' : 'development'
++  mac.forceCodeSigning = true
++  console.log(`[mac-sign] pinned local certificate: ${identity.name}`)
++  return { ...identity, pinPath }
++}
++
++function codesignOutput(args) {
++  const result = spawnSync('/usr/bin/codesign', args, { encoding: 'utf8', timeout: 60000 })
++  if (result.error || result.status !== 0) {
++    throw new Error(`codesign failed: ${result.error?.message ?? result.stderr ?? result.status}`)
++  }
++  return `${result.stdout}${result.stderr}`
++}
++
++function verifyLocalMacSignature(appPath, identity, appId) {
++  codesignOutput(['--verify', '--deep', '--strict', appPath])
++  const details = codesignOutput(['-d', '--verbose=4', appPath])
++  const requirement = codesignOutput(['-d', '-r-', appPath]).match(/^designated => (.+)$/m)?.[1]
++  const teamId = details.match(/^TeamIdentifier=(.+)$/m)?.[1]
++  const identifier = details.match(/^Identifier=(.+)$/m)?.[1]
++  if (
++    identifier !== appId ||
++    !teamId ||
++    teamId === 'not set' ||
++    !requirement ||
++    /\bcdhash\b/.test(requirement) ||
++    /^Signature=adhoc$/m.test(details)
++  ) {
++    throw new Error('Packaged app does not have the required stable certificate identity.')
++  }
++  const temporary = mkdtempSync(join(tmpdir(), 'tavro-public-signing-certificate-'))
++  try {
++    const prefix = join(temporary, 'certificate-')
++    codesignOutput(['-d', `--extract-certificates=${prefix}`, appPath])
++    const sha1 = createHash('sha1')
++      .update(readFileSync(`${prefix}0`))
++      .digest('hex')
++      .toUpperCase()
++    if (sha1 !== identity.sha1) {
++      throw new Error('Packaged certificate differs from the pinned identity.')
++    }
++  } finally {
++    rmSync(temporary, { recursive: true, force: true })
++  }
++  const pinned = JSON.parse(readFileSync(identity.pinPath, 'utf8'))
++  if (
++    pinned.sha1 !== identity.sha1 ||
++    (pinned.requirement && pinned.requirement !== requirement) ||
++    (pinned.teamId && pinned.teamId !== teamId)
++  ) {
++    throw new Error('Signing identity changed during packaging; refusing the app.')
++  }
++  const verified = { ...pinned, teamId, requirement }
++  writeFileSync(identity.pinPath, `${JSON.stringify(verified, null, 2)}\n`, { mode: 0o600 })
++  return verified
++}
++
++module.exports = {
++  parseSigningIdentities,
++  selectLocalSigningIdentity,
++  prepareLocalMacSigning,
++  verifyLocalMacSignature
++}
+--- before/config/scripts/desktop-distribution/macos/local-mac-signing.test.mjs
++++ config/scripts/desktop-distribution/macos/local-mac-signing.test.mjs
+@@ -0,0 +1,35 @@
++import assert from 'node:assert/strict'
++import { test } from 'vitest'
++import { parseSigningIdentities, selectLocalSigningIdentity } from './local-mac-signing.cjs'
++
++test('a pinned signer cannot silently rotate, disappear or downgrade to ad-hoc', () => {
++  const identities = parseSigningIdentities(
++    '  1) AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "Apple Development: Local (TEAM)"\n' +
++      '  2) BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "Developer ID Application: Other (OTHER)"\n' +
++      '  3) CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC "Apple Distribution: Store (TEAM)"\n' +
++      '  4) DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD "Apple Development: Expired (TEAM)" (CSSMERR_TP_CERT_EXPIRED)\n'
++  )
++  const expected = {
++    sha1: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
++    name: 'Apple Development: Local (TEAM)'
++  }
++  assert.deepEqual(identities, [
++    expected,
++    {
++      sha1: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
++      name: 'Developer ID Application: Other (OTHER)'
++    }
++  ])
++  const pinned = { version: 1, ...expected }
++  assert.deepEqual(selectLocalSigningIdentity(identities, pinned), expected)
++  assert.deepEqual(selectLocalSigningIdentity(identities, null, [expected.name]), expected)
++  for (const selector of ['-', null, '', identities[1].sha1]) {
++    assert.throws(() => selectLocalSigningIdentity(identities, pinned, [selector]))
++  }
++  assert.throws(() => selectLocalSigningIdentity(identities, null), /unique/)
++  assert.throws(() => selectLocalSigningIdentity(identities.slice(1), pinned), /unique/)
++  assert.throws(
++    () => selectLocalSigningIdentity(identities, { version: 2, ...expected }),
++    /Invalid/
++  )
++})
+--- before/docs/reports/2026-11-29-code-resize-stable-signing.md
++++ docs/reports/2026-11-29-code-resize-stable-signing.md
+@@ -0,0 +1,56 @@
++# Code 双向拖动与固定证书签名
++
++分隔条双向拖动已修复，固定证书签名的新版已安装；开发版和最终安装包均通过隐藏界面验收，首次切换证书仍可能需要一次系统授权。
++
++## 做完了什么
++
++分隔条继续使用 VS Code 原有布局。旧包左拖 180 像素正常，右拖 120 像素位移为零；鼠标进入父页面聊天覆盖层后，内部编辑器收不到移动及松手事件。现在拖动时覆盖层让出输入，释放后恢复交互，不卸载会话或重建草稿。
++
++隐藏开发版和最终签名包均通过左拖、右拖、按住反向、单次快速移动、编辑器外松手，以及恢复后输入和模型菜单检查。原 Tiptap 实例、React owner 与会话 portal 均保留；输入后的 DOM 更新不等于会话重建。
++
++安装用 macOS 构建固定同一个证书，主应用及提前签名的 Helper 共用选择。首次自动选择只允许一个有效候选，多证书通过 CSC_NAME 选择完整名称或 SHA-1。后续证书缺失、身份冲突、无签名、临时签名均明确失败；签后检查证书、team、指定要求与深度完整性。
++
++本机固定记录位于 `.dravion/macos-signing-identity.json`，不提交到仓库，也不得当缓存删除。证书私钥留在系统钥匙串，原 `orca Safe Storage`、加密数据及授权规则保留。
++
++用户确认退出旧版后，新包已替换 `/Applications/Tavro.app`。安装前后都通过深度严格签名检查，ASAR 与验收包一致；安装程序未强制结束进程，也未修改用户数据。上一版保留为本轮安装回滚副本。
++
++## 没做完什么
++
++真实钥匙串的首次授权与日常账号重启未由自动化执行。隐藏测试使用 mock keychain，证明包内界面行为，不证明真实用户已经授权；若首次启动出现系统授权窗口，需要用户本人完成。
++
++从临时签名首次切换到固定证书时仍可能要求一次授权。证书到期、撤销或主动换证也需要维护；此修复保证后续构建身份稳定，不承诺在所有系统状态下永远没有授权提示。此包为本机开发签名，没有进行对外公证发布。
++
++项目增量门禁共 42 类，33 类通过、9 类失败。本轮格式、lint、四工程类型、关联测试、代码质量和导入边界通过；失败来自既有同步 I/O、轮询、本地化、其他测试 runner 与 React 编译问题，失败路径与本轮修改路径无交集。没有豁免检查，也没有扩大此次修复范围。远程主机、Windows 和 Linux 未做实机验收。
++
++## 证据
++
++证据保留在仓库内，区分真实安装包复现、隔离界面操作和证书实验。
++
++- [旧包复现](assets/2026-11-29-code-resize-stable-signing/baseline-installed/result.json)：实际运行已安装 Tavro，合成配置，证明单向拖动与未释放。
++- [最终开发版](assets/2026-11-29-code-resize-stable-signing/final-development-2/result.json)：真实隐藏 Electron／Code iframe，1440×960，合成 CLI，不调用线上模型。
++- [最终签名包界面](assets/2026-11-29-code-resize-stable-signing/packaged/result.json)：同样的隔离条件，左移 180 像素、右移 120 像素，反向与快速移动、移出 iframe 松手及输入恢复通过；观察到的测试进程已退出，临时目录已删除。
++- [两版证书实验](assets/2026-11-29-code-resize-stable-signing/certificate-result.json)：实际 codesign，两版 CDHash 不同但指定要求一致，没有运行实验应用。
++- [拒绝临时签名](assets/2026-11-29-code-resize-stable-signing/verification/reject-adhoc.txt)：真实 electron-builder 以 identity=- 启动，必须退出 1；没有绕过错误。
++- [定向测试](assets/2026-11-29-code-resize-stable-signing/verification/security-tests.result.json)：两个文件、两项边界与签名身份测试通过，硬超时 60 秒，实际用时 3.601 秒。
++- [最终打包](assets/2026-11-29-code-resize-stable-signing/verification/package-verified.result.json)与[包核验](assets/2026-11-29-code-resize-stable-signing/package-result.json)：ARM64 打包 60.016 秒完成，1,342 个渲染资源、468 个主进程文件、1 个 preload 文件及 3 个许可文件与构建输出一致。
++- [安装回执](assets/2026-11-29-code-resize-stable-signing/installation.json)与[安装后核验](assets/2026-11-29-code-resize-stable-signing/installed-verification.json)：版本 `1.4.214-local.1795956643420.c276d0b22a8a`，ASAR SHA256 为 `5bb6fb3b4a3e09e3010ff383b9d5c658b5911bb3ef38db52eb5f3079ee1864a2`。
++- [门禁分析](assets/2026-11-29-code-resize-stable-signing/gate-analysis.json)与[完整门禁输出](assets/2026-11-29-code-resize-stable-signing/scoped-gate-output.txt)：保留 9 类失败，真实 Git index 未改变，临时 Git 元数据已清理。
++- [最终清理](assets/2026-11-29-code-resize-stable-signing/final-cleanup.json)：8 个已记录的临时验证目录均已删除，按这些独立路径检查没有残留进程。[本轮补丁](assets/2026-11-29-code-resize-stable-signing/task-changes.diff)和[文件指纹](assets/2026-11-29-code-resize-stable-signing/source-changes.json)保留最终改动；共享文档补丁只包含本轮章节，保留其他会话的新增内容。
++
++![最终签名包拖动后继续输入](assets/2026-11-29-code-resize-stable-signing/packaged/restored-input.png)
++
++## 用户怎么自己复核
++
++在仓库根目录使用 Node 24、pnpm 12.18.0，并先完成桌面、原生组件构建。以下本机构建入口支持只生成 ARM64 应用；它会读取有效签名证书，缺少证书时明确失败。
++
++```sh
++node config/scripts/desktop-distribution/macos/build-mac-local.mjs dir --arm64 --publish never
++```
++
++从应用程序目录打开 Tavro，在 Code 中按住分隔条向左右连续移动，再移到顶部工具栏松手。会话应保持显示，输入框可继续编辑、模型菜单可以打开。手动退出重启后仍使用同一签名包；第一次出现钥匙串授权时核对应用身份并由本人操作。
++
++## 参考
++
++需求为 [R97](../requirements.md#r97-code-resize-stable-signing-20261129)，完成记录在 [OT](../milestones/OT-desktop.md#code-resize-stable-signing-20261129)，身份规则沿用 [ADR-081](../decisions.md#adr-081)。实现位于 `src/main/code-workbench/code-conversation-slot-observer.ts`、`src/renderer/src/components/code-mode/` 与 `config/scripts/desktop-distribution/macos/local-mac-signing.cjs`。
++
++签名依据核对 [Apple TN2206](https://developer.apple.com/library/archive/technotes/tn2206/) 和 [electron-builder v26 文档](https://www.electron.build/v26/docs/features/code-signing/code-signing-mac/)，并以本机安装的 26.15.3 源码和实际 codesign 结果验证。
+--- before/docs/reports/assets/2026-11-29-code-resize-stable-signing/verify-certificate.py
++++ docs/reports/assets/2026-11-29-code-resize-stable-signing/verify-certificate.py
+@@ -0,0 +1,53 @@
++import hashlib
++import json
++import plistlib
++import re
++import shutil
++import subprocess
++import tempfile
++from pathlib import Path
++
++evidence = Path(__file__).resolve().parent
++record = {'passed': False, 'privateKeyExported': False, 'keychainPermissionsChanged': False}
++
++def run(args):
++    p = subprocess.run(args, capture_output=True, text=True, timeout=45)
++    if p.returncode:
++        raise RuntimeError(f'{args[0]} exited {p.returncode}: {p.stdout}{p.stderr}')
++    return p.stdout + p.stderr
++
++try:
++    identities = re.findall(r'\b([A-F0-9]{40}) "([^"]+)"', run(['security', 'find-identity', '-v', '-p', 'codesigning']))
++    assert len(identities) == 1, 'Certificate selection requires one unambiguous identity'
++    identity, name = identities[0]
++    record['identity'] = {'sha1': identity, 'name': name}
++    with tempfile.TemporaryDirectory(prefix='tavro-signature-') as temporary:
++        signatures = []
++        for version in ['1.0.0', '1.0.1']:
++            app = Path(temporary) / f'Probe-{version}.app'
++            (app / 'Contents/MacOS').mkdir(parents=True)
++            shutil.copyfile('/bin/echo', app / 'Contents/MacOS/Probe')
++            (app / 'Contents/MacOS/Probe').chmod(0o755)
++            (app / 'Contents/Info.plist').write_bytes(plistlib.dumps({
++                'CFBundleIdentifier': 'com.stablyai.orca.signing-probe',
++                'CFBundleExecutable': 'Probe', 'CFBundleName': 'Signing Probe',
++                'CFBundlePackageType': 'APPL', 'CFBundleVersion': version
++            }))
++            run(['codesign', '--force', '--sign', identity, '--timestamp=none', str(app)])
++            run(['codesign', '--verify', '--deep', '--strict', str(app)])
++            details = run(['codesign', '-d', '--verbose=4', str(app)])
++            requirement = re.search(r'^designated => (.+)$', run(['codesign', '-d', '-r-', str(app)]), re.MULTILINE)[1]
++            signatures.append({'version': version, 'cdhash': re.search(r'CDHash=(\w+)', details)[1],
++                'team': re.search(r'TeamIdentifier=(\w+)', details)[1], 'requirement': requirement})
++        record['signatures'] = signatures
++        assert signatures[0]['cdhash'] != signatures[1]['cdhash']
++        assert signatures[0]['requirement'] == signatures[1]['requirement']
++        assert 'cdhash' not in signatures[0]['requirement']
++        record['signatures'] = signatures
++        record['passed'] = True
++except Exception as error:
++    record['failure'] = str(error)
++    raise
++finally:
++    (evidence / 'certificate-result.json').write_text(json.dumps(record, indent=2) + '\n')
++    print(json.dumps(record))
+--- before/docs/reports/assets/2026-11-29-code-resize-stable-signing/run-check.py
++++ docs/reports/assets/2026-11-29-code-resize-stable-signing/run-check.py
+@@ -0,0 +1,7 @@
++from pathlib import Path
++import runpy
++
++evidence = Path(__file__).resolve().parent
++runner = runpy.run_path(str(evidence.parent / '2026-11-28-bots-workbuddy/verify-command.py'))
++runner['main'].__globals__['EVIDENCE'] = evidence / 'verification'
++raise SystemExit(runner['main']())
+--- before/docs/reports/assets/2026-11-29-code-resize-stable-signing/scoped-gate.mjs
++++ docs/reports/assets/2026-11-29-code-resize-stable-signing/scoped-gate.mjs
+@@ -0,0 +1,20 @@
++import assert from 'node:assert/strict'
++import { readFile } from 'node:fs/promises'
++
++const original = new URL('../2026-11-29-project-context/scoped-gate.mjs', import.meta.url)
++let script = await readFile(original, 'utf8')
++const begin = script.indexOf('const files = [')
++const end = script.indexOf('const temporary =', begin)
++assert.ok(begin !== -1 && end > begin)
++script = `${script.slice(0, begin)}const files = JSON.parse(readFileSync(path.join(root, '.dravion/code-resize-stable-signing/source-files.json'), 'utf8'))\n${script.slice(end)}`
++script = script.replace(
++  'const evidence = import.meta.dirname',
++  `const evidence = ${JSON.stringify(import.meta.dirname)}`
++)
++script = script.replaceAll('project-context', 'code-resize-stable-signing')
++script = script.replace(
++  "spawnSync('pnpm', ['check:changed'",
++  "spawnSync('timeout', ['900', 'pnpm', 'check:changed'"
++)
++script = script.replace('timeout: 180_000', 'timeout: 920_000')
++await import(`data:text/javascript;base64,${Buffer.from(script).toString('base64')}`)
+--- before/docs/reports/assets/2026-11-29-code-resize-stable-signing/verify-resize.mts
++++ docs/reports/assets/2026-11-29-code-resize-stable-signing/verify-resize.mts
+@@ -0,0 +1,178 @@
++import assert from 'node:assert/strict'
++import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
++import path from 'node:path'
++import { _electron, expect, type ElectronApplication, type Page } from '@stablyai/playwright-test'
++import { createCodeThemeFixture } from '../2026-11-28-code-themes-conversations/code-theme-fixture.ts'
++import { createCodeThemeRuntime } from '../2026-11-28-code-themes-conversations/code-theme-runtime.ts'
++import { createOwnedProcessTracker } from '../2026-11-28-code-themes-conversations/code-theme-processes.ts'
++import { captureConversationIdentity } from '../2026-11-28-code-themes-conversations/code-theme-conversations.ts'
++import {
++  createPickerNativeHistory,
++  ORIGINAL_DRAFT
++} from '../2026-11-28-model-picker-repair/picker-electron-runtime.ts'
++import {
++  getOrcaElectronLaunchArgs,
++  getElectronIsolatedKeychainArgs
++} from '../../../../tests/e2e/desktop/electron-fixtures/electron-launch-args.ts'
++import { closeElectronAppForE2E } from '../../../../tests/e2e/desktop/electron-fixtures/electron-process-shutdown.ts'
++
++const [build, destination, mode] = process.argv.slice(2)
++assert.ok(build && destination)
++const evidence = path.resolve(destination)
++assert.equal(existsSync(evidence), false)
++mkdirSync(evidence, { recursive: true })
++const temporary = mkdtempSync('/private/tmp/dravion-code-theme-')
++const tracker = createOwnedProcessTracker(temporary)
++const viewport = { width: 1440, height: 960 }
++const record: Record<string, unknown> = { viewport, passed: false }
++let app: ElectronApplication | undefined
++let page: Page | undefined
++let failure: unknown
++let output = ''
++const keepAlive = setInterval(() => {}, 1000)
++try {
++  // The legacy fixture prepares only synthetic state; the selected build runs unchanged.
++  const fixture = createCodeThemeFixture(process.cwd(), process.cwd(), temporary)
++  const packaged = build.endsWith('.app')
++  app = await _electron.launch({
++    ...(packaged ? { executablePath: path.resolve(build, 'Contents/MacOS/Tavro') } : {}),
++    args: packaged
++      ? [
++          ...getElectronIsolatedKeychainArgs(),
++          '-ApplePersistenceIgnoreState',
++          'YES',
++          `--user-data-dir=${fixture.profile}`
++        ]
++      : getOrcaElectronLaunchArgs(path.join(fixture.application, 'out/main/index.js'), false),
++    env: {
++      ...fixture.env,
++      ORCA_BACKGROUND_LAUNCH: '1',
++      ORCA_E2E_HEADLESS: '1',
++      NODE_ENV: 'development'
++    },
++    timeout: 45000
++  })
++  for (const stream of [app.process().stdout, app.process().stderr]) {
++    stream?.on('data', (chunk) => {
++      output = `${output}${chunk}`.slice(-25000)
++    })
++  }
++  const launch = await app.evaluate(({ app, BrowserWindow }) => ({
++    home: app.getPath('home'),
++    hidden: BrowserWindow.getAllWindows().every((w) => !w.isVisible())
++  }))
++  record.launch = launch
++  assert.equal(launch.hidden, true)
++  page = await app.firstWindow()
++  page.setDefaultTimeout(15000)
++  await page.setViewportSize(viewport)
++  const runtime = await createCodeThemeRuntime(page, temporary, evidence)
++  const history = await createPickerNativeHistory(runtime)
++  const identity = await captureConversationIdentity(runtime, history.tab)
++  await page.getByRole('button', { name: 'Code 模式', exact: true }).click()
++  const frame = page.frameLocator('[data-code-mode] iframe')
++  await expect(frame.locator('.monaco-workbench')).toBeVisible({ timeout: 60000 })
++  const decline = frame.getByRole('button', { name: /No, I don.t trust/ })
++  if (await decline.count()) {
++    await decline.click()
++  }
++  await expect(
++    page.locator('[data-code-mode]').getByRole('button', { name: '刷新', exact: true })
++  ).toBeEnabled({ timeout: 45000 })
++  const panel = page.locator('[data-code-native-slot]')
++  await expect(panel).toBeVisible()
++  await identity.assertSame(true)
++  await page.screenshot({ path: path.join(evidence, 'initial.png') })
++  const bounds = async () => {
++    const b = await panel.boundingBox()
++    assert.ok(b)
++    return b
++  }
++  const drag = async (label: string, deltas: number[], steps = 12) => {
++    const before = await bounds()
++    const start = { x: before.x - 2, y: before.y + before.height / 2 }
++    await page!.mouse.move(start.x, start.y)
++    await page!.mouse.down()
++    const observations = []
++    for (const delta of deltas) {
++      await page!.mouse.move(start.x + delta, start.y, { steps })
++      observations.push({
++        delta,
++        bounds: await bounds(),
++        active: await frame.locator('.monaco-sash.active').count(),
++        inert: await panel.getAttribute('inert')
++      })
++    }
++    await page!.mouse.up()
++    const after = await bounds()
++    record[label] = { before, observations, after }
++    await page!.screenshot({ path: path.join(evidence, `${label}.png`) })
++    return { before, after, observations }
++  }
++  // Widen the conversation first so its minimum width cannot mask rightward failure.
++  const left = await drag('left', [-180])
++  assert.ok(left.before.x - left.after.x > 140)
++  const right = await drag('right', [120])
++  if (mode === '--baseline') {
++    record.reproduced = right.after.x - right.before.x < 30
++    assert.equal(record.reproduced, true, 'Expected baseline to reproduce lost rightward input')
++    // Clear the baseline's stuck sash within the iframe before teardown.
++    await page.mouse.move(right.before.x - 60, right.before.y + 20)
++    await page.mouse.down()
++    await page.mouse.up()
++  } else {
++    assert.ok(right.after.x - right.before.x > 90, 'Rightward drag must shrink the conversation')
++    const reverse = await drag('reverse', [-110, 70])
++    assert.ok(reverse.before.x - reverse.observations[0].bounds.x > 80)
++    assert.ok(reverse.after.x - reverse.before.x > 40, 'Must reverse direction without releasing')
++    const fast = await drag('fast-right', [70], 1)
++    assert.ok(fast.after.x - fast.before.x > 45, 'One rapid move must still reach the sash')
++    const outside = await bounds()
++    await page.mouse.move(outside.x - 2, outside.y + 100)
++    await page.mouse.down()
++    await page.mouse.move(outside.x - 62, outside.y + 100, { steps: 5 })
++    await page.mouse.move(outside.x - 62, 20)
++    await page.mouse.up()
++    await expect(frame.locator('.monaco-sash.active')).toHaveCount(0)
++    await expect.poll(() => panel.getAttribute('inert')).toBeNull()
++    record.releasedOutsideFrame = true
++    await identity.assertSame(true)
++    await expect(runtime.editor(history.tab)).toHaveText(ORIGINAL_DRAFT)
++    await runtime.editor(history.tab).click()
++    await page.keyboard.insertText(' Resize verified.')
++    await expect(runtime.editor(history.tab)).toContainText('Resize verified.')
++    await runtime.pane(history.tab).getByRole('button', { name: /^模型/ }).click()
++    await expect(
++      page.getByRole('group', { name: 'API 供应商与订阅账号', exact: true })
++    ).toBeVisible()
++    await page.keyboard.press('Escape')
++    record.identity = await identity.assertSame(true)
++    record.interactiveAfterRelease = true
++    await page.screenshot({ path: path.join(evidence, 'restored-input.png') })
++  }
++  await identity.dispose()
++  record.passed = true
++} catch (error) {
++  failure = error
++  record.failure = String(error)
++  if (page && !page.isClosed()) {
++    record.shell = await page.locator('body').ariaSnapshot()
++    await page.screenshot({ path: path.join(evidence, 'failure.png') })
++  }
++} finally {
++  if (app) {
++    await closeElectronAppForE2E(app, {
++      cleanupDaemonsForUserDataDir: path.join(temporary, 'profile')
++    })
++  }
++  record.cleanup = await tracker.cleanup(path.join(temporary, 'profile'))
++  rmSync(temporary, { recursive: true, force: true })
++  record.temporaryRemoved = true
++  writeFileSync(path.join(evidence, 'result.json'), `${JSON.stringify(record, null, 2)}\n`)
++  writeFileSync(path.join(evidence, 'process-output.txt'), output)
++  clearInterval(keepAlive)
++}
++if (failure) {
++  throw failure
++}
++console.log(JSON.stringify({ passed: record.passed, reproduced: record.reproduced, evidence }))
+--- before/docs/reports/assets/2026-11-29-code-resize-stable-signing/verify-package.py
++++ docs/reports/assets/2026-11-29-code-resize-stable-signing/verify-package.py
+@@ -0,0 +1,56 @@
++"""Verify the signed app, compare built resources, and retain public identity evidence."""
++import hashlib
++import json
++import plistlib
++import re
++import subprocess
++import sys
++from pathlib import Path
++
++root = Path.cwd()
++evidence = Path(__file__).resolve().parent
++app = Path(sys.argv[1]).resolve()
++resources = app / 'Contents/Resources'
++record = {'passed': False, 'app': str(app), 'notarized': False}
++
++
++def run(args):
++    result = subprocess.run(args, capture_output=True, text=True, check=True, timeout=60)
++    return result.stdout + result.stderr
++
++
++def digest(file):
++    return hashlib.sha256(file.read_bytes()).hexdigest()
++
++
++try:
++    info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
++    record['version'] = info['CFBundleShortVersionString']
++    assert info['CFBundleDisplayName'] == 'Tavro'
++    assert info['CFBundleIdentifier'] == 'com.stablyai.orca'
++    assert info['CFBundleName'] == 'Dravion'
++    assert record['version'].startswith('1.4.214-local.')
++    run(['codesign', '--verify', '--deep', '--strict', str(app)])
++    details = run(['codesign', '-d', '--verbose=4', str(app)])
++    requirement = re.search(r'^designated => (.+)$', run(['codesign', '-d', '-r-', str(app)]), re.MULTILINE)[1]
++    pin = json.loads((root / '.dravion/macos-signing-identity.json').read_text())
++    assert requirement == pin['requirement'] and 'cdhash' not in requirement
++    assert 'Signature=adhoc' not in details
++    record['signing'] = {**pin, 'cdhash': re.search(r'^CDHash=(.+)$', details, re.MULTILINE)[1]}
++    record['architecture'] = run(['lipo', '-archs', str(app / 'Contents/MacOS/Tavro')]).strip()
++    assert record['architecture'] == 'arm64'
++    count = 0
++    for file in (root / 'out/renderer').rglob('*'):
++        if file.is_file() and file.suffix in {'.js', '.css', '.html'}:
++            copied = resources / 'app.asar.unpacked/out/renderer' / file.relative_to(root / 'out/renderer')
++            assert digest(file) == digest(copied), f'Stale renderer: {file.name}'
++            count += 1
++    assert count > 0
++    record['rendererAssetsMatchBuild'] = count
++    checker = evidence.parent / '2026-11-28-tool-hub-image-api/verify-package-content.mjs'
++    record['packagedContent'] = json.loads(run(['node', str(checker), str(app)]))
++    record['appAsarSha256'] = digest(resources / 'app.asar')
++    record['passed'] = True
++finally:
++    (evidence / 'package-result.json').write_text(json.dumps(record, indent=2) + '\n')
++    print(json.dumps(record))
+--- before/docs/reports/assets/2026-11-29-code-resize-stable-signing/install-verified.py
++++ docs/reports/assets/2026-11-29-code-resize-stable-signing/install-verified.py
+@@ -0,0 +1,69 @@
++"""Replace only a normally closed Tavro with the verified certificate-signed bundle."""
++from pathlib import Path
++import hashlib
++import json
++import subprocess
++import time
++
++root = Path.cwd()
++evidence = Path(__file__).resolve().parent
++candidate = root / '.dravion/code-resize-stable-signing/package/mac-arm64/Tavro.app'
++installed = Path('/Applications/Tavro.app')
++staging = Path('/Applications/.Tavro-stable-signing-20261129.app')
++backup = root / '.dravion/code-resize-stable-signing/previous-Tavro.app'
++result = {'installed': False, 'userDataModifiedByInstaller': False, 'forcedTermination': False}
++
++
++def digest(app):
++    return hashlib.sha256((app / 'Contents/Resources/app.asar').read_bytes()).hexdigest()
++
++
++def run(args, timeout=60):
++    return subprocess.run(args, capture_output=True, text=True, check=True, timeout=timeout).stdout
++
++
++def live_pids():
++    rows = run(['/bin/ps', '-axo', 'pid=,comm=']).splitlines()
++    executable = str(installed / 'Contents/MacOS/Tavro')
++    return [int(row.strip().split(None, 1)[0]) for row in rows
++            if row.strip().split(None, 1)[-1] == executable]
++
++
++try:
++    expected = json.loads((evidence / 'package-result.json').read_text())
++    assert expected['passed'] and digest(candidate) == expected['appAsarSha256']
++    assert json.loads((evidence / 'packaged/result.json').read_text())['passed']
++    assert not staging.exists() and not backup.exists(), 'Do not overwrite earlier staging or backup'
++    if live_pids():
++        result['normalQuitRequested'] = True
++        try:
++            run(['osascript', '-e', 'tell application "/Applications/Tavro.app" to quit'], timeout=15)
++        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
++            result['normalQuitError'] = str(error)
++        deadline = time.monotonic() + 10
++        while live_pids() and time.monotonic() < deadline:
++            time.sleep(0.25)
++    remaining = live_pids()
++    if remaining:
++        result['blockedRunningPids'] = remaining
++        result['reason'] = 'The app did not finish normal quit; preserve its unsaved state.'
++    else:
++        run(['/usr/bin/ditto', str(candidate), str(staging)])
++        run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(staging)])
++        assert digest(staging) == expected['appAsarSha256']
++        if installed.exists():
++            result['previousAsarSha256'] = digest(installed)
++            installed.rename(backup)
++        try:
++            staging.rename(installed)
++        except OSError:
++            if backup.exists() and not installed.exists():
++                backup.rename(installed)
++            raise
++        assert digest(installed) == expected['appAsarSha256']
++        run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(installed)])
++        result.update(installed=True, app=str(installed), version=expected['version'],
++                      appAsarSha256=expected['appAsarSha256'], backup=str(backup))
++finally:
++    (evidence / 'installation.json').write_text(json.dumps(result, indent=2) + '\n')
++    print(json.dumps(result))

@@ -1,0 +1,20 @@
+证据性质：既有真实只读适配器工具回执的脱敏摘录，未重新运行。
+本次执行没有单独重定向到磁盘的原始日志；来源为本会话 exec_command 回执 chunk dbd48d，exit_code 0。
+
+实际执行入口：使用 Node 24、tsx loader 和 config/tsconfig.node.json 导入 src/main/agent-environment/system-environment-adapter.ts，调用 createSystemEnvironmentAdapter().read()，只打印快照字段类型、数组判断和定位服务状态。
+没有调用 adapter.write()，没有请求定位权限，没有运行 systemsetup/defaults 写入。
+
+以下 JSON 只保留字段类型和布尔值。platformType 来自原回执 platform 字段的类型；locationServicesReadable 表示原回执成功返回明确定位服务状态。原回执中的平台名称和定位开关状态均未在此保留。原执行本身没有打印时区、地区、首选语言的具体值。
+
+{
+  "platformType": "string",
+  "configurable": true,
+  "timezoneType": "string",
+  "localeType": "string",
+  "storedLanguagesArray": true,
+  "effectiveLocaleType": "string",
+  "effectiveLanguagesArray": true,
+  "locationServicesReadable": true
+}
+
+限制：此回执只证明 macOS 真实读取与返回字段结构有效，不证明真实系统写入、管理员授权弹窗交互、Windows 或 Linux 行为。

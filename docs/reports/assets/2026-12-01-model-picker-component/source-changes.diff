@@ -1,0 +1,841 @@
+--- a/src/renderer/src/components/ui/model-picker.tsx
++++ b/src/renderer/src/components/ui/model-picker.tsx
+@@ -1,10 +1,9 @@
+ import { useState, type ReactNode, type RefObject } from 'react'
+-import { Check, RefreshCw } from 'lucide-react'
++import { Check, RefreshCw, X } from 'lucide-react'
+ import { useTranslate } from '@/i18n/use-translate'
+ import { Button } from '@/components/ui/button'
+ import { cn } from '@/lib/class-names'
+ import { Command, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+-import styles from './model-picker.module.css'
+ 
+ export function ModelPicker({
+   rail,
+@@ -20,8 +19,7 @@
+   busy,
+   defaultValue,
+   filter,
+-  notice,
+-  roomyRows = false
++  notice
+ }: {
+   rail?: ReactNode
+   onRefresh?: () => void
+@@ -37,7 +35,6 @@
+   defaultValue?: string
+   filter: (value: string, search: string, keywords?: string[]) => number
+   notice?: ReactNode
+-  roomyRows?: boolean
+ }) {
+   const t = useTranslate()
+   const [keyboardBrowsing, setKeyboardBrowsing] = useState(false)
+@@ -57,10 +54,7 @@
+       }}
+       className={cn(
+         'group/model-picker flex min-h-0 min-w-0 flex-auto overflow-hidden',
+-        rail && styles.surface,
+-        rail ? 'bg-muted' : 'bg-muted/30',
+-        roomyRows &&
+-          '[&_[cmdk-item]]:min-h-12 [&_[cmdk-item]]:py-2 sm:[&_[cmdk-item]]:min-h-16 sm:[&_[cmdk-item]]:py-3 lg:[&_[cmdk-item]]:min-h-20'
++        rail ? 'bg-muted' : 'bg-muted/30'
+       )}
+     >
+       {rail}
+@@ -68,7 +62,7 @@
+         <Command
+           surface={rail ? 'menu' : 'inline'}
+           density={rail ? 'brand-models' : 'model-picker'}
+-          className={cn('min-h-0', fillHeight && 'h-auto flex-1')}
++          className={cn('min-h-0', (rail || fillHeight) && 'h-auto flex-1')}
+           label={searchLabel}
+           filter={filter}
+           defaultValue={defaultValue}
+@@ -76,20 +70,45 @@
+           <CommandInput
+             ref={searchRef}
+             placeholder={searchLabel}
++            aria-label={searchLabel}
+             value={query}
+             onValueChange={onQueryChange}
++            onKeyDown={(event) => {
++              if (event.key === 'Escape' && query && !event.nativeEvent.isComposing) {
++                event.preventDefault()
++                event.stopPropagation()
++                onQueryChange('')
++              }
++            }}
+             variant={rail ? 'model-picker' : 'default'}
+             trailing={
+-              onRefresh && (
+-                <Button
+-                  variant="ghost"
+-                  size="icon-xs"
+-                  aria-label={t('modelRoute.refreshSources', 'Refresh model sources')}
+-                  onClick={onRefresh}
+-                >
+-                  <RefreshCw className={cn('size-3.5', refreshing && 'motion-safe:animate-spin')} />
+-                </Button>
+-              )
++              <>
++                {query && (
++                  <Button
++                    variant="ghost"
++                    size="icon-xs"
++                    aria-label={t('workspace.links.clearSearch', 'Clear search')}
++                    onClick={() => {
++                      onQueryChange('')
++                      searchRef.current?.focus({ preventScroll: true })
++                    }}
++                  >
++                    <X aria-hidden className="size-3.5" />
++                  </Button>
++                )}
++                {onRefresh && (
++                  <Button
++                    variant="ghost"
++                    size="icon-xs"
++                    aria-label={t('modelRoute.refreshSources', 'Refresh model sources')}
++                    onClick={onRefresh}
++                  >
++                    <RefreshCw
++                      className={cn('size-3.5', refreshing && 'motion-safe:animate-spin')}
++                    />
++                  </Button>
++                )}
++              </>
+             }
+           />
+           {notice}
+@@ -97,7 +116,7 @@
+             animateHeight={!rail && !fillHeight}
+             className={cn(
+               rail
+-                ? 'max-h-[min(20rem,56dvh)] min-h-0 overscroll-contain'
++                ? 'max-h-[min(16rem,42dvh)] min-h-0 overscroll-contain'
+                 : fillHeight
+                   ? 'min-h-0 max-h-none flex-1 overflow-hidden [&_[cmdk-list-sizer]]:h-full'
+                   : 'max-h-[min(16rem,42dvh)]'
+@@ -112,7 +131,7 @@
+           </CommandList>
+         </Command>
+         {footer ? (
+-          <div className={cn('shrink-0 border-t border-border bg-popover', rail ? 'p-0' : 'p-2')}>
++          <div className={cn('shrink-0 bg-popover', rail ? 'p-0' : 'border-t border-border p-2')}>
+             {footer}
+           </div>
+         ) : null}
+--- a/src/renderer/src/components/ui/model-picker.module.css
++++ b/src/renderer/src/components/ui/model-picker.module.css
+@@ -1,75 +0,0 @@
+-.surface {
+-  gap: 12px;
+-  padding: 16px;
+-  background: color-mix(in srgb, var(--ai-action-accent) 4%, var(--popover));
+-}
+-
+-.surface > [role='toolbar'] {
+-  border: 1px solid var(--border);
+-  border-radius: 24px;
+-  background: color-mix(in srgb, var(--muted) 65%, transparent);
+-}
+-
+-.surface [cmdk-root],
+-.surface [cmdk-list] {
+-  background: transparent;
+-}
+-
+-.surface [cmdk-root] {
+-  flex: 1;
+-}
+-
+-.surface [cmdk-list] {
+-  max-height: none;
+-}
+-
+-.surface [cmdk-item] span[translate='no'] {
+-  font-size: var(--text-lg);
+-  font-weight: 600;
+-}
+-
+-.surface [cmdk-item] .text-2xs {
+-  font-size: var(--text-sm);
+-}
+-
+-.surface [cmdk-input-wrapper] {
+-  margin: 0 8px 12px;
+-  border: 1px solid var(--border);
+-  border-radius: 999px;
+-  background: var(--muted);
+-}
+-
+-.surface [cmdk-group-items] {
+-  gap: 8px;
+-}
+-
+-.surface [cmdk-group] [cmdk-group-heading] {
+-  padding-block: 8px;
+-  font-family: inherit;
+-  font-size: var(--text-sm);
+-  font-weight: 600;
+-}
+-
+-.surface [cmdk-item] {
+-  border: 1px solid var(--border);
+-  border-radius: 24px;
+-  padding-inline: 16px;
+-  background: var(--popover);
+-}
+-
+-.surface [cmdk-item]:is([aria-current='true'], :hover) {
+-  border-color: color-mix(in srgb, var(--ai-action-accent) 25%, var(--border));
+-  background: color-mix(in srgb, var(--ai-action-accent) 9%, var(--popover));
+-}
+-
+-.surface > div > div:has(> [data-slot='effort-slider']) {
+-  margin: 20px 8px 0;
+-  background: transparent;
+-}
+-
+-@media (max-width: 640px) {
+-  .surface {
+-    gap: 4px;
+-    padding: 8px;
+-  }
+-}
+--- a/src/renderer/src/components/ui/model-picker-thinking.tsx
++++ b/src/renderer/src/components/ui/model-picker-thinking.tsx
+@@ -0,0 +1,86 @@
++import { useId } from 'react'
++import { cn } from '@/lib/class-names'
++import { RadioGroup, RadioGroupItemSlot } from '@/components/ui/radio-group'
++
++type ThinkingLevel = { value: string; label: string; shortLabel?: string }
++
++export function ModelPickerThinking({
++  levels,
++  value,
++  label,
++  disabled,
++  disabledReason,
++  onValueChange
++}: {
++  levels: readonly ThinkingLevel[]
++  value: string | undefined
++  label: string
++  disabled: boolean
++  disabledReason?: string | null
++  onValueChange: (value: string) => void
++}) {
++  const labelId = useId()
++  const reasonId = useId()
++  const active = levels.findIndex((level) => level.value === value)
++  const filled = value === 'none' || value === 'off' ? 0 : active + 1
++  return (
++    <div data-slot="model-picker-thinking" className="flex min-w-0 flex-wrap items-center gap-2">
++      <span className="flex shrink-0 items-center gap-2">
++        <span aria-hidden className="flex h-4 items-end gap-0.5">
++          {(levels.length ? levels : [null, null, null, null]).map((level, index) => (
++            <span
++              key={level?.value ?? index}
++              style={{ height: `${5 + (index * 10) / Math.max(1, (levels.length || 4) - 1)}px` }}
++              className={cn('w-0.75 rounded-full', index < filled ? 'bg-foreground' : 'bg-border')}
++            />
++          ))}
++        </span>
++        <span id={labelId} className="font-mono text-2xs text-muted-foreground">
++          {label}
++        </span>
++      </span>
++      {levels.length > 0 ? (
++        <RadioGroup
++          layout="segmented"
++          aria-labelledby={labelId}
++          aria-describedby={disabled && disabledReason ? reasonId : undefined}
++          value={active === -1 ? '' : value}
++          disabled={disabled}
++          orientation="horizontal"
++          onValueChange={onValueChange}
++          className={cn('min-w-0 flex-[1_1_11rem]', levels.length > 4 && 'basis-full')}
++          style={{ gridTemplateColumns: `repeat(${levels.length}, minmax(0, 1fr))` }}
++        >
++          {active !== -1 && (
++            <span
++              aria-hidden
++              style={{
++                width: `calc((100% - 0.5rem) / ${levels.length})`,
++                transform: `translateX(${active * 100}%)`
++              }}
++              className="pointer-events-none absolute inset-y-1 left-1 rounded-full bg-popover ring-1 ring-border/70 ring-inset transition-transform duration-200 ease-out motion-reduce:transition-none"
++            />
++          )}
++          {levels.map((level) => (
++            <RadioGroupItemSlot key={level.value} value={level.value}>
++              <button
++                type="button"
++                aria-label={level.label}
++                title={level.label}
++                data-effort-level={level.value}
++                className="relative min-w-0 cursor-pointer touch-manipulation rounded-full px-0.5 py-1.5 text-center text-2xs leading-none font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=checked]:text-foreground disabled:cursor-not-allowed sm:px-1.5 pointer-coarse:min-h-11"
++              >
++                <span className="block truncate">{level.shortLabel ?? level.label}</span>
++              </button>
++            </RadioGroupItemSlot>
++          ))}
++        </RadioGroup>
++      ) : null}
++      {disabled && disabledReason ? (
++        <p id={reasonId} className="w-full text-2xs text-muted-foreground">
++          {disabledReason}
++        </p>
++      ) : null}
++    </div>
++  )
++}
+--- a/src/renderer/src/components/ui/command.tsx
++++ b/src/renderer/src/components/ui/command.tsx
+@@ -160,7 +160,7 @@
+     variant: {
+       default: 'border-b border-border',
+       framed: 'rounded-md border border-input',
+-      'model-picker': 'h-12 shrink-0 rounded-full border border-border/70 bg-muted/50 px-4 py-0',
++      'model-picker': 'h-10 shrink-0 bg-muted px-3 py-2',
+       menu: 'h-8 border-b border-black/7 bg-transparent px-2.5 py-0 dark:border-white/10'
+     }
+   },
+--- a/src/renderer/src/components/ui/popover.tsx
++++ b/src/renderer/src/components/ui/popover.tsx
+@@ -27,7 +27,7 @@
+         'overflow-visible rounded-lg bg-foreground p-2.5 text-xs text-background shadow-floating',
+       menu: cn('overflow-hidden backdrop-blur-2xl', MENU_SURFACE_CLASS),
+       'model-picker':
+-        'overflow-hidden rounded-3xl border border-border bg-popover text-popover-foreground shadow-floating',
++        'overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-floating',
+       'source-picker':
+         'overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-floating',
+       readout:
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+@@ -172,7 +172,7 @@
+               }
+               setQuery('')
+             }}
+-            roomy
++            compact
+           />
+         )
+       }
+@@ -186,7 +186,6 @@
+       fillHeight={fillHeight}
+       busy={busy}
+       filter={modelChoiceFilter}
+-      roomyRows={Boolean(brandBrowser)}
+       defaultValue={!brandBrowser && sourceCurrent ? `ccs:${currentValue}` : currentValue}
+       notice={
+         readOnly && readOnlyReason ? (
+@@ -212,24 +211,6 @@
+         busy={busy}
+         className={fillHeight && !brandBrowser ? 'flex h-full min-h-0 flex-col' : undefined}
+       >
+-        {canAddModel ? (
+-          <CommandGroup className="shrink-0">
+-            <CommandItem
+-              value={customModel}
+-              selection="palette"
+-              className={density === 'default' ? 'min-h-11' : 'min-h-9'}
+-              disabled={busy || readOnly}
+-              onSelect={() => onSelect(customModel)}
+-            >
+-              <NativeChatModelIcon model={customModel} />
+-              <NativeChatSessionOptionChoiceBody
+-                label={t('modelRoute.useModelId', 'Use model ID: {{model}}', {
+-                  model: customModel
+-                })}
+-              />
+-            </CommandItem>
+-          </CommandGroup>
+-        ) : null}
+         {listed.length > 0 || needsUpdate.length > 0 ? (
+           <div
+             data-model-section="official"
+@@ -278,6 +259,24 @@
+             </CommandGroup>
+           </div>
+         ) : null}
++        {canAddModel ? (
++          <CommandGroup className="shrink-0">
++            <CommandItem
++              value={customModel}
++              selection="palette"
++              className={density === 'default' ? 'min-h-11' : 'min-h-9'}
++              disabled={busy || readOnly}
++              onSelect={() => onSelect(customModel)}
++            >
++              <NativeChatModelIcon model={customModel} />
++              <NativeChatSessionOptionChoiceBody
++                label={t('modelRoute.useModelId', 'Use model ID: {{model}}', {
++                  model: customModel
++                })}
++              />
++            </CommandItem>
++          </CommandGroup>
++        ) : null}
+       </NativeChatSessionOptionWriteGroup>
+     </ModelPicker>
+   )
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteSidebar.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteSidebar.tsx
+@@ -18,10 +18,12 @@
+   onBrand: (brand: Brand) => void
+   busy: boolean
+   includeAll?: boolean
+-  roomy?: boolean
++  compact?: boolean
+   footer?: React.ReactNode
+ }): React.JSX.Element {
+   const t = useTranslate()
++  const rail = useRef<HTMLDivElement>(null)
++  const buttons = useRef<(HTMLButtonElement | null)[]>([])
+   const fixed = new Set<NativeChatModelBrand>(CORE_MODEL_BRANDS)
+   const brands: Brand[] = MODEL_BRAND_ORDER.filter(
+     (id) => fixed.has(id) || id === 'other' || props.available.has(id) || props.brand === id
+@@ -29,18 +31,60 @@
+   if (props.includeAll) {
+     brands.unshift('all')
+   }
++  useEffect(() => {
++    const frame = requestAnimationFrame(() => {
++      const scroller = rail.current
++      const selected = scroller?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
++      if (!scroller || !selected) {
++        return
++      }
++      const top = selected.offsetTop
++      const bottom = top + selected.offsetHeight
++      if (top < scroller.scrollTop) {
++        scroller.scrollTop = top
++      } else if (bottom > scroller.scrollTop + scroller.clientHeight) {
++        scroller.scrollTop = bottom - scroller.clientHeight
++      }
++    })
++    return () => cancelAnimationFrame(frame)
++  }, [props.brand])
++  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
++    const next =
++      event.key === 'ArrowDown'
++        ? (index + 1) % brands.length
++        : event.key === 'ArrowUp'
++          ? (index + brands.length - 1) % brands.length
++          : event.key === 'Home'
++            ? 0
++            : event.key === 'End'
++              ? brands.length - 1
++              : null
++    if (next !== null) {
++      event.preventDefault()
++      buttons.current[next]?.focus()
++    } else if (event.key === 'ArrowRight') {
++      event.preventDefault()
++      rail.current
++        ?.closest('[data-slot="model-picker"]')
++        ?.querySelector<HTMLInputElement>('[cmdk-input]')
++        ?.focus()
++    }
++  }
+   return (
+     <div
+       className={cn(
+         'relative flex shrink-0 flex-col bg-muted',
+-        props.roomy ? 'w-14 sm:w-20' : 'w-14'
++        props.compact ? 'w-12 sm:w-14 pointer-coarse:w-14' : 'w-14'
+       )}
+       role="toolbar"
+       aria-label={t('modelRoute.brands', 'AI providers')}
+       aria-orientation="vertical"
+     >
+-      <div className="flex min-h-0 flex-1 basis-0 flex-col gap-1.5 overflow-y-auto overflow-x-hidden p-1.5 scrollbar-sleek">
+-        {brands.map((id) => {
++      <div
++        ref={rail}
++        className="flex min-h-0 flex-1 basis-0 flex-col gap-1.5 overflow-y-auto overflow-x-hidden overscroll-contain p-1.5 scrollbar-sleek"
++      >
++        {brands.map((id, index) => {
+           const label = modelBrandName(id, t)
+           return (
+             <Tooltip key={id}>
+@@ -48,13 +92,22 @@
+                 <Button
+                   size="model-brand"
+                   variant="model-brand"
+-                  className="shrink-0"
++                  className={cn(
++                    'shrink-0',
++                    props.compact &&
++                      'size-9 [--icon-control-target:2.25rem] sm:size-11 sm:[--icon-control-target:2.75rem] pointer-coarse:size-11 pointer-coarse:[--icon-control-target:2.75rem]'
++                  )}
++                  ref={(node) => {
++                    buttons.current[index] = node
++                  }}
+                   aria-label={label}
+                   aria-pressed={props.brand === id}
+                   data-model-brand={id}
+                   data-current={props.brand === id || undefined}
+                   disabled={props.busy}
++                  tabIndex={id === props.brand || (props.brand === 'all' && index === 0) ? 0 : -1}
+                   onClick={() => props.onBrand(id)}
++                  onKeyDown={(event) => onKeyDown(event, index)}
+                 >
+                   <NativeChatBrandIcon brand={id} />
+                 </Button>
+@@ -68,3 +121,4 @@
+     </div>
+   )
+ }
++import { useEffect, useRef, type KeyboardEvent } from 'react'
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+@@ -26,7 +26,6 @@
+ import { NativeChatModelSources, type NativeChatSourceBrowse } from './NativeChatModelSources'
+ import { NativeChatModelRoutePicker } from './NativeChatModelRoutePicker'
+ import { NativeChatModelIcon } from './NativeChatModelIcon'
+-import { NativeChatModelPickerHeader } from './NativeChatModelPickerHeader'
+ import { NativeChatReasoningCard } from './NativeChatReasoningCard'
+ import type { NativeChatCcSwitchControl } from './use-native-chat-cc-switch'
+ import { useNativeChatPickerFocusReturn } from '../../../composer/focus/native-chat-picker-focus-return'
+@@ -191,7 +190,7 @@
+   const reasoningCard = (
+     <NativeChatReasoningCard
+       effort={editingCurrentSource ? effort : undefined}
+-      wide={modelList}
++      compact={modelList}
+       options={
+         editingCurrentSource
+           ? shownOptions.filter((option) => option !== effort && (!modelList || option !== speed))
+@@ -360,11 +359,17 @@
+           side="bottom"
+           sideOffset={9}
+           collisionPadding={8}
+-          className={
+-            modelList
+-              ? 'flex h-[min(54rem,calc(100dvh-2rem))] max-h-(--radix-popover-content-available-height) w-[min(74rem,calc(100vw-2rem))] max-w-(--radix-popover-content-available-width) flex-col'
+-              : 'flex max-h-(--radix-popover-content-available-height) w-104.5 max-w-(--radix-popover-content-available-width) flex-col'
+-          }
++          className="flex max-h-(--radix-popover-content-available-height) w-[min(26rem,calc(100vw-1.5rem))] max-w-(--radix-popover-content-available-width) flex-col"
++          onEscapeKeyDown={(event) => {
++            // Radix handles Escape before the input can clear its search.
++            if (
++              event.target instanceof HTMLInputElement &&
++              event.target.matches('[cmdk-input]') &&
++              event.target.value
++            ) {
++              event.preventDefault()
++            }
++          }}
+           onOpenAutoFocus={(event) => {
+             focusNativeChatPicker(event, requestedOptionId)
+             setRequestedOptionId(null)
+@@ -378,10 +383,7 @@
+           }}
+         >
+           {modelList ? (
+-            <>
+-              <NativeChatModelPickerHeader model={currentModel} label={modelLabel} />
+-              <div className="flex min-h-0 flex-1 flex-col">{modelPicker}</div>
+-            </>
++            modelPicker
+           ) : (
+             <NativeChatSessionOptionActionContent
+               model={model}
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelPickerHeader.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelPickerHeader.tsx
+@@ -1,22 +0,0 @@
+-import { ChevronDown } from 'lucide-react'
+-import { NativeChatModelIcon } from './NativeChatModelIcon'
+-
+-export function NativeChatModelPickerHeader({
+-  model,
+-  label
+-}: {
+-  model: string | undefined
+-  label: string
+-}): React.JSX.Element {
+-  return (
+-    <div className="flex shrink-0 justify-center border-b border-border/70 px-3 py-3 sm:px-5 sm:py-4">
+-      <div className="flex h-12 max-w-full items-center gap-3 rounded-full border border-border/80 bg-popover px-4 shadow-xs sm:h-14 sm:px-6">
+-        <NativeChatModelIcon model={model} size={22} />
+-        <span className="truncate text-sm font-semibold sm:text-base" translate="no">
+-          {label}
+-        </span>
+-        <ChevronDown aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+-      </div>
+-    </div>
+-  )
+-}
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx
+@@ -1,5 +1,6 @@
+ import { useTranslate } from '@/i18n/use-translate'
+ import { EffortSlider } from '@/components/ui/effort-slider'
++import { ModelPickerThinking } from '@/components/ui/model-picker-thinking'
+ import { cn } from '@/lib/class-names'
+ import type {
+   SessionOptionDescriptor,
+@@ -18,7 +19,7 @@
+   effort?: SessionOptionDescriptor
+   options: readonly SessionOptionDescriptor[]
+   pendingIds: ReadonlySet<string>
+-  wide?: boolean
++  compact?: boolean
+   disabled?: boolean
+   disabledReason?: string | null
+   error?: string | null
+@@ -41,48 +42,52 @@
+     (choices.length < 2
+       ? t('modelRoute.noEffort', 'This provider has no adjustable reasoning level')
+       : undefined)
++  const levels = choices.map((choice) => ({
++    value: choice.value,
++    label: nativeChatSessionChoiceLabel(choice, say, 'effort'),
++    shortLabel:
++      !props.compact && choice.value === 'default'
++        ? t('modelRoute.recommendedEffort', 'Recommended')
++        : choices.length > 5
++          ? nativeChatSessionChoiceShortLabel(choice, say, 'effort')
++          : undefined
++  }))
++  const onValueChange = (value: string) => {
++    if (effort) {
++      props.onSet(effort, value)
++    }
++  }
+   return (
+-    <div
+-      className={cn(
+-        'w-full min-w-0',
+-        props.wide && 'border-t border-border px-3 py-3 sm:px-4 md:px-5 md:py-4'
+-      )}
+-    >
++    <div className={cn('w-full min-w-0', props.compact && 'px-3 py-2')}>
+       <div className="space-y-2 px-1">
+         <div data-option-id="effort">
+-          <EffortSlider
+-            key={JSON.stringify(choices.map((choice) => choice.value))}
+-            levels={choices.map((choice) => ({
+-              value: choice.value,
+-              label: nativeChatSessionChoiceLabel(choice, say, 'effort'),
+-              shortLabel:
+-                choice.value === 'default'
+-                  ? t('modelRoute.recommendedEffort', 'Recommended')
+-                  : choices.length > 5
+-                    ? nativeChatSessionChoiceShortLabel(choice, say, 'effort')
+-                    : undefined
+-            }))}
+-            value={current}
+-            disabled={disabled}
+-            disabledReason={disabledReason}
+-            label={
+-              props.wide
+-                ? t('modelRoute.effortLabel', 'Effort')
+-                : t('components.native-chat.composer.thinking', 'Thinking')
+-            }
+-            layout={props.wide ? 'wide' : 'card'}
+-            copy={{
+-              faster: t('modelRoute.effortFaster', 'Faster'),
+-              smarter: t('modelRoute.effortSmarter', 'Smarter'),
+-              help: t('modelRoute.effortHelp', 'About thinking levels'),
+-              note: t('modelRoute.effortHelpNote', 'Higher thinking levels can take longer.')
+-            }}
+-            onValueChange={(value) => {
+-              if (effort) {
+-                props.onSet(effort, value)
+-              }
+-            }}
+-          />
++          {props.compact ? (
++            <ModelPickerThinking
++              levels={levels}
++              value={current}
++              label={t('components.native-chat.composer.thinking', 'Thinking')}
++              disabled={disabled}
++              disabledReason={disabledReason}
++              onValueChange={onValueChange}
++            />
++          ) : (
++            <EffortSlider
++              key={JSON.stringify(choices.map((choice) => choice.value))}
++              levels={levels}
++              value={current}
++              disabled={disabled}
++              disabledReason={disabledReason}
++              label={t('components.native-chat.composer.thinking', 'Thinking')}
++              layout="card"
++              copy={{
++                faster: t('modelRoute.effortFaster', 'Faster'),
++                smarter: t('modelRoute.effortSmarter', 'Smarter'),
++                help: t('modelRoute.effortHelp', 'About thinking levels'),
++                note: t('modelRoute.effortHelpNote', 'Higher thinking levels can take longer.')
++              }}
++              onValueChange={onValueChange}
++            />
++          )}
+         </div>
+         {props.error ? (
+           <p role="alert" className="text-xs text-destructive">
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelReference.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelReference.fixture.tsx
+@@ -53,7 +53,17 @@
+   startChat: async () => {}
+ }
+ 
+-function ModelReferenceFixture({ height = '389px' }: { height?: string }): React.JSX.Element {
++function ModelReferenceFixture({
++  height = '389px',
++  pending = false,
++  noEffort = false,
++  manyModels = false
++}: {
++  height?: string
++  pending?: boolean
++  noEffort?: boolean
++  manyModels?: boolean
++}): React.JSX.Element {
+   const [model, setModel] = useState('grok-4.6')
+   const [effort, setEffort] = useState('max')
+   const modelOption: SessionOptionDescriptor = {
+@@ -63,7 +73,19 @@
+     transport: 'agent-session',
+     settable: true,
+     valueSource: 'applied',
+-    kind: { type: 'select', currentValue: model, choices: models }
++    kind: {
++      type: 'select',
++      currentValue: model,
++      choices: manyModels
++        ? [
++            ...models,
++            ...Array.from({ length: 40 }, (_, index) => ({
++              value: `gpt-fixture-${index}`,
++              label: `Fixture model ${index}`
++            }))
++          ]
++        : models
++    }
+   }
+   const effortOption: SessionOptionDescriptor = {
+     id: 'effort',
+@@ -79,10 +101,10 @@
+     <div className="native-chat-appearance relative" style={{ height }}>
+       <div className="absolute top-3 left-1/2 flex max-w-full -translate-x-1/2 items-center [&>button:first-child]:hidden sm:left-[calc(50%_-_20.5px)]">
+         <NativeChatSessionOptionPopover
+-          ccSwitch={nativeOnly}
++          ccSwitch={{ ...nativeOnly, busy: pending }}
+           onPickModel={async (value) => setModel(value)}
+           model={modelOption}
+-          options={[modelOption, effortOption]}
++          options={noEffort ? [modelOption] : [modelOption, effortOption]}
+           isWorking={false}
+           pendingIds={new Set()}
+           request={null}
+@@ -125,3 +147,18 @@
+ })
+ 
+ export const narrow = defineFixture({ ...reference, width: 320 })
++
++export const pending = defineFixture({
++  ...reference,
++  render: () => <ModelReferenceFixture pending />
++})
++
++export const noEffort = defineFixture({
++  ...reference,
++  render: () => <ModelReferenceFixture noEffort />
++})
++
++export const manyModels = defineFixture({
++  ...reference,
++  render: () => <ModelReferenceFixture manyModels />
++})
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -3,6 +3,14 @@
+ <a id="r97"></a>
+ 
+ ## R97　保留 Tavro 桌面基线，迁入指定工具能力
++
++<a id="r97-model-picker-component-20261201"></a>
++
++### 2026-12-01 接入用户提供的紧凑模型选择器
++
++用户提供 React ModelPicker 源码，并明确要求替换普通聊天和 Code 中的现有模型菜单。菜单采用紧凑品牌栏、跨品牌搜索、模型说明和能力图标，底部以文字分段选择实际可用的思考等级；移除上一版整窗尺寸、重复型号标题及宽滑杆样式。
++
++沿用当前 shadcn 组件目录、主题变量、真实模型目录、来源路由、保存与忙碌保护。演示型号仅用于组件验证，不作为运行目录。键盘可浏览品牌、搜索选择模型和调整思考等级，搜索有内容时 Escape 先清空，空搜索时关闭弹层。交付与限制见[报告](reports/2026-12-01-model-picker-component.md)。
+ 
+ <a id="r97-tavro-internal-identity-20261130"></a>
+ 
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,4 +1,12 @@
+ # 源码来源登记
++
++## 2026-12-01 用户提供的紧凑 ModelPicker 组件
++
++用户在本聊天提供完整 React 源码，并确认用于普通聊天与 Code 的现有菜单。原始素材保存为[用户组件](reports/assets/2026-12-01-model-picker-component/user-component.txt)，本轮授权范围为组件集成；素材未附新的独立许可证，不将其声明为第三方 MIT 包。
++
++先检索本机现有 ModelPicker、OpenMausBot 实现和仓内已登记的 11 月 29 日组件来源；GitHub shadcn 与 Radix 文档检索未返回可用内容，没有据此导入远端源码。集成复用仓内 ModelPicker、Command、Popover、RadioGroup、品牌 SVG、模型目录及会话保存；依赖 clsx、radix-ui、lucide-react、tailwind-merge 已在现有清单和锁文件中，无新增依赖。删除旧宽菜单 CSS 与只用于重复型号标题的组件。
++
++原始素材中的布局及分段指示器适配为当前主题 token、中文翻译和 Radix 键盘行为；演示模型仅留在 dev-only fixture。组件路径沿用 `src/renderer/src/components/ui/`，不新建根目录第二份 `components/ui`。[本轮报告](reports/2026-12-01-model-picker-component.md)
+ 
+ ## 2026-11-30 模型菜单宽屏参考图
+ 
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -1,4 +1,16 @@
+ # OT　Orca 原生桌面与指定能力迁入
++
++<a id="model-picker-component-20261201"></a>
++
++## 2026-12-01 紧凑 React 模型选择器集成
++
++对应 [R97 用户组件接入](../requirements.md#r97-model-picker-component-20261201)。普通聊天及 Code 共用的 ModelPicker 改为宽 26rem 的紧凑菜单；复用 Command 搜索、Popover、品牌图标与真实目录，底部用 RadioGroup 分段呈现实际思考选项。旧宽屏 CSS 和重复型号标题已删除，原保存、来源与 Fast 控制继续由同一会话路径处理。
++
++无头浏览器合成夹具已通过 17 组交互和布局验证，覆盖浅深色、320/375/414/768/1440 宽度、300px 高度长目录滚动、模型选择、跨品牌搜索、清空、Escape、方向键、档位、重开、忙碌及不支持状态。桌面菜单实测 416px，320px 视口菜单 296px。发现并修复搜索自定义项优先于真实匹配项、Radix Escape 抢先关闭的问题。首轮截图服务因沙箱回环监听 EPERM 失败，获得执行许可后改用已有 Chrome 的独立无头进程；每轮在 finally 中关闭浏览器与 Vite。
++
++本轮是共享生产组件的渲染和回调验收，不是完整 Electron、真实模型请求或安装包验收；没有替换正式安装。完整命令、检查结果和截图见[交付报告](../reports/2026-12-01-model-picker-component.md)、[交互回执](../reports/assets/2026-12-01-model-picker-component/verification.json)及[增量门禁](../reports/assets/2026-12-01-model-picker-component/scoped-gate-result.json)。
++
++最终增量门禁 31 项中 22 项通过，9 项失败来自更新器主进程类型、迁移规则基线及其他页面本地化/React compiler。新增 RadioGroup segmented 变体后，本轮改动代码质量、设计系统、格式、lint 和导入边界通过；独立前端类型检查通过。最终 Electron Vite 资源构建 22.336 秒成功，preload 检查通过，renderer 启动图为 443 chunks。测试与构建未改真实 Git 索引，原哈希保持 `a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`。[前端类型](../reports/assets/2026-12-01-model-picker-component/verification/renderer-types.result.json) · [最终构建](../reports/assets/2026-12-01-model-picker-component/verification/production-build.result.json)
+ 
+ <a id="background-update-waits-for-work-20261130"></a>
+ 
+--- a/src/renderer/src/components/ui/radio-group.tsx
++++ b/src/renderer/src/components/ui/radio-group.tsx
+@@ -12,7 +12,9 @@
+       // Why: an auto column widens to a row's nowrap text; grid-cols-1 lets rows truncate.
+       rows: 'grid grid-cols-1 gap-0.5',
+       cards: 'grid gap-3 md:grid-cols-2',
+-      inline: 'flex flex-wrap items-center gap-2.5'
++      inline: 'flex flex-wrap items-center gap-2.5',
++      segmented:
++        'relative grid gap-0 rounded-full bg-muted/60 p-1 ring-1 ring-border/60 ring-inset data-disabled:opacity-50'
+     }
+   },
+   defaultVariants: { layout: 'default' }
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -278,7 +278,6 @@
+     "browseOtherSources": "Browse other configured APIs",
+     "effortFaster": "Faster",
+     "effortSmarter": "Smarter",
+-    "effortLabel": "Effort",
+     "recommendedEffort": "Recommended",
+     "effortHelp": "About thinking levels",
+     "effortHelpNote": "Higher thinking levels can take longer.",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -278,7 +278,6 @@
+     "browseOtherSources": "在其他已配置的 API 中查找",
+     "effortFaster": "更快",
+     "effortSmarter": "更深入",
+-    "effortLabel": "思考等级",
+     "recommendedEffort": "推荐",
+     "effortHelp": "关于思考等级",
+     "effortHelpNote": "较高的思考等级会给模型更多推理时间。",

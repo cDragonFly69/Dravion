@@ -1,0 +1,259 @@
+import {
+  Agent as HttpAgent,
+  request as httpRequest,
+  type IncomingMessage,
+  type ServerResponse
+} from 'node:http'
+import { Socket } from 'node:net'
+import type { Duplex } from 'node:stream'
+import type { NetworkSource } from '../../../shared/network/managed-network'
+import type { TrackedNetworkEntry } from './network-monitor'
+import { targetAuthority } from './network-transport'
+
+export type ManagedConnection = {
+  entry: TrackedNetworkEntry
+  client: Duplex
+  upstream?: Duplex
+  abort: AbortController
+  countBytes?: () => void
+  detach?: () => void
+}
+
+export type NetworkForwarding = {
+  begin: (
+    source: NetworkSource,
+    host: string,
+    port: number,
+    protocol: string,
+    client: Duplex
+  ) => ManagedConnection
+  connect: (connection: ManagedConnection) => Promise<Duplex>
+  finish: (connection: ManagedConnection, error?: unknown) => void
+}
+
+const HOP_HEADERS = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade'
+])
+
+export async function tunnelManagedConnection(
+  owner: NetworkForwarding,
+  source: NetworkSource,
+  request: IncomingMessage,
+  client: Duplex,
+  head: Buffer
+) {
+  let active: ManagedConnection | undefined
+  try {
+    const target = /^(\[[a-fA-F0-9:.]+\]|[^:\s\\/@?#]+):(\d+)$/.exec(request.url ?? '')
+    if (!target) {
+      throw new Error('Invalid connection target.')
+    }
+    active = owner.begin(source, target[1]!, Number(target[2]), 'CONNECT', client)
+    if (active.entry.route === 'blocked') {
+      client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      owner.finish(active)
+      return
+    }
+    const connection = active,
+      upstream = await owner.connect(connection),
+      entry = connection.entry
+    const finish = (error?: unknown) => {
+      owner.finish(connection, error)
+      client.destroy()
+      upstream.destroy()
+    }
+    client.once('error', finish)
+    upstream.once('error', finish)
+    client.once('close', () => finish())
+    upstream.once('close', () => finish())
+    client.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+    if (head.length) {
+      entry.bytesSent += head.length
+      upstream.write(head)
+    }
+    client.on('data', (chunk) => {
+      entry.bytesSent += chunk.length
+    })
+    upstream.on('data', (chunk) => {
+      entry.bytesReceived += chunk.length
+    })
+    client.pipe(upstream)
+    upstream.pipe(client)
+  } catch (error) {
+    if (active) {
+      owner.finish(active, error)
+      active.upstream?.destroy()
+    }
+    if (!client.destroyed) {
+      client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n')
+    }
+  }
+}
+
+export async function forwardManagedHttp(
+  owner: NetworkForwarding,
+  source: NetworkSource,
+  request: IncomingMessage,
+  response: ServerResponse
+) {
+  let active: ManagedConnection | undefined
+  try {
+    const target = new URL(request.url ?? '')
+    if (target.protocol !== 'http:' || target.username || target.password) {
+      throw new Error('Invalid HTTP target.')
+    }
+    active = owner.begin(source, target.hostname, Number(target.port || 80), 'HTTP', request.socket)
+    if (active.entry.route === 'blocked') {
+      response.writeHead(403).end()
+      owner.finish(active)
+      return
+    }
+    const connection = active,
+      upstream = await owner.connect(connection),
+      entry = connection.entry
+    const remove = new Set([
+      ...HOP_HEADERS,
+      ...(request.headers.connection ?? '')
+        .toLowerCase()
+        .split(',')
+        .map((name) => name.trim())
+    ])
+    const headers = Object.fromEntries(
+      Object.entries(request.headers).filter(([name]) => !remove.has(name))
+    )
+    headers.host = targetAuthority(entry.host, Number(entry.port))
+    headers.connection = 'close'
+    if (!(upstream instanceof Socket)) {
+      throw new Error('Managed HTTP forwarding requires a network socket.')
+    }
+    const wire = upstream,
+      sentAtStart = wire.bytesWritten,
+      receivedAtStart = wire.bytesRead
+    connection.countBytes = () => {
+      entry.bytesSent = wire.bytesWritten - sentAtStart
+      entry.bytesReceived = wire.bytesRead - receivedAtStart
+    }
+    // An explicit Agent owns this already-routed socket. agent:false would create a new direct socket.
+    const agent = new HttpAgent({ keepAlive: false })
+    agent.createConnection = () => wire
+    const outgoing = httpRequest({
+      method: request.method,
+      hostname: entry.host,
+      port: Number(entry.port),
+      path: target.pathname + target.search,
+      headers,
+      agent
+    })
+    const finish = (error?: unknown) => {
+      owner.finish(connection, error)
+      outgoing.destroy()
+      agent.destroy()
+      upstream.destroy()
+    }
+    outgoing.once('response', (answer) => {
+      const reply = Object.fromEntries(
+        Object.entries(answer.headers).filter(([name]) => !HOP_HEADERS.has(name))
+      )
+      response.writeHead(answer.statusCode ?? 502, reply)
+      answer.once('error', (error) => {
+        finish(error)
+        response.destroy()
+      })
+      answer.pipe(response)
+    })
+    outgoing.once('error', (error) => {
+      finish(error)
+      if (!response.headersSent) {
+        response.writeHead(502).end()
+      } else {
+        response.destroy()
+      }
+    })
+    response.once('finish', () => finish())
+    response.once('close', () => finish())
+    request.once('aborted', () => finish())
+    request.pipe(outgoing)
+  } catch (error) {
+    if (active) {
+      owner.finish(active, error)
+      active.upstream?.destroy()
+    }
+    if (!response.headersSent) {
+      response.writeHead(502).end()
+    } else {
+      response.destroy()
+    }
+  }
+}
+
+export async function upgradeManagedWebSocket(
+  owner: NetworkForwarding,
+  source: NetworkSource,
+  request: IncomingMessage,
+  client: Duplex,
+  head: Buffer
+) {
+  let active: ManagedConnection | undefined
+  try {
+    const target = new URL(request.url ?? '')
+    if (!['http:', 'ws:'].includes(target.protocol) || target.username || target.password) {
+      throw new Error('Invalid WebSocket target.')
+    }
+    active = owner.begin(source, target.hostname, Number(target.port || 80), 'WebSocket', client)
+    if (active.entry.route === 'blocked') {
+      client.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+      owner.finish(active)
+      return
+    }
+    const connection = active,
+      upstream = await owner.connect(connection),
+      entry = connection.entry
+    const finish = (error?: unknown) => {
+      owner.finish(connection, error)
+      client.destroy()
+      upstream.destroy()
+    }
+    client.once('error', finish)
+    upstream.once('error', finish)
+    client.once('close', () => finish())
+    upstream.once('close', () => finish())
+    const headers = Object.entries(request.headers)
+      .filter(([name]) => !['proxy-authorization', 'proxy-connection', 'host'].includes(name))
+      .flatMap(([name, value]) =>
+        (Array.isArray(value) ? value : [value]).map((item) => `${name}: ${item ?? ''}`)
+      )
+    headers.push(`host: ${targetAuthority(entry.host, Number(entry.port))}`)
+    const prefix = Buffer.from(
+      `${request.method} ${target.pathname}${target.search} HTTP/1.1\r\n${headers.join('\r\n')}\r\n\r\n`
+    )
+    entry.bytesSent += prefix.length + head.length
+    upstream.write(prefix)
+    if (head.length) {
+      upstream.write(head)
+    }
+    client.on('data', (chunk) => {
+      entry.bytesSent += chunk.length
+    })
+    upstream.on('data', (chunk) => {
+      entry.bytesReceived += chunk.length
+    })
+    client.pipe(upstream)
+    upstream.pipe(client)
+  } catch (error) {
+    if (active) {
+      owner.finish(active, error)
+      active.upstream?.destroy()
+    }
+    if (!client.destroyed) {
+      client.end('HTTP/1.1 502 Bad Gateway\r\n\r\n')
+    }
+  }
+}

@@ -1,0 +1,336 @@
+diff --git a/src/main/persistence/loading-store/terminal-bindings/pty-binding-persistence.ts b/src/main/persistence/loading-store/terminal-bindings/pty-binding-persistence.ts
+--- a/src/main/persistence/loading-store/terminal-bindings/pty-binding-persistence.ts
++++ b/src/main/persistence/loading-store/terminal-bindings/pty-binding-persistence.ts
+@@ -3,7 +3,7 @@ import { parseExecutionHostId } from '../../../../shared/execution-host/executio
+ import { makePaneKey } from '../../../../shared/workspace-layout/stable-pane-id'
+ import type { WorkspaceSessionState } from '../../../../shared/workspace-session/workspace-session-state-types'
+ import { rollbackWorkspaceSessionAfterFailedAsyncWrite } from '../../restoring-sessions/workspace-session-write-rollback'
+-import { clearReplacedPaneBinding } from './replaced-pane-binding'
++import { clearReplacedPaneBinding, replacedPaneBindingState } from './replaced-pane-binding'
+ 
+ import type { PtyBindingSourceExpectation } from '../store'
+ 
+@@ -115,24 +115,18 @@ export class PtyBindingPersistenceOperations {
+     }
+     return runtime.runDurableMutation(() => {
+       const session = sessions.getWorkspaceSession(resolved)
+-      const currentId =
+-        session.terminalLayoutsByTabId[binding.tabId]?.ptyIdsByLeafId?.[binding.leafId]
+-      if (!currentId) {
++      const state = replacedPaneBindingState(session, binding)
++      if (state === 'unbound') {
+         return { value: true, persist: 'if-dirty', writtenHostIds: [] }
+       }
+-      if (currentId !== binding.ptyId) {
+-        return { value: false, persist: false, writtenHostIds: [] }
+-      }
+       if (
+-        fence &&
+-        session.terminalPtyIncarnationsByPaneKey?.[makePaneKey(binding.tabId, binding.leafId)] !==
+-          fence.incarnationId
++        state === 'taken' ||
++        (fence &&
++          session.terminalPtyIncarnationsByPaneKey?.[makePaneKey(binding.tabId, binding.leafId)] !==
++            fence.incarnationId)
+       ) {
+         return { value: false, persist: false, writtenHostIds: [] }
+       }
+-      if (!session.tabsByWorktree[binding.worktreeId]?.some((tab) => tab.id === binding.tabId)) {
+-        return { value: false, persist: false, writtenHostIds: [] }
+-      }
+       const retired = clearReplacedPaneBinding(session, { ...binding, parentTabId: binding.tabId })
+       // Publish directly: renderer snapshot repair would revive the retired binding.
+       publish(retired)
+diff --git a/src/main/persistence/loading-store/terminal-bindings/replaced-pane-binding.ts b/src/main/persistence/loading-store/terminal-bindings/replaced-pane-binding.ts
+--- a/src/main/persistence/loading-store/terminal-bindings/replaced-pane-binding.ts
++++ b/src/main/persistence/loading-store/terminal-bindings/replaced-pane-binding.ts
+@@ -1,6 +1,21 @@
+ import type { WorkspaceSessionState } from '../../../../shared/workspace-session/workspace-session-state-types'
+ import type { RetiredTerminalSurface } from '../../../runtime/terminal/surface/mobile-session-terminal-retirement'
+ 
++/** `taken`: the saved leaf names another terminal, or the session lacks its tab, so retirement refuses. */
++export function replacedPaneBindingState(
++  session: WorkspaceSessionState,
++  binding: { worktreeId: string; tabId: string; leafId: string; ptyId: string }
++): 'unbound' | 'own' | 'taken' {
++  const bound = session.terminalLayoutsByTabId?.[binding.tabId]?.ptyIdsByLeafId?.[binding.leafId]
++  if (!bound) {
++    return 'unbound'
++  }
++  return bound === binding.ptyId &&
++    session.tabsByWorktree?.[binding.worktreeId]?.some((tab) => tab.id === binding.tabId)
++    ? 'own'
++    : 'taken'
++}
++
+ /** Caller proves old ownership; restart removes the binding while retaining the pane. */
+ export function clearReplacedPaneBinding(
+   session: WorkspaceSessionState,
+diff --git a/src/main/runtime/construction/test-context/runtime-durable-store-fixture.ts b/src/main/runtime/construction/test-context/runtime-durable-store-fixture.ts
+--- a/src/main/runtime/construction/test-context/runtime-durable-store-fixture.ts
++++ b/src/main/runtime/construction/test-context/runtime-durable-store-fixture.ts
+@@ -12,7 +12,10 @@ import type {
+   LayoutRefusalCode
+ } from '../../../../shared/workspace-layout/workspace-layout-command-types'
+ import type { WorkspaceSessionState } from '../../../../shared/workspace-session/workspace-session-state-types'
+-import { clearReplacedPaneBinding } from '../../../persistence/loading-store/terminal-bindings/replaced-pane-binding'
++import {
++  clearReplacedPaneBinding,
++  replacedPaneBindingState
++} from '../../../persistence/loading-store/terminal-bindings/replaced-pane-binding'
+ 
+ /** Keep runtime fakes on the same reserved, durable-before-ack contract as Store. */
+ export function withDurableRuntimeStore<
+@@ -63,17 +66,18 @@ export function withDurableRuntimeStore<
+       return durable.runDurableMutation(() => {
+         const resolved = resolveHostId(hostId)
+         const session = sessions.getWorkspaceSession?.(resolved)
+-        const bound =
+-          session?.terminalLayoutsByTabId?.[binding.tabId]?.ptyIdsByLeafId?.[binding.leafId]
+-        if (!session || !bound) {
++        if (!session) {
++          return { value: true, persist: 'if-dirty' }
++        }
++        const state = replacedPaneBindingState(session, binding)
++        if (state === 'unbound') {
+           return { value: true, persist: 'if-dirty' }
+         }
+         if (
+-          bound !== binding.ptyId ||
++          state === 'taken' ||
+           (fence &&
+             session.terminalPtyIncarnationsByPaneKey?.[`${binding.tabId}:${binding.leafId}`] !==
+-              fence.incarnationId) ||
+-          !session.tabsByWorktree?.[binding.worktreeId]?.some((tab) => tab.id === binding.tabId)
++              fence.incarnationId)
+         ) {
+           return { value: false, persist: false }
+         }
+diff --git a/src/main/runtime/session-lifecycle/projection/claude-running-pane-account-move.ts b/src/main/runtime/session-lifecycle/projection/claude-running-pane-account-move.ts
+--- a/src/main/runtime/session-lifecycle/projection/claude-running-pane-account-move.ts
++++ b/src/main/runtime/session-lifecycle/projection/claude-running-pane-account-move.ts
+@@ -151,7 +151,8 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
+         !folder ||
+         (handle !== undefined && this.claudeAgentTeams.holdsHandle(handle)) ||
+         (holders.get(pane.session.id) ?? 0) > 1 ||
+-        !this.terminalViewSubscribers.everyRemoteViewFollowsHostRespawn(pane.pty.ptyId)
++        // A restart would refuse it: counted here, so the switch's toast says it stayed behind.
++        this.restartRefusalBeforeStop(pane.pty) !== null
+       ) {
+         notMoved += 1
+         continue
+diff --git a/src/main/runtime/session-lifecycle/projection/restart-agent-pane-in-place.test.ts b/src/main/runtime/session-lifecycle/projection/restart-agent-pane-in-place.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/main/runtime/session-lifecycle/projection/restart-agent-pane-in-place.test.ts
+@@ -0,0 +1,139 @@
++import { mkdtempSync, rmSync } from 'node:fs'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { afterEach, expect, it, vi } from 'vitest'
++import { OrcaRuntimeService } from '../../orca-runtime'
++import { RuntimeAccountController } from '../../agent-session/environment/runtime-account-controller'
++import { getDefaultWorkspaceSession } from '../../../../shared/orca-profiles/constants'
++import type { TerminalTab } from '../../../../shared/workspace-layout/terminal-tab-types'
++import type { WorkspaceSessionState } from '../../../../shared/workspace-session/workspace-session-state-types'
++import type { AgentProviderSessionMetadata } from '../../../../shared/agent-session/lifecycle/agent-session-resume'
++import {
++  partialRuntimeStore,
++  storeFolderWorkspace
++} from '../../construction/test-context/runtime-store-partial-fixture'
++import { withDurableRuntimeStore } from '../../construction/test-context/runtime-durable-store-fixture'
++
++const WORKSPACE = 'folder:ws'
++const TAB = 'tab-1'
++const LEAF = '11111111-1111-4111-8111-111111111111'
++const RUNNING = 'pty-relaunched'
++const BEFORE = 'pty-before-relaunch'
++const savedTab: TerminalTab = {
++  id: TAB,
++  ptyId: BEFORE,
++  worktreeId: WORKSPACE,
++  title: 'Terminal',
++  customTitle: null,
++  color: null,
++  sortOrder: 0,
++  createdAt: 1
++}
++
++let folder: string
++afterEach(() => {
++  vi.restoreAllMocks()
++  rmSync(folder, { recursive: true, force: true })
++})
++
++const providerSession: AgentProviderSessionMetadata = {
++  key: 'session_id',
++  id: 'conversation',
++  transcriptPath: '/home/user/.claude/projects/ws/conversation.jsonl'
++}
++
++function runtimeWithSavedLayout(savedPtyId: string, savedTabs: TerminalTab[]) {
++  folder = mkdtempSync(join(tmpdir(), 'orca-restart-in-place-'))
++  const session: WorkspaceSessionState = {
++    ...getDefaultWorkspaceSession(),
++    tabsByWorktree: { [WORKSPACE]: savedTabs },
++    terminalLayoutsByTabId: {
++      [TAB]: {
++        root: { type: 'leaf', leafId: LEAF },
++        activeLeafId: LEAF,
++        expandedLeafId: null,
++        ptyIdsByLeafId: { [LEAF]: savedPtyId }
++      }
++    },
++    sleepingAgentSessionsByPaneKey: {
++      [`${TAB}:${LEAF}`]: {
++        paneKey: `${TAB}:${LEAF}`,
++        tabId: TAB,
++        worktreeId: WORKSPACE,
++        agent: 'claude',
++        providerSession,
++        prompt: '',
++        state: 'working',
++        capturedAt: 1,
++        updatedAt: 1
++      }
++    }
++  }
++  const workspace = storeFolderWorkspace({
++    id: 'ws',
++    projectGroupId: 'group',
++    folderPath: folder
++  })
++  const store = withDurableRuntimeStore(
++    partialRuntimeStore({
++      getFolderWorkspaces: () => [workspace],
++      getFolderWorkspace: () => workspace,
++      getWorkspaceSession: () => session
++    })
++  )
++  const runtime = new OrcaRuntimeService(store)
++  const stopped: string[] = []
++  runtime.setPtyController({
++    write: () => true,
++    kill: () => true,
++    stopAndWait: async (ptyId: string) => {
++      stopped.push(ptyId)
++      return true
++    },
++    getForegroundProcess: async () => 'claude'
++  })
++  runtime.registerPty(RUNNING, WORKSPACE, null, { tabId: TAB, leafId: LEAF })
++  return { runtime, stopped }
++}
++
++const savedLayoutsThatRefuse = [
++  ['gives its pane to another terminal', BEFORE, [savedTab]],
++  ['no longer has its tab', RUNNING, []]
++] satisfies [string, string, TerminalTab[]][]
++
++it.each(savedLayoutsThatRefuse)(
++  'keeps the agent terminal running when the saved layout %s',
++  async (_case, savedPtyId, savedTabs) => {
++    const { runtime, stopped } = runtimeWithSavedLayout(savedPtyId, savedTabs)
++
++    const result = await runtime.restartAgentPaneInPlace(RUNNING, {
++      agent: 'claude',
++      providerSession
++    })
++
++    expect({ result, stopped }).toEqual({
++      result: { ok: false, reason: 'saved_layout_differs' },
++      stopped: []
++    })
++  }
++)
++
++it.each(savedLayoutsThatRefuse)(
++  'reports the Claude terminal as not moved by a switch when the saved layout %s',
++  async (_case, savedPtyId, savedTabs) => {
++    const { runtime } = runtimeWithSavedLayout(savedPtyId, savedTabs)
++    const accounts = { accounts: [], activeAccountId: 'next' }
++    vi.spyOn(RuntimeAccountController.prototype, 'getClaudeAccountsSnapshot').mockReturnValue(
++      accounts
++    )
++
++    const summary = await runtime.moveRunningClaudePanes({
++      target: { runtime: 'host' },
++      before: { state: accounts, accountId: null },
++      after: { state: accounts, accountId: 'next' },
++      runningSessions: 'restart'
++    })
++
++    expect(summary).toEqual({ restarting: 0, notMoved: 1 })
++  }
++)
+diff --git a/src/main/runtime/session-lifecycle/projection/restart-agent-pane-in-place.ts b/src/main/runtime/session-lifecycle/projection/restart-agent-pane-in-place.ts
+--- a/src/main/runtime/session-lifecycle/projection/restart-agent-pane-in-place.ts
++++ b/src/main/runtime/session-lifecycle/projection/restart-agent-pane-in-place.ts
+@@ -2,10 +2,13 @@ import { OrcaRuntimeWithResumeAgentSessionInWorkspace } from './resume-agent-ses
+ import { retireReplacedPaneBinding } from '../../../ipc/pty/pane/pane-owner-replacement'
+ import { makePaneKey, parsePaneKey } from '../../../../shared/workspace-layout/stable-pane-id'
+ import { isRemoteRuntimePtyId } from '../../../../shared/remote-runtime/remote-runtime-pty-id'
++import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
++import { replacedPaneBindingState } from '../../../persistence/loading-store/terminal-bindings/replaced-pane-binding'
+ import type { TuiAgent } from '../../../../shared/agent-launch/catalog/tui-agent'
+ import type { WorktreeSleepResumeRecorder } from '../../terminal/stop/worktree-sleep-resume-records'
+ import type { AgentProviderSessionMetadata } from '../../../../shared/agent-session/lifecycle/agent-session-resume'
+ import type { AgentSessionResumeClaim } from './agent-session-resume-claims'
++import type { RuntimePtyWorktreeRecord } from '../../terminal/records/runtime-terminal-state-records'
+ 
+ export type AgentPaneRestartRefusal =
+   /** Not a live terminal of this host's own (an SSH relay or another server's pane). */
+@@ -14,6 +17,9 @@ export type AgentPaneRestartRefusal =
+   | 'viewer_cannot_follow'
+   | 'no_resume_command'
+   | 'busy'
++  /** The saved layout gives the pane to another terminal or lacks its tab: the binding retire after
++   *  the stop would refuse, leaving no replacement. */
++  | 'saved_layout_differs'
+   /** The stop was sent but its exit unconfirmed: the terminal may still end, with no replacement. */
+   | 'stop_failed'
+   /** Stopped, but no new terminal took the pane: it is left as a slept pane, so its next view
+@@ -124,8 +130,9 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
+       ) {
+         return refuse('not_local')
+       }
+-      if (!this.terminalViewSubscribers.everyRemoteViewFollowsHostRespawn(ptyId)) {
+-        return refuse('viewer_cannot_follow')
++      const refusalBeforeStop = this.restartRefusalBeforeStop(current)
++      if (refusalBeforeStop) {
++        return refuse(refusalBeforeStop)
+       }
+       let stopped = false
+       // Left as a slept pane is: its next view starts it afresh and resumes the conversation.
+@@ -217,6 +224,31 @@ export abstract class OrcaRuntimeWithRestartAgentPaneInPlace extends OrcaRuntime
+     }
+   }
+ 
++  /** What a restart refuses last, with no await before its stop: a viewer an older Orca would
++   *  leave on a dead pane, or a saved layout that gives the pane to another terminal or lacks its
++   *  tab, so the binding retire after the stop would refuse. Reads the partition the retire reads. */
++  protected restartRefusalBeforeStop(
++    pty: RuntimePtyWorktreeRecord
++  ): 'viewer_cannot_follow' | 'saved_layout_differs' | null {
++    if (!this.terminalViewSubscribers.everyRemoteViewFollowsHostRespawn(pty.ptyId)) {
++      return 'viewer_cannot_follow'
++    }
++    const recorded = this.paneOfPty(pty)
++    const leafId = parsePaneKey(recorded.paneKey ?? '')?.leafId
++    const saved = this.store?.getWorkspaceSession?.(LOCAL_EXECUTION_HOST_ID)
++    const taken =
++      saved !== undefined &&
++      recorded.tabId !== null &&
++      leafId !== undefined &&
++      replacedPaneBindingState(saved, {
++        worktreeId: pty.worktreeId,
++        tabId: recorded.tabId,
++        leafId,
++        ptyId: pty.ptyId
++      }) === 'taken'
++    return taken ? 'saved_layout_differs' : null
++  }
++
+   /** The terminal service refuses to reattach a terminal it was told to kill, so the pane's row
+    *  stops naming it, as the saved layout already does. */
+   private forgetStoppedPaneTerminal(

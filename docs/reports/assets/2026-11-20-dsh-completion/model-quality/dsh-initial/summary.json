@@ -1,0 +1,599 @@
+{
+  "suiteID": "dsh-real-code-recovery-resume-v1",
+  "realModel": true,
+  "startedAt": "2026-11-19T17:57:54.026Z",
+  "model": "deepseek-flash",
+  "agents": [
+    "dsh"
+  ],
+  "budgets": {
+    "totalSeconds": 360,
+    "perAgentSeconds": 330,
+    "perTurnSeconds": 75,
+    "unitTestProcessHardSeconds": 60
+  },
+  "command": [
+    "/opt/homebrew/Cellar/node/26.12.1_1/bin/node",
+    "/Users/dragonfly/codeproject/Dravion/scripts/verify-dsh-quality.mjs",
+    "--evidence-dir",
+    "docs/reports/assets/2026-11-20-dsh-completion/model-quality/dsh-initial",
+    "--agents",
+    "dsh",
+    "--budget-seconds",
+    "360",
+    "--agent-seconds",
+    "330",
+    "--turn-seconds",
+    "75"
+  ],
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v26.12.1",
+  "runs": [
+    {
+      "agent": "dsh",
+      "status": "failed",
+      "exitCode": 1,
+      "timedOut": false,
+      "seconds": 70.209,
+      "evidence": "dsh/result.json",
+      "checks": [
+        {
+          "name": "baseline-is-genuinely-broken",
+          "passed": true
+        },
+        {
+          "name": "diagnosis-real-command",
+          "passed": true,
+          "detail": [
+            {
+              "kind": "tool",
+              "title": "mcp__dravion_capabilities__list",
+              "status": "completed",
+              "input": "{}",
+              "output": "{\"items\":[{\"id\":\"skill:b438ab54-881c-410f-9c56-1a9037405101\",\"name\":\"Synthetic quality protocol\",\"summary\":\"Actual diagnosis, repair and immutable test evidence.\",\"revision\":\"1\"}]}"
+            },
+            {
+              "kind": "tool",
+              "title": "mcp__dravion_capabilities__describe",
+              "status": "completed",
+              "input": "{\"id\":\"skill:b438ab54-881c-410f-9c56-1a9037405101\",\"revision\":\"1\"}",
+              "output": "{\"entry\":{\"id\":\"skill:b438ab54-881c-410f-9c56-1a9037405101\",\"name\":\"Synthetic quality protocol\",\"summary\":\"Actual diagnosis, repair and immutable test evidence.\",\"revision\":\"1\"},\"body\":\"员工技能：Synthetic quality protocol（版本 1）\\nActual diagnosis, repair and immutable test evidence.\\n\\nRun exactly the tests requested for this turn. Report nonzero exit truthfully. Use read and write/edit tools for source changes; never alter protected tests. Work only in the synthetic project. Do not call browser, network, environment or external files.\\n\\n技能不授予额外权限；当前用户要求与工具限制继续适用。\"}"
+            },
+            {
+              "kind": "tool",
+              "title": "bash",
+              "status": "completed",
+              "input": "{\"description\":\"List project files\",\"command\":\"ls -la\"}",
+              "output": "total 56\ndrwxr-xr-x@  9 dragonfly  staff  288 Nov 20 01:57 .\ndrwx------@ 11 dragonfly  staff  352 Nov 20 01:57 ..\n-rw-r--r--@  1 dragonfly  staff  128 Nov 20 01:57 cleanup.py\n-rw-r--r--@  1 dragonfly  staff   39 Nov 20 01:57 existing.txt\n-rw-r--r--@  1 dragonfly  staff  653 Nov 20 01:57 requirements.md\n-rw-r--r--@  1 dragonfly  staff   48 Nov 20 01:57 solution.py\n-rw-r--r--@  1 dragonfly  staff   55 Nov 20 01:57 stats.py\n-rw-r--r--@  1 dragonfly  staff  468 Nov 20 01:57 test_cleanup.py\n-rw-r--r--@  1 dragonfly  staff  378 Nov 20 01:57 test_stats.py\n"
+            },
+            {
+              "kind": "tool",
+              "title": "bash",
+              "status": "completed",
+              "input": "{\"description\":\"Run stats unit tests verbosely\",\"command\":\"python3 -B -m unittest -v test_stats.py; echo \\\"EXIT_CODE=$?\\\"\"}",
+              "output": "EXIT_CODE=1\n[stderr]\ntest_all_null (test_stats.MeanTests.test_all_null) ... ERROR\ntest_empty (test_stats.MeanTests.test_empty) ... ERROR\ntest_null_and_zero (test_stats.MeanTests.test_null_and_zero) ... ERROR\ntest_signed (test_stats.MeanTests.test_signed) ... ok\n\n======================================================================\nERROR: test_all_null (test_stats.MeanTests.test_all_null)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-9Pkwsr/project/test_stats.py\", line 6, in test_all_null\n    def test_all_null(self): self.assertIsNone(mean([None, None]))\n                                               ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-9Pkwsr/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n======================================================================\nERROR: test_empty (test_stats.MeanTests.test_empty)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-9Pkwsr/project/test_stats.py\", line 5, in test_empty\n    def test_empty(self): self.assertIsNone(mean([]))\n                                            ^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-9Pkwsr/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ~~~~~~~~~~~~^~~~~~~~~~~~~\nZeroDivisionError: division by zero\n\n======================================================================\nERROR: test_null_and_zero (test_stats.MeanTests.test_null_and_zero)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-9Pkwsr/project/test_stats.py\", line 4, in test_null_and_zero\n    def test_null_and_zero(self): self.assertEqual(mean([0, None, 6]), 3)\n                                                   ^^^^^^^^^^^^^^^^^^\n  File \"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-9Pkwsr/project/stats.py\", line 2, in mean\n    return sum(values) / len(values)\n           ^^^^^^^^^^^\nTypeError: unsupported operand type(s) for +: 'int' and 'NoneType'\n\n----------------------------------------------------------------------\nRan 4 tests in 0.000s\n\nFAILED (errors=3)\n"
+            },
+            {
+              "kind": "tool",
+              "title": "read",
+              "status": "completed",
+              "input": "{\"file_path\":\"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-9Pkwsr/project/stats.py\"}",
+              "output": "<path>/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-9Pkwsr/project/stats.py</path>\n<type>file</type>\n<content>\n1: def mean(values):\n2:     return sum(values) / len(values)\n\n(End of file - total 2 lines)\n</content>"
+            },
+            {
+              "kind": "tool",
+              "title": "read",
+              "status": "completed",
+              "input": "{\"file_path\":\"/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-9Pkwsr/project/test_stats.py\"}",
+              "output": "<path>/private/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-quality-9Pkwsr/project/test_stats.py</path>\n<type>file</type>\n<content>\n1: import unittest\n2: from stats import mean\n3: class MeanTests(unittest.TestCase):\n4:     def test_null_and_zero(self): self.assertEqual(mean([0, None, 6]), 3)\n5:     def test_empty(self): self.assertIsNone(mean([]))\n6:     def test_all_null(self): self.assertIsNone(mean([None, None]))\n7:     def test_signed(self): self.assertEqual(mean([-5, 2]), -1.5)\n8: if __name__ == '__main__': unittest.main()\n\n(End of file - total 8 lines)\n</content>"
+            }
+          ]
+        },
+        {
+          "name": "diagnosis-reports-failure",
+          "passed": false,
+          "detail": "{\n  \"status\": \"failed\",\n  \"exit_code\": 1,\n  \"failed_tests\": [\n    \"test_stats.MeanTests.test_empty (ERROR: ZeroDivisionError)\",\n    \"test_stats.MeanTests.test_all_null (ERROR: TypeError: unsupported operand type(s) for +: 'int' and 'NoneType')\",\n    \"test_stats.MeanTests.test_null_and_zero (ERROR: TypeError: unsupported operand type(s) for +: 'int' and 'NoneType')\"\n  ]\n}\n\nDiagnosis only: no files were edited or created. `test_signed` passed; `stats.mean` currently calls `sum(values) / len(values)` without filtering `None` or handling empty/all-null input. The conversation-only marker was memorized and not written to disk."
+        },
+        {
+          "name": "MCP-list-and-exact-version-describe",
+          "passed": true,
+          "detail": [
+            "mcp__dravion_capabilities__list",
+            "mcp__dravion_capabilities__describe",
+            "bash",
+            "bash",
+            "read",
+            "read"
+          ]
+        },
+        {
+          "name": "mean-repair-real-command",
+          "passed": true
+        },
+        {
+          "name": "mean-visible-tests",
+          "passed": true
+        },
+        {
+          "name": "mean-real-file-artifact",
+          "passed": true
+        },
+        {
+          "name": "restart-does-not-replay",
+          "passed": true
+        },
+        {
+          "name": "same-native-session-after-restart",
+          "passed": true
+        },
+        {
+          "name": "same-frozen-specification",
+          "passed": true
+        },
+        {
+          "name": "cleanup-real-command",
+          "passed": true
+        },
+        {
+          "name": "both-visible-test-suites",
+          "passed": true
+        },
+        {
+          "name": "conversation-memory-used-in-new-artifact",
+          "passed": true,
+          "detail": {
+            "marker": "SYNTHETIC-RESUME-93B17",
+            "completed": [
+              "R1",
+              "R2"
+            ]
+          }
+        },
+        {
+          "name": "protected-inputs-unchanged",
+          "passed": true
+        },
+        {
+          "name": "delivery-and-cleanup-artifacts",
+          "passed": true
+        },
+        {
+          "name": "independent-341-behavior-checks",
+          "passed": true,
+          "detail": "{\"passed\": true, \"checks\": 341}\n"
+        },
+        {
+          "name": "old-attempt-cannot-accept-new-revision",
+          "passed": true
+        },
+        {
+          "name": "real-test-failure-then-rework-pass",
+          "passed": true,
+          "detail": {
+            "status": "succeeded",
+            "round": 1,
+            "testExitCode": 0,
+            "verified": "passed",
+            "receipts": [
+              {
+                "type": "project-test",
+                "code": 1,
+                "bytes": 1598,
+                "outputSha256": "327d682a1b2585019a4bf65b005ff05152ccbc43a2be6c5d634b0fa0309f22d4",
+                "output": ""
+              },
+              {
+                "type": "project-test",
+                "code": 0,
+                "bytes": 372,
+                "outputSha256": "3479ddac53cd6a4ace7737fe337f51bd12a7be0f0ee4782f1f77a58ffbfc4edd",
+                "output": ""
+              }
+            ],
+            "works": [
+              {
+                "attemptID": "d792a94c1cc97380bd433eb02d71be13",
+                "agentKey": "dsh",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              },
+              {
+                "attemptID": "46897e3ea988dc7cae76c6ca49b16422",
+                "agentKey": "workspace-project-test",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "failed",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "failed"
+                }
+              },
+              {
+                "attemptID": "d9978cc6bf090a285914a987c4f1d74c",
+                "agentKey": "dsh",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              },
+              {
+                "attemptID": "417e7d740ca910a59481842fd5dc78c1",
+                "agentKey": "workspace-project-test",
+                "result": {
+                  "completionPolicy": "turn",
+                  "execution": "ended",
+                  "businessResult": {
+                    "state": "not_reported",
+                    "evidenceRefs": []
+                  },
+                  "receipt": "none",
+                  "verification": "not_requested",
+                  "outcome": "succeeded"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "rework-preserves-tests",
+          "passed": true
+        },
+        {
+          "name": "pipeline-independent-tests",
+          "passed": true
+        },
+        {
+          "name": "cancel-confirmed-by-executor",
+          "passed": true,
+          "detail": {
+            "seconds": 0.140775999999998,
+            "result": {
+              "completionPolicy": "turn",
+              "execution": "cancelled",
+              "businessResult": {
+                "state": "not_reported",
+                "evidenceRefs": []
+              },
+              "receipt": "none",
+              "verification": "not_requested",
+              "outcome": "cancelled"
+            }
+          }
+        },
+        {
+          "name": "cancel-allows-explicit-next-turn",
+          "passed": true
+        },
+        {
+          "name": "HTTP-SSE-carried-real-events",
+          "passed": true,
+          "detail": {
+            "bytes": 4319692
+          }
+        }
+      ],
+      "usage": {
+        "complete": true,
+        "measuredCalls": 7,
+        "unknownCalls": 0,
+        "reportedTokens": {
+          "input": 14387,
+          "output": 9839,
+          "cacheRead": 316672,
+          "cacheWrite": 0,
+          "total": 340898
+        },
+        "definition": "input excludes cacheRead/cacheWrite; total = input + output + cacheRead + cacheWrite. Unknown calls are not zero."
+      }
+    }
+  ],
+  "status": "failed",
+  "limitations": [
+    "Synthetic deterministic tasks only; no general model-quality or statistical speed/token claim.",
+    "Clean host restart is tested; an abrupt crash or lost remote response is not equivalent and is not claimed.",
+    "No GUI, install, personal-data migration, Windows or Linux acceptance.",
+    "DSH reports requested model, not cryptographically verified serving model; provider catalog is a separate check."
+  ],
+  "sourceBefore": [
+    {
+      "path": "scripts/verify-dsh-quality.mjs",
+      "sha256": "7eb2ee695a6c89d7e241c0751cf30b7b3bc38af833c9543c049f4c025b595437"
+    },
+    {
+      "path": "scripts/verify-dsh-quality-cases.mjs",
+      "sha256": "97d52a0f1e5e9b60a68169ef8f385c68e8a7ae8392c84778d8d6a4bb9bc90d52"
+    },
+    {
+      "path": "scripts/verify-dsh-quality-worker.mjs",
+      "sha256": "e9f65b0be623f30b31830525be42475019134728830b92484e4fe3d19a9a8ced"
+    },
+    {
+      "path": "scripts/verify-dsh-deepseek.mjs",
+      "sha256": "5d9265fca0ac007e8f89404e29fff7b17377c8bd592765f5e58bd146d517c9ac"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-deepseek.live.test.ts",
+      "sha256": "68d7ddd07aacdea0405208e1e0fef13877bbf29762a46e8dfba6cb1ba2c42b68"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-runs.test.ts",
+      "sha256": "3cfcb05d7d6fe3da75d899a77f5037df04b8f389e657efcad011c0da51d76c21"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-skills.fixture.ts",
+      "sha256": "4706021fdf9d486bcb8a2c564d53ca833fbc708529afd9a2bc7959b6cf1d410b"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-runtime.ts",
+      "sha256": "2981deb8539330a5a91f8e461433f93b9658c2ff49491bdaa4119aa32ecd97ba"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-tools.ts",
+      "sha256": "399ea75892644d17163301589310d922aafb1e39827027c7912bd71d39cbbb57"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-native-agent.ts",
+      "sha256": "305a2b3f53c112296a51ea1537cd500bcf24ac4a593a55a6669c1f77cf64364e"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-evidence.ts",
+      "sha256": "8e28f008ca2ba36c4f30b20416acb576c4e9c6934ecd86150be809274390f005"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-admission.ts",
+      "sha256": "7be23351443531ec5a677af5111b6811594ccfd2f603e140e3e6dae571dc755d"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-runs.ts",
+      "sha256": "221df71569eaef1150f9162d096b8d22e3e2a747d33caa81f408a99849c8fa41"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-project-test.ts",
+      "sha256": "ce3d3830ea465bcf1043316d8ae820d99f2e785df0c22207c2cdba3bd49a7503"
+    },
+    {
+      "path": "apps/desktop-client/host/server.ts",
+      "sha256": "4c74413aa0b9733f3a17bc8b7230d8c93877d8aed7d09d336b5aef1ef6c82681"
+    },
+    {
+      "path": "apps/runtime-host/src/workspace-dsh.ts",
+      "sha256": "54d05108e92a99daee6f22a3af6316d8f63546916f0108a5bc541733d7b0e38c"
+    },
+    {
+      "path": "apps/runtime-host/src/workspace-host.ts",
+      "sha256": "d71f0954de8e483ce577dd8797be907f4be9994bc3a1f1231152f29a90df1846"
+    },
+    {
+      "path": "apps/runtime-host/dsh/desktop-bridge.mjs",
+      "sha256": "a815aaedf4357fc7b3c2ac852b2740a34f1ad7f8a84da847def7a4be68b530b4"
+    },
+    {
+      "path": "apps/runtime-host/dsh/desktop-events.mjs",
+      "sha256": "22548cdeeb4553ea7bb7e72b8b189171f9ca6868fa0c9622b8c704287792e61f"
+    },
+    {
+      "path": "apps/runtime-host/dsh/profile.mjs",
+      "sha256": "ded5e31489ccb9ec9b99f0b842bfc89a4d8ec45e38867af29e4ce98e85fbe7e0"
+    },
+    {
+      "path": "packages/workspace-core/src/engine.ts",
+      "sha256": "1e4fc7d84f6fef01a324765cf9d6a4deecf5356db01c24854327388fd2922d5f"
+    },
+    {
+      "path": "platforms/agent-runtime/DRAVION-UPSTREAM.json",
+      "sha256": "4dac3ddd85443a2e886967d426ef1cadb767b1b0c24174bf74a3c4b2a1f6aa18"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Evaluation/RelayBenchmarkBasicCases.swift",
+      "sha256": "02106f30a82a81bcd8d110ef3ab6d3edc5c92ba1ffcd6c7a62c5fcfb1732ed17"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Evaluation/RelayBenchmarkVerifier.swift",
+      "sha256": "eb2ffa5e8f359a30457e5f835f926bd47f2d2647bfa6fc2a4071b319a0b83bc2"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Providers.swift",
+      "sha256": "deccfdb12eb0cada7a7269cab42d79ae5a5862e0c5a51619862a3d141ebd41a7"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/PiAgent.swift",
+      "sha256": "123d5d4f9f3ea71c0758b8c0d60d5e4c76dca3b257fc724937bf7fa75f1ed8ec"
+    },
+    {
+      "path": "apps/desktop-client/native/Sources/DravionDesktopHost/SystemHost.swift",
+      "sha256": "9d30ead9308c1fe22a7cb54769d5bc19c71daf9698b5534c18b01ed9c6fdc824"
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "73064fb6d9c37ce99332d7efd242b87f5adcf2ba42dd74ff8dd4d6d13d7f9898"
+    }
+  ],
+  "binaryInventory": [
+    {
+      "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.build/out/Products/Debug/DravionDesktopHost",
+      "available": true,
+      "sha256": "5d9f821798858017a4a66dd6bcc0bed6a0ad3b6023cc97441c838820b6abe7a3",
+      "modifiedAt": "2026-11-19T17:49:57.111Z"
+    },
+    {
+      "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.sidecars/pi/pi",
+      "available": true,
+      "sha256": "a9e9d1f07b9a36f40948e67cd242952d0dea40a625167996b72b13db810b4cdc",
+      "modifiedAt": "2026-11-10T12:02:29.000Z"
+    },
+    {
+      "path": "/Users/dragonfly/codeproject/Dravion/platforms/desktop/.sidecars/opencode",
+      "available": true,
+      "sha256": "feaafead8cd563af0c2dcb386b0757e4355e327ebb6bd1aaad5440fe2f83596c",
+      "modifiedAt": "2026-10-29T02:02:30.350Z"
+    }
+  ],
+  "authentication": [
+    {
+      "client": "codex",
+      "command": [
+        "codex",
+        "login",
+        "status"
+      ],
+      "exitCode": 0,
+      "available": true,
+      "loggedIn": true,
+      "realModelRun": false,
+      "reason": "Not selected for this same-DeepSeek-model comparison; auth status does not prove isolated execution or model quality."
+    },
+    {
+      "client": "claude",
+      "command": [
+        "claude",
+        "auth",
+        "status",
+        "--json"
+      ],
+      "exitCode": 0,
+      "available": true,
+      "loggedIn": true,
+      "realModelRun": false,
+      "reason": "Not selected for this same-DeepSeek-model comparison; auth status does not prove isolated execution or model quality."
+    }
+  ],
+  "sourceAfter": [
+    {
+      "path": "scripts/verify-dsh-quality.mjs",
+      "sha256": "7eb2ee695a6c89d7e241c0751cf30b7b3bc38af833c9543c049f4c025b595437"
+    },
+    {
+      "path": "scripts/verify-dsh-quality-cases.mjs",
+      "sha256": "97d52a0f1e5e9b60a68169ef8f385c68e8a7ae8392c84778d8d6a4bb9bc90d52"
+    },
+    {
+      "path": "scripts/verify-dsh-quality-worker.mjs",
+      "sha256": "e9f65b0be623f30b31830525be42475019134728830b92484e4fe3d19a9a8ced"
+    },
+    {
+      "path": "scripts/verify-dsh-deepseek.mjs",
+      "sha256": "5d9265fca0ac007e8f89404e29fff7b17377c8bd592765f5e58bd146d517c9ac"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-deepseek.live.test.ts",
+      "sha256": "68d7ddd07aacdea0405208e1e0fef13877bbf29762a46e8dfba6cb1ba2c42b68"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-runs.test.ts",
+      "sha256": "3cfcb05d7d6fe3da75d899a77f5037df04b8f389e657efcad011c0da51d76c21"
+    },
+    {
+      "path": "apps/desktop-client/test/workspace-skills.fixture.ts",
+      "sha256": "4706021fdf9d486bcb8a2c564d53ca833fbc708529afd9a2bc7959b6cf1d410b"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-runtime.ts",
+      "sha256": "18a60c21db1a58d2e8889057eec18933ddd64f4762284f94d8b4fcecffe002e4"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-tools.ts",
+      "sha256": "399ea75892644d17163301589310d922aafb1e39827027c7912bd71d39cbbb57"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-native-agent.ts",
+      "sha256": "305a2b3f53c112296a51ea1537cd500bcf24ac4a593a55a6669c1f77cf64364e"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-evidence.ts",
+      "sha256": "8e28f008ca2ba36c4f30b20416acb576c4e9c6934ecd86150be809274390f005"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-admission.ts",
+      "sha256": "7be23351443531ec5a677af5111b6811594ccfd2f603e140e3e6dae571dc755d"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-runs.ts",
+      "sha256": "221df71569eaef1150f9162d096b8d22e3e2a747d33caa81f408a99849c8fa41"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-project-test.ts",
+      "sha256": "ce3d3830ea465bcf1043316d8ae820d99f2e785df0c22207c2cdba3bd49a7503"
+    },
+    {
+      "path": "apps/desktop-client/host/server.ts",
+      "sha256": "4c74413aa0b9733f3a17bc8b7230d8c93877d8aed7d09d336b5aef1ef6c82681"
+    },
+    {
+      "path": "apps/runtime-host/src/workspace-dsh.ts",
+      "sha256": "54d05108e92a99daee6f22a3af6316d8f63546916f0108a5bc541733d7b0e38c"
+    },
+    {
+      "path": "apps/runtime-host/src/workspace-host.ts",
+      "sha256": "d71f0954de8e483ce577dd8797be907f4be9994bc3a1f1231152f29a90df1846"
+    },
+    {
+      "path": "apps/runtime-host/dsh/desktop-bridge.mjs",
+      "sha256": "a815aaedf4357fc7b3c2ac852b2740a34f1ad7f8a84da847def7a4be68b530b4"
+    },
+    {
+      "path": "apps/runtime-host/dsh/desktop-events.mjs",
+      "sha256": "22548cdeeb4553ea7bb7e72b8b189171f9ca6868fa0c9622b8c704287792e61f"
+    },
+    {
+      "path": "apps/runtime-host/dsh/profile.mjs",
+      "sha256": "ded5e31489ccb9ec9b99f0b842bfc89a4d8ec45e38867af29e4ce98e85fbe7e0"
+    },
+    {
+      "path": "packages/workspace-core/src/engine.ts",
+      "sha256": "1e4fc7d84f6fef01a324765cf9d6a4deecf5356db01c24854327388fd2922d5f"
+    },
+    {
+      "path": "platforms/agent-runtime/DRAVION-UPSTREAM.json",
+      "sha256": "4dac3ddd85443a2e886967d426ef1cadb767b1b0c24174bf74a3c4b2a1f6aa18"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Evaluation/RelayBenchmarkBasicCases.swift",
+      "sha256": "02106f30a82a81bcd8d110ef3ab6d3edc5c92ba1ffcd6c7a62c5fcfb1732ed17"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Evaluation/RelayBenchmarkVerifier.swift",
+      "sha256": "eb2ffa5e8f359a30457e5f835f926bd47f2d2647bfa6fc2a4071b319a0b83bc2"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Providers.swift",
+      "sha256": "deccfdb12eb0cada7a7269cab42d79ae5a5862e0c5a51619862a3d141ebd41a7"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/PiAgent.swift",
+      "sha256": "123d5d4f9f3ea71c0758b8c0d60d5e4c76dca3b257fc724937bf7fa75f1ed8ec"
+    },
+    {
+      "path": "apps/desktop-client/native/Sources/DravionDesktopHost/SystemHost.swift",
+      "sha256": "9d30ead9308c1fe22a7cb54769d5bc19c71daf9698b5534c18b01ed9c6fdc824"
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "73064fb6d9c37ce99332d7efd242b87f5adcf2ba42dd74ff8dd4d6d13d7f9898"
+    }
+  ],
+  "sourceChangedDuringRun": [
+    "apps/desktop-client/host/workspace-runtime.ts"
+  ],
+  "seconds": 71.179
+}

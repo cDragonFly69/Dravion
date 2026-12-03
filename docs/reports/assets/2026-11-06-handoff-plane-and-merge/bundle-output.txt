@@ -1,0 +1,176 @@
+Building Relay 1.1.0 (release), team GLW4LC32UW
+warning: /Users/dragonfly/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/dragonfly/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/dragonfly/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'desktop': failed storing manifest for 'desktop' in cache: attempt to write a readonly database
+warning: 'sparkle': failed storing manifest for 'sparkle' in cache: attempt to write a readonly database
+Building for production...
+[Planning 1 / 182]
+[Planning deferred tasks]
+[11 / 27] RelayWidgetShared
+[14 / 29] RelayWidgetShared
+[15 / 28] RelayCore
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/CheckpointStore.swift:44:9: warning: stored property 'interruption' of 'Sendable'-conforming struct 'RelayCheckpointStore' contains non-Sendable type '() throws -> ()'; this is an error in the Swift 6 language mode
+ 42 |     /// 测试用：在捕获的每个阶段之间调用。抛错表示「捕获途中被打断」（例如应用退出）。
+ 43 |     /// 生产路径永远是 nil，所以不影响真实行为。
+ 44 |     var interruption: (() throws -> Void)?
+    |         |- warning: stored property 'interruption' of 'Sendable'-conforming struct 'RelayCheckpointStore' contains non-Sendable type '() throws -> ()'; this is an error in the Swift 6 language mode
+    |         `- note: a function type must be marked '@Sendable' to conform to 'Sendable'
+ 45 |     public init(directory: URL) { repository = directory.appendingPathComponent("objects.git", isDirectory: true) }
+ 46 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceDatabase.swift:202:17: warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+200 |         try run("UPDATE receipt_batches SET body = ?, wake = ?, delivered_at = ? WHERE batch_id = ?",
+201 |                 String(decoding: try RelayJSON.encoder().encode(record), as: UTF8.self), wake.rawValue,
+202 |                 record.deliveredAt?.timeIntervalSince1970, id)
+    |                 |                   |- note: provide a default value to avoid this warning
+    |                 |                   |- note: force-unwrap the value to avoid this warning
+    |                 |                   `- note: explicitly cast to 'Any' with 'as Any' to silence this warning
+    |                 `- warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+203 |     }
+204 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:204:17: warning: result of 'try?' is unused [#NoUsage]
+ 202 |             let last = try? database.get(Date.self, "heartbeat", role.id)
+ 203 |             guard let previous = last else {
+ 204 |                 try? database.put("heartbeat", role.id, now)
+     |                 `- warning: result of 'try?' is unused [#NoUsage]
+ 205 |                 continue
+ 206 |             }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:211:13: warning: result of 'try?' is unused [#NoUsage]
+ 209 |             guard scheduled <= now else { continue }
+ 210 |             // Record the attempt even when skipped: the user asked for no catch-up queue.
+ 211 |             try? database.put("heartbeat", role.id, now)
+     |             `- warning: result of 'try?' is unused [#NoUsage]
+ 212 |             // QR6：周期身份由员工、日程版本与规范化后的计划时间决定，重启或重复 tick 都算同一个周期。
+ 213 |             // 先过不在岗、当日预算、模型时段这些便宜判断，再认领周期：被挡下的心跳不该白白消耗一个槽位。
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:401:9: warning: result of 'try?' is unused [#NoUsage]
+ 399 |             .flatMap { try? RelayInitiative.transition($0, to: .failed) } ?? .failed
+ 400 |         current.reason = reason; current.decidedAt = Date()
+ 401 |         try? database.put("initiative", current.id, current)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+ 402 |         revision += 1
+ 403 |     }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:1167:9: warning: result of 'try?' is unused [#NoUsage]
+1165 |         if result.usageReported { budget.tokens = budget.tokens.adding(result.usage) } else { budget.usageUnreported = true }
+1166 |         budget.updatedAt = now
+1167 |         try? database.put("duty-budget", key, budget)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+1168 |     }
+1169 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[20 / 31] DravionKit
+[25 / 30] Relay-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/Status/ServiceStatus+IncidentIO.swift:25:35: warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 23 | 
+ 24 |         async let summary = fetch(url)
+ 25 |         async let impacts = fetch(history?.url)
+    |                                   `- warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 26 |         guard let feed = await summary.flatMap(incidentIOSummary) else { return nil }
+ 27 |         var components = feed.components.filter(rule.matches)
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:224:96: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+222 | 
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+    |                                                                                                `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+226 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:225:94: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+    |                                                                                              `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+226 | 
+227 |         let (codingResult, agentResult) = await (coding, agent)
+
+[#SendableClosureCaptures]: <https://docs.swift.org/compiler/documentation/diagnostics/sendable-closure-captures>
+[27 / 31] Relay-product
+[29 / 31] Relay-product
+[30 / 31] Relay-product
+Build complete! (169.51秒)
+warning: /Users/dragonfly/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/dragonfly/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/dragonfly/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'desktop': failed storing manifest for 'desktop' in cache: attempt to write a readonly database
+warning: 'sparkle': failed storing manifest for 'sparkle' in cache: attempt to write a readonly database
+Building for production...
+[Planning deferred tasks]
+[1 / 4]
+[2 / 5] DravionDoubaoBridge-product
+[3 / 6] DravionDoubaoBridge-product
+Build complete! (2.06秒)
+warning: /Users/dragonfly/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/dragonfly/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/dragonfly/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'desktop': failed storing manifest for 'desktop' in cache: attempt to write a readonly database
+warning: 'sparkle': failed storing manifest for 'sparkle' in cache: attempt to write a readonly database
+Building for production...
+[Planning deferred tasks]
+[1 / 4]
+[2 / 5] DravionWorkBuddyBridge-product
+[3 / 6] DravionWorkBuddyBridge-product
+Build complete! (1.84秒)
+warning: /Users/dragonfly/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/dragonfly/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/dragonfly/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/install_name_tool: warning: changes being made to the file will invalidate the code signature in: /Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/libzstd.1.dylib
+2026-11-06 11:15:46.413 xcodebuild[65127:25922155]  DVTErrorPresenter: Unable to load simulator devices.
+Domain: DVTCoreSimulatorAdditionsErrorDomain
+Code: 3
+Failure Reason: The version of the CoreSimulator framework installed on this Mac is out-of-date and not supported by this version of Xcode.
+Recovery Suggestion: Please ensure that you have installed all available updates to your Mac's software, and that you are running the most recent version of Xcode supported by macOS.
+--
+CoreSimulator is out of date. Current version (1171.7.0) is older than build version (1174.21.0).
+Domain: DVTCoreSimulatorAdditionsErrorDomain
+Code: 3
+--
+
+2026-11-06 11:15:46.413 xcodebuild[65127:25922155]  iOSSimulator: [SimServiceContext sharedServiceContextForDeveloperDir:error:] returned nil (Error Domain=DVTCoreSimulatorAdditionsErrorDomain Code=3 "CoreSimulator is out of date. Current version (1171.7.0) is older than build version (1174.21.0)." UserInfo={NSLocalizedDescription=CoreSimulator is out of date. Current version (1171.7.0) is older than build version (1174.21.0).}). Simulator device support disabled.
+2026-11-06 11:15:46.612 xcodebuild[65127:25921990] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+--- xcodebuild: WARNING: Using the first of multiple matching destinations:
+{ platform:macOS, arch:arm64, id:00006041-001249542607001C, name:My Mac }
+{ platform:macOS, arch:x86_64, id:00006041-001249542607001C, name:My Mac }
+{ platform:macOS, name:Any Mac }
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc: replacing existing signature
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc: replacing existing signature
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app: replacing existing signature
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework: replacing existing signature
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/libzstd.1.dylib: replacing existing signature
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Resources/sidecars/doubao-bridge: replacing existing signature
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Resources/sidecars/workbuddy-bridge: replacing existing signature
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Resources/sidecars/opencode: replacing existing signature
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/PlugIns/PulseWidget.appex: replacing existing signature
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app: replacing existing signature
+--prepared:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/PlugIns/PulseWidget.appex
+--validated:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/PlugIns/PulseWidget.appex
+--prepared:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/libzstd.1.dylib
+--validated:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/libzstd.1.dylib
+--prepared:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/Current/.
+--prepared:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/Current/Autoupdate
+--validated:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/Current/Autoupdate
+--prepared:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/Current/Updater.app
+--prepared:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/Current/XPCServices/Installer.xpc
+--validated:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/Current/Updater.app
+--prepared:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/Current/XPCServices/Downloader.xpc
+--validated:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/Current/XPCServices/Installer.xpc
+--validated:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/Current/XPCServices/Downloader.xpc
+--validated:/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Frameworks/Sparkle.framework/Versions/Current/.
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app: valid on disk
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app: satisfies its Designated Requirement
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/Info.plist: OK
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/release/.relay-build-ub5l9zuf/Dravion.app/Contents/PlugIns/PulseWidget.appex/Contents/Info.plist: OK
+SIGNED_NATIVE_APP /Users/dragonfly/codeproject/Dravion/platforms/desktop/release/Dravion.app

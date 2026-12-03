@@ -1,0 +1,1260 @@
+--- a/config/dravion-migration-sources.json
++++ b/config/dravion-migration-sources.json
+@@ -233,7 +233,7 @@
+     "src/renderer/src/components/code-mode/use-code-server-bridge.ts",
+     "src/renderer/src/components/code-mode/use-code-workbench-bridge.ts",
+     "src/renderer/src/components/dravion-tools/DravionToolsNavigation.tsx",
+-    "src/renderer/src/components/dravion-tools/ImageStudioAccountPicker.tsx",
++    "src/renderer/src/components/dravion-tools/ImageStudioModelPicker.tsx",
+     "src/renderer/src/components/dravion-tools/ImageStudioPage.tsx",
+     "src/renderer/src/components/dravion-tools/ImageStudioResults.tsx",
+     "src/renderer/src/components/dravion-tools/KnowledgeEditor.tsx",
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -5,6 +5,8 @@
+ <a id="adr-079"></a>
+ 
+ ## ADR-079　模型目录与调用来源独立选择（2026-11-28，Accepted）
++
++2026-11-29 生图区沿用此规则：单一来源选择器按账号／API 分组，模型目录复用聊天组件及合法 ID 校验；API 请求和 Codex 的 thread/start、turn/start 均传递明确所选模型。批次持久化模型并纳入提交幂等比较，同一提交 ID 不得改成另一个模型。默认模型保留原来源语义，现有无模型字段的历史记录继续可读。[实施报告](reports/2026-11-29-image-unified-source.md)
+ 
+ 按 R97 新增要求，模型目录不再作为调用白名单。菜单合并内置与供应商模型，允许合法自定义 ID；调用使用该聊天保存的来源与模型，服务端错误和超时保持可见，不自动改选其他模型、端点或订阅。协议仍由所选执行客户端实现，Codex 使用 Responses，Claude 使用原生 Messages 链路；目录未声明协议兼容不再阻止选择。
+ 
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -1,4 +1,24 @@
+ # OT　Orca 原生桌面与指定能力迁入
++
++<a id="image-unified-source-20261129"></a>
++
++## 2026-11-29 生图区统一来源与自由选模
++
++对应 [R97](../requirements.md#r97-image-unified-source-20261129)和 ADR-079。来源由三个冗余字段改为账号／API 的判别联合，用一个分组搜索菜单选择及添加；模型复用聊天菜单、图标、CC Switch 与内置目录，允许合法自定义 ID。API 与 Codex thread/start、turn/start 均接收所选模型，批次持久化且同提交 ID 不可换模型；原有无模型字段的历史可读。[报告](../reports/2026-11-29-image-unified-source.md)
++
++目标命令 `pnpm test src/main/dravion-tools/image-studio/image-studio-store.test.ts src/main/dravion-tools/image-studio/image-api-store.test.ts src/main/dravion-tools/image-studio/image-api-transport.test.ts src/main/dravion-tools/image-studio/image-studio-accounts.test.ts src/main/dravion-tools/image-studio/codex-studio-image-file.test.ts --maxWorkers=2`，5 文件／23 项通过。唯一新增持久化测试验证保存模型及同提交改模型拒绝。[命令回执](../reports/assets/2026-11-29-image-unified-source/verification/image-tests.txt)
++
++`npm run verify -- --evidence-dir=docs/reports/assets/2026-11-29-image-unified-source/migration-local` 在隔离 HOME、本机回环可用环境通过四工程类型、导入边界和 284 文件／1,550 项测试，15 批、每进程 60 秒硬超时，179.431 秒完成。早期失败包括清单引用已删除组件（已改为新模型组件）和沙箱 listen EPERM；失败输出均保留。最终菜单样式调整由后续独立门禁与包内验收覆盖。[逐批记录](../reports/assets/2026-11-29-image-unified-source/migration-local/result.json)
++
++隐藏 Electron 使用 1440×960 和 840×760 视口、合成 Plus／Free 账号、scripted CLI、本机兼容 Images API 和隔离 AES SecretStore。覆盖账号选择及额度轮换、统一菜单、原生添加账号、添加／编辑／移除 API、聊天模型搜索、自定义模型键盘选择、模型参数逐字匹配、默认模型、401 脱敏、不支持模型失败、取消不重发、重载、修订过期和生成中切换不改变批次。最终包 24.603 秒通过，5 组回执、零页面异常，来源行 44–48px／14px、模型行 44px／14px，所有窗口隐藏、进程退出且临时资料删除。[最终回执](../reports/assets/2026-11-29-image-unified-source/packaged-app-result.json)
++
++最终 `pnpm run build:electron-vite` 19.831 秒、Web 投影 3.934 秒通过。复用本机 Node 24.22.3 头文件，以 electron-builder 的 mac dir／arm64／本机临时签名参数打包，36.311 秒完成并通过隐藏 daemon／PTY 自检。独立 App 为 `.dravion/image-unified-source/package/mac-arm64/Dravion.app`，版本 `1.4.214-local.20261129.image-unified-source`，未替换安装版。[构建](../reports/assets/2026-11-29-image-unified-source/verification/build-design.txt) · [打包](../reports/assets/2026-11-29-image-unified-source/verification/package-design.txt)
++
++包检查 1.309 秒通过，名称 Dravion、图标 SHA256 `80b0e4c3af2983f47f3a82b2beb90b3aa96bb3f53c19e39f5127c4e537b25166`、arm64 和 `codesign --verify --deep --strict` 正常；1,340 个 renderer／468 个 main／1 个 preload 与构建一致。最终 ASAR SHA256 `d251ac885361011187a2a287f4a22c378ef7357a1755bdbc3e5f9a527aa3cbc9`。[包回执](../reports/assets/2026-11-29-image-unified-source/package-result.json)
++
++整仓 gate 默认基线没有共同祖先，改用 HEAD 后纳入 81,442 路径／54 检查，迁移失败明显，冗长关联测试定向停止。独立临时 Git 比较最终限定本任务 17 文件，42 类中 34 类通过；8 类既有同步读取／SQLite、轮询、编译器兼容和本地化仍失败。本轮新样式覆盖问题已修复，代码质量检查通过；未豁免基线。真实索引 SHA256 保持 `a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`，临时索引删除。[独立结果](../reports/assets/2026-11-29-image-unified-source/scoped-gate-result.json) · [完整输出](../reports/assets/2026-11-29-image-unified-source/scoped-gate-output.txt)
++
++真实模型请求为零，合成图片不证明画质、账号权限、真实 Kernex 部署或系统 Keychain。协议仍受来源支持范围约束，不把自由选模宣传成所有模型均可生图。永久截图、复核脚本、源码差异和哈希位于同名报告资产目录；未提交或推送。[差异](../reports/assets/2026-11-29-image-unified-source/task-changes.diff) · [文件指纹](../reports/assets/2026-11-29-image-unified-source/source-changes.json)
+ 
+ <a id="codex-account-add-20261129"></a>
+ 
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -3,6 +3,12 @@
+ <a id="r97"></a>
+ 
+ ## R97　保留 Orca 原生桌面，迁入指定工具能力
++
++<a id="r97-image-unified-source-20261129"></a>
++
++2026-11-29 用户要求生图区合并账号生成与 API 生成，只保留一个按账号／API 分组的来源下拉框，添加和管理入口放在同一菜单中。模型像聊天一样独立搜索、选择或输入合法 ID，切换来源保留明确选中的模型，也可恢复来源默认值。
++
++批次启动时固定来源、配置修订和所选模型；后续编辑草稿不改变执行中的批次。复用现有账号、API 密钥和调用链路，不自动替换失败的模型或来源。实际支持范围由来源返回，账号仍使用 Codex 原生图片工具，API 使用已接入的 Images API；自由选模不代表每个模型均支持生图。实现与证据见[报告](reports/2026-11-29-image-unified-source.md)及[完成记录](milestones/OT-desktop.md#image-unified-source-20261129)。
+ 
+ <a id="r97-codex-account-add-20261129"></a>
+ 
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,4 +1,12 @@
+ # 源码来源登记
++
++<a id="image-unified-source-20261129"></a>
++
++## 2026-11-29 生图统一来源与自由选模
++
++复用仓内 Orca MIT 的 Popover、Command、NativeChatModelCombobox、NativeChatModelIcon、nativeChatRouteModelChoices 与 CC Switch 读取 hook，账号管理、SecretStore、Images API 和 Codex 图片执行器继续使用既有实现。来源状态改为单一判别联合，删除旧账号专用选择器，没有新增依赖或外部源码。
++
++隐藏 Electron 验收扩展此前生图账号验收与模型选择夹具，以合成 CLI 和本机 HTTP 确认所选模型、来源切换、保存和错误语义；截图中的账号、密钥与图片均为验收资料。独立包检查复用已有名称、图标、签名和资源字节比较脚本。[实现与证据](reports/2026-11-29-image-unified-source.md)
+ 
+ <a id="codex-account-add-20261129"></a>
+ 
+--- a/src/main/dravion-tools/dravion-tool-ipc.ts
++++ b/src/main/dravion-tools/dravion-tool-ipc.ts
+@@ -78,8 +78,9 @@
+         return {
+           apis,
+           studio: new ImageStudio(new ImageStudioStore(db), root, {
+-            resolveApi: (ref) => {
+-              const config = apis.resolve(ref)
++            resolveApi: (ref, model) => {
++              const saved = apis.resolve(ref)
++              const config = { ...saved, model: model ?? saved.model }
+               return {
+                 name: `${config.name} · ${config.model}`,
+                 run: (prompt, signal) =>
+--- a/src/main/dravion-tools/image-studio/codex-image-run.ts
++++ b/src/main/dravion-tools/image-studio/codex-image-run.ts
+@@ -61,6 +61,7 @@
+   account: StudioCodexAccount
+   settings: GlobalSettings
+   prompt: string
++  model?: string
+   signal: AbortSignal
+ }): Promise<ImageRunResult> {
+   const { signal } = input
+@@ -137,6 +138,7 @@
+         cwd,
+         ephemeral: true,
+         modelProvider: 'openai',
++        ...(input.model ? { model: input.model } : {}),
+         approvalPolicy: 'never',
+         sandbox: 'read-only',
+         developerInstructions:
+@@ -150,6 +152,7 @@
+     const response = TURN_REPLY.parse(
+       await connection.request('turn/start', {
+         threadId,
++        ...(input.model ? { model: input.model } : {}),
+         input: [{ type: 'text', text: input.prompt, text_elements: [] }],
+         effort: 'low'
+       })
+--- a/src/main/dravion-tools/image-studio/image-studio-store.test.ts
++++ b/src/main/dravion-tools/image-studio/image-studio-store.test.ts
+@@ -125,3 +125,45 @@
+     db.close()
+   }
+ })
++
++test('a persisted submission keeps its model and rejects reuse with another model', () => {
++  const db = new SyncDatabase(':memory:')
++  const input = {
++    id: 'c68af06a-6f92-4444-89c7-94660b9e49c1',
++    prompt: '静物',
++    count: 1,
++    accountIds: [],
++    apiProfile: {
++      id: '7190fc73-7e0c-45a0-a5a4-862ab4b692ea',
++      revision: 'aa049ac2-8579-4dc4-9e27-8938f8fd40e8'
++    },
++    model: 'vendor/custom-image-model',
++    rotateOnQuota: false
++  }
++  try {
++    new ImageStudioStore(db).save({
++      ...input,
++      createdAt: '2026-11-29T00:00:00.000Z',
++      state: 'failed',
++      error: 'The provider rejected this model.',
++      images: [],
++      attempts: []
++    })
++    const studio = new ImageStudio(new ImageStudioStore(db), '', {
++      listAccounts: async () => ({ accounts: [], activeAccountId: null }),
++      probe: async () => {
++        throw new Error('A persisted submission must not be probed again')
++      },
++      run: async () => {
++        throw new Error('A persisted submission must not run again')
++      }
++    })
++    expect(studio.list()[0]?.model).toBe('vendor/custom-image-model')
++    expect(studio.start(input).state).toBe('failed')
++    expect(() => studio.start({ ...input, model: 'another-image-model' })).toThrow(
++      '此提交已用于其他生图要求。'
++    )
++  } finally {
++    db.close()
++  }
++})
+--- a/src/main/dravion-tools/image-studio/image-studio.ts
++++ b/src/main/dravion-tools/image-studio/image-studio.ts
+@@ -24,7 +24,7 @@
+ }
+ 
+ type ImageStudioPorts = {
+-  resolveApi?: (ref: ImageApiProfileRef) => ImageSource
++  resolveApi?: (ref: ImageApiProfileRef, model?: string) => ImageSource
+   listAccounts: () => Promise<CodexRateLimitAccountsState>
+   probe: (account: StudioCodexAccount, cwd: string) => Promise<ImageStudioAccount>
+   run: (
+@@ -83,14 +83,15 @@
+     const input = imageStudioStartInput.parse(raw)
+     const previous = this.store.get(input.id)
+     if (previous) {
+-      const { id, accountIds, prompt, count, rotateOnQuota, apiProfile } = previous
++      const { id, accountIds, prompt, count, rotateOnQuota, apiProfile, model } = previous
+       const priorInput = {
+         id,
+         accountIds,
+         prompt,
+         count,
+         rotateOnQuota,
+-        ...(apiProfile ? { apiProfile } : {})
++        ...(apiProfile ? { apiProfile } : {}),
++        ...(model ? { model } : {})
+       }
+       if (!isDeepStrictEqual(priorInput, input)) {
+         throw new Error('此提交已用于其他生图要求。')
+@@ -175,12 +176,12 @@
+       if (!this.ports.resolveApi) {
+         throw new Error('生图 API 服务不可用。')
+       }
+-      sources = [this.ports.resolveApi(job.apiProfile)]
++      sources = [this.ports.resolveApi(job.apiProfile, job.model)]
+     } else {
+       const accounts = await this.resolveAccounts(job.accountIds)
+       sources = accounts.map((account) => ({
+         name: studioAccountName(account),
+-        run: (prompt, signal) => this.ports.run({ account, prompt, signal })
++        run: (prompt, signal) => this.ports.run({ account, prompt, signal, model: job.model })
+       }))
+     }
+     for (const source of sources) {
+--- a/src/renderer/src/components/dravion-tools/ImageApiSettings.tsx
++++ b/src/renderer/src/components/dravion-tools/ImageApiSettings.tsx
+@@ -1,5 +1,4 @@
+ import { useEffect, useState, type FormEvent } from 'react'
+-import { Plus, Settings2 } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+ import { Input } from '@/components/ui/input'
+ import { Label } from '@/components/ui/label'
+@@ -26,25 +25,16 @@
+ import { displayToolError } from './dravion-tool-error-message'
+ 
+ export function ImageApiSettings(props: {
++  open: boolean
++  onOpenChange: (open: boolean) => void
+   profile?: ImageApiProfile
+   saved: (profile: ImageApiProfile) => void
+   removed: () => void
+ }) {
+   const t = useTranslate()
+-  const [open, setOpen] = useState(false)
++  const { open, onOpenChange } = props
+   return (
+-    <Sheet open={open} onOpenChange={setOpen}>
+-      <Button
+-        type="button"
+-        variant="outline"
+-        className="min-h-9 text-sm"
+-        onClick={() => setOpen(true)}
+-      >
+-        {props.profile ? <Settings2 className="size-5" /> : <Plus className="size-5" />}
+-        {props.profile
+-          ? t('dravionTools.image.api.edit', 'Edit API')
+-          : t('dravionTools.image.api.add', 'Add API')}
+-      </Button>
++    <Sheet open={open} onOpenChange={onOpenChange}>
+       <SheetContent className="flex w-full flex-col sm:max-w-lg">
+         <SheetHeader>
+           <SheetTitle>
+@@ -59,7 +49,7 @@
+             )}
+           </SheetDescription>
+         </SheetHeader>
+-        {open ? <ApiForm {...props} close={() => setOpen(false)} /> : null}
++        {open ? <ApiForm {...props} close={() => onOpenChange(false)} /> : null}
+       </SheetContent>
+     </Sheet>
+   )
+@@ -312,7 +302,7 @@
+             value={model}
+             onChange={(event) => setModel(event.target.value)}
+             required
+-            maxLength={200}
++            maxLength={512}
+           />
+         </div>
+       </fieldset>
+--- a/src/renderer/src/components/dravion-tools/ImageStudioAccountPicker.tsx
++++ /dev/null
+@@ -1,120 +0,0 @@
+-import { ChevronDown, RotateCw } from 'lucide-react'
+-import { Badge } from '@/components/ui/badge'
+-import { Button } from '@/components/ui/button'
+-import { Checkbox } from '@/components/ui/checkbox'
+-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+-import { useTranslate } from '@/i18n/use-translate'
+-import { useAppStore } from '@/store/index'
+-import type { ImageStudioAccount } from '../../../../shared/dravion-tools/image-studio-contract'
+-
+-function openCodexSettings(): void {
+-  const store = useAppStore.getState()
+-  store.openSettingsPage()
+-  store.openSettingsTarget({ pane: 'accounts', repoId: null, hostScope: { kind: 'local' } })
+-}
+-
+-export function StudioAccountPicker(props: {
+-  accounts: ImageStudioAccount[] | null
+-  selected: string[]
+-  change: (id: string, checked: boolean) => void
+-  refresh: () => void
+-  loading: boolean
+-  error: string | null
+-}) {
+-  const t = useTranslate()
+-  const { accounts, selected, change, refresh, loading, error } = props
+-  const selectedAccount =
+-    selected.length === 1 ? accounts?.find((account) => account.id === selected[0]) : undefined
+-  return (
+-    <Popover
+-      onOpenChange={(open) => {
+-        if (open) {
+-          refresh()
+-        }
+-      }}
+-    >
+-      <PopoverTrigger asChild>
+-        <Button
+-          className="min-h-9 max-w-80 text-sm"
+-          variant="outline"
+-          aria-label={t('dravionTools.image.selectAccounts', 'Select accounts')}
+-        >
+-          <span className="truncate">
+-            {selectedAccount?.name ??
+-              (selected.length
+-                ? t('dravionTools.image.selectedAccounts', '{{count}} accounts selected', {
+-                    count: selected.length
+-                  })
+-                : t('dravionTools.image.selectAccounts', 'Select accounts'))}
+-          </span>
+-          <ChevronDown />
+-        </Button>
+-      </PopoverTrigger>
+-      <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
+-        <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+-          <h2 className="text-sm font-medium">
+-            {t('dravionTools.image.accounts', 'Codex accounts')}
+-          </h2>
+-          <Button variant="ghost" className="min-h-9 text-sm" disabled={loading} onClick={refresh}>
+-            <RotateCw />
+-            {loading
+-              ? t('dravionTools.image.checking', 'Checking')
+-              : t('dravionTools.image.recheck', 'Check again')}
+-          </Button>
+-        </div>
+-        <div className="scrollbar-sleek max-h-64 overflow-auto">
+-          {error ? (
+-            <p role="alert" className="px-3 py-2 text-xs text-destructive">
+-              {error}
+-            </p>
+-          ) : null}
+-          {!accounts?.length && !error ? (
+-            <p role="status" className="px-3 py-3 text-xs text-muted-foreground">
+-              {loading
+-                ? t('dravionTools.image.checkingPlans', 'Checking accounts and plans…')
+-                : t(
+-                    'dravionTools.image.addAccount',
+-                    'Sign in to Codex, or add an account in Dravion.'
+-                  )}
+-            </p>
+-          ) : null}
+-          {accounts?.map((account) => (
+-            <label
+-              key={account.id}
+-              className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-border px-3 py-3 last:border-b-0"
+-            >
+-              <Checkbox
+-                id={`studio-account-${account.id}`}
+-                checked={selected.includes(account.id)}
+-                disabled={loading || !account.ready}
+-                onCheckedChange={(checked) => change(account.id, checked === true)}
+-                className="mt-0.5"
+-              />
+-              <div className="min-w-0 flex-1 space-y-1">
+-                <span className="block break-words text-sm leading-tight">{account.name}</span>
+-                {account.source ? (
+-                  <span className="block text-xs text-muted-foreground">
+-                    {account.source === 'system'
+-                      ? t('dravionTools.image.systemAccount', 'Current client sign-in')
+-                      : t('dravionTools.image.managedAccount', 'Added account')}
+-                  </span>
+-                ) : null}
+-                {account.reason ? (
+-                  <p className="break-words text-xs text-muted-foreground">{account.reason}</p>
+-                ) : null}
+-              </div>
+-              <Badge variant="secondary" className="max-w-24 overflow-hidden">
+-                {account.plan ?? t('dravionTools.image.unknownPlan', 'Unknown plan')}
+-              </Badge>
+-            </label>
+-          ))}
+-        </div>
+-        <div className="flex justify-end border-t border-border px-2 py-1.5">
+-          <Button variant="ghost" className="min-h-9 text-sm" onClick={openCodexSettings}>
+-            {t('dravionTools.image.manageAccounts', 'Manage accounts')}
+-          </Button>
+-        </div>
+-      </PopoverContent>
+-    </Popover>
+-  )
+-}
+--- /dev/null
++++ b/src/renderer/src/components/dravion-tools/ImageStudioModelPicker.tsx
+@@ -0,0 +1,97 @@
++import { useState } from 'react'
++import { Check, ChevronDown } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
++import { useTranslate } from '@/i18n/use-translate'
++import { useCcSwitchProviders } from '@/hooks/use-cc-switch-providers'
++import { NativeChatModelCombobox } from '@/components/native-chat/session/options/controls/NativeChatModelCombobox'
++import { NativeChatModelIcon } from '@/components/native-chat/session/options/controls/NativeChatModelIcon'
++import { nativeChatRouteModelChoices } from '@/components/native-chat/session/options/controls/native-chat-route-model-choices'
++import type { ImageApiProfile } from '../../../../shared/dravion-tools/image-api-contract'
++import { useImageStudioDraft } from './image-studio-draft'
++
++export function ImageStudioModelPicker({
++  profiles,
++  defaultModel
++}: {
++  profiles: ImageApiProfile[]
++  defaultModel?: string
++}) {
++  const t = useTranslate()
++  const [open, setOpen] = useState(false)
++  const model = useImageStudioDraft((draft) => draft.model)
++  const codex = useCcSwitchProviders('codex')
++  const claude = useCcSwitchProviders('claude')
++  const candidates = [
++    ...profiles.map((profile) => ({ value: profile.model, label: profile.model })),
++    ...[...codex.providers, ...claude.providers].flatMap((provider) =>
++      provider.models.map((entry) => ({ value: entry.id, label: entry.label }))
++    ),
++    ...(model ? [{ value: model, label: model }] : [])
++  ]
++  const defaultLabel = defaultModel ?? t('dravionTools.image.defaultModel', 'Source default model')
++  const error = [codex.error, claude.error].filter(Boolean).join('\n')
++  const choose = (value: string | null) => {
++    useImageStudioDraft.setState({ model: value })
++    setOpen(false)
++  }
++  return (
++    <Popover
++      open={open}
++      onOpenChange={(value) => {
++        setOpen(value)
++        if (value) {
++          codex.refresh()
++          claude.refresh()
++        }
++      }}
++    >
++      <PopoverTrigger asChild>
++        <Button
++          type="button"
++          variant="outline"
++          className="min-h-10 max-w-full"
++          aria-label={t('dravionTools.image.chooseModel', 'Choose model')}
++        >
++          <NativeChatModelIcon model={model ?? defaultModel} />
++          <span className="max-w-64 truncate">{model ?? defaultLabel}</span>
++          <ChevronDown className="size-4 shrink-0" />
++        </Button>
++      </PopoverTrigger>
++      <PopoverContent align="start" className="w-[min(25rem,calc(100vw-2rem))]">
++        <div className="border-b border-border p-1">
++          <Button
++            variant="ghost-inset"
++            className="min-h-10 w-full justify-start"
++            aria-pressed={model === null}
++            onClick={() => choose(null)}
++          >
++            <span className="min-w-0 flex-1 truncate text-left">{defaultLabel}</span>
++            {model === null ? <Check className="size-4" /> : null}
++          </Button>
++        </div>
++        <NativeChatModelCombobox
++          density="default"
++          choices={nativeChatRouteModelChoices(candidates)}
++          currentValue={model ?? defaultModel}
++          readOnly={false}
++          readOnlyReason={null}
++          busy={false}
++          allowCustomModel
++          onSelect={choose}
++        />
++        {error ? (
++          <p role="status" className="whitespace-pre-wrap px-3 py-2 text-xs text-destructive">
++            {error}
++          </p>
++        ) : null}
++        <p className="border-t border-border px-3 py-2 text-xs text-muted-foreground">
++          {t(
++            'dravionTools.image.modelHint',
++            'Select any model or enter its ID. Image support depends on the selected source.'
++          )}
++        </p>
++      </PopoverContent>
++    </Popover>
++  )
++}
+--- a/src/renderer/src/components/dravion-tools/ImageStudioPage.tsx
++++ b/src/renderer/src/components/dravion-tools/ImageStudioPage.tsx
+@@ -38,20 +38,23 @@
+   const [accounts, setAccounts] = useState<ImageStudioAccount[] | null>(null)
+   const [accountsLoading, setAccountsLoading] = useState(true)
+   const [accountsError, setAccountsError] = useState<string | null>(null)
+-  const { mode, prompt, count, rotation, selectedAccounts, apiProfile } = useImageStudioDraft()
++  const { source, model, prompt, count, rotation } = useImageStudioDraft()
++  const selectedAccounts = source?.kind === 'accounts' ? source.accountIds : []
++  const apiProfile = source?.kind === 'api' ? source.profile : null
+   const [profiles, setProfiles] = useState<ImageApiProfile[]>([])
+   const [profilesLoading, setProfilesLoading] = useState(true)
+   const [profilesError, setProfilesError] = useState<string | null>(null)
+   const selectedProfile = profiles.find((entry) => entry.id === apiProfile?.id)
+   const sourceReady =
+-    mode === 'accounts'
++    source?.kind === 'accounts'
+       ? !accountsLoading &&
+         !accountsError &&
+         selectedAccounts.length > 0 &&
+         selectedAccounts.every((id) =>
+           accounts?.some((account) => account.id === id && account.ready)
+         )
+-      : !profilesLoading &&
++      : source?.kind === 'api' &&
++        !profilesLoading &&
+         !profilesError &&
+         Boolean(selectedProfile && selectedProfile.revision === apiProfile?.revision)
+   const [jobs, setJobs] = useState<ImageStudioJob[] | null>(null)
+@@ -77,11 +80,6 @@
+         return
+       }
+       setAccounts(list)
+-      useImageStudioDraft.setState((current) => ({
+-        selectedAccounts: current.selectedAccounts.filter((id) =>
+-          list.some((account) => account.id === id && account.ready)
+-        )
+-      }))
+     } catch (cause) {
+       if (!mounted.current || ticket !== latestAccounts.current) {
+         return
+@@ -165,14 +163,16 @@
+     }
+     setSubmitting(true)
+     setError(null)
++    const effectiveModel = model ?? selectedProfile?.model
+     try {
+       const next = await api.imageStart({
+         id: createBrowserUuid(),
+-        accountIds: mode === 'accounts' ? selectedAccounts : [],
+-        ...(mode === 'api' && apiProfile ? { apiProfile } : {}),
++        accountIds: selectedAccounts,
++        ...(apiProfile ? { apiProfile } : {}),
++        ...(effectiveModel ? { model: effectiveModel } : {}),
+         prompt,
+         count,
+-        rotateOnQuota: mode === 'accounts' && rotation
++        rotateOnQuota: source?.kind === 'accounts' && rotation
+       })
+       if (!mounted.current) {
+         return
+@@ -323,7 +323,7 @@
+                     ))}
+                   </SelectContent>
+                 </Select>
+-                {mode === 'accounts' && selectedAccounts.length > 1 ? (
++                {source?.kind === 'accounts' && selectedAccounts.length > 1 ? (
+                   <label className="flex min-h-9 items-center gap-2 text-sm text-muted-foreground">
+                     <Checkbox
+                       checked={rotation}
+@@ -339,9 +339,7 @@
+                 ) : null}
+                 {!sourceReady ? (
+                   <span className="text-sm text-muted-foreground">
+-                    {mode === 'accounts'
+-                      ? t('dravionTools.image.chooseAccount', 'Select a signed-in Codex account.')
+-                      : t('dravionTools.image.api.choose', 'Add or select an image API.')}
++                    {t('dravionTools.image.chooseSource', 'Choose an account or API')}
+                   </span>
+                 ) : null}
+                 <Button
+--- a/src/renderer/src/components/dravion-tools/ImageStudioResults.tsx
++++ b/src/renderer/src/components/dravion-tools/ImageStudioResults.tsx
+@@ -132,6 +132,11 @@
+       <h2 className="scrollbar-sleek max-h-32 overflow-auto whitespace-pre-wrap break-words text-sm leading-relaxed">
+         {job.prompt}
+       </h2>
++      {job.model ? (
++        <p className="break-words text-sm text-muted-foreground">
++          {t('dravionTools.image.batchModel', 'Model: {{model}}', { model: job.model })}
++        </p>
++      ) : null}
+       {job.error ? (
+         <p
+           role="status"
+--- a/src/renderer/src/components/dravion-tools/ImageStudioSourcePicker.tsx
++++ b/src/renderer/src/components/dravion-tools/ImageStudioSourcePicker.tsx
+@@ -1,30 +1,25 @@
+-import { KeyRound, Users } from 'lucide-react'
++import { useState } from 'react'
++import { Check, ChevronDown, KeyRound, Plus, RotateCw, Settings2, Users } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+ import {
+-  Select,
+-  SelectContent,
+-  SelectItem,
+-  SelectTrigger,
+-  SelectValue
+-} from '@/components/ui/select'
++  Command,
++  CommandEmpty,
++  CommandGroup,
++  CommandInput,
++  CommandItem,
++  CommandList,
++  CommandSeparator
++} from '@/components/ui/command'
++import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+ import { useTranslate } from '@/i18n/use-translate'
++import { useAppStore } from '@/store/index'
+ import type { ImageApiProfile } from '../../../../shared/dravion-tools/image-api-contract'
+ import type { ImageStudioAccount } from '../../../../shared/dravion-tools/image-studio-contract'
+-import { StudioAccountPicker } from './ImageStudioAccountPicker'
+ import { ImageApiSettings } from './ImageApiSettings'
++import { ImageStudioModelPicker } from './ImageStudioModelPicker'
+ import { useImageStudioDraft } from './image-studio-draft'
+ 
+-export function ImageStudioSourcePicker({
+-  accounts,
+-  accountsLoading,
+-  accountsError,
+-  refreshAccounts,
+-  profiles,
+-  profilesLoading,
+-  profilesError,
+-  refreshProfiles,
+-  sourceReady
+-}: {
++export function ImageStudioSourcePicker(props: {
+   accounts: ImageStudioAccount[] | null
+   accountsLoading: boolean
+   accountsError: string | null
+@@ -36,124 +31,274 @@
+   sourceReady: boolean
+ }) {
+   const t = useTranslate()
+-  const { mode, selectedAccounts, apiProfile } = useImageStudioDraft()
+-  const selectedProfile = profiles.find((entry) => entry.id === apiProfile?.id)
++  const { source } = useImageStudioDraft()
++  const [open, setOpen] = useState(false)
++  const [apiEditor, setApiEditor] = useState<{ profile?: ImageApiProfile } | null>(null)
++  const selectedAccounts = source?.kind === 'accounts' ? source.accountIds : []
++  const selectedProfile =
++    source?.kind === 'api'
++      ? props.profiles.find((entry) => entry.id === source.profile.id)
++      : undefined
++  const selectedAccount =
++    selectedAccounts.length === 1
++      ? props.accounts?.find((entry) => entry.id === selectedAccounts[0])
++      : undefined
++  const sourceLabel =
++    selectedProfile?.name ??
++    selectedAccount?.name ??
++    (selectedAccounts.length > 1
++      ? t('dravionTools.image.selectedAccounts', '{{count}} accounts selected', {
++          count: selectedAccounts.length
++        })
++      : source
++        ? t('dravionTools.image.sourceUnavailable', 'Selected source unavailable')
++        : t('dravionTools.image.chooseSource', 'Choose an account or API'))
++  const refresh = () => {
++    void props.refreshAccounts()
++    void props.refreshProfiles()
++  }
++  const pickAccount = (id: string) => {
++    const current = selectedAccounts.filter((entry) =>
++      props.accounts?.some((account) => account.id === entry && account.ready)
++    )
++    const ids = current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]
++    useImageStudioDraft.setState({
++      source: ids.length ? { kind: 'accounts', accountIds: ids } : null
++    })
++  }
++  const openAccounts = () => {
++    setOpen(false)
++    const store = useAppStore.getState()
++    store.openSettingsPage()
++    store.openSettingsTarget({ pane: 'accounts', repoId: null, hostScope: { kind: 'local' } })
++  }
+   return (
+     <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border/60 px-4 py-3">
+-      <div
+-        role="group"
+-        aria-label={t('dravionTools.image.api.generationSource', 'Generation source')}
+-        className="flex items-center gap-1 rounded-md border border-border p-1"
++      <Popover
++        open={open}
++        onOpenChange={(value) => {
++          setOpen(value)
++          if (value) {
++            refresh()
++          }
++        }}
+       >
+-        <Button
+-          type="button"
+-          variant={mode === 'accounts' ? 'secondary' : 'ghost'}
+-          aria-pressed={mode === 'accounts'}
+-          className="min-h-9 text-sm"
+-          onClick={() => useImageStudioDraft.setState({ mode: 'accounts' })}
+-        >
+-          <Users className="size-5" />
+-          {t('dravionTools.image.api.accountMode', 'Accounts')}
+-        </Button>
+-        <Button
+-          type="button"
+-          variant={mode === 'api' ? 'secondary' : 'ghost'}
+-          aria-pressed={mode === 'api'}
+-          className="min-h-9 text-sm"
+-          onClick={() => {
+-            useImageStudioDraft.setState({ mode: 'api' })
+-            void refreshProfiles()
+-          }}
+-        >
+-          <KeyRound className="size-5" />
+-          {t('dravionTools.image.api.apiMode', 'API')}
+-        </Button>
+-      </div>
+-      {mode === 'accounts' ? (
+-        <StudioAccountPicker
+-          accounts={accounts}
+-          selected={selectedAccounts}
+-          loading={accountsLoading}
+-          error={accountsError}
+-          refresh={() => void refreshAccounts()}
+-          change={(id, checked) =>
+-            useImageStudioDraft.setState((current) => ({
+-              selectedAccounts: checked
+-                ? [...current.selectedAccounts, id]
+-                : current.selectedAccounts.filter((entry) => entry !== id)
+-            }))
+-          }
+-        />
+-      ) : (
+-        <>
+-          <Select
+-            value={
+-              selectedProfile?.revision === apiProfile?.revision ? (selectedProfile?.id ?? '') : ''
+-            }
+-            onValueChange={(id) => {
+-              const next = profiles.find((entry) => entry.id === id)
+-              if (next) {
+-                useImageStudioDraft.setState({
+-                  apiProfile: { id: next.id, revision: next.revision }
+-                })
+-              }
+-            }}
++        <PopoverTrigger asChild>
++          <Button
++            type="button"
++            variant="outline"
++            role="combobox"
++            aria-expanded={open}
++            aria-label={t('dravionTools.image.api.generationSource', 'Generation source')}
++            className="min-h-10 max-w-full"
+           >
+-            <SelectTrigger
+-              aria-label={t('dravionTools.image.api.select', 'Select image API')}
+-              className="min-h-9 w-64 max-w-full"
+-              disabled={profilesLoading || profiles.length === 0}
++            {source?.kind === 'api' ? (
++              <KeyRound className="size-5" />
++            ) : (
++              <Users className="size-5" />
++            )}
++            <span className="max-w-72 truncate">{sourceLabel}</span>
++            <ChevronDown className="size-4 shrink-0" />
++          </Button>
++        </PopoverTrigger>
++        <PopoverContent align="start" className="w-[min(26rem,calc(100vw-2rem))]">
++          <Command>
++            <CommandInput
++              placeholder={t('dravionTools.image.searchSources', 'Search accounts and APIs…')}
++            />
++            <CommandList className="max-h-[min(28rem,60vh)]">
++              <CommandEmpty>
++                {t('dravionTools.image.noSources', 'No matching sources.')}
++              </CommandEmpty>
++              <CommandGroup heading={t('dravionTools.image.sourceAccounts', 'Accounts')}>
++                {props.accountsError ? (
++                  <p role="alert" className="px-2 py-2 text-sm text-destructive">
++                    {props.accountsError}
++                  </p>
++                ) : null}
++                {props.accountsLoading ? (
++                  <p role="status" className="px-2 py-2 text-xs text-muted-foreground">
++                    {t('dravionTools.image.checkingPlans', 'Checking accounts and plans…')}
++                  </p>
++                ) : null}
++                {!props.accountsLoading && !props.accounts?.length ? (
++                  <p className="px-2 py-2 text-sm text-muted-foreground">
++                    {t(
++                      'dravionTools.image.addAccount',
++                      'Sign in to Codex, or add an account in Dravion.'
++                    )}
++                  </p>
++                ) : null}
++                {props.accounts?.map((account) => (
++                  <CommandItem
++                    key={account.id}
++                    value={`account:${account.id}`}
++                    keywords={[account.name, account.plan ?? '']}
++                    selection="palette"
++                    className="min-h-11"
++                    disabled={props.accountsLoading || !account.ready}
++                    aria-current={selectedAccounts.includes(account.id) || undefined}
++                    onSelect={() => pickAccount(account.id)}
++                  >
++                    <Users className="size-5 shrink-0" />
++                    <span className="min-w-0 flex-1">
++                      <span className="block truncate">{account.name}</span>
++                      <span className="block text-xs text-muted-foreground">
++                        {account.reason ??
++                          [
++                            account.plan,
++                            account.source === 'system'
++                              ? t('dravionTools.image.systemAccount', 'Current client sign-in')
++                              : t('dravionTools.image.managedAccount', 'Added account')
++                          ]
++                            .filter(Boolean)
++                            .join(' · ')}
++                      </span>
++                    </span>
++                    <span className="size-4 shrink-0">
++                      {selectedAccounts.includes(account.id) ? <Check className="size-4" /> : null}
++                    </span>
++                  </CommandItem>
++                ))}
++              </CommandGroup>
++              <CommandSeparator />
++              <CommandGroup heading="API">
++                {props.profilesError ? (
++                  <p role="alert" className="px-2 py-2 text-sm text-destructive">
++                    {props.profilesError}
++                  </p>
++                ) : null}
++                {!props.profilesLoading && props.profiles.length === 0 ? (
++                  <p className="px-2 py-2 text-sm text-muted-foreground">
++                    {t('dravionTools.image.api.choose', 'Add or select an image API.')}
++                  </p>
++                ) : null}
++                {props.profiles.map((profile) => (
++                  <CommandItem
++                    key={profile.id}
++                    value={`api:${profile.id}`}
++                    keywords={[profile.name, profile.model]}
++                    selection="palette"
++                    className="min-h-11"
++                    disabled={props.profilesLoading}
++                    aria-current={
++                      (source?.kind === 'api' && source.profile.id === profile.id) || undefined
++                    }
++                    onSelect={() => {
++                      useImageStudioDraft.setState({
++                        source: {
++                          kind: 'api',
++                          profile: { id: profile.id, revision: profile.revision }
++                        }
++                      })
++                      setOpen(false)
++                    }}
++                  >
++                    <KeyRound className="size-5 shrink-0" />
++                    <span className="min-w-0 flex-1">
++                      <span className="block truncate">{profile.name}</span>
++                      <span className="block truncate text-xs text-muted-foreground">
++                        {profile.model}
++                      </span>
++                    </span>
++                    <span className="size-4 shrink-0">
++                      {source?.kind === 'api' && source.profile.id === profile.id ? (
++                        <Check className="size-4" />
++                      ) : null}
++                    </span>
++                  </CommandItem>
++                ))}
++              </CommandGroup>
++              <CommandSeparator />
++              <CommandGroup heading={t('dravionTools.image.addSource', 'Add or manage')}>
++                <CommandItem
++                  value="add-account"
++                  forceMount
++                  selection="palette"
++                  className="min-h-11"
++                  onSelect={openAccounts}
++                >
++                  <Plus className="size-5" />
++                  {t('dravionTools.image.addAccountAction', 'Add account…')}
++                </CommandItem>
++                <CommandItem
++                  value="add-api"
++                  forceMount
++                  selection="palette"
++                  className="min-h-11"
++                  onSelect={() => {
++                    setOpen(false)
++                    setApiEditor({})
++                  }}
++                >
++                  <Plus className="size-5" />
++                  {t('dravionTools.image.api.add', 'Add API')}
++                </CommandItem>
++                {selectedProfile ? (
++                  <CommandItem
++                    value="edit-api"
++                    forceMount
++                    selection="palette"
++                    className="min-h-11"
++                    onSelect={() => {
++                      setOpen(false)
++                      setApiEditor({ profile: selectedProfile })
++                    }}
++                  >
++                    <Settings2 className="size-5" />
++                    {t('dravionTools.image.api.edit', 'Edit API')}
++                  </CommandItem>
++                ) : null}
++              </CommandGroup>
++            </CommandList>
++          </Command>
++          <div className="flex justify-end border-t border-border px-2 py-1.5">
++            <Button
++              variant="ghost"
++              className="min-h-9"
++              disabled={props.accountsLoading || props.profilesLoading}
++              onClick={refresh}
+             >
+-              <SelectValue placeholder={t('dravionTools.image.api.select', 'Select image API')} />
+-            </SelectTrigger>
+-            <SelectContent>
+-              {profiles.map((entry) => (
+-                <SelectItem key={entry.id} value={entry.id}>
+-                  {entry.name} · {entry.model}
+-                </SelectItem>
+-              ))}
+-            </SelectContent>
+-          </Select>
+-          {selectedProfile ? (
+-            <ImageApiSettings
+-              key={selectedProfile.revision}
+-              profile={selectedProfile}
+-              saved={(next) => {
+-                useImageStudioDraft.setState({
+-                  apiProfile: { id: next.id, revision: next.revision }
+-                })
+-                void refreshProfiles()
+-              }}
+-              removed={() => {
+-                useImageStudioDraft.setState({ apiProfile: null })
+-                void refreshProfiles()
+-              }}
+-            />
+-          ) : null}
+-          <ImageApiSettings
+-            saved={(next) => {
+-              useImageStudioDraft.setState({
+-                apiProfile: { id: next.id, revision: next.revision }
+-              })
+-              void refreshProfiles()
+-            }}
+-            removed={() => void refreshProfiles()}
+-          />
+-          {profilesError ? (
+-            <p role="alert" className="w-full text-sm text-destructive">
+-              {profilesError}
+-            </p>
+-          ) : null}
+-          {apiProfile && !profilesLoading && !sourceReady ? (
+-            <p role="status" className="w-full text-sm text-muted-foreground">
+-              {t(
++              <RotateCw className="size-4" />
++              {t('dravionTools.image.recheck', 'Check again')}
++            </Button>
++          </div>
++        </PopoverContent>
++      </Popover>
++      <ImageStudioModelPicker profiles={props.profiles} defaultModel={selectedProfile?.model} />
++      {source &&
++      !(source.kind === 'api' ? props.profilesLoading : props.accountsLoading) &&
++      !props.sourceReady ? (
++        <p role="status" className="w-full text-sm text-muted-foreground">
++          {source.kind === 'api'
++            ? t(
+                 'dravionTools.image.api.changed',
+                 'The saved API changed. Select it again to review the current configuration.'
+-              )}
+-            </p>
+-          ) : null}
+-        </>
+-      )}
++              )
++            : t('dravionTools.image.sourceUnavailable', 'Selected source unavailable')}
++        </p>
++      ) : null}
++      {apiEditor ? (
++        <ImageApiSettings
++          open
++          onOpenChange={(value) => {
++            if (!value) {
++              setApiEditor(null)
++            }
++          }}
++          profile={apiEditor.profile}
++          saved={(profile) => {
++            useImageStudioDraft.setState({
++              source: { kind: 'api', profile: { id: profile.id, revision: profile.revision } }
++            })
++            void props.refreshProfiles()
++          }}
++          removed={() => {
++            useImageStudioDraft.setState({ source: null })
++            void props.refreshProfiles()
++          }}
++        />
++      ) : null}
+     </div>
+   )
+ }
+--- a/src/renderer/src/components/dravion-tools/image-studio-draft.ts
++++ b/src/renderer/src/components/dravion-tools/image-studio-draft.ts
+@@ -1,20 +1,22 @@
+ import { create } from 'zustand'
+ import type { ImageApiProfileRef } from '../../../../shared/dravion-tools/image-api-contract'
+ 
++export type ImageStudioSource =
++  | { kind: 'accounts'; accountIds: string[] }
++  | { kind: 'api'; profile: ImageApiProfileRef }
++
+ type ImageStudioDraft = {
+-  mode: 'accounts' | 'api'
++  source: ImageStudioSource | null
+   prompt: string
+   count: number
+   rotation: boolean
+-  selectedAccounts: string[]
+-  apiProfile: ImageApiProfileRef | null
++  model: string | null
+ }
+ 
+ export const useImageStudioDraft = create<ImageStudioDraft>(() => ({
+-  mode: 'accounts',
++  source: null,
+   prompt: '',
+   count: 1,
+   rotation: false,
+-  selectedAccounts: [],
+-  apiProfile: null
++  model: null
+ }))
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+@@ -37,6 +37,7 @@
+   /** The chat host's own CLI, too old for models on Orca's list. */
+   cliUpdate?: SessionOptionsCliUpdate
+   allowCustomModel?: boolean
++  density?: 'default' | 'menu'
+ }
+ 
+ // Why not cmdk's scorer: it matches scattered letters and reorders the host's list.
+@@ -54,7 +55,8 @@
+   busy,
+   onSelect,
+   cliUpdate,
+-  allowCustomModel = false
++  allowCustomModel = false,
++  density = 'menu'
+ }: NativeChatModelComboboxProps): React.JSX.Element {
+   const t = useTranslate()
+   const searchLabel = t('components.native-chat.composer.searchModels', 'Search models…')
+@@ -89,7 +91,7 @@
+         value={choice.value}
+         keywords={[label, choice.description ?? '']}
+         selection="palette"
+-        className="min-h-9"
++        className={density === 'default' ? 'min-h-11' : 'min-h-9'}
+         disabled={busy || (readOnly && !current)}
+         aria-current={current || undefined}
+         onSelect={() => onSelect(choice.value)}
+@@ -109,7 +111,7 @@
+   return (
+     <Command
+       surface="inline"
+-      density="menu"
++      density={density}
+       label={searchLabel}
+       filter={modelChoiceFilter}
+       defaultValue={currentValue}
+@@ -138,7 +140,7 @@
+               <CommandItem
+                 value={customModel}
+                 selection="palette"
+-                className="min-h-9"
++                className={density === 'default' ? 'min-h-11' : 'min-h-9'}
+                 disabled={busy || readOnly}
+                 onSelect={() => onSelect(customModel)}
+               >
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -41,10 +41,19 @@
+     "imageStudio": "Image studio",
+     "tools": "Tools",
+     "image": {
++      "chooseSource": "Choose an account or API",
++      "sourceUnavailable": "Selected source unavailable",
++      "searchSources": "Search accounts and APIs…",
++      "noSources": "No matching sources.",
++      "sourceAccounts": "Accounts",
++      "addSource": "Add or manage",
++      "addAccountAction": "Add account…",
++      "chooseModel": "Choose model",
++      "defaultModel": "Source default model",
++      "modelHint": "Select any model or enter its ID. Image support depends on the selected source.",
++      "batchModel": "Model: {{model}}",
+       "api": {
+         "generationSource": "Generation source",
+-        "accountMode": "Accounts",
+-        "apiMode": "API",
+         "add": "Add API",
+         "edit": "Edit API",
+         "description": "Use your provider or Kernex pool API key and an image model.",
+@@ -65,20 +74,15 @@
+         "remove": "Remove API",
+         "saving": "Saving…",
+         "save": "Save API",
+-        "select": "Select image API",
+         "choose": "Add or select an image API.",
+         "changed": "The saved API changed. Select it again to review the current configuration."
+       },
+       "selectedAccounts": "{{count}} accounts selected",
+-      "selectAccounts": "Select accounts",
+-      "accounts": "Codex accounts",
+-      "checking": "Checking",
+       "recheck": "Check again",
+       "checkingPlans": "Checking accounts and plans…",
+       "addAccount": "Sign in to Codex, or add an account in Dravion.",
+       "systemAccount": "Current client sign-in",
+       "managedAccount": "Added account",
+-      "unknownPlan": "Unknown plan",
+       "manageAccounts": "Manage accounts",
+       "batches": "Image batches",
+       "empty": "Generated images will appear here.",
+@@ -88,7 +92,6 @@
+       "count": "Number of images",
+       "imageCount": "{{count}} images",
+       "rotateOnQuota": "Use the next account when quota is exhausted",
+-      "chooseAccount": "Select a signed-in Codex account.",
+       "submitting": "Submitting",
+       "generate": "Generate",
+       "desktopOnly": "Image studio requires the Orca desktop app and local Codex.",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -43,10 +43,19 @@
+     "backToWorkspace": "返回工作区",
+     "cancel": "取消",
+     "image": {
++      "chooseSource": "选择账号或 API",
++      "sourceUnavailable": "所选来源不可用",
++      "searchSources": "搜索账号和 API…",
++      "noSources": "没有匹配的来源。",
++      "sourceAccounts": "账号",
++      "addSource": "添加与管理",
++      "addAccountAction": "添加账号…",
++      "chooseModel": "选择模型",
++      "defaultModel": "来源默认模型",
++      "modelHint": "可选择任意模型或输入模型 ID，是否支持生图由所选来源决定。",
++      "batchModel": "模型：{{model}}",
+       "api": {
+         "generationSource": "生成来源",
+-        "accountMode": "账号生成",
+-        "apiMode": "API 生成",
+         "add": "添加 API",
+         "edit": "编辑 API",
+         "description": "填写 API 提供商或 Kernex 号池的密钥，选择支持生图的模型。",
+@@ -67,7 +76,6 @@
+         "remove": "移除 API",
+         "saving": "正在保存…",
+         "save": "保存 API",
+-        "select": "选择生图 API",
+         "choose": "添加或选择一个生图 API。",
+         "changed": "API 配置已变更，请重新选择并确认当前配置。"
+       },
+@@ -88,15 +96,11 @@
+       "batchImages": "本批次图片",
+       "attempts": "调用记录",
+       "selectedAccounts": "已选 {{count}} 个账号",
+-      "selectAccounts": "选择账号",
+-      "accounts": "Codex 账号",
+-      "checking": "正在检测",
+       "recheck": "重新检测",
+       "checkingPlans": "正在检查账号与套餐…",
+       "addAccount": "在 Codex 客户端登录，或在 Dravion 添加账号。",
+       "systemAccount": "客户端当前登录",
+       "managedAccount": "已添加账号",
+-      "unknownPlan": "套餐未知",
+       "manageAccounts": "管理账号",
+       "batches": "生图批次",
+       "empty": "生成的图片会显示在这里。",
+@@ -106,7 +110,6 @@
+       "count": "生成张数",
+       "imageCount": "{{count}} 张",
+       "rotateOnQuota": "额度用尽时使用下一账号",
+-      "chooseAccount": "请选择已登录的 Codex 账号。",
+       "submitting": "提交中",
+       "generate": "生成"
+     },
+--- a/src/shared/dravion-tools/image-api-contract.ts
++++ b/src/shared/dravion-tools/image-api-contract.ts
+@@ -1,13 +1,9 @@
+ import { z } from 'zod'
+ import { lazyZodSchema } from '../schema/lazy-zod-schema'
++import { isCcSwitchModelId } from '../cc-switch/cc-switch-types'
+ 
+-const modelId = lazyZodSchema(() =>
+-  z
+-    .string()
+-    .trim()
+-    .min(1)
+-    .max(200)
+-    .refine((value) => !/\p{Cc}/u.test(value) && !value.includes('://'))
++export const imageModelId = lazyZodSchema(() =>
++  z.string().trim().refine(isCcSwitchModelId, 'Invalid image model ID')
+ )
+ export const imageApiCredential = lazyZodSchema(() =>
+   z.discriminatedUnion('kind', [
+@@ -16,7 +12,7 @@
+       kind: z.literal('cc-switch'),
+       app: z.enum(['claude', 'codex']),
+       providerId: z.string().regex(/^ccs-[a-f0-9]{64}$/),
+-      model: modelId
++      model: imageModelId
+     })
+   ])
+ )
+@@ -24,7 +20,7 @@
+   z.strictObject({
+     name: z.string().trim().min(1).max(100),
+     baseUrl: z.string().trim().max(4096),
+-    model: modelId,
++    model: imageModelId,
+     format: z.enum(['gpt-image', 'openai-compatible']),
+     credential: imageApiCredential
+   })
+--- a/src/shared/dravion-tools/image-studio-contract.ts
++++ b/src/shared/dravion-tools/image-studio-contract.ts
+@@ -1,6 +1,6 @@
+ import { z } from 'zod'
+ import { lazyZodSchema } from '../schema/lazy-zod-schema'
+-import { imageApiProfileRef } from './image-api-contract'
++import { imageApiProfileRef, imageModelId } from './image-api-contract'
+ 
+ export const MAX_STUDIO_IMAGES = 12
+ export const MAX_STUDIO_PROMPT_LENGTH = 8000
+@@ -17,6 +17,7 @@
+       .max(MAX_STUDIO_IMAGES)
+       .refine((ids) => new Set(ids).size === ids.length),
+     apiProfile: imageApiProfileRef.optional(),
++    model: imageModelId.optional(),
+     rotateOnQuota: z.boolean()
+   })
+ )

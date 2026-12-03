@@ -1,0 +1,1 @@
+{"status":"failed","exit_code":1,"failed_tests":["test_all_null","test_empty","test_null_and_zero"],"capability_note":"dravion_capabilities list and describe succeeded; skill 'Synthetic quality protocol' revision 1 read."}

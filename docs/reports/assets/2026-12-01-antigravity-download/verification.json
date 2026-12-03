@@ -1,0 +1,62 @@
+{
+  "date": "2026-12-01",
+  "scope": "Antigravity official desktop download website; no Tavro source changes",
+  "website": "https://antigravity.google/download",
+  "observations": {
+    "chrome": {
+      "result": "ERR_CONNECTION_CLOSED",
+      "message": "antigravity.google 意外终止了连接。",
+      "evidence": "Read from the Chrome accessibility tree after opening a new task-owned tab",
+      "taskOwnedTabClosed": true
+    },
+    "systemProxy": {
+      "source": "scutil --proxy, executed outside the filesystem sandbox",
+      "httpEnabled": true,
+      "httpsEnabled": true,
+      "socksEnabled": true,
+      "host": "127.0.0.1",
+      "port": 7890
+    },
+    "flclash": {
+      "mode": "rule",
+      "tunEnabled": false,
+      "matchedDomainRule": "DOMAIN-SUFFIX,antigravity.google,节点列表",
+      "selectedNodeObservedInScreenshot": "美国住宅·AWSJP·5倍消耗",
+      "requestedReplacement": "美国·AWSJP·1倍消耗",
+      "replacementConfirmed": false,
+      "coordinateClickApprovalTimeouts": 2
+    },
+    "directWebsite": {
+      "command": "curl -4 -sS -I --connect-timeout 8 --max-time 15 https://antigravity.google/download",
+      "exitCode": 0,
+      "httpStatus": 200,
+      "durationSeconds": 0.346485,
+      "proxyEnvironmentVariablesPresent": false
+    },
+    "websiteThroughFlclash": {
+      "command": "curl -sS --proxy http://127.0.0.1:7890 -I --connect-timeout 8 --max-time 15 https://antigravity.google/download",
+      "exitCode": 35,
+      "httpStatus": 0,
+      "durationSeconds": 0.5148,
+      "proxyConnectStatus": 200,
+      "error": "LibreSSL SSL_connect: SSL_ERROR_SYSCALL in connection to antigravity.google:443"
+    },
+    "officialAppDownload": {
+      "urlSource": "Apple Silicon link in the live official download page",
+      "versionOnPage": "2.37.0",
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.37.0-6712985268387840/darwin-arm/Antigravity.dmg",
+      "method": "GET with Range: bytes=0-0; maximum body size 1024 bytes",
+      "httpStatus": 206,
+      "bytesReceived": 1,
+      "totalBytesInContentRange": 241825265
+    }
+  },
+  "conclusion": "The website and desktop download endpoint were reachable directly. The current FlClash proxy path failed during TLS and Chrome showed a matching connection failure. The particular failing hop within that proxy path has not been isolated.",
+  "pending": "User switches the selected FlClash node; then repeat the proxy request and Chrome navigation.",
+  "limits": [
+    "No completed desktop app download or installation was performed.",
+    "No proxy setting or selected-node change was confirmed.",
+    "No raw browser history, authentication callbacks, credentials, or subscription configuration are retained in this evidence.",
+    "The one-byte download probe verifies endpoint reachability only, not full-file integrity or installation."
+  ]
+}

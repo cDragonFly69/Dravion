@@ -1,0 +1,128 @@
+--- before/config/electron-builder.config.cjs
++++ after/config/electron-builder.config.cjs
+@@ -1,6 +1,7 @@
+ const { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } = require('node:fs')
+ const { execFileSync } = require('node:child_process')
+ const { join, resolve } = require('node:path')
++const productIdentity = require('../src/shared/product/product-identity.json')
+ const {
+   MACOS_FOLDER_USAGE_DESCRIPTIONS,
+   applyMacHelperFolderUsageDescriptions
+@@ -272,7 +273,7 @@
+ /** @type {import('electron-builder').Configuration} */
+ module.exports = {
+   appId,
+-  productName: 'Orca',
++  productName: productIdentity.name,
+   protocols: [{ name: 'Orca', schemes: ['orca'] }],
+   toolsets: { appimage: '1.0.3' },
+   ...(devChannelBuildVersion
+@@ -284,6 +285,11 @@
+     buildResources: 'resources/build'
+   },
+   files: [
++    'out/**/*',
++    'resources/**/*',
++    'package.json',
++    'LICENSE*',
++    'NOTICE',
+     '!**/.vscode/*',
+     // Repo inputs already bundled/copied through extraResources would bloat app.asar.
+     '!src{,/**/*}',
+@@ -775,7 +781,7 @@
+   // silently downgrading to ad-hoc artifacts that look shippable in CI logs.
+   forceCodeSigning: isMacRelease,
+   dmg: {
+-    artifactName: 'orca-macos-${arch}.${ext}'
++    artifactName: '${productName}-macos-${arch}.${ext}'
+   },
+   linux: {
+     // shared-mime-info already maps md/markdown: advertise handler only, leaving mimeapps.list defaults intact.
+--- before/src/main/startup/profile-startup/dev-instance-identity.ts
++++ after/src/main/startup/profile-startup/dev-instance-identity.ts
+@@ -1,8 +1,9 @@
+ import { createHash } from 'node:crypto'
+ import path from 'node:path'
+ import type { AppIdentity } from '../../../shared/app-lifecycle/identity/app-identity'
++import productIdentity from '../../../shared/product/product-identity.json'
+ 
+-const BASE_APP_NAME = 'Orca'
++const BASE_APP_NAME = productIdentity.name
+ const BASE_APP_USER_MODEL_ID = 'com.stablyai.orca'
+ const MAX_LABEL_LENGTH = 80
+ 
+--- before/src/shared/product/product-identity.json
++++ after/src/shared/product/product-identity.json
+@@ -0,0 +1,3 @@
++{
++  "name": "Dravion"
++}
+--- before/src/shared/dravion-tools/chat-translation-contract.ts
++++ after/src/shared/dravion-tools/chat-translation-contract.ts
+@@ -1,4 +1,4 @@
+-import { z } from 'zod'
++import * as z from 'zod'
+ import { lazyZodSchema } from '../schema/lazy-zod-schema'
+ 
+ export const TRANSLATION_TEXT_LIMIT = 32_000
+--- before/config/scripts/desktop-distribution/branding/sync-app-icons.mjs
++++ after/config/scripts/desktop-distribution/branding/sync-app-icons.mjs
+@@ -0,0 +1,21 @@
++import { copyFileSync } from 'node:fs'
++import { resolve } from 'node:path'
++
++const root = resolve(import.meta.dirname, '../../../..')
++const iconSources = {
++  'assets/brand/dravion-app-icon.icns': ['resources/build/icon.icns'],
++  'assets/brand/dravion-app-icon.ico': ['resources/build/icon.ico'],
++  'assets/brand/png/dravion-app-icon@2x.png': [
++    'resources/build/icon.png',
++    'resources/icon.png',
++    'resources/icon-dev.png',
++    'resources/icon-dev-mac.png'
++  ]
++}
++
++for (const [source, destinations] of Object.entries(iconSources)) {
++  for (const destination of destinations) {
++    copyFileSync(resolve(root, source), resolve(root, destination))
++    console.log(`[app-icons] ${destination}`)
++  }
++}
+--- before/package.json
++++ after/package.json
+@@ -182,7 +182,7 @@
+     "rebuild:node": "node config/scripts/native-build/node-addons/ensure-native-runtime.mjs --runtime=node --force",
+     "build:unpack": "pnpm run build && pnpm run ensure:electron-runtime && electron-builder --config config/electron-builder.config.cjs --dir",
+     "build:win": "pnpm run build:desktop && pnpm run ensure:electron-runtime && electron-builder --config config/electron-builder.config.cjs --win",
+-    "build:icons": "bash resources/icon-source/generate.sh",
++    "build:icons": "node config/scripts/desktop-distribution/branding/sync-app-icons.mjs",
+     "build:mac": "pnpm run build:desktop && pnpm run build:computer-macos && pnpm run build:keyboard-layout-macos && pnpm run build:process-footprint-macos && pnpm run build:socket-owner-macos && pnpm run build:notification-status-macos && pnpm run ensure:electron-runtime && node config/scripts/desktop-distribution/macos/build-mac-local.mjs",
+     "build:mac:release": "node config/scripts/desktop-distribution/macos/verify-macos-release-env.mjs && ORCA_MAC_RELEASE=1 pnpm run build:desktop && ORCA_MAC_RELEASE=1 pnpm run build:computer-macos && ORCA_MAC_RELEASE=1 pnpm run build:keyboard-layout-macos && ORCA_MAC_RELEASE=1 pnpm run build:process-footprint-macos && ORCA_MAC_RELEASE=1 pnpm run build:socket-owner-macos && ORCA_MAC_RELEASE=1 pnpm run build:notification-status-macos && pnpm run ensure:electron-runtime && ORCA_MAC_RELEASE=1 electron-builder --config config/electron-builder.config.cjs --mac",
+     "build:linux": "pnpm run build:desktop && pnpm run ensure:electron-runtime && node config/scripts/desktop-distribution/linux/build-linux-local.mjs",
+--- before/assets/brand/README.md
++++ after/assets/brand/README.md
+@@ -19,6 +19,7 @@
+ | `dravion-app-icon-source.png` | 2026-11-20 用户指定的龙形应用图标历史原稿（1254 × 1254，保留原文件） |
+ | `dravion-app-icon-refined-source.png` | 2026-11-23 按用户 D 字母参考图精修的生成原稿（1254 × 1254 RGBA，保留原文件） |
+ | `png/dravion-app-icon@2x.png` | 当前应用图标（1024 × 1024，外侧透明） |
++| `dravion-app-icon.icns`、`dravion-app-icon.ico` | 当前图标的已验证多尺寸容器，供桌面打包复用 |
+ | `dravion-app-icon.svg` | 历史品牌渐变应用图标，保留作旧稿 |
+ | `dravion-product-lockups.svg` | 产品线组合：Dravion Core · Dravion Runtime · Dravion SDK |
+ | 其他 `png/*@2x.png` | 对应的 2 倍分辨率位图（透明背景） |
+@@ -59,11 +60,13 @@
+ 
+ 当前应用图标使用 2026-11-23 按用户参考图完成的精修原稿。导出保留原稿图形、材质和原生透明轮廓，将 alpha 0–8 的背景残留归零、alpha 253–255 的实体区域设为不透明，中间值线性适配。按 alpha 128 的主体边界等比缩放到 824 像素宽，在 1024 像素画布居中，保留原有边缘与阴影。使用本机 Python 3、Pillow 与 macOS `iconutil` 重新导出。
+ 
++2026-11-27 桌面迁入 Orca 后，正式图标沿用上述已验证版本。ICNS 和 ICO 从原仓库版本恢复，摘要与 11 月 23 日的生成清单一致；不重新生成图像。以下命令同步到 `resources/build/` 和运行时／开发图标路径：
++
+ ```sh
+-python3 scripts/generate-app-icons.py --evidence-dir /tmp/dravion-icon-review
++pnpm build:icons
+ ```
+ 
+-脚本同步更新 macOS `AppIcon.icns`、Widget 的十个尺寸、Windows 的 PNG／ICO 及品牌 PNG，并输出尺寸预览与来源指纹。通用桌面和原生宿主沿用既有打包路径；Windows 素材生成不代表 Windows 实机验收。
++入口为 `config/scripts/desktop-distribution/branding/sync-app-icons.mjs`。旧 `scripts/generate-app-icons.py` 及 Widget 资源可通过 Git 历史追溯；当前没有恢复旧客户端或 Widget 构建。Windows 容器复用不代表 Windows 实机验收。
+ 
+ macOS 的 16／32 像素 ARGB 条目写入预乘 alpha 通道，随后用 `iconutil` 解码全部十个尺寸，逐一验证透明度和黑白背景合成像素。验证成功后才覆盖交付图标，尺寸或像素不符时直接报错。
+ 

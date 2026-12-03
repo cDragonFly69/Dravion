@@ -1,0 +1,141 @@
+{
+  "recordedAt": "2026-11-04T21:50:45.832955+08:00",
+  "sources": [
+    {
+      "id": "running-ui",
+      "path": "platforms/desktop/Sources/Relay/RelayTeamReport.swift",
+      "startLine": 737,
+      "endLine": 740,
+      "sha256": "31fd2ec295f55c49f642e51be6ae4ba6921b9952ca7a812d0493f835a13184b7",
+      "evidenceType": "source_inspection",
+      "note": "源码核对，未做真实界面观察",
+      "excerpt": "    private func canReassign(_ item: RelayWorkItem) -> Bool {\n        !run.status.isTerminal && [.pending, .paused, .failed].contains(item.status)\n    }\n"
+    },
+    {
+      "id": "running-api",
+      "path": "platforms/desktop/Sources/RelayCore/Scheduler.swift",
+      "startLine": 624,
+      "endLine": 632,
+      "sha256": "8459b43ecdb21c3cfe0651f9c104345b36d71252842d3d887c327bf4907ddbba",
+      "evidenceType": "source_inspection",
+      "note": "源码核对，未在真实运行中调用",
+      "excerpt": "    public func reassignTask(_ id: String, taskID: String, roleID: String, newSession: Bool = false) async throws -> String {\n        let run = try store.run(id)\n        guard !run.status.isTerminal else { throw RelayError.invalid(\"已结束的任务不能改派。\") }\n        guard let item = run.tasks.first(where: { $0.id == taskID }) else { throw RelayError.invalid(\"子任务不存在。\") }\n        guard item.status != .running else { throw RelayError.invalid(\"这项子任务正在执行，等它结束或先暂停任务再改派。\") }\n        guard item.status != .succeeded else { throw RelayError.invalid(\"这项子任务已经完成。\") }\n        guard var role = run.roles.first(where: { $0.id == roleID }) ?? store.state.roles.first(where: { $0.id == roleID && $0.enabled }) else {\n            throw RelayError.invalid(\"没有找到这个员工，或者他已停用。\")\n        }"
+    },
+    {
+      "id": "early-handoff",
+      "path": "platforms/desktop/Sources/RelayCore/Scheduler.swift",
+      "startLine": 861,
+      "endLine": 872,
+      "sha256": "8459b43ecdb21c3cfe0651f9c104345b36d71252842d3d887c327bf4907ddbba",
+      "evidenceType": "source_inspection",
+      "note": "默认提前 10 分钟，候补须可用",
+      "excerpt": "    func nearingStop(_ role: RelayRole, connection: RelayConnection, now: Date = Date()) -> String? {\n        let threshold = store.state.routing.switchAtQuota ?? 0.99\n        if threshold < 1, let window = quota.windows(for: connection.kind).filter({ $0.exhausted || $0.usedFraction >= threshold })\n            .max(by: { $0.usedFraction < $1.usedFraction }) {\n            return \"\\(role.name) 的订阅额度（\\(window.name)）已用 \\(Int((window.usedFraction * 100).rounded()))%\"\n        }\n        let margin = Double(store.state.routing.switchBeforeOffMinutes ?? 10) * 60\n        if let hours = role.workHours, hours.permits(now), let end = hours.segment(at: now).end, end.timeIntervalSince(now) <= margin {\n            return \"\\(role.name) \\(max(1, Int(end.timeIntervalSince(now) / 60))) 分钟后下班\"\n        }\n        return nil\n    }"
+    },
+    {
+      "id": "new-call-checkpoint",
+      "path": "platforms/desktop/Sources/RelayCore/Scheduler.swift",
+      "startLine": 1404,
+      "endLine": 1426,
+      "sha256": "8459b43ecdb21c3cfe0651f9c104345b36d71252842d3d887c327bf4907ddbba",
+      "evidenceType": "source_inspection",
+      "note": "invoke 新调用前检查工作时间和候补",
+      "excerpt": "            let run = try store.run(id)\n            guard let role = run.roles.first(where: { $0.id == roleID }),\n                  let connection = run.connections.first(where: { $0.id == role.connectionID }) else { throw RelayError.invalid(\"运行角色或连接已丢失。\") }\n            try write(id) { current in\n                guard current.pendingQuestion == nil else { return current }\n                var next = current; next.currentRoleID = roleID; next.currentTaskID = taskID; return next\n            }\n            // Off duty, outside the model's hours, or the model out of quota: someone else takes the work,\n            // or the run waits until someone can.\n            if let blocked = try blockage(role) {\n                if let other = try await failOver(id, stage: stage, role: role, blocked: blocked, avoiding: nil, keepRunning: true) {\n                    return try await invoke(id, roleID: other, stage: stage, prompt: Self.takeover(prompt), schema: schema, taskID: taskID)\n                }\n                throw RelayError.cancelled\n            }\n            // About to stop (quota at the threshold, off duty soon): switch early when a stand-in is free;\n            // otherwise keep going with what is left.\n            if store.state.routing.autoSwitchMembers != false, let why = nearingStop(role, connection: connection),\n               let stand = await standIn(id, stage: stage, for: role, avoiding: why.contains(\"额度\") ? connection.id : nil) {\n                try handOver(id, stage: stage, from: role.id, to: stand.role, connection: stand.connection, keepRunning: true, reason: \"提前换人：\\(why)\")\n                return try await invoke(id, roleID: stand.role.id, stage: stage, prompt: Self.takeover(prompt), schema: schema, taskID: taskID)\n            }\n            var policy = try store.policy(for: role).validated()"
+    },
+    {
+      "id": "call-limit",
+      "path": "platforms/desktop/Sources/RelayCore/Scheduler.swift",
+      "startLine": 1665,
+      "endLine": 1676,
+      "sha256": "8459b43ecdb21c3cfe0651f9c104345b36d71252842d3d887c327bf4907ddbba",
+      "evidenceType": "source_inspection",
+      "note": "模型时段参与调用上限；员工工作时间不直接截断本次调用",
+      "excerpt": "    private func callLimits(_ id: String, role: RelayRole, policy: RelayModelPolicy) throws -> (ceiling: TimeInterval, idle: TimeInterval) {\n        let now = Date()\n        if !policy.permits(now) {\n            try pauseRun(id, .init(reason: .schedule, message: \"尚未到 \\(role.name) 所用模型的可用时段。\",\n                modelKey: role.modelKey, resumeAt: policy.nextAllowed(after: now), automatic: true))\n            throw RelayError.cancelled\n        }\n        if let availability = availability(for: role) {\n            if availability.pause.automatic, let date = availability.pause.resumeAt, date <= now {\n                try store.clearAvailability(role.modelKey)\n            } else { try pauseRun(id, availability.pause); throw RelayError.cancelled }\n        }"
+    },
+    {
+      "id": "run-role-snapshot",
+      "path": "platforms/desktop/Sources/RelayCore/Scheduler.swift",
+      "startLine": 719,
+      "endLine": 737,
+      "sha256": "8459b43ecdb21c3cfe0651f9c104345b36d71252842d3d887c327bf4907ddbba",
+      "evidenceType": "source_inspection",
+      "note": "updateMember 更新当前运行；saveRole 默认配置不能证明已作用于运行",
+      "excerpt": "    public func updateMember(_ id: String, role edited: RelayRole, saveAsDefault: Bool) async throws {\n        let run = try store.run(id)\n        try editable(run)\n        guard let old = run.roles.first(where: { $0.id == edited.id }) else { throw RelayError.invalid(\"任务中不存在这位员工。\") }\n        _ = try edited.workHours?.validated()\n        let connection = try connection(for: edited, in: run)\n        try await preflight(edited, connection: connection)\n        let newSession = old.model != edited.model || old.connectionID != edited.connectionID\n        try write(id) { current in\n            var next = current\n            next.roles = next.roles.map { $0.id == edited.id ? edited : $0 }\n            if !next.connections.contains(where: { $0.id == connection.id }) { next.connections.append(connection) }\n            if newSession { next.roleSessions.removeValue(forKey: edited.id) }\n            return next\n        }\n        if saveAsDefault, store.state.roles.contains(where: { $0.id == edited.id }) { try store.saveRole(edited) }\n        try event(id, .status, \"已修改 \\(edited.name) 的设置\" + (newSession ? \"（换了模型或连接，下一次调用开新会话）\" : \"\") + \"，下一次调用生效。\", role: edited.id)\n        try continueAfterChange(id)\n    }"
+    },
+    {
+      "id": "model-policy-key",
+      "path": "platforms/desktop/Sources/RelayCore/Persistence.swift",
+      "startLine": 398,
+      "endLine": 400,
+      "sha256": "e028371957f9670a3429c744755a8044d92c1c36387498fa780422c12fd7b6a6",
+      "evidenceType": "source_inspection",
+      "note": "仅精确模型键匹配",
+      "excerpt": "    public func policy(for role: RelayRole) -> RelayModelPolicy {\n        state.modelPolicies.first { $0.id == role.modelKey } ?? .init(connectionID: role.connectionID, model: role.model)\n    }"
+    },
+    {
+      "id": "store-reopen-mutation",
+      "path": "platforms/desktop/Sources/RelayCore/Persistence.swift",
+      "startLine": 126,
+      "endLine": 142,
+      "sha256": "e028371957f9670a3429c744755a8044d92c1c36387498fa780422c12fd7b6a6",
+      "evidenceType": "source_inspection",
+      "note": "打开 RelayStore 会恢复状态并持久化，不能当只读查看器",
+      "excerpt": "        let now = Date()\n        state.runs = state.runs.map { run in\n            var copy = run\n            copy.waitingForSession = nil\n            copy.callRecords = run.callRecords?.map { call in\n                guard call.status == .running else { return call }\n                var ended = call; ended.status = .interrupted; ended.endedAt = run.lastHeartbeatAt ?? now\n                return ended\n            }\n            if run.status.isWorking || run.status == .queued {\n                copy.activeSeconds = run.elapsed(at: run.lastHeartbeatAt ?? run.activeSince ?? now); copy.activeSince = nil\n                copy.status = .interrupted\n                copy.pause = .init(reason: .interrupted, message: \"应用退出时任务尚未完成。检查项目后可从当前步骤恢复。\")\n                copy.tasks = run.tasks.map { item in\n                    var next = item\n                    if item.status == .running { next.status = .paused }\n                    return next"
+    },
+    {
+      "id": "isolated-app-root",
+      "path": "platforms/desktop/Sources/Relay/RelayApp.swift",
+      "startLine": 8,
+      "endLine": 15,
+      "sha256": "0395604c6be13cec52528ccc291c76da387b5a88a4f8f1870b8afcde66c7483d",
+      "evidenceType": "source_inspection",
+      "note": "RELAY_DATA_DIR 接受绝对路径",
+      "excerpt": "enum RelayHostPaths {\n    static var root: URL {\n        if let path = ProcessInfo.processInfo.environment[\"RELAY_DATA_DIR\"], path.hasPrefix(\"/\") {\n            return URL(fileURLWithPath: path, isDirectory: true)\n        }\n        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(\"Library/Application Support/RelayNative\")\n    }\n    static var usage: URL { root.appendingPathComponent(\"APIUse\") }"
+    },
+    {
+      "id": "workbuddy-model-allowlist",
+      "path": "platforms/desktop/Sources/RelayCore/WorkBuddyApp.swift",
+      "startLine": 73,
+      "endLine": 81,
+      "sha256": "a119a0a14b97db1ba340ff02851d246c769a3e55cc12f6fd9eafd32ffc4a6734",
+      "evidenceType": "source_inspection",
+      "note": "实际 App 模型须与 allowedModels 匹配",
+      "excerpt": "        if let allowed = request.connection.allowedModels, !allowed.isEmpty, !Self.modelAllowed(current.model, allowed) {\n            throw RelayError.invalid(\"WorkBuddy 应用当前选的模型是 \\(current.model)，这个连接只允许 \\(allowed.joined(separator: \"、\"))。请先在 WorkBuddy 里切换模型。\")\n        }\n        var tasks = loadTasks()\n        let known = request.sessionID.flatMap { tasks[$0] }\n        let id = request.sessionID.flatMap { known == nil ? nil : $0 } ?? \"wbapp-\" + UUID().uuidString.lowercased()\n        let sent: RelayWorkBuddySnapshot\n        if let known {\n            emit(.status, \"在 WorkBuddy 任务「\\(known.title)」里继续\")"
+    },
+    {
+      "id": "structured-handoff",
+      "path": "platforms/desktop/Sources/RelayCore/Trajectory/RelayHandoffTrail.swift",
+      "startLine": 20,
+      "endLine": 37,
+      "sha256": "6ce0e9377f7211805ca93337efd1a70e07db5d75a231736ea75fc6c43c1c188c",
+      "evidenceType": "source_inspection",
+      "note": "复用 handoffFrom 结构化事件，不根据文字猜移交",
+      "excerpt": "public enum RelayHandoffTrail {\n    public static func transitions(events: [RelayEvent]) -> [RelayHandoffTransition] {\n        let candidates = events.compactMap { event -> RelayHandoffTransition? in\n            guard let from = event.handoffFrom, let to = event.roleID,\n                  !from.isEmpty, !to.isEmpty, from != to else { return nil }\n            return RelayHandoffTransition(eventID: event.id, fromRoleID: from, toRoleID: to, taskID: event.taskID, date: event.date)\n        }.sorted {\n            $0.date == $1.date ? $0.eventID < $1.eventID : $0.date < $1.date\n        }\n        var seen = Set<String>()\n        return candidates.filter { seen.insert($0.eventID).inserted }\n    }\n}"
+    },
+    {
+      "id": "no-model-probe",
+      "path": "platforms/desktop/Sources/RelayCore/Providers.swift",
+      "startLine": 196,
+      "endLine": 212,
+      "sha256": "a2651b4f69b10face6cbd65e046856a486e2e1d65cc800c8a74b25b94bf34c42",
+      "evidenceType": "source_inspection",
+      "note": "DeepSeek 为版本检测，WorkBuddy 为界面 snapshot",
+      "excerpt": "        if connection.kind == .workbuddy, connection.connectorTransport == .workbuddyApp { return try await workBuddyApp.probe(connection) }\n        if connection.kind == .api {\n            let catalog = try await models(connection)\n            return \"API 模型目录已读取 · \\(catalog.ids.count) 个模型；权限以任务请求为准\"\n        }\n        let command = try binary(connection)\n        var args = [\"--version\"]\n        var environment = RelayEnvironment.child()\n        if connection.kind == .workbuddy {\n            let invocation = try buddyInvocation(command)\n            args = invocation.prefix + args; environment.merge(invocation.environment) { _, new in new }\n        }\n        let result = try await process.run(.init(command: command, arguments: args, directory: store.directory.path, environment: environment, timeout: 15))\n        guard result.exitCode == 0 else { throw RelayError.executor(Self.probeFailure(command, args, result)) }\n        var message = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)\n        if connection.kind == .codex {\n            let auth = try await process.run(.init(command: command, arguments: [\"login\", \"status\"], directory: store.directory.path, timeout: 10))"
+    }
+  ],
+  "existingTestsNotRunInThisSubtask": [
+    "pendingTasksCanBeHandedToAnotherEmployeeOrASecondSeat",
+    "outOfQuotaHandsWorkToTheChosenStandIn",
+    "offDutyEmployeesAreCoveredAndEarlySwitchHappensNearTheLimit",
+    "HandoffTrailTests",
+    "QueueTests"
+  ],
+  "sourceReuseSearch": {
+    "locations": [
+      "platforms/desktop/Smoke/RelaySmoke.swift",
+      "platforms/desktop/Tests/RelayCoreTests",
+      "/Users/dragonfly/codeproject/test/agent-console/native/Smoke/RelaySmoke.swift",
+      "/Users/dragonfly/codeproject/Dravion-wt/*/platforms/desktop/Smoke/RelaySmoke.swift"
+    ],
+    "decision": "Reuse current repository entrypoints; no third-party code imported and no new nontrivial tool."
+  }
+}

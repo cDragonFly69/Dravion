@@ -1,0 +1,53 @@
+{
+  "app": {
+    "name": "CC Switch",
+    "version": "4.0.39",
+    "bundleIdentifier": "com.ccswitch.desktop",
+    "architecture": "universal x86_64/arm64",
+    "binarySha256": "d35651e9c2193e83b676ed9dbee30780267ec97ebbc2bbdd4d954358254984e4"
+  },
+  "tools": {
+    "rea": {
+      "version": "6.8.0",
+      "operation": "import-reference-source",
+      "result": "8 installed bundle entries inventoried and hashed; no source language detected. Binary analysis separately failed because no Hopper, Ghidra, IDA, or Kuna provider is configured."
+    },
+    "craftAnything": {
+      "version": "0.6.1",
+      "operation": "app-source-import",
+      "result": "5 files inventoried; 0 scripts analyzed. Installed binary was treated as an opaque file."
+    }
+  },
+  "binaryStringEvidence": [
+    "src/commands/workbuddy_account.rs",
+    "src/services/workbuddy_account/quota.rs",
+    "src/session_manager/providers/workbuddy.rs",
+    "/billing/meter/get-user-resource-summary",
+    "retrieveUserQuotaSummary",
+    "WORKBUDDY_CONFIG_DIR",
+    "availableModels",
+    "custom-local"
+  ],
+  "observations": [
+    "The installed binary contains source-path strings for a WorkBuddy account command, quota service, and session model provider, plus the quota endpoint and custom-model configuration markers.",
+    "This supports the presence of these code paths in the installed binary, but not their full behavior or exact source correspondence.",
+    "The official CC Switch v4.0.31 release notes state that WorkBuddy custom providers are written to WorkBuddy's own models.json. This confirms the configuration handoff expected by Dravion's WorkBuddy CLI integration."
+  ],
+  "publicSource": {
+    "title": "CC Switch v4.0.31 release notes",
+    "url": "https://github.com/farion1231/cc-switch/blob/main/docs/release-notes/v4.0.31-en.md",
+    "attribution": "Official CC Switch repository; source located and supplied by the parent agent.",
+    "finding": "WorkBuddy custom providers are written to WorkBuddy's own models.json.",
+    "versionScope": "The release note is for v4.0.31. The installed app is v4.0.39; this finding is not a source-level verification of the installed build."
+  },
+  "limitations": [
+    "No CC Switch login credentials, application database, or user configuration was read.",
+    "No CC Switch settings were changed.",
+    "No local CC Switch source checkout was found. REA and Craft were run on the installed bundle, which contains only a native binary, plist, resources, and signatures; neither produced source-level analysis.",
+    "The upstream release note was supplied by the parent agent after this audit's browser prerequisite check failed; no network access was performed in this follow-up."
+  ],
+  "dravionComparison": {
+    "workbuddyQuota": "Dravion uses the local WorkBuddy IPC route /billing/meter/get-user-resource-summary, authenticated via a bounded challenge/proof exchange and validates the response before persisting readings. This matches the endpoint string observed in CC Switch; no account credentials or database were inspected.",
+    "customModels": "Dravion reads only model id/name and availability metadata from WorkBuddy's own .workbuddy/models.json, then validates the selected model and passes it to CodeBuddy CLI. The earlier loopback-only synthetic probe confirmed the selected model ID reaches /v1/chat/completions. The CC Switch v4.0.31 release notes confirm CC Switch writes WorkBuddy custom providers to WorkBuddy's own models.json. The installed v4.0.39 binary contains WORKBUDDY_CONFIG_DIR, availableModels, and custom-local markers; REA/Craft could not recover its source-level implementation."
+  }
+}

@@ -1,0 +1,130 @@
+diff --git a/platforms/desktop/Sources/RelayCore/Workforce/TaskChat.swift b/platforms/desktop/Sources/RelayCore/Workforce/TaskChat.swift
+--- a/platforms/desktop/Sources/RelayCore/Workforce/TaskChat.swift
++++ b/platforms/desktop/Sources/RelayCore/Workforce/TaskChat.swift
+@@ -206,8 +206,13 @@
+         let tasks = run.tasks.enumerated().map { index, item in
+             ["number": String(index + 1), "id": item.id, "title": item.task.title,
+              "ownerID": item.task.roleId, "status": item.status.rawValue,
+-             "dependsOn": item.task.dependsOn.joined(separator: ","), "description": item.task.description]
+-        }
++             "dependsOn": item.task.dependsOn.joined(separator: ","), "description": item.task.description,
++             "acceptance": item.task.acceptance.joined(separator: "\n")]
++        }
++        let taskContext = try """
++        当前子任务（number 是界面序号，调整时必须转换为对应 id）：\(RelayJSON.text(tasks))
++        原任务验收说明：acceptance 是原任务各子任务的验收要求，不是本轮已通过的结果。用户最新要求优先；原任务的完成状态、旧测试结果不代表本轮已完成或通过。
++        """
+         let history = try database.conversationHistory(Self.taskChannel(run.id), beforeRequestID: assignment.requestMessageID ?? "")
+             .map { "\($0.authorKind.rawValue) \($0.authorID)：\(String($0.text.prefix(2_000)))" }.joined(separator: "\n")
+         if assignment.directExecution == true {
+@@ -216,8 +221,9 @@
+             项目：\(run.project.name)（\(run.project.path)）
+             关联任务：\(run.input.title)，原状态：\(run.status.label)
+             原目标：\(run.input.goal)
++            \(taskContext)
+             最近讨论：\n\(history)
+-            原任务的完成记录只是背景，不代表这次请求已经完成。保留已有改动，并在本会话说明实际结果与验证。
++            保留已有改动，并在本会话说明实际结果与验证。
+             不要求用户新建任务；跨员工协作仅可使用本轮明确提供的 route 工具，不输出 dravion-task、dravion-task-update、dravion-automation 或 dravion-script 标记。
+             """
+         }
+@@ -227,7 +233,7 @@
+         原目标：\(run.input.goal)
+         用户的最新要求优先于原分工；需要你本人写代码时，可把待执行子任务改派给自己的员工 ID。
+         可用员工（必须精确使用 ID）：\(RelayJSON.text(roster))
+-        当前子任务（number 是界面序号，调整时必须转换为对应 id）：\(RelayJSON.text(tasks))
++        \(taskContext)
+         当前等待：\(run.pause?.message ?? "无")
+         最近讨论：\n\(history)
+         需要调整本任务时，在回复末尾输出且只输出一个 <dravion-task-update>{"changes":[...]}</dravion-task-update>。
+diff --git a/platforms/desktop/Tests/RelayCoreTests/TaskChatTests.swift b/platforms/desktop/Tests/RelayCoreTests/TaskChatTests.swift
+--- a/platforms/desktop/Tests/RelayCoreTests/TaskChatTests.swift
++++ b/platforms/desktop/Tests/RelayCoreTests/TaskChatTests.swift
+@@ -78,6 +78,87 @@
+ }
+ 
+ @MainActor @Suite(.serialized) struct TaskChatTests {
++    private func projectedTasks(_ prompt: String) throws -> [[String: String]] {
++        let start = try #require(prompt.range(of: "当前子任务（number 是界面序号，调整时必须转换为对应 id）："))
++        let end = try #require(prompt.range(of: "\n原任务验收说明：", range: start.upperBound..<prompt.endIndex))
++        return try JSONDecoder().decode([[String: String]].self, from: Data(prompt[start.upperBound..<end.lowerBound].utf8))
++    }
++
++    @Test(arguments: [false, true])
++    func taskChatCarriesAcceptanceWithOriginalTaskIdentity(direct: Bool) async throws {
++        let rig = try TaskChatRig()
++        try rig.store.updateRun(rig.runID) { run in
++            var next = run
++            next.tasks[0].task.acceptance = ["验收一：保留用户数据", "验收二：失败必须返回明确原因\n不得伪造成功"]
++            next.tasks[1].task.acceptance = ["验收三：第二项输出包含真实来源"]
++            next.tasks[1].task.dependsOn = ["one"]
++            next.tasks[2].task.acceptance = ["验收四：第三项可独立复核"]
++            if direct {
++                next.status = .succeeded; next.endedAt = Date()
++                next.tasks = next.tasks.map { var item = $0; item.status = .succeeded; return item }
++            }
++            return next
++        }
++        let before = try rig.store.run(rig.runID)
++        let instruction = "本轮先核对第二项的来源，最新要求优先。"
++        try rig.host.sendTaskMessage(rig.runID, text: instruction, roleID: direct ? "architect" : nil)
++        try await rig.settle()
++        let request = try #require(rig.client.requests.first)
++        #expect(rig.client.requests.count == 1)
++        #expect(request.stage == (direct ? .executor : .planner))
++        #expect(request.prompt.contains("此轮只读") == !direct)
++        #expect(request.prompt.contains("原目标：" + before.input.goal))
++        #expect(request.prompt.contains(instruction))
++        #expect(request.prompt.contains("用户最新要求优先"))
++        #expect(request.prompt.contains("不是本轮已通过的结果"))
++        let tasks = try projectedTasks(request.prompt)
++        #expect(tasks.count == before.tasks.count)
++        for (index, item) in before.tasks.enumerated() {
++            let task = try #require(tasks.first { $0["id"] == item.id })
++            #expect(task["number"] == String(index + 1))
++            #expect(task["title"] == item.task.title && task["description"] == item.task.description)
++            #expect(task["ownerID"] == item.task.roleId && task["status"] == item.status.rawValue)
++            #expect(task["dependsOn"] == item.task.dependsOn.joined(separator: ","))
++            #expect(task["acceptance"] == item.task.acceptance.joined(separator: "\n"))
++        }
++        let assignment = try #require(rig.host.taskChatAssignments(rig.runID).first)
++        #expect(assignment.directExecution == direct)
++        #expect(assignment.result.completionPolicy == .turn && assignment.result.verification == .notRequested)
++        #expect(assignment.result.receipt == .none)
++        let after = try rig.store.run(rig.runID)
++        #expect(after.tasks == before.tasks && after.status == before.status && after.endedAt == before.endedAt)
++        await rig.close()
++    }
++
++    @Test func oldPassedAcceptanceCannotVerifyAFailingFollowup() async throws {
++        let rig = try TaskChatRig(["本轮来源校验失败。\nROUTINE_REPORT_FAILURE: 本轮来源缺失，验收未通过"])
++        try rig.store.updateRun(rig.runID) { run in
++            var next = run; next.status = .succeeded; next.endedAt = Date()
++            next.tasks = next.tasks.map { var item = $0; item.status = .succeeded; return item }
++            next.tasks[1].task.acceptance = ["来源必须可复核"]
++            next.testExitCode = 0; next.testOutput = "原任务测试通过"
++            next.review = .init(passed: true, summary: "原任务验收通过")
++            return next
++        }
++        let before = try rig.store.run(rig.runID)
++        try rig.host.sendTaskMessage(rig.runID, text: "请重新核对第二项的来源")
++        try await rig.settle()
++        let request = try #require(rig.client.requests.first)
++        #expect(request.prompt.contains("原任务的完成状态、旧测试结果不代表本轮已完成或通过"))
++        let task = try #require(try projectedTasks(request.prompt).first { $0["id"] == "two" })
++        #expect(task["status"] == "succeeded" && task["acceptance"] == "来源必须可复核")
++        let assignment = try #require(rig.host.taskChatAssignments(rig.runID).first)
++        #expect(assignment.directExecution == true && assignment.state == .failed)
++        #expect(assignment.result.businessResult.state == .failed)
++        #expect(assignment.result.completionPolicy == .turn && assignment.result.verification == .notRequested)
++        #expect(assignment.result.receipt == .none)
++        let after = try rig.store.run(rig.runID)
++        #expect(after.status == .succeeded && after.endedAt == before.endedAt && after.tasks == before.tasks)
++        #expect(after.testExitCode == before.testExitCode && after.testOutput == before.testOutput && after.review == before.review)
++        #expect(rig.store.state.runs.count == 1)
++        await rig.close()
++    }
++
+     @Test func effortChangeDoesNotRewriteTaskThatFinishedDuringPreflight() async throws {
+         let rig = try TaskChatRig()
+         let before = try rig.store.run(rig.runID)

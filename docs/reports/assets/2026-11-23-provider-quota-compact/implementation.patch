@@ -1,0 +1,276 @@
+--- a/apps/desktop-client/renderer/ProviderQuotaRail.tsx
++++ b/apps/desktop-client/renderer/ProviderQuotaRail.tsx
+@@ -6,7 +6,7 @@
+ import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
+ import { providerQuotaAccounts, type ProviderQuotaDriver } from "../shared/account-usage";
+ import { useDesktopSnapshot } from "./api";
+-import { AccountQuotaReading } from "./AccountQuotaReading";
++import { ProviderQuotaReading } from "./ProviderQuotaReading";
+ import { useQuotaExpiry } from "./use-quota-expiry";
+ import "./provider-quota-rail.css";
+ 
+@@ -86,15 +86,15 @@
+       }}><Icon size={23} className="dv-provider-quota-icon" /></button>)}
+     {provider && createPortal(<div id={id} ref={card} role="dialog" aria-label={`${provider.name} 账号额度`} className="dv-provider-quota-card"
+       style={position} onMouseEnter={() => { pointerInside.current = true; clearTimers(); }} onMouseLeave={leave} onBlur={event => { if (!contains(event.relatedTarget)) scheduleClose(); }}>
+-      <header><provider.Icon size={20} className="dv-provider-quota-icon" /><strong>{provider.name}</strong><span>账号额度</span></header>
++      <header><provider.Icon size={18} className="dv-provider-quota-icon" /><strong>{provider.name}</strong><span>剩余额度</span></header>
+       <div className="dv-provider-quota-content">
+         {error ? <p className="dv-provider-quota-empty" role="status">额度暂时无法读取：{error}</p>
+           : !snapshot ? <p className="dv-provider-quota-empty" role="status">正在读取账号额度…</p>
+           : !accounts.length ? <p className="dv-provider-quota-empty">尚未添加 {provider.name} 账号。可前往账号额度页管理。</p>
+           : accounts.map(account => <section key={account.id} className="dv-provider-quota-account" aria-label={account.name} data-quota-account={account.id}>
+-            <div className="dv-provider-quota-identity"><strong>{account.name}</strong>{account.plan && <span>{account.plan}</span>}</div>
+-            {account.readings.map(row => <AccountQuotaReading key={row.id} row={row} />)}
+-            {account.reason && !account.readings.some(row => row.reason === account.reason) && <p className="dv-provider-quota-reason">{account.reason}</p>}
++            <div className="dv-provider-quota-identity"><strong title={account.name}>{account.name}</strong>{account.plan && <span>{account.plan}</span>}</div>
++            {account.readings.map(row => <ProviderQuotaReading key={row.id} row={row} />)}
++            {account.reason && !account.readings.some(row => row.reason === account.reason) && <p className="dv-provider-quota-reason" title={account.reason}>{account.reason}</p>}
+           </section>)}
+       </div>
+       <footer><button type="button" onClick={openPage} onKeyDown={event => {
+--- a/apps/desktop-client/renderer/provider-quota-rail.css
++++ b/apps/desktop-client/renderer/provider-quota-rail.css
+@@ -2,24 +2,31 @@
+ .dv-provider-quota-icon, .dv-provider-quota-icon path { fill:currentColor; }
+ .dv-provider-quota-trigger[aria-expanded=true] { color:var(--color-ink); background:var(--color-raised-hover); }
+ .dv-provider-quota-card { position:fixed; z-index:200; width:320px; max-width:calc(100vw - 16px); max-height:min(540px, calc(100vh - 16px)); display:flex; flex-direction:column; background:var(--color-menu); color:var(--color-ink); border:1px solid var(--color-edge); border-radius:14px; box-shadow:var(--shadow-lg); overflow:hidden; }
+-.dv-provider-quota-card > header { display:flex; align-items:center; flex:none; gap:9px; padding:16px 18px 13px; border-bottom:1px solid var(--color-hairline); }
+-.dv-provider-quota-card > header strong { font-size:14px; font-weight:600; }
++.dv-provider-quota-card > header { display:flex; align-items:center; flex:none; gap:8px; padding:12px 16px; border-bottom:1px solid var(--color-hairline); }
++.dv-provider-quota-card > header strong { font-size:12px; font-weight:600; }
+ .dv-provider-quota-card > header > span { margin-left:auto; color:var(--color-ink-secondary); font-size:11px; }
+-.dv-provider-quota-content { min-height:0; overflow:auto; overscroll-behavior:contain; padding:0 18px; }
+-.dv-provider-quota-account { padding:15px 0; }
++.dv-provider-quota-content { min-height:0; overflow:auto; overscroll-behavior:contain; padding:0 16px; }
++.dv-provider-quota-account { padding:12px 0; }
+ .dv-provider-quota-account + .dv-provider-quota-account { border-top:1px solid var(--color-hairline); }
+-.dv-provider-quota-identity { display:flex; align-items:baseline; gap:12px; margin-bottom:14px; }
+-.dv-provider-quota-identity strong { min-width:0; overflow-wrap:anywhere; font-size:12px; font-weight:550; }
+-.dv-provider-quota-identity span { margin-left:auto; color:var(--color-ink-secondary); font-size:10px; flex:none; }
+-.dv-provider-quota-card .dv-quota-reading { padding:0; border:0; border-radius:0; background:transparent; }
+-.dv-provider-quota-card .dv-quota-reading + .dv-quota-reading { margin-top:18px; }
+-.dv-provider-quota-card .dv-quota-label strong { font-size:11px; font-weight:500; color:var(--color-ink-secondary); }
+-.dv-provider-quota-card .dv-quota-amount { margin:7px 0 8px; gap:7px; }
+-.dv-provider-quota-card .dv-quota-amount strong { font-size:24px; }
+-.dv-provider-quota-card .dv-quota-window-meta { margin-top:7px; font-size:10px; gap:5px; }
+-.dv-provider-quota-card .dv-quota-reading > p, .dv-provider-quota-reason, .dv-provider-quota-empty { font-size:11px; line-height:1.65; color:var(--color-ink-secondary); overflow-wrap:anywhere; }
+-.dv-provider-quota-card .dv-quota-reading > p, .dv-provider-quota-reason { margin:8px 0 0; }
+-.dv-provider-quota-card .dv-quota-reading p.dv-quota-balance { color:var(--color-ink); font-size:24px; }
++.dv-provider-quota-identity { display:flex; align-items:baseline; gap:10px; margin-bottom:6px; }
++.dv-provider-quota-identity strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:550; }
++.dv-provider-quota-identity span { margin-left:auto; color:var(--color-ink-secondary); font-size:10px; flex:none; max-width:35%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
++.dv-provider-quota-reading { display:grid; grid-template-columns:32px minmax(20px,1fr) minmax(32px,max-content) 86px; align-items:center; gap:7px; min-height:23px; font-size:11px; }
++.dv-provider-quota-window { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-ink-secondary); font-size:10px; }
++.dv-provider-quota-value { text-align:right; font-variant-numeric:tabular-nums; font-weight:600; white-space:nowrap; }
++.dv-provider-quota-meta { display:flex; align-items:center; justify-content:flex-end; gap:3px; color:var(--color-ink-secondary); font-size:10px; white-space:nowrap; font-variant-numeric:tabular-nums; }
++.dv-provider-quota-reading meter, .dv-provider-quota-track { appearance:none; display:block; width:100%; height:5px; border:0; border-radius:3px; background:var(--color-raised-hover); overflow:hidden; }
++.dv-provider-quota-reading meter::-webkit-meter-bar { height:5px; background:var(--color-raised-hover); border:0; border-radius:3px; box-shadow:none; }
++.dv-provider-quota-reading meter::-webkit-meter-optimum-value { background:var(--color-ink-secondary); border-radius:3px; }
++.dv-provider-quota-reading meter::-moz-meter-bar { background:var(--color-ink-secondary); border-radius:3px; }
++.dv-provider-quota-reading[data-state=stale] .dv-provider-quota-value { color:var(--color-ink-secondary); }
++.dv-provider-quota-reading[data-exhausted=true] .dv-provider-quota-value, .dv-provider-quota-reading[data-state=unavailable] .dv-provider-quota-text { color:var(--color-danger); }
++.dv-provider-quota-reading[data-window=false] { grid-template-columns:minmax(32px,max-content) minmax(0,1fr); }
++.dv-provider-quota-reading[data-window=false] .dv-provider-quota-window { max-width:110px; }
++.dv-provider-quota-text { display:flex; justify-content:flex-end; align-items:baseline; gap:9px; min-width:0; color:var(--color-ink-secondary); }
++.dv-provider-quota-text .dv-provider-quota-value { white-space:normal; overflow-wrap:anywhere; color:var(--color-ink); }
++.dv-provider-quota-reason, .dv-provider-quota-empty { font-size:11px; line-height:1.65; color:var(--color-ink-secondary); overflow-wrap:anywhere; }
++.dv-provider-quota-reason { margin:4px 0 0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+ .dv-provider-quota-empty { padding:18px 0; }
+ .dv-provider-quota-card > footer { flex:none; border-top:1px solid var(--color-hairline); padding:5px; }
+ .dv-provider-quota-card > footer button { display:flex; align-items:center; justify-content:space-between; width:100%; padding:9px 12px; border-radius:9px; font-size:11px; color:var(--color-ink-secondary); cursor:pointer; }
+--- a/apps/desktop-client/renderer/ProviderQuotaRail.test.tsx
++++ b/apps/desktop-client/renderer/ProviderQuotaRail.test.tsx
+@@ -141,12 +141,45 @@
+   expect(accounts[0]!.dataset.quotaAccount).toBe("codex:subscription:" + firstID);
+   expect(accounts[0]!.textContent).toContain("daily@example.invalid");
+   expect(accounts[0]!.textContent).toContain("plus"); expect(accounts[0]!.textContent).toContain("70%");
+-  expect(Number(accounts[0]!.querySelector("meter")!.getAttribute("value"))).toBeCloseTo(.3);
++  expect(Number(accounts[0]!.querySelector("meter")!.getAttribute("value"))).toBeCloseTo(.7);
+   expect(accounts[1]!.dataset.quotaAccount).toBe("codex:subscription:" + secondID);
+   expect(accounts[1]!.textContent).toContain("review@example.invalid"); expect(accounts[1]!.textContent).toContain("team");
+-  expect(Number(accounts[1]!.querySelector("meter")!.getAttribute("value"))).toBeCloseTo(.7);
++  expect(Number(accounts[1]!.querySelector("meter")!.getAttribute("value"))).toBeCloseTo(.3);
+   expect(accounts[0]!.textContent).not.toContain("review@example.invalid");
+   expect(dialog()!.textContent).not.toMatch(/999,999|\/fixture\/private|configDir/);
++});
++
++it("shows each remaining figure once, with a matching meter and explicit reset time", async () => {
++  await render(); await focus(trigger());
++  const row = dialog()!.querySelector(".dv-provider-quota-reading")!;
++  expect(row.textContent?.match(/70%/g)).toHaveLength(1);
++  expect(row.textContent).not.toContain("已用");
++  expect(row.querySelector("meter")!.getAttribute("aria-valuetext")).toBe("剩余 70%");
++  expect(row.querySelector("time")!.getAttribute("datetime")).toBe(new Date(QUOTA_NOW + 3_600_000).toISOString());
++  expect(row.querySelector("time")!.getAttribute("aria-label")).toContain("重置时间");
++});
++
++it("keeps balance and failed readings distinct without manufacturing progress", async () => {
++  const quota = api.snapshot!.desktop!.quota;
++  const original = quota.rows[0]!;
++  quota.rows = [
++    { ...original, id: "balance", title: "余额", kind: "balance", value: "$12.34", remainingFraction: undefined, resetsAt: undefined },
++    { ...original, id: "failure", title: "每周", kind: "unavailable", value: "服务商暂时无法连接", remainingFraction: undefined },
++  ];
++  await render(); await focus(trigger("claude"));
++  expect(dialog()!.textContent).toContain("$12.34");
++  expect(dialog()!.textContent).toContain("读取失败");
++  expect(dialog()!.querySelectorAll("meter")).toHaveLength(0);
++  expect(dialog()!.querySelector('[title="服务商暂时无法连接"]')!.getAttribute("aria-label")).toContain("服务商暂时无法连接");
++});
++
++it("shortens the native monitor window label while retaining its full accessible name", async () => {
++  api.snapshot!.desktop!.quota.rows[0]!.title = "每周限额";
++  await render(); await focus(trigger("claude"));
++  const row = dialog()!.querySelector(".dv-provider-quota-reading")!;
++  expect(row.querySelector(".dv-provider-quota-window")!.textContent).toBe("周");
++  expect(row.getAttribute("aria-label")).toBe("每周限额");
++  expect(row.querySelector("meter")!.getAttribute("aria-label")).toBe("每周限额剩余比例");
+ });
+ 
+ it("shows unknown and stale readings without valid meters or invented full quota", async () => {
+--- a/apps/desktop-client/scripts/smoke-provider-quota.mjs
++++ b/apps/desktop-client/scripts/smoke-provider-quota.mjs
+@@ -47,6 +47,38 @@
+     for (const button of result.buttons) { assert.ok(button.top >= result.top && button.bottom <= result.bottom, button.name); assert.equal(button.width, 42); assert.equal(button.height, 42); }
+     for (let i = 1; i < result.buttons.length; i++) assert.ok(result.buttons[i].top >= result.buttons[i - 1].bottom, "图标不应重叠");
+   };
++  const compactGeometry = async () => card().evaluate(node => {
++    const rect = node.getBoundingClientRect();
++    const identities = [...node.querySelectorAll(".dv-provider-quota-identity")].map(identity => {
++      const name = identity.querySelector("strong"), box = identity.getBoundingClientRect(), style = getComputedStyle(name);
++      return { name: name.textContent, height: box.height, width: name.clientWidth, scrollWidth: name.scrollWidth,
++        whiteSpace: style.whiteSpace, textOverflow: style.textOverflow };
++    });
++    const readings = [...node.querySelectorAll(".dv-provider-quota-reading")].map(reading => {
++      const meter = reading.querySelector("meter"), box = reading.getBoundingClientRect();
++      return { text: reading.innerText, height: box.height, overflow: reading.scrollWidth > reading.clientWidth,
++        ...(meter ? { meter: { value: meter.value, max: meter.max, height: meter.getBoundingClientRect().height,
++          label: meter.getAttribute("aria-label") } } : {}) };
++    });
++    return { width: rect.width, height: rect.height, overflow: node.scrollWidth > node.clientWidth, identities, readings };
++  });
++  const assertCompact = (result, remaining) => {
++    assert.ok(result.height <= 300, `标准双账号浮层过高：${result.height}px`);
++    assert.equal(result.overflow, false, "紧凑浮层不应横向溢出");
++    for (const identity of result.identities) assert.ok(identity.height > 0 && identity.height <= 26, `账号名应仅占一行：${identity.name}`);
++    assert.equal(result.readings.length, remaining.length);
++    result.readings.forEach((reading, index) => {
++      assert.ok(reading.height > 0 && reading.height <= 26, `额度行应不高于26px：${reading.text}`);
++      assert.equal(reading.overflow, false, `额度行不应横向溢出：${reading.text}`);
++      assert.equal(reading.text.match(/\d+(?:\.\d+)?%/g)?.length, 1, "每个额度窗口仅显示一次剩余百分比");
++      assert.doesNotMatch(reading.text, /已用|已使用|\bused\b/i, "紧凑行不重复显示已用说明");
++      assert.match(reading.text, /(?:\d{1,2}[/-]\d{1,2}|\d{1,2}月\d{1,2}日)\s+\d{2}:\d{2}/, "重置时间应为简短绝对月日时分");
++      assert.ok(reading.meter, "有效额度应显示细进度条");
++      assert.ok(Math.abs(reading.meter.height - 5) < .1, `进度条应为5px：${reading.meter.height}px`);
++      assert.match(reading.meter.label, /剩余比例/);
++      assert.ok(Math.abs(reading.meter.value / reading.meter.max - remaining[index]) < .0001, "进度条必须表达剩余额度");
++    });
++  };
+   const writes = [];
+   const record = request => {
+     if (request.method() === "GET") return;
+@@ -60,6 +92,8 @@
+   assert.match(await card().innerText(), /daily@example.invalid/);
+   assert.match(await card().innerText(), /66%/); assert.match(await card().innerText(), /10%/);
+   assert.equal(await card().locator("meter").count(), 3);
++  const compact = await compactGeometry(); assertCompact(compact, [.66, .82, .1]);
++  await card().screenshot({ path: join(output, "provider-quota-compact.png"), animations: "disabled" });
+   await card().hover(); assert.equal(await card().count(), 1);
+   await page.mouse.move(600, 300); await card().waitFor({ state: "hidden" });
+   await hover(claude); assert.equal(await card().locator("[data-quota-account]").count(), 1);
+@@ -91,6 +125,7 @@
+   await hover(codex);
+   const cardBox = await card().boundingBox(); assert.ok(cardBox.y >= 8 && cardBox.y + cardBox.height <= 632);
+   assert.equal(await card().evaluate(node => node.scrollWidth > node.clientWidth), false);
++  const compactNarrow = await compactGeometry(); assertCompact(compactNarrow, [.66, .82, .1]);
+   await page.screenshot({ path: join(output, "provider-quota-narrow.png"), animations: "disabled" });
+   await page.keyboard.press("Escape");
+   await rail.getByRole("button", { name: "导航侧栏", exact: true }).click();
+@@ -99,6 +134,19 @@
+   await card().getByRole("button", { name: "账号额度", exact: true }).click();
+   await settings.getByRole("heading", { name: "账号额度", exact: true }).waitFor();
+   await closeWorkspacePage(page);
++  const originalMonitorName = sample.desktop.quota.accounts[0].name;
++  const longAccountName = "审查协作账号-" + "long.account.identity.".repeat(8) + "@example.invalid";
++  sample.desktop.quota.accounts[0].name = longAccountName;
++  await page.reload(); await hover(codex);
++  const compactLongName = await compactGeometry(); assertCompact(compactLongName, [.66, .82, .1]);
++  const clippedIdentity = compactLongName.identities.find(identity => identity.name === longAccountName);
++  assert.ok(clippedIdentity, "长账号名必须仍保留在账号分组中");
++  assert.equal(clippedIdentity.whiteSpace, "nowrap"); assert.equal(clippedIdentity.textOverflow, "ellipsis");
++  assert.ok(clippedIdentity.scrollWidth > clippedIdentity.width, "长账号名应单行截断，不撑宽浮层");
++  await card().getByRole("region", { name: longAccountName, exact: true }).waitFor();
++  await page.screenshot({ path: join(output, "provider-quota-long-account.png"), animations: "disabled" });
++  await page.keyboard.press("Escape");
++  sample.desktop.quota.accounts[0].name = originalMonitorName;
+   sample.codexAccounts.accounts[0].usageError = { message: "服务商暂时无法连接", at: new Date().toISOString() };
+   sample.desktop.quota.rows[0].stale = true;
+   sample.state.connections.find(connection => connection.id === "preview-claude").quotaAccountID = undefined;
+@@ -106,11 +154,16 @@
+   sample.desktop.quota.rows = sample.desktop.quota.rows.filter(row => row.id !== "claude-window");
+   await page.reload(); await hover(codex);
+   assert.equal(await card().locator("meter").count(), 0); assert.match(await card().innerText(), /上次读数/); assert.match(await card().innerText(), /66%/);
++  for (const reading of await card().locator(".dv-provider-quota-reading").allInnerTexts()) {
++    assert.equal(reading.match(/\d+(?:\.\d+)?%/g)?.length, 1, "过期读数保留一次剩余百分比");
++    assert.doesNotMatch(reading, /已用|已使用|\bused\b/i);
++  }
+   await page.screenshot({ path: join(output, "provider-quota-stale.png"), animations: "disabled" });
+   await hover(claude); assert.equal(await card().locator("meter").count(), 0); assert.match(await card().innerText(), /尚未显式绑定/);
++  assert.equal((await card().innerText()).match(/尚未显式绑定/g)?.length, 1, "未知额度只显示一条明确原因");
+   await page.screenshot({ path: join(output, "provider-quota-unbound.png"), animations: "disabled" });
+   await page.keyboard.press("Escape");
+-  for (let index = 0; index < 8; index++) {
++  for (let index = 0; index < 16; index++) {
+     sample.desktop.quota.accounts.push({ id: `extra-${index}`, name: `协作账号 ${index + 1}`, provider: "codex", enabled: true });
+   }
+   await page.reload(); await hover(codex);
+@@ -122,8 +175,9 @@
+   await page.screenshot({ path: join(output, "provider-quota-many-accounts.png"), animations: "disabled" });
+   await page.keyboard.press("Escape");
+   const checks = ["Codex 与 Claude 单色图标固定在头像上方", "多账号分别显示且不混用提供方额度", "悬停可移入浮层并滚动，移开关闭",
++    "标准双账号三个额度窗口浮层不高于300px，每个账号与额度均为单行，额度行不高于26px", "每窗口只显示一次剩余百分比，5px细条表达剩余比例，重置时间为简短月日时分", "长账号名单行省略且浮层无横向溢出",
+     "键盘焦点打开，右键进入，Escape 关闭并恢复焦点", "查看额度不发起写入或额外同步", "浅深色品牌图标与浮层一致",
+     "900×640 与侧栏收起后按钮不重叠、浮层不越界", "点击进入统一设置中的账号额度页", "过期保留上次读数但不显示有效进度", "未绑定账号显示明确说明", "多账号浮层可独立滚动且保持打开"];
+-  await writeFile(join(output, "provider-quota-checks.json"), JSON.stringify({ fixture: true, usedRealModel: false, writes, quotaWrites, narrow, cardBox, palette, checks }, null, 2) + "\n");
++  await writeFile(join(output, "provider-quota-checks.json"), JSON.stringify({ fixture: true, usedRealModel: false, writes, quotaWrites, compact, compactNarrow, compactLongName, narrow, cardBox, palette, checks }, null, 2) + "\n");
+   return checks;
+ }
+--- /dev/null
++++ b/apps/desktop-client/renderer/ProviderQuotaReading.tsx
+@@ -0,0 +1,35 @@
++import { RotateCcw } from "lucide-react";
++import { quotaRemainingLabel, type EmployeeQuotaReading } from "../shared/employee-quota";
++
++const shortTitle = (title: string) => title.replace(/^每(周|日|月)(?:限额)?$/, "$1")
++  .replace(/^(\d+)\s*小时(?:限额)?$/, "$1h");
++const resetTime = (date: string) => new Date(date).toLocaleString("zh-CN", {
++  month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
++});
++
++export function ProviderQuotaReading({ row }: { row: EmployeeQuotaReading }) {
++  const known = row.state === "current" || row.state === "stale";
++  const fraction = row.remainingFraction;
++  const window = known && row.kind === "window" && fraction !== undefined;
++  const status = row.state === "stale" ? "上次读数" : row.state === "unavailable" ? "读取失败" : "暂无读数";
++  return <article className="dv-provider-quota-reading" data-window={window} data-state={row.state}
++    data-exhausted={row.exhausted || fraction === 0} aria-label={row.title}>
++    <span className="dv-provider-quota-window" title={row.title}>{shortTitle(row.title)}</span>
++    {window ? <>
++      {row.state === "current" ? <meter min={0} max={1} value={fraction}
++        aria-label={row.title + "剩余比例"} aria-valuetext={"剩余 " + quotaRemainingLabel(fraction)} />
++        : <span className="dv-provider-quota-track" aria-hidden="true" />}
++      <strong className="dv-provider-quota-value">{quotaRemainingLabel(fraction)}</strong>
++      {row.state === "stale" ? <span className="dv-provider-quota-meta" title={row.reason}
++        aria-label={row.reason ? `${status}：${row.reason}` : status}>{status}</span>
++        : <span className="dv-provider-quota-meta" title={row.resetsAt ? `重置时间：${resetTime(row.resetsAt)}` : "未提供重置时间"}>
++          <RotateCcw size={10} aria-hidden="true" />
++          {row.resetsAt ? <time dateTime={row.resetsAt} aria-label={`重置时间：${resetTime(row.resetsAt)}`}>{resetTime(row.resetsAt)}</time> : "重置未知"}
++        </span>}
++    </> : <div className="dv-provider-quota-text">
++      {known && row.kind === "balance" && <strong className="dv-provider-quota-value">{row.value}</strong>}
++      {(!known || row.state === "stale") && <span title={row.reason}
++        aria-label={row.reason ? `${status}：${row.reason}` : status}>{status}</span>}
++    </div>}
++  </article>;
++}

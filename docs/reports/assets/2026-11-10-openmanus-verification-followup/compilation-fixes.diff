@@ -1,0 +1,25 @@
+--- a/platforms/desktop/Sources/RelayCore/Workforce/WorkRoutingHost.swift
++++ b/platforms/desktop/Sources/RelayCore/Workforce/WorkRoutingHost.swift
+@@ -245,8 +245,9 @@
+                !observation.isSpent, observation.observedAt > decision.createdAt {
+                 try database.transaction {
+                     var next = assignment
+-                    next.workRouting?.decisions[next.workRouting!.decisions.count - 1].state = .approved
+-                    next.workRouting?.decisions[next.workRouting!.decisions.count - 1].action = .resume
++                    let decisionIndex = routing.decisions.count - 1
++                    next.workRouting?.decisions[decisionIndex].state = .approved
++                    next.workRouting?.decisions[decisionIndex].action = .resume
+                     try database.put("assignment", next.id, next)
+                 }
+             }
+--- a/platforms/desktop/Sources/RelayCore/Workforce/WorkRoutingScheduler.swift
++++ b/platforms/desktop/Sources/RelayCore/Workforce/WorkRoutingScheduler.swift
+@@ -87,7 +87,7 @@
+         return try plan.tasks.map { task in
+             guard let assessment = task.workAssessment else { throw RelayError.invalid("规划缺少能力与验收依据，未派发执行。") }
+             _ = try assessment.validated()
+-            var item = RelayWorkItem(task)
++            var item = RelayWorkItem(task: task)
+             var routing = RelayWorkRoutingState(rootID: run.id, policy: root.policy, assessment: assessment)
+             do {
+                 let choice = try RelayWorkMatching.select(assessment: assessment, policy: root.policy,

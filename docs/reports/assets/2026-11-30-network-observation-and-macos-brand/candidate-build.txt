@@ -1,0 +1,17 @@
+Candidate build command (Node 24.22.3, pnpm 12.18.0, cached Electron 45.4.1):
+
+node config/scripts/desktop-distribution/macos/build-mac-local.mjs dir --arm64 --config.directories.output=/private/tmp/dravion-macos-candidate-8/output --config.electronDist=$HOME/Library/Caches/electron/63946acb59adc73ff164033f7dbb473beec0a930781be3b30181d4eb34ef3c3c --config.mac.timestamp=none --publish never
+
+Exit code: 0. The builder's mobile-web projection check passed for 221 assets (16,556,527 bytes); the arm64 terminal host PTY check passed; the build used the pinned Apple Development certificate. This is a local development signature, not a notarized release build.
+
+Static verification:
+
+codesign --verify --deep --strict /private/tmp/dravion-macos-candidate-8/output/mac-arm64/Tavro.app
+
+Exit code: 0. The main app, four Electron Helpers, Tavro Agents, and notification status helper use the Tavro main identifier where required. Computer Use retains its separate com.stablyai.orca.computer-use identity. Full plist and signature results are in candidate-verification.json.
+
+The notification status helper returned {"authorization":"not-determined","alert":"not-supported"}. It only queried current settings; no notification was sent and no permission prompt was requested.
+
+The installer at install-candidate.py ran after explicit user approval. It detected no running Tavro process, used no Apple Events, forced no termination, atomically installed the verified bundle, and retained the previous app at /private/tmp/dravion-macos-candidate-8/previous-Tavro.app. It did not open a visible window.
+
+Post-install check of /Applications/Tavro.app: deep strict code-signature verification passed; bundle identifier is com.stablyai.tavro; CFBundleName is Dravion; CFBundleDisplayName is Tavro; the notification status helper is signed as com.stablyai.tavro and returned {"authorization":"not-determined","alert":"not-supported"}. The desktop shortcut still resolves to /Applications/Tavro.app. Tavro was not launched during verification.

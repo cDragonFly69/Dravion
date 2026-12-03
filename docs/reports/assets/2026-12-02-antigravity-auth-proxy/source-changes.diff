@@ -1,0 +1,368 @@
+--- a/src/main/acp/launch/acp-launch-command.ts
++++ b/src/main/acp/launch/acp-launch-command.ts
+@@ -25,7 +25,7 @@
+   AcpHostBackendSettings,
+   AcpLaunchSpec
+ } from './acp-launch-contract'
+-import { withAcpSystemProxyEnvironment } from './acp-system-proxy-environment'
++import { withAgentSystemProxyEnvironment } from '../../network/agent-system-proxy-environment'
+ 
+ /** Prefer explicit commands, then managed releases, then complete pinned copies on PATH. */
+ export function resolveAcpLaunchCommand(
+@@ -155,8 +155,9 @@
+     ...(backend.spec.scrubEnvironment?.(env, inherited) ?? [])
+   ]
+   Object.assign(env, backend.spec.env)
+-  const launchEnvironment = await withAcpSystemProxyEnvironment(spec.agent, env, {
+-    inheritedEnv: inherited
++  // Login and usage spawn with this complete environment, without another parent-env merge.
++  const launchEnvironment = await withAgentSystemProxyEnvironment(spec.agent, env, {
++    inheritedEnv: env
+   })
+   const homePath = env.HOME ?? env.USERPROFILE ?? homedir()
+   const { command } = backend.spec
+--- a/src/main/acp/launch/acp-structured-launch-resolution.ts
++++ b/src/main/acp/launch/acp-structured-launch-resolution.ts
+@@ -51,7 +51,7 @@
+ import { acpInstructionsWithVisuals, visualsByInstructions } from './acp-visuals-instructions'
+ import { withAcpToolFreeFolder } from '../session/acp-tool-free-run'
+ import { withoutCallerIdentity } from '../../runtime/agent-session/environment/structured-session-child-env'
+-import { withAcpSystemProxyEnvironment } from './acp-system-proxy-environment'
++import { withAgentSystemProxyEnvironment } from '../../network/agent-system-proxy-environment'
+ 
+ /** The environment a launch's process gets; see `AcpLaunchSpec.sharedToolProcess`. */
+ export function acpProcessEnvironment(
+@@ -172,7 +172,7 @@
+     Object.assign(env, await antigravityChatAuthEnvironment(antigravityChatAuth, env))
+   }
+   Object.assign(env, spec.env)
+-  Object.assign(env, await withAcpSystemProxyEnvironment(spec.agent, env, deps))
++  Object.assign(env, await withAgentSystemProxyEnvironment(spec.agent, env, deps))
+   assertStructuredAgentResolutionCurrent(deps.operation)
+   const invocation = resolveAcpLaunchCommand(spec, env, { ...deps, commandSettings })
+   return {
+--- a/src/main/acp/launch/acp-system-proxy-environment.ts
++++ /dev/null
+@@ -1,54 +0,0 @@
+-import { PROXY_ENVIRONMENT_KEYS } from '../../../shared/network/network-proxy'
+-import {
+-  readMacosSystemProxyEnvironment,
+-  type MacosSystemProxyEnvironment
+-} from '../../network/macos-system-proxy-environment'
+-
+-const PROXY_KEYS = new Set(PROXY_ENVIRONMENT_KEYS.map((key) => key.toUpperCase()))
+-const SYSTEM_PROXY_NOT_APPLIED = {
+-  pac: 'PAC and automatic proxy discovery cannot be represented by CLI proxy variables.',
+-  scoped: 'Scoped system proxy rules cannot be represented by CLI proxy variables.',
+-  socks: 'The system SOCKS policy has no equivalent HTTP and HTTPS proxy configuration.',
+-  invalid: 'The system proxy configuration could not be validated.',
+-  'read-failed': 'The execution host system proxy configuration could not be read.'
+-} as const
+-
+-/** Apply only after user and account overlays, including intentional empty proxy values. */
+-export async function withAcpSystemProxyEnvironment(
+-  agent: string,
+-  env: Readonly<Record<string, string>>,
+-  options: {
+-    inheritedEnv?: NodeJS.ProcessEnv
+-    platform?: NodeJS.Platform
+-    read?: () => Promise<MacosSystemProxyEnvironment>
+-    warn?: (message: string) => void
+-  } = {}
+-): Promise<Record<string, string>> {
+-  if (agent !== 'antigravity' || (options.platform ?? process.platform) !== 'darwin') {
+-    return { ...env }
+-  }
+-  const inherited = options.inheritedEnv ?? process.env
+-  if (
+-    [env, inherited].some((values) =>
+-      Object.entries(values).some(
+-        ([key, value]) => value !== undefined && PROXY_KEYS.has(key.toUpperCase())
+-      )
+-    )
+-  ) {
+-    return { ...env }
+-  }
+-  const system = await (options.read ?? readMacosSystemProxyEnvironment)()
+-  const warn = options.warn ?? console.warn
+-  if (system.kind === 'environment') {
+-    if (system.omittedBypassRules > 0) {
+-      warn(
+-        `[antigravity] System fixed proxy applied; ${system.omittedBypassRules} bypass rules cannot be represented exactly by CLI NO_PROXY and were omitted. Those targets use the proxy.`
+-      )
+-    }
+-    return { ...env, ...system.env }
+-  }
+-  if (system.kind !== 'none') {
+-    warn(`[antigravity] System proxy not applied: ${SYSTEM_PROXY_NOT_APPLIED[system.reason]}`)
+-  }
+-  return { ...env }
+-}
+--- a/src/main/antigravity/antigravity-chat-sign-in.test.ts
++++ b/src/main/antigravity/antigravity-chat-sign-in.test.ts
+@@ -185,6 +185,26 @@
+   })
+ })
+ 
++it('reports authorization-code exchange deadlines as network failures without saving an account', async () => {
++  let saved = false
++  start(
++    `process.stderr.write('Post "https://oauth2.googleapis.com/token": context deadline exceeded');process.exit(1);`,
++    () => {
++      saved = true
++    }
++  )
++  await phase('failed')
++  expect(state()).toMatchObject({
++    auth: 'unknown',
++    flow: {
++      phase: 'failed',
++      error:
++        'Could not connect to Google. Check your network connection or proxy, then try signing in again.'
++    }
++  })
++  expect(saved).toBe(false)
++})
++
+ it('aborts account verification and ignores its late completion', async () => {
+   const saving = Promise.withResolvers<void>()
+   const entered = Promise.withResolvers<AbortSignal>()
+--- a/src/main/antigravity/antigravity-sign-in-failure.ts
++++ b/src/main/antigravity/antigravity-sign-in-failure.ts
+@@ -21,7 +21,7 @@
+     return 'Google sign-in for Antigravity was not approved. Start sign-in again.'
+   }
+   if (
+-    /timeout|timed out|connection (?:reset|refused|closed)|network|tls handshake|proxy|no such host|ENOTFOUND|ECONNRESET|ECONNREFUSED/i.test(
++    /timeout|timed out|deadline exceeded|connection (?:reset|refused|closed)|network|tls handshake|proxy|no such host|ENOTFOUND|ECONNRESET|ECONNREFUSED/i.test(
+       output
+     )
+   ) {
+--- a/src/main/ipc/pty/host-env/assembly.ts
++++ b/src/main/ipc/pty/host-env/assembly.ts
+@@ -39,13 +39,14 @@
+ import { applyOpenCodeStatusPluginEnv, captureOpenCodeSourceConfig } from './opencode-config'
+ import { applyRemoteViewerClipboardEnv } from './remote-viewer-clipboard-env'
+ import { applyPtyManagedNetworkEnv } from './managed-network'
++import { withAgentSystemProxyEnvironment } from '../../../network/agent-system-proxy-environment'
+ 
+ /** Mutate host-local PTY environment only for local execution; SSH cannot use these loopback endpoints or filesystem paths. */
+-export function buildPtyHostEnv(
++export async function buildPtyHostEnv(
+   id: string,
+   baseEnv: Record<string, string>,
+   opts: BuildPtyHostEnvOptions
+-): Record<string, string> {
++): Promise<Record<string, string>> {
+   mergePersistedWindowsPath(baseEnv)
+   Object.assign(baseEnv, buildConfiguredProxyEnv(opts.networkProxySettings))
+ 
+@@ -327,5 +328,5 @@
+     ensureOpenCodeStartupPromptForLaunch(baseEnv)
+   }
+   applyPtyManagedNetworkEnv(baseEnv, opts, launchCommandHint)
+-  return baseEnv
++  return withAgentSystemProxyEnvironment(opts.launchAgent, baseEnv, { command: launchCommandHint })
+ }
+--- a/src/main/ipc/pty/host-env/spawn-host-env.ts
++++ b/src/main/ipc/pty/host-env/spawn-host-env.ts
+@@ -221,7 +221,7 @@
+   }
+   const wslDistro = target.runtime === 'wsl' ? args.expectedWslDistro : null
+   // Preserve caller environment for reused renderer/split requests.
+-  const env = { ...baseEnv }
++  let env = { ...baseEnv }
+   try {
+     await inheritOmpLaunchEnvironment(env, {
+       isWsl,
+@@ -246,7 +246,7 @@
+     const agentsOnPath = agentStatusHooksEnabled
+       ? await detectBareShellPluginAgentsOnPath(ptySettings)
+       : undefined
+-    buildPtyHostEnv(sessionId, env, {
++    env = await buildPtyHostEnv(sessionId, env, {
+       isPackaged: getAppEnvironment().isPackaged(),
+       resourcesPath: process.resourcesPath,
+       userDataPath: getAppEnvironment().getPath('userData'),
+--- a/src/main/ipc/pty/provider/local-configure.ts
++++ b/src/main/ipc/pty/provider/local-configure.ts
+@@ -90,7 +90,7 @@
+     const agentsOnPath = agentStatusHooksEnabled
+       ? await detectBareShellPluginAgentsOnPath(ptySettings)
+       : undefined
+-    const env = buildPtyHostEnv(id, baseEnv, {
++    const env = await buildPtyHostEnv(id, baseEnv, {
+       isPackaged: getAppEnvironment().isPackaged(),
+       resourcesPath: process.resourcesPath,
+       userDataPath: getAppEnvironment().getPath('userData'),
+--- /dev/null
++++ b/src/main/network/agent-system-proxy-environment.ts
+@@ -0,0 +1,64 @@
++import { PROXY_ENV_KEYS } from '../../shared/network/network-proxy'
++import { recognizeAgentProcessFromCommandLine } from '../../shared/agent-status/process/agent-process-recognition'
++import {
++  readMacosSystemProxyEnvironment,
++  type MacosSystemProxyEnvironment
++} from './macos-system-proxy-environment'
++
++const PROXY_KEYS = new Set(PROXY_ENV_KEYS.map((key) => key.toUpperCase()))
++const SYSTEM_PROXY_NOT_APPLIED = {
++  pac: 'PAC and automatic proxy discovery cannot be represented by CLI proxy variables.',
++  scoped: 'Scoped system proxy rules cannot be represented by CLI proxy variables.',
++  socks: 'The system SOCKS policy has no equivalent HTTP and HTTPS proxy configuration.',
++  invalid: 'The system proxy configuration could not be validated.',
++  'read-failed': 'The execution host system proxy configuration could not be read.'
++} as const
++
++/** Apply only after user and account overlays, including intentional empty proxy values. */
++export async function withAgentSystemProxyEnvironment(
++  agent: string | undefined,
++  env: Readonly<Record<string, string>>,
++  options: {
++    inheritedEnv?: NodeJS.ProcessEnv
++    command?: string
++    platform?: NodeJS.Platform
++    read?: () => Promise<MacosSystemProxyEnvironment>
++    warn?: (message: string) => void
++  } = {}
++): Promise<Record<string, string>> {
++  if (
++    (options.platform ?? process.platform) !== 'darwin' ||
++    (agent ?? recognizeAgentProcessFromCommandLine(options.command)?.agent) !== 'antigravity'
++  ) {
++    return { ...env }
++  }
++  const inherited = options.inheritedEnv ?? process.env
++  if (
++    [env, inherited].some((values) =>
++      Object.entries(values).some(
++        ([key, value]) => value !== undefined && PROXY_KEYS.has(key.toUpperCase())
++      )
++    )
++  ) {
++    return { ...env }
++  }
++  const system = await (options.read ?? readMacosSystemProxyEnvironment)()
++  const warn = options.warn ?? console.warn
++  if (system.kind === 'environment') {
++    const bypass = env.NO_PROXY ?? env.no_proxy ?? inherited.NO_PROXY ?? inherited.no_proxy
++    if (bypass !== undefined) {
++      // Child launchers merge ambient variables again; both spellings must carry the override.
++      return { ...env, ...system.env, NO_PROXY: bypass, no_proxy: bypass }
++    }
++    if (system.omittedBypassRules > 0) {
++      warn(
++        `[antigravity] System fixed proxy applied; ${system.omittedBypassRules} bypass rules cannot be represented exactly by CLI NO_PROXY and were omitted. Those targets use the proxy.`
++      )
++    }
++    return { ...env, ...system.env }
++  }
++  if (system.kind !== 'none') {
++    warn(`[antigravity] System proxy not applied: ${SYSTEM_PROXY_NOT_APPLIED[system.reason]}`)
++  }
++  return { ...env }
++}
+--- a/src/main/network/macos-system-proxy-environment.test.ts
++++ b/src/main/network/macos-system-proxy-environment.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest'
+-import { withAcpSystemProxyEnvironment } from '../acp/launch/acp-system-proxy-environment'
++import { withAgentSystemProxyEnvironment } from './agent-system-proxy-environment'
+ import { parseMacosSystemProxyEnvironment } from './macos-system-proxy-environment'
+ 
+ function systemProxy(extra = ''): string {
+@@ -78,18 +78,18 @@
+     const unexpectedRead = async (): Promise<never> => {
+       throw new Error('System policy must not be read')
+     }
+-    for (const name of ['HTTPS_PROXY', 'https_proxy', 'Http_Proxy', 'ALL_PROXY', 'no_proxy']) {
++    for (const name of ['HTTPS_PROXY', 'https_proxy', 'Http_Proxy', 'ALL_PROXY']) {
+       for (const value of ['', 'http://explicit.example:8888']) {
+         const env = { PATH: '/bin', [name]: value }
+         expect(
+-          await withAcpSystemProxyEnvironment('antigravity', env, {
++          await withAgentSystemProxyEnvironment('antigravity', env, {
+             platform: 'darwin',
+             inheritedEnv: {},
+             read: unexpectedRead
+           })
+         ).toEqual(env)
+         expect(
+-          await withAcpSystemProxyEnvironment(
++          await withAgentSystemProxyEnvironment(
+             'antigravity',
+             { PATH: '/bin' },
+             {
+@@ -103,7 +103,7 @@
+     }
+     for (const platform of ['win32', 'linux'] as const) {
+       expect(
+-        await withAcpSystemProxyEnvironment(
++        await withAgentSystemProxyEnvironment(
+           'antigravity',
+           {},
+           {
+@@ -116,9 +116,62 @@
+     }
+   })
+ 
++  it('inherits fixed proxy URLs without replacing explicit bypass-only variables', async () => {
++    const original = { PATH: '/bin', NO_PROXY: 'corp.internal' }
++    const read = async () => parseMacosSystemProxyEnvironment(systemProxy())
++    expect(
++      await withAgentSystemProxyEnvironment('antigravity', original, {
++        platform: 'darwin',
++        inheritedEnv: {},
++        read
++      })
++    ).toEqual({
++      PATH: '/bin',
++      HTTP_PROXY: 'http://127.0.0.1:8123',
++      http_proxy: 'http://127.0.0.1:8123',
++      HTTPS_PROXY: 'http://127.0.0.1:8123',
++      https_proxy: 'http://127.0.0.1:8123',
++      NO_PROXY: 'corp.internal',
++      no_proxy: 'corp.internal'
++    })
++    expect(
++      await withAgentSystemProxyEnvironment(
++        'antigravity',
++        { PATH: '/bin', no_proxy: '' },
++        { platform: 'darwin', inheritedEnv: { NO_PROXY: 'old.internal' }, read }
++      )
++    ).toEqual({
++      PATH: '/bin',
++      HTTP_PROXY: 'http://127.0.0.1:8123',
++      http_proxy: 'http://127.0.0.1:8123',
++      HTTPS_PROXY: 'http://127.0.0.1:8123',
++      https_proxy: 'http://127.0.0.1:8123',
++      NO_PROXY: '',
++      no_proxy: ''
++    })
++    expect(original).toEqual({ PATH: '/bin', NO_PROXY: 'corp.internal' })
++  })
++
++  it('applies host policy to an agy terminal login without passing it to other commands', async () => {
++    const read = async () => parseMacosSystemProxyEnvironment(systemProxy())
++    const options = { platform: 'darwin', inheritedEnv: { no_proxy: 'localhost' }, read } as const
++    const command = '"/Applications/Command Line Tools/agy" acp --login'
++    expect(
++      await withAgentSystemProxyEnvironment(undefined, {}, { ...options, command })
++    ).toMatchObject({
++      HTTPS_PROXY: 'http://127.0.0.1:8123',
++      NO_PROXY: 'localhost',
++      no_proxy: 'localhost'
++    })
++    expect(await withAgentSystemProxyEnvironment('codex', {}, { ...options, command })).toEqual({})
++    expect(
++      await withAgentSystemProxyEnvironment(undefined, {}, { ...options, command: 'echo agy' })
++    ).toEqual({})
++  })
++
+   it('uses fixed system proxies with a count-only explanation for omitted bypass rules', async () => {
+     const warnings: string[] = []
+-    const env = await withAcpSystemProxyEnvironment(
++    const env = await withAgentSystemProxyEnvironment(
+       'antigravity',
+       { PATH: '/bin' },
+       {

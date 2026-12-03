@@ -1,0 +1,87 @@
+DeepSeek Token usage review — test command record
+Date: 2026-11-24
+Workspace: /Users/dragonfly/codeproject/Dravion
+
+1. Initial invocation (incorrect npm argument forwarding; test did not run)
+Command:
+  cd apps/desktop-client && npm exec vitest run --config renderer/message-usage.vitest.config.ts && npm exec vitest run --config vitest.config.ts test/workspace-usage.test.ts
+Result:
+  npm interpreted renderer/message-usage.vitest.config.ts as a test filter; no test files found. Exit 1.
+
+2. Renderer usage UI tests
+Command:
+  cd apps/desktop-client && npm exec vitest -- run --config renderer/message-usage.vitest.config.ts
+Result:
+  Test Files  1 passed (1)
+  Tests       12 passed (12)
+  Duration    379 ms
+  Exit        0
+
+3. Workspace ledger tests
+Command:
+  cd apps/desktop-client && npm exec vitest -- run --config vitest.config.ts test/workspace-usage.test.ts
+Result:
+  Test Files  1 failed (1)
+  Tests       1 passed, 1 failed (2)
+  The failing test waited for the fixture executor call and timed out. Fixture teardown then reported:
+    Error: listen EPERM: operation not permitted 127.0.0.1
+  This test requires a local listener, which the current sandbox denied.
+
+4. DSH and conversation usage tests together
+Command:
+  npm exec vitest -- run apps/runtime-host/test/workspace-dsh.test.ts apps/desktop-client/test/conversation-token-usage.test.ts
+Result:
+  apps/runtime-host/test/workspace-dsh.test.ts passed.
+  apps/desktop-client/test/conversation-token-usage.test.ts: 2 passed, 1 failed (3).
+  The passing conversation tests covered pagination beyond 200 messages and legacy aggregate/ledger deduplication. The failing fixture call timed out; fixture teardown reported:
+    Error: listen EPERM: operation not permitted 127.0.0.1
+  Overall: 1 file passed, 1 failed; 9 tests passed, 1 failed.
+
+5. DSH isolated usage mapping tests
+Command:
+  npm exec vitest -- run apps/runtime-host/test/workspace-dsh.test.ts
+Result:
+  Test Files  1 passed (1)
+  Tests       7 passed (7)
+  Duration    1.66 s
+  Exit        0
+
+No package installation, app installation, or live DeepSeek request was performed. The isolated browser smoke is recorded below.
+
+6. Approved isolated localhost rerun (executed by the main agent)
+Command:
+  npx vitest run apps/desktop-client/test/workspace-usage.test.ts apps/desktop-client/test/conversation-token-usage.test.ts apps/runtime-host/test/workspace-dsh.test.ts
+Working directory:
+  /Users/dragonfly/codeproject/Dravion
+Result:
+  Test Files  3 passed (3)
+  Tests       12 passed (12)
+  Duration    1.72 s (Vitest output; recorded wall time 2.163 s)
+  Exit        0
+  The exact structured run record and raw log are preserved in the main agent's evidence at:
+  docs/reports/assets/2026-11-24-context-compaction/token-loopback-tests.json
+  docs/reports/assets/2026-11-24-context-compaction/token-loopback-tests.log
+
+7. Latest renderer build and isolated browser smoke
+Build command:
+  cd apps/desktop-client && npm run build:ui
+Result:
+  ✓ built in 17.62s
+  Exit 0 (Vite emitted existing chunk-size warnings).
+
+Browser command:
+  cd apps/desktop-client && DRAVION_SMOKE_RENDERER="$PWD/dist/renderer" npm exec tsx -- scripts/smoke-token-usage.ts
+Result:
+  {"ok":true,"checks":[
+    "消息常显输入、输出与总Token；会话汇总位于标题下方且完整可见；未知用量单独标记",
+    "键盘展开缓存分项，精确数值可见",
+    "深色模式汇总位置正确且完整可见",
+    "重载保留用量；切换项目任务后展示独立任务总量及回复用量"
+  ],"output":"/Users/dragonfly/codeproject/Dravion/docs/reports/assets/2026-11-24-deepseek-token-usage/browser"}
+  Exit 0. Script finally closed headless Chrome, localhost server, runtime and temporary workspace.
+  Browser result: browser/result.json (fixture=true, paidModelCalls=0, pageErrors=[], blockedRequests=[]).
+  Screenshots: browser/conversation-tokens.png, browser/conversation-tokens-dark.png and browser/task-tokens.png.
+
+The first browser attempt exited 1 because the script looked for the project group while
+the sidebar was still on the Employees tab. The fixture script now selects the “项目群聊”
+tab before opening the project. Its initial Bot conversation checks had already passed.

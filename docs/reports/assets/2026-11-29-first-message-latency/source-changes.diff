@@ -1,0 +1,190 @@
+--- a/src/main/codex/structured/session-lifecycle/codex-structured-session-start.ts
++++ b/src/main/codex/structured/session-lifecycle/codex-structured-session-start.ts
+@@ -132,13 +132,19 @@
+     ...launch.commandEnv,
+     ...(launch.visuals ? { [NATIVE_CHAT_SCRATCH_DIR_ENV]: launch.visuals.folder } : {})
+   }
++  const modelProvider =
++    clientDefaults?.modelProvider ??
++    launch.modelProvider ??
++    (!launch.resumeThreadId && launch.httpProvider
++      ? prepared.configuredDefaults?.modelProvider
++      : undefined)
+   const opened = await waitForPromiseWithSignal(
+     openCodexThread(
+       connection,
+       {
+         ...prepared.launch,
+         commandEnv,
+-        ...(clientDefaults ? { modelProvider: clientDefaults.modelProvider } : {})
++        ...(modelProvider ? { modelProvider } : {})
+       },
+       // Long rollout/MCP setup relies on the host ceiling and cancellation unless a timeout is supplied.
+       deps.requestTimeoutMs ?? null,
+--- a/src/main/codex/structured/session-lifecycle/codex-structured-session-start.performance.test.ts
++++ b/src/main/codex/structured/session-lifecycle/codex-structured-session-start.performance.test.ts
+@@ -9,9 +9,14 @@
+   type CodexStructuredLaunch
+ } from './codex-structured-session-state'
+ 
+-async function openLegacyThread(failFirstRead = false) {
++async function openLegacyThread(
++  failFirstRead = false,
++  launchOverrides: Partial<CodexStructuredLaunch> = {},
++  configuredProvider = 'openai'
++) {
+   let reads = 0
+   let threadConfig: unknown
++  let threadProvider: unknown
+   const connection: CodexAppServerConnection = {
+     pid: 1,
+     closed: false,
+@@ -31,13 +36,28 @@
+           }
+           return {
+             config: {
++              model_provider: configuredProvider,
+               sandbox_workspace_write: { writable_roots: ['/project'] },
+               service_tier: 'flex'
+             }
+           }
+         case 'thread/start':
+           threadConfig = params?.config
+-          return { thread: { id: 'thread', turns: [] }, model: 'model', reasoningEffort: 'high' }
++          threadProvider = params?.modelProvider
++          return {
++            thread: { id: 'thread', turns: [] },
++            modelProvider: params?.modelProvider ?? configuredProvider,
++            model: 'model',
++            reasoningEffort: 'high'
++          }
++        case 'thread/resume':
++          threadProvider = params?.modelProvider
++          return {
++            thread: { id: params?.threadId, turns: [] },
++            modelProvider: 'saved-provider',
++            model: 'model',
++            reasoningEffort: 'high'
++          }
+         case 'skills/list':
+           return { data: [] }
+         default:
+@@ -54,7 +74,8 @@
+     visuals: {
+       folder: '/scratch',
+       skill: { skillsRoot: '/plugin/skills', pluginDir: '/plugin' }
+-    }
++    },
++    ...launchOverrides
+   }
+   const acquisitions = new CodexAcquisitionRegistry()
+   const { attempt } = acquisitions.start('session')
+@@ -94,7 +115,12 @@
+         signal: new AbortController().signal
+       }
+     )
+-    return { reads, threadConfig, applied: sessions.get('session')?.appliedTurnOptions }
++    return {
++      reads,
++      threadConfig,
++      threadProvider,
++      applied: sessions.get('session')?.appliedTurnOptions
++    }
+   } finally {
+     acquisitions.close()
+   }
+@@ -116,3 +142,33 @@
+   expect(opened.threadConfig).not.toHaveProperty('sandbox_workspace_write.writable_roots')
+   expect(opened.applied?.serviceTier).toBe('flex')
+ })
++
++// R97, 2026-11-29: HTTPS startup reread provider configuration already read for writable roots.
++it.each([
++  ['openai', 'dravion_openai_https'],
++  [' custom ', ' custom ']
++])('reads configuration once while preserving the %s provider', async (provider, expected) => {
++  const opened = await openLegacyThread(false, { httpProvider: 'dravion_openai_https' }, provider)
++  expect(opened.reads).toBe(1)
++  expect(opened.threadProvider).toBe(expected)
++  expect(opened.applied).toEqual({ model: 'model', effort: 'high', serviceTier: 'flex' })
++})
++
++it('keeps an explicitly selected provider when reusing startup configuration', async () => {
++  const opened = await openLegacyThread(false, {
++    httpProvider: 'dravion_openai_https',
++    modelProvider: 'selected-provider'
++  })
++  expect(opened.reads).toBe(1)
++  expect(opened.threadProvider).toBe('selected-provider')
++})
++
++it('does not apply current defaults to a saved thread when reusing startup configuration', async () => {
++  const opened = await openLegacyThread(false, {
++    httpProvider: 'dravion_openai_https',
++    resumeThreadId: 'saved-thread'
++  })
++  expect(opened.reads).toBe(1)
++  expect(opened.threadProvider).toBeUndefined()
++  expect(opened.applied).toEqual({ model: 'model', effort: 'high', serviceTier: 'flex' })
++})
+--- a/src/main/codex/structured/threads/codex-configured-thread-provider.ts
++++ b/src/main/codex/structured/threads/codex-configured-thread-provider.ts
+@@ -1,5 +1,6 @@
+ import type { CodexAppServerConnection } from '../../app-server/codex-app-server-connection-types'
+ import { readRecord } from '../../app-server/codex-item-field-readers'
++import { CODEX_CONFIG_READ_TIMEOUT_MS } from '../launch/codex-configured-launch-defaults'
+ 
+ export async function codexConfiguredThreadProvider(
+   connection: Pick<CodexAppServerConnection, 'request'>,
+@@ -7,7 +8,15 @@
+   httpProvider: string,
+   timeoutMs: number | null | undefined
+ ): Promise<string> {
+-  const configured = readRecord(await connection.request('config/read', { cwd }, { timeoutMs }))
++  const configured = readRecord(
++    await connection.request(
++      'config/read',
++      { cwd },
++      {
++        timeoutMs: Math.min(timeoutMs ?? CODEX_CONFIG_READ_TIMEOUT_MS, CODEX_CONFIG_READ_TIMEOUT_MS)
++      }
++    )
++  )
+   if (
+     !configured.config ||
+     typeof configured.config !== 'object' ||
+--- a/src/main/codex/structured/launch/codex-configured-launch-defaults.ts
++++ b/src/main/codex/structured/launch/codex-configured-launch-defaults.ts
+@@ -2,7 +2,7 @@
+ import type { CodexAppServerConnection } from '../../app-server/codex-app-server-connection-types'
+ 
+ // Bound config reads so a slow app-server cannot hold the model listing.
+-const CONFIG_READ_TIMEOUT_MS = 3_000
++export const CODEX_CONFIG_READ_TIMEOUT_MS = 3_000
+ const DEFAULT_MODEL_PROVIDER = 'openai'
+ 
+ export type CodexConfiguredLaunchDefaults = {
+@@ -50,7 +50,7 @@
+     return null
+   }
+   return {
+-    modelProvider: configuredText(provider) ?? DEFAULT_MODEL_PROVIDER,
++    modelProvider: typeof provider === 'string' ? provider : DEFAULT_MODEL_PROVIDER,
+     ...(personality ? { personality } : {}),
+     ...(serviceTier ? { serviceTier } : {}),
+     model: 'model' in config ? configuredText(config.model) : null,
+@@ -61,12 +61,12 @@
+ 
+ export async function readCodexConfiguredLaunchDefaults(
+   connection: Pick<CodexAppServerConnection, 'request'>,
+-  timeoutMs: number | null = CONFIG_READ_TIMEOUT_MS,
++  timeoutMs: number | null = CODEX_CONFIG_READ_TIMEOUT_MS,
+   cwd?: string
+ ): Promise<CodexConfiguredLaunchDefaults | null> {
+   try {
+     const response = await connection.request('config/read', cwd ? { cwd } : {}, {
+-      timeoutMs: timeoutMs === null ? null : Math.min(timeoutMs, CONFIG_READ_TIMEOUT_MS)
++      timeoutMs: timeoutMs === null ? null : Math.min(timeoutMs, CODEX_CONFIG_READ_TIMEOUT_MS)
+     })
+     return codexConfiguredLaunchDefaults(response)
+   } catch {

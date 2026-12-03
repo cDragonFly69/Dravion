@@ -1,0 +1,52 @@
+验证日期：2026-11-04（Asia/Shanghai）
+本文件摘录最终构建与测试结论，并记录真实窗口操作的最小观察结果。
+不复制用户数据库、完整运行日志、任务正文或凭据。
+续接核对：核心源码与 QueueTests 最后修改于 16:12:45，最终原生测试日志完成于 16:13:23；之后未改动源码。
+
+native-tests.log
+✔ Test run with 12 tests in 3 suites passed after 0.013 seconds.
+✔ Test authenticationRefusalInsideAStreamDoesNotRetryAsATemporaryFailure() passed after 0.454 seconds.
+✔ Test authenticationPauseExplainsTheQueueAndStoppingItReleasesTheSuccessor() passed after 3.480 seconds.
+✔ Test concurrencyLimitExplainsWaitingAndClearsWhenCapacityReturns() passed after 1.094 seconds.
+✔ Suite "Relay queue explanations" passed after 5.030 seconds.
+✔ Test anUnconfirmedSharedExitAfterStopRestoresTheProjectLock() passed after 2.102 seconds.
+✔ Test stoppedProcessKeepsProjectLockUntilItExits() passed after 0.324 seconds.
+✔ Test run with 316 tests in 27 suites passed after 26.279 seconds.
+
+queue-fix-verify.log
+ Test Files  28 passed (28)
+      Tests  231 passed (231)
+   Duration  43.11s (tests 95%, import 3%, transform 2%)
+
+queue-fix-bundle.log
+Build complete! (40.11秒)
+Build complete! (0.17秒)
+Build complete! (0.17秒)
+Dravion.app: valid on disk
+Dravion.app: satisfies its Designated Requirement
+SIGNED_NATIVE_APP /Users/dragonfly/codeproject/Dravion/platforms/desktop/release/Dravion.app
+
+App version: 1.1.0
+App build: 20261104162111
+Relay SHA-256: 184448a6ae1a3bd9c325d10c83f92f915c0c1cd7151e314fdaaf8e5a65c939fa
+
+续接时重新验证：codesign --verify --deep --strict --verbose=2 platforms/desktop/release/Dravion.app
+Exit code: 0
+platforms/desktop/release/Dravion.app: valid on disk
+platforms/desktop/release/Dravion.app: satisfies its Designated Requirement
+
+离屏截图（隔离夹具，已人工查看浅色和深色；不代表真实模型调用）
+light-queue.png: 31023 bytes; SHA-256 66eebf2a6f937bee506ffcb403cee17d527151cc542fe6bb6794f381a7aeb4ce
+dark-queue.png: 33015 bytes; SHA-256 8b8000ff6850c11624e4abc0ed61fd36d0ae510eebadfba05fe8c96514e56d4a
+
+真实窗口恢复观察（2026-11-04，Asia/Shanghai；人工观察摘要，不是运行日志副本）
+16:06:18 原阻塞任务经应用停止，状态为 cancelled，原记录仍存在。
+16:06:19 后续任务开始运行，不再被原任务项目锁阻塞。
+16:28:25 后续任务切换为 Codex 官方命令行连接；请求模型仍显示 gpt-6-astra。
+16:31:54 上游 503 后任务明确暂停，保留进度；没有无限空转。
+17:19:38 在最终应用窗口点击“继续”；同一任务进入 planning，界面显示 1 执行、0 排队。
+17:19:58 收到 Codex 第一段真实处理进展。
+17:21:12 收到源码和已有改动核对进展。
+17:22:57 收到进一步的源码检查进展；当前调用仍显示执行中。
+结论：项目阻塞已解除，官方命令行连接本次成功返回真实输出，应用继续推进任务。
+边界：这些观察证明恢复和实时输出，不证明原业务任务已完成，也不承诺上游服务持续可用。

@@ -1,0 +1,44 @@
+{
+  "scope": "macOS Workspace 项目协作。代码验证使用合成模型与临时业务库。",
+  "mechanism": {
+    "method": "只读查询本机已有工作区的已写入元数据，未读取消息正文、路径或身份凭据",
+    "observedOrigin": "projectTeam",
+    "observedPhase": "member",
+    "observedChannelKind": "team",
+    "parentOrigin": "chat",
+    "parentAgent": "codex-cli",
+    "memberAgents": ["claude-cli", "codex-cli"],
+    "observedPairCount": 1
+  },
+  "tests": {
+    "host": {
+      "command": "npm run test --workspace @dravion/desktop-client -- test/workspace-project-teams.test.ts test/workspace-queue-transfer.test.ts test/workspace-groups.test.ts",
+      "passed": 47,
+      "failed": 0,
+      "files": 3,
+      "network": "临时 127.0.0.1 MCP 和 HTTP"
+    },
+    "renderer": {
+      "command": "npm run test:notices --workspace @dravion/desktop-client -- apps/desktop-client/renderer/conversation-questions.test.tsx",
+      "passed": 4,
+      "failed": 0
+    },
+    "typecheck": {
+      "command": "npm run typecheck --workspace @dravion/desktop-client",
+      "exitCode": 0
+    },
+    "fixtureProtocolProbe": {
+      "input": "原生隔离执行器使用的无状态 JSON-RPC tools/call 请求",
+      "adapter": "@modelcontextprotocol/sdk WebStandardStreamableHTTPServerTransport",
+      "status": 200,
+      "didListen": false
+    }
+  },
+  "properties": [
+    "新设置和没有 delegationMode 的旧设置默认等待确认",
+    "MCP 或声明保存的待确认提案没有协作者分工，负责人未结算时不能提前确认",
+    "跨重启可换成允许名单内的实际员工，重复确认不再创建调用",
+    "明确选单独处理时原员工沿用原上下文与原会话，重试不会重复续作",
+    "完全托管的设置收回后回到待确认，不会释放既有待确认提案"
+  ]
+}

@@ -1,0 +1,1 @@
+{"status":"failed","exit_code":1,"failed_tests":["test_stats.MeanTests.test_all_null","test_stats.MeanTests.test_empty","test_stats.MeanTests.test_null_and_zero"]}

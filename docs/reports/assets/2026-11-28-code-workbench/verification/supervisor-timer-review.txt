@@ -1,0 +1,12 @@
+Review date: 2026-11-28 (Asia/Shanghai)
+Reviewer: root implementation/review agent, after reading the supervisor and the recurring-timer ratchet.
+Accepted scope: one setInterval in src/main/code-workbench/code-server-supervisor-entry.ts only.
+Rule basis: check-recurring-timer-ratchet.mjs permits a clock/heartbeat whose cadence is the feature and which has an explicit stop, with reviewer sign-off.
+
+Reason:
+The independent POSIX owner samples process identities every 500 ms before a server/PTY parent can exit and its children are reparented. Hiding the UI cannot safely pause ownership capture. Converting the same fixed cadence to repeated setTimeout calls would disguise the same operation; adding arbitrary backoff would reduce the observed-descendant coverage. The sampler runs only for the lifetime of this owner. Owner-pipe EOF/close, SIGTERM/SIGINT/SIGHUP, server exit and startup failure all use stop(), which clears the interval before teardown. Windows does not create the interval and instead requires strict Job ownership.
+
+The reviewer explicitly accepted this bounded lifecycle exception and authorized adding exactly one commented baseline entry. No unrelated timer baseline was changed.
+
+Coverage limit:
+Sampling proves ownership only for identities already observed. A short-lived parent can fork a detached child and exit between observations; this mechanism cannot retroactively prove ownership of that never-observed child. This exception and its tests do not claim universal process-tree cleanup after arbitrary instantaneous crashes.

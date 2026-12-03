@@ -1,0 +1,1194 @@
+--- a/src/shared/cc-switch/cc-switch-types.ts
++++ b/src/shared/cc-switch/cc-switch-types.ts
+@@ -52,6 +52,7 @@
+ 
+ export type CcSwitchApi = {
+   list(app: CcSwitchApp): Promise<CcSwitchProvider[]>
++  models(input: CcSwitchModelCatalogRequest): Promise<CcSwitchModel[]>
+   accounts(app: CcSwitchApp): Promise<CcSwitchProvider[]>
+   selection(sessionId: string): Promise<CcSwitchSelection>
+   select(input: {
+@@ -59,6 +60,12 @@
+     route: CcSwitchRoute | null
+     nativeModel?: string
+   }): Promise<CcSwitchSelection>
++}
++
++export type CcSwitchModelCatalogRequest = {
++  app: CcSwitchApp
++  providerId: string
++  refresh?: boolean
+ }
+ 
+ export function isCcSwitchApp(value: unknown): value is CcSwitchApp {
+--- a/src/preload/api/cc-switch/cc-switch-bridge.ts
++++ b/src/preload/api/cc-switch/cc-switch-bridge.ts
+@@ -3,6 +3,7 @@
+ 
+ export const ccSwitchApi: CcSwitchApi = {
+   list: (app) => ipcRenderer.invoke('ccSwitch:list', app),
++  models: (input) => ipcRenderer.invoke('ccSwitch:models', input),
+   accounts: (app) => ipcRenderer.invoke('ccSwitch:accounts', app),
+   selection: (sessionId) => ipcRenderer.invoke('ccSwitch:selection', sessionId),
+   select: (input) => ipcRenderer.invoke('ccSwitch:select', input)
+--- a/src/main/cc-switch/cc-switch-ipc.ts
++++ b/src/main/cc-switch/cc-switch-ipc.ts
+@@ -5,6 +5,7 @@
+ import {
+   isCcSwitchApp,
+   isCcSwitchRoute,
++  isCcSwitchProviderId,
+   isCcSwitchModelId
+ } from '../../shared/cc-switch/cc-switch-types'
+ import { isTrustedUIRenderer } from '../ipc/ui'
+@@ -15,6 +16,7 @@
+ import { readCcSwitchNativeAccount, type CcSwitchAccountReaders } from './cc-switch-native-account'
+ import { agentSessionAccountHomePath } from '../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+ import { changeCcSwitchSessionRoute } from './cc-switch-session-selection'
++import { createCcSwitchModelCatalog } from './cc-switch-model-catalog'
+ 
+ function assertMainFrame(event: IpcMainInvokeEvent): void {
+   if (!isTrustedUIRenderer(event.sender) || event.senderFrame !== event.sender.mainFrame) {
+@@ -40,6 +42,7 @@
+   accountService: { listAccounts: CcSwitchAccountReaders['readCodexAccounts'] },
+   claudeAccounts: { listAccounts: () => ClaudeRateLimitAccountsState }
+ ): void {
++  const modelCatalog = createCcSwitchModelCatalog()
+   const accounts: CcSwitchAccountReaders = {
+     getSettings: () => settings.getSettings(),
+     readCodexAccounts: () => accountService.listAccounts()
+@@ -60,6 +63,27 @@
+       throw new Error('Unknown CC Switch client.')
+     }
+     return listCcSwitchProviders(app)
++  })
++  ipcMain.handle('ccSwitch:models', (event, input: unknown) => {
++    assertMainFrame(event)
++    if (
++      !input ||
++      typeof input !== 'object' ||
++      !('app' in input) ||
++      !isCcSwitchApp(input.app) ||
++      !('providerId' in input) ||
++      !isCcSwitchProviderId(input.providerId) ||
++      !input.providerId.startsWith('ccs-') ||
++      ('refresh' in input && typeof input.refresh !== 'boolean') ||
++      Object.keys(input).some((key) => !['app', 'providerId', 'refresh'].includes(key))
++    ) {
++      throw new Error('Invalid model catalog source.')
++    }
++    return modelCatalog({
++      app: input.app,
++      providerId: input.providerId,
++      refresh: 'refresh' in input && input.refresh === true
++    })
+   })
+   ipcMain.handle('ccSwitch:selection', async (event, sessionId: unknown) => {
+     assertMainFrame(event)
+--- a/src/renderer/src/components/native-chat/session/options/controls/native-chat-model-brand.ts
++++ b/src/renderer/src/components/native-chat/session/options/controls/native-chat-model-brand.ts
+@@ -1,6 +1,9 @@
+-export type NativeChatModelBrand = 'openai' | 'anthropic' | 'other'
++export type NativeChatModelBrand = 'openai' | 'anthropic' | 'google' | 'other'
+ 
+ export function nativeChatModelBrand(model: string | undefined): NativeChatModelBrand {
++  if (model && /gemini/i.test(model)) {
++    return 'google'
++  }
+   if (model && /claude|opus|sonnet|haiku|fable/i.test(model)) {
+     return 'anthropic'
+   }
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelIcon.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelIcon.tsx
+@@ -1,4 +1,4 @@
+-import { Sparkles } from 'lucide-react'
++import { Sparkle, Sparkles } from 'lucide-react'
+ import { ClaudeIcon, OpenAIIcon } from '@/components/status-bar/accounts/provider-icons'
+ import { nativeChatModelBrand } from './native-chat-model-brand'
+ 
+@@ -10,6 +10,8 @@
+         <OpenAIIcon className="size-3.5" />
+       ) : brand === 'anthropic' ? (
+         <ClaudeIcon className="size-3.5" />
++      ) : brand === 'google' ? (
++        <Sparkle className="size-3.5" fill="currentColor" strokeWidth={0} />
+       ) : (
+         <Sparkles className="size-3.5" />
+       )}
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+@@ -1,9 +1,7 @@
+ import { useState } from 'react'
+ import { useTranslate } from '@/i18n/use-translate'
+-import { Check, Layers, RefreshCw, Sparkles } from 'lucide-react'
++import { Check, RefreshCw, Sparkle, Loader2 } from 'lucide-react'
+ import { Button } from '@/components/ui/button'
+-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+-import { ClaudeIcon, OpenAIIcon } from '@/components/status-bar/accounts/provider-icons'
+ import type {
+   SessionOptionSelectChoice,
+   SessionOptionsCliUpdate
+@@ -16,10 +14,13 @@
+ import { NativeChatModelCombobox } from './NativeChatModelCombobox'
+ import { nativeChatModelBrand, type NativeChatModelBrand } from './native-chat-model-brand'
+ import { getManagedAccountInlineLabel } from '../../../../../../../shared/agent-accounts/managed-account-display-names'
++import { useCcSwitchModelCatalog } from '@/hooks/use-cc-switch-model-catalog'
++import { NativeChatModelRouteSidebar } from './NativeChatModelRouteSidebar'
+ 
+ type Brand = 'all' | NativeChatModelBrand
+ 
+ export function NativeChatModelRoutePicker(props: {
++  app?: CcSwitchApp
+   choices: readonly SessionOptionSelectChoice[]
+   currentValue: string | undefined
+   currentProvider?: string
+@@ -48,12 +49,6 @@
+     claude: t('modelRoute.claudeClient', 'Claude Code'),
+     codex: t('modelRoute.codexClient', 'Codex')
+   }
+-  const brands: { id: Brand; label: string }[] = [
+-    { id: 'all', label: t('modelRoute.allBrands', 'All AI providers') },
+-    { id: 'openai', label: t('modelRoute.openai', 'OpenAI') },
+-    { id: 'anthropic', label: t('modelRoute.anthropic', 'Anthropic') },
+-    { id: 'other', label: t('modelRoute.otherBrands', 'Other AI providers') }
+-  ]
+   const [brand, setBrand] = useState<Brand>('all')
+   const [providerId, setProviderId] = useState<string | null | undefined>(props.currentProvider)
+   const [error, setError] = useState<string | null>(null)
+@@ -61,14 +56,22 @@
+   const [pendingModel, setPendingModel] = useState<string | null>(null)
+   const currentClient = !props.client || props.client.value === props.client.current
+   const matchesBrand = (model: string, selected = brand): boolean =>
+-    Boolean(props.client) || selected === 'all' || nativeChatModelBrand(model) === selected
++    selected === 'all' || nativeChatModelBrand(model) === selected
+   const suppliers = props.providers
+   const nativeChoices = props.choices.filter((choice) => matchesBrand(choice.value))
+   const provider = props.providers.find((entry) => entry.id === providerId)
+-  const providerChoices =
+-    provider?.models
+-      .filter((entry) => entry.configured)
+-      .map((entry) => ({ value: entry.id, label: entry.label })) ?? []
++  const remoteCatalog = useCcSwitchModelCatalog(
++    props.client?.value ?? props.app,
++    provider?.authentication === 'api' && !provider.unavailableReason ? provider.id : undefined
++  )
++  const providerChoices = [
++    ...new Map(
++      [
++        ...remoteCatalog.models,
++        ...(provider?.models.filter((entry) => entry.configured) ?? [])
++      ].map((entry) => [entry.id, { value: entry.id, label: entry.label }])
++    ).values()
++  ]
+   const choices = [...props.choices, ...providerChoices]
+   const selected = providerId === undefined || provider !== undefined
+   const requiresNewChat = !currentClient
+@@ -144,73 +147,20 @@
+         className="flex h-[60vh] min-h-0 flex-1 divide-x divide-border overflow-hidden"
+         aria-label={t('modelRoute.catalogLabel', 'Models and API providers')}
+       >
+-        <div
+-          className="flex w-11 shrink-0 flex-col gap-1 bg-muted/30 p-1"
+-          role="toolbar"
+-          aria-label={
+-            props.client
+-              ? t('modelRoute.clients', 'AI clients')
+-              : t('modelRoute.brands', 'AI providers')
+-          }
+-          aria-orientation="vertical"
+-        >
+-          {props.client
+-            ? (['codex', 'claude'] as const).map((app) => (
+-                <Tooltip key={app}>
+-                  <TooltipTrigger asChild>
+-                    <Button
+-                      size="icon-sm"
+-                      variant={props.client?.value === app ? 'secondary' : 'ghost'}
+-                      aria-label={clientLabels[app]}
+-                      aria-pressed={props.client?.value === app}
+-                      disabled={busy}
+-                      onClick={() => props.client?.onChange(app)}
+-                    >
+-                      {app === 'claude' ? <ClaudeIcon size={18} /> : <OpenAIIcon size={18} />}
+-                    </Button>
+-                  </TooltipTrigger>
+-                  <TooltipContent side="top">{clientLabels[app]}</TooltipContent>
+-                </Tooltip>
+-              ))
+-            : brands
+-                .filter(
+-                  (entry) =>
+-                    entry.id === 'all' ||
+-                    choices.some((choice) => nativeChatModelBrand(choice.value) === entry.id)
+-                )
+-                .map((entry) => (
+-                  <Tooltip key={entry.id}>
+-                    <TooltipTrigger asChild>
+-                      <Button
+-                        size="icon-sm"
+-                        variant={brand === entry.id ? 'secondary' : 'ghost'}
+-                        aria-label={entry.label}
+-                        aria-pressed={brand === entry.id}
+-                        data-current={brand === entry.id || undefined}
+-                        onClick={() => {
+-                          setBrand(entry.id)
+-                          setError(null)
+-                          setPendingModel(null)
+-                          if (!choices.some((choice) => matchesBrand(choice.value, entry.id))) {
+-                            setProviderId(null)
+-                          }
+-                        }}
+-                      >
+-                        {entry.id === 'openai' ? (
+-                          <OpenAIIcon size={18} />
+-                        ) : entry.id === 'anthropic' ? (
+-                          <ClaudeIcon size={18} />
+-                        ) : entry.id === 'all' ? (
+-                          <Layers className="size-4" />
+-                        ) : (
+-                          <Sparkles className="size-4" />
+-                        )}
+-                      </Button>
+-                    </TooltipTrigger>
+-                    <TooltipContent side="top">{entry.label}</TooltipContent>
+-                  </Tooltip>
+-                ))}
+-        </div>
++        <NativeChatModelRouteSidebar
++          client={props.client}
++          models={choices.map((choice) => choice.value)}
++          brand={brand}
++          busy={busy}
++          onBrand={(next) => {
++            setBrand(next)
++            setError(null)
++            setPendingModel(null)
++            if (!choices.some((choice) => matchesBrand(choice.value, next))) {
++              setProviderId(null)
++            }
++          }}
++        />
+         <div
+           className="w-1/3 min-w-28 max-w-44 shrink-0 overflow-y-auto p-2 scrollbar-sleek"
+           role="group"
+@@ -284,6 +234,48 @@
+           ) : null}
+         </div>
+         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
++          {props.client ? (
++            <div
++              className="flex shrink-0 gap-1 border-b border-border px-2 py-1"
++              role="group"
++              aria-label={t('modelRoute.brands', 'AI providers')}
++            >
++              <Button
++                size="sm"
++                variant={brand === 'all' ? 'secondary' : 'ghost'}
++                aria-pressed={brand === 'all'}
++                onClick={() => setBrand('all')}
++              >
++                {t('modelRoute.allBrands', 'All AI providers')}
++              </Button>
++              <Button
++                size="sm"
++                variant={brand === 'google' ? 'secondary' : 'ghost'}
++                aria-pressed={brand === 'google'}
++                onClick={() => setBrand('google')}
++              >
++                <Sparkle className="size-4" fill="currentColor" strokeWidth={0} />
++                {t('modelRoute.gemini', 'Gemini')}
++              </Button>
++            </div>
++          ) : null}
++          {remoteCatalog.loading ? (
++            <p
++              role="status"
++              className="flex shrink-0 items-center gap-2 px-3 py-2 text-xs text-muted-foreground"
++            >
++              <Loader2 className="size-4 animate-spin" />
++              {t('modelRoute.loadingProviderModels', 'Fetching provider models…')}
++            </p>
++          ) : null}
++          {remoteCatalog.error ? (
++            <div className="shrink-0 px-3 py-2 text-xs text-muted-foreground">
++              <p role="alert">{remoteCatalog.error}</p>
++              <Button size="sm" variant="ghost" onClick={remoteCatalog.refresh}>
++                {t('modelRoute.retryProviderModels', 'Retry model catalog')}
++              </Button>
++            </div>
++          ) : null}
+           {provider?.cliProtocolNotice ? (
+             <p className="shrink-0 px-3 py-2 text-xs text-muted-foreground">
+               {t(
+@@ -314,13 +306,13 @@
+               sourceModels={
+                 provider && !provider.subscription && provider.authentication !== 'official'
+                   ? {
+-                      heading: t('modelRoute.ccsModels', '{{provider}} · CCS models', {
++                      heading: t('modelRoute.providerModels', '{{provider}} · Provider models', {
+                         provider: provider.name
+                       }),
+                       choices: providerChoices.filter((choice) => matchesBrand(choice.value)),
+                       empty: t(
+-                        'modelRoute.noCcsModels',
+-                        'No models are configured in CCS for this provider. Enter a model ID in search to use it.'
++                        'modelRoute.noProviderModels',
++                        'No matching models are listed. Enter a model ID in search to use it.'
+                       )
+                     }
+                   : undefined
+@@ -370,7 +362,10 @@
+               variant="ghost"
+               size="icon-xs"
+               aria-label={t('modelRoute.refreshSources', 'Refresh model sources')}
+-              onClick={props.onRefresh}
++              onClick={() => {
++                props.onRefresh?.()
++                remoteCatalog.refresh()
++              }}
+             >
+               <RefreshCw />
+             </Button>
+--- a/src/renderer/src/components/bots/BotApiModelPicker.tsx
++++ b/src/renderer/src/components/bots/BotApiModelPicker.tsx
+@@ -91,6 +91,7 @@
+         </PopoverTrigger>
+         <PopoverContent align="start" className="w-[min(34rem,calc(100vw-2rem))]">
+           <NativeChatModelRoutePicker
++            app={app}
+             choices={nativeChatRouteModelChoices(choices)}
+             currentValue={route?.model ?? value.launch?.model}
+             currentProvider={route?.providerId}
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -251,8 +251,11 @@
+   },
+   "modelRoute": {
+     "officialModels": "{{client}} official models",
+-    "ccsModels": "{{provider}} · CCS models",
+-    "noCcsModels": "No models are configured in CCS for this provider. Enter a model ID in search to use it.",
++    "gemini": "Gemini",
++    "providerModels": "{{provider}} · Provider models",
++    "noProviderModels": "No matching models are listed. Enter a model ID in search to use it.",
++    "loadingProviderModels": "Fetching provider models…",
++    "retryProviderModels": "Retry model catalog",
+     "useModelId": "Use model ID: {{model}}",
+     "sources": "API providers and subscriptions",
+     "subscription": "Subscription account",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -251,8 +251,11 @@
+   },
+   "modelRoute": {
+     "officialModels": "{{client}} 官方模型",
+-    "ccsModels": "{{provider}} · CCS 模型",
+-    "noCcsModels": "此供应商未在 CCS 中配置模型，可在搜索框输入模型 ID 使用。",
++    "gemini": "Gemini",
++    "providerModels": "{{provider}} · 供应商模型",
++    "noProviderModels": "暂无匹配模型，可在搜索框输入模型 ID 使用。",
++    "loadingProviderModels": "正在获取供应商模型…",
++    "retryProviderModels": "重新获取模型",
+     "useModelId": "使用模型 ID：{{model}}",
+     "sources": "API 供应商与订阅账号",
+     "subscription": "订阅账号",
+--- a/src/shared/bots/bot-launch-route.test.ts
++++ b/src/shared/bots/bot-launch-route.test.ts
+@@ -34,6 +34,30 @@
+ })
+ 
+ describe('a bot’s saved API source', () => {
++  it('retains a Gemini model on its Claude executor and preserves work hours after reload', () => {
++    const selected = applyBotUpdates(bot, {
++      agent: 'claude',
++      launch: {
++        model: 'gemini-4-neon',
++        ccSwitch: { app: 'claude', providerId: route.providerId, model: 'gemini-4-neon' }
++      },
++      workHours: {
++        timeZone: 'Asia/Shanghai',
++        windows: [{ weekdays: [2], startMinute: 540, endMinute: 1080 }]
++      }
++    })
++    const [loaded] = normalizePersistedBots(JSON.parse(JSON.stringify([selected])))
++    expect(loaded.agent).toBe('claude')
++    expect(loaded.launch).toEqual({
++      model: 'gemini-4-neon',
++      ccSwitch: { app: 'claude', providerId: route.providerId, model: 'gemini-4-neon' }
++    })
++    expect(loaded.workHours).toEqual({
++      timeZone: 'Asia/Shanghai',
++      windows: [{ weekdays: [2], startMinute: 540, endMinute: 1080 }]
++    })
++    expect(botLaunchSeedOptions(loaded.launch)).toEqual({ model: 'gemini-4-neon' })
++  })
+   it('preserves an unreadable bot across reloads and refuses execution until explicitly repaired', () => {
+     const damaged = {
+       ...bot,
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -3,6 +3,14 @@
+ <a id="r97"></a>
+ 
+ ## R97　保留 Orca 原生桌面，迁入指定工具能力
++
++<a id="r97-gemini-model-routing-20261129"></a>
++
++### 2026-11-29 现有客户端通过供应商选择 Gemini 模型
++
++用户明确取消 Gemini CLI 方向，要求 Claude／Codex 等现有客户端在模型选择器中显示 Gemini 图标、提供商及模型，并用现有 Any 来源获取目录、验证真实回答。继续沿用客户端执行器和供应商路由；模型品牌不能被当作新的客户端，Bot 的工作时间和审批规则保持原有语义。
++
++从选中 API 来源请求有界模型目录，与 CCS 显式模型合并，支持 Gemini 筛选、错误提示和刷新。目录返回不等于推理兼容或渠道可用；真实测试结果必须单独记录。本轮代码与证据见[报告](reports/2026-11-29-gemini-model-routing.md)。
+ 
+ <a id="r97-tavro-brand-20261129"></a>
+ 
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -1,4 +1,28 @@
+ # OT　Orca 原生桌面与指定能力迁入
++
++<a id="gemini-model-routing-20261129"></a>
++
++## 2026-11-29 Gemini 模型接入现有客户端
++
++对应 [R97](../requirements.md#r97-gemini-model-routing-20261129)。按用户最新要求撤销 Gemini CLI 方向，Claude／Codex 模型菜单及 Bot 模型选择复用原 CCS 路由，增加 Gemini 图标、品牌筛选和选中来源的在线目录。目录按配置修订缓存，检查分页、大小、模型 ID 与凭据回显；错误明确展示，保留已有配置和手动模型 ID。[报告](../reports/2026-11-29-gemini-model-routing.md)
++
++Any 主站的两个来源均返回 18 个模型，其中 3 个 Gemini；旧地址返回 403。三个模型分别通过 Messages／Responses 请求都未收到有效回答；本机 Claude 隔离真实调用在解除沙箱后仍于 45 秒超时。不能将目录成功表述为在线推理可用；具体原因仍无法区分服务端、网络与协议支持。
++
++目录配置复用数据库读取 worker，定向解析／真实 worker／Bot 持久化 6 项通过，隐藏深浅色组件验证通过。隔离增量门禁 33/42 通过，格式、lint、代码质量、四工程类型与关联测试通过，9 类已有失败保留。最终桌面构建与构建后 worker 冒烟通过，真实 index 未改变，测试进程和临时目录清理；尚未打包或更新安装版。清理废弃 Gemini CLI 安装／缓存约 151 MB。[验证汇总](../reports/assets/2026-11-29-gemini-model-routing/verification.json) · [构建后冒烟](../reports/assets/2026-11-29-gemini-model-routing/built-worker-result.json)
++
++<a id="tavro-brand-20261129"></a>
++
++## 2026-11-29 Tavro 品牌、账户页和独立 App
++
++对应 [R97](../requirements.md#r97-tavro-brand-20261129) 与 [ADR-081](../decisions.md#adr-081)。桌面、Code、账户设置、CLI 文案和移动端产品展示统一 Tavro，共用白色 T 标志。真实上游网址、许可证、历史记录和协议标识保留；显示身份与账号、数据目录、Keychain 身份分离。[报告](../reports/2026-11-29-tavro-brand.md)
++
++品牌审计检查 318,661 个翻译值，无旧产品标签；401 文件合并回归为 2,540 项通过、3 项跳过，7 项启动身份、3 项 Helper、5 项扩展名专项通过。定向格式／lint 共 48 批通过，最终类型、移动端文案及技能生成检查通过；整仓门禁当时 49 类中 34 类通过、15 类失败，原始失败保留。[回归](../reports/assets/2026-11-29-tavro-brand/verification/regression-combined.json) · [类型](../reports/assets/2026-11-29-tavro-brand/verification/final-typecheck-confirmed.txt) · [门禁](../reports/assets/2026-11-29-tavro-brand/scoped-gate-output.txt)
++
++最终完整 JavaScript 构建、独立 arm64 打包及 PTY 自检通过。包内核对 1,342 个 renderer、468 个 main、1 个 preload、图标和四个 Helper；本机签名通过。ASAR SHA256 为 `01702332143acdef0befb5cad4a661fb118310c5cc6e9bb5cadde134a0b47bbb`。系统菜单另补本地化显示名资源，原生 NSBundle 检查确认显示 Tavro、原始加密名 Dravion。[包结果](../reports/assets/2026-11-29-tavro-brand/package-result.json) · [名称验证](../reports/assets/2026-11-29-tavro-brand/verification/localized-bundle-name-native.txt)
++
++包内隐藏验收通过首页、账户深浅主题、920×680 窗口、Code 连接、草稿切换与重载，以及 14 个 Codex／18 个 Claude 合成来源；零页面异常，测试进程与临时资料清理。真实登录、账号解密和线上模型调用未验；Windows／Linux／移动端没有实机，远端模板受 ENOTFOUND 阻止未重建。[隐藏回执](../reports/assets/2026-11-29-tavro-brand/packaged-finalized/result.json)
++
++`/Applications/Tavro.app` 已安装并实际打开账户页，版本 `1.4.214-local.20261129.tavro`。最后补齐系统名称资源，4 项测试、格式与 lint、11.908 秒包内隐藏复验通过；正常重启后原生菜单也显示 Tavro。旧安装包保留，旧主进程退出受界面定位问题阻碍，没有强杀。没有暂存、提交或推送；并行 Gemini 修改边界单独登记。[安装回执](../reports/assets/2026-11-29-tavro-brand/installation.json) · [最后复验](../reports/assets/2026-11-29-tavro-brand/packaged-native-name/result.json) · [并行边界](../reports/assets/2026-11-29-tavro-brand/concurrent-overlap.json) · [源码快照](../reports/assets/2026-11-29-tavro-brand/source-changes.json)
+ 
+ <a id="ccs-model-groups-20261129"></a>
+ 
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,5 +1,15 @@
+ # 源码来源登记
+ 
++<a id="gemini-model-routing-20261129"></a>
++
++## 2026-11-29 Gemini 供应商模型发现
++
++复用仓内已登记 Orca MIT 的 CC Switch 只读来源解析、数据库读取 worker、凭据边界、主进程 HTTP 客户端、限长响应读取、模型 Command 组件和 Bot 路由。Gemini 标识复用已有 lucide-react 的 Sparkle，不引入新依赖、独立执行器或外部私有源码。
++
++此前 Muyu 调查仅作私有行为参考；用户纠正范围后撤销本轮 Gemini CLI、登录与 ACP 入口。官方网页检索未返回可用内容，Any 的模型 ID 和可用性以当天只读 CCS 配置及真实接口回执为依据，不将供应商名称声明为 Google 官方型号。
++
++真实验证凭据只读且只在内存／子进程环境使用；请求只含合成文本和临时文件，永久证据无用户配置或密钥。隐藏组件验证、临时 Git 索引门禁沿用已有项目脚本。[报告与覆盖边界](reports/2026-11-29-gemini-model-routing.md)
++
+ <a id="tavro-brand-20261129"></a>
+ 
+ ## 2026-11-29 Tavro 品牌统一
+@@ -7,6 +17,8 @@
+ 复用本仓库已登记 Orca MIT 的界面、国际化、Electron 打包、macOS 辅助程序及 Code 桥接；没有导入新的外部代码或运行依赖。新 T 标志直接以 SVG 编写，复用同一图形路径生成桌面和移动端资源，使用本机 Chromium 与 Pillow 渲染／导出并进行像素检查。
+ 
+ 文案迁移使用 TypeScript AST 区分字符串与标识符，保留协议、数据目录、加密身份及上游归属。验收复用既有隐藏 Electron、隔离 HOME、CCS 夹具、进程清理与临时 Git 索引门禁；所有新增截图和源码差异保存于本轮永久证据目录。[报告与边界](reports/2026-11-29-tavro-brand.md)
++
++系统菜单修正核对了 Electron `v45.4.1` 的 `application_info_mac.mm`、`electron_browser_main_parts.cc` 和 `browser.cc` 官方源码，通过 GitHub 连接器只读取得。没有复制外部实现；新增本地化元数据生成与原生 NSBundle 检查，分别验证显示名称和原始加密名称。[核对记录](reports/assets/2026-11-29-tavro-brand/native-name-source-review.json)
+ 
+ <a id="ccs-model-groups-20261129"></a>
+ 
+--- a/src/renderer/src/components/settings/accounts/AccountProviderSwitcher.fixture.tsx
++++ b/src/renderer/src/components/settings/accounts/AccountProviderSwitcher.fixture.tsx
+@@ -14,7 +14,6 @@
+ const names: Record<AccountProviderId, string> = {
+   claude: 'Claude',
+   codex: 'Codex',
+-  gemini: 'Gemini',
+   antigravity: 'Antigravity',
+   opencode: 'OpenCode',
+   devin: 'Devin',
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+@@ -181,38 +181,42 @@
+               </CommandItem>
+             </CommandGroup>
+           ) : null}
+-          <div
+-            data-model-section="official"
+-            className={
+-              fillHeight
+-                ? 'min-h-0 flex-1 overflow-y-auto scrollbar-sleek [&:has(>[cmdk-group][hidden])]:hidden'
+-                : undefined
+-            }
+-          >
+-            <CommandGroup heading={heading}>
+-              {/* One keyed array, so a row moving between sections keeps its highlight. */}
+-              {[
+-                ...(cliUpdate
+-                  ? needsUpdate.map((model) => (
+-                      <NativeChatModelNeedsCliUpdateRow
+-                        key={`cli-update:${model.id}`}
+-                        model={model}
+-                        update={cliUpdate}
+-                      />
+-                    ))
+-                  : []),
+-                ...listed.filter((choice) => !folded(choice)).map((choice) => renderChoice(choice)),
+-                ...(legacyExpanded ? legacyChoices.map((choice) => renderChoice(choice)) : []),
+-                <AgentPickerLegacyModelsToggle
+-                  key="legacy-toggle"
+-                  total={legacyChoices.length}
+-                  expanded={legacyExpanded}
+-                  selection="palette"
+-                  onToggle={toggleLegacy}
+-                />
+-              ]}
+-            </CommandGroup>
+-          </div>
++          {listed.length > 0 || needsUpdate.length > 0 ? (
++            <div
++              data-model-section="official"
++              className={
++                fillHeight
++                  ? 'min-h-0 flex-1 overflow-y-auto scrollbar-sleek [&:has(>[cmdk-group][hidden])]:hidden'
++                  : undefined
++              }
++            >
++              <CommandGroup heading={heading}>
++                {/* One keyed array, so a row moving between sections keeps its highlight. */}
++                {[
++                  ...(cliUpdate
++                    ? needsUpdate.map((model) => (
++                        <NativeChatModelNeedsCliUpdateRow
++                          key={`cli-update:${model.id}`}
++                          model={model}
++                          update={cliUpdate}
++                        />
++                      ))
++                    : []),
++                  ...listed
++                    .filter((choice) => !folded(choice))
++                    .map((choice) => renderChoice(choice)),
++                  ...(legacyExpanded ? legacyChoices.map((choice) => renderChoice(choice)) : []),
++                  <AgentPickerLegacyModelsToggle
++                    key="legacy-toggle"
++                    total={legacyChoices.length}
++                    expanded={legacyExpanded}
++                    selection="palette"
++                    onToggle={toggleLegacy}
++                  />
++                ]}
++              </CommandGroup>
++            </div>
++          ) : null}
+           {sourceModels ? (
+             <div
+               data-model-section="ccs"
+--- a/config/dravion-migration-sources.json
++++ b/config/dravion-migration-sources.json
+@@ -49,6 +49,8 @@
+     "src/main/cc-switch/cc-switch-codex-config.ts",
+     "src/main/cc-switch/cc-switch-codex-launch.ts",
+     "src/main/cc-switch/cc-switch-ipc.ts",
++    "src/main/cc-switch/cc-switch-model-catalog.test.ts",
++    "src/main/cc-switch/cc-switch-model-catalog.ts",
+     "src/main/cc-switch/cc-switch-provider.test.ts",
+     "src/main/cc-switch/cc-switch-provider.ts",
+     "src/main/cc-switch/cc-switch-route-worker-client.test.ts",
+@@ -261,6 +263,7 @@
+     "src/renderer/src/components/native-chat/pane/actions/NativeChatResumeInCliButton.tsx",
+     "src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx",
+     "src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx",
++    "src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteSidebar.tsx",
+     "src/renderer/src/components/native-chat/session/options/controls/NativeChatPermissionModePicker.tsx",
+     "src/renderer/src/components/native-chat/session/options/controls/NativeChatPickerTrigger.tsx",
+     "src/renderer/src/components/native-chat/session/options/controls/NativeChatReasoningCard.tsx",
+@@ -309,6 +312,7 @@
+     "src/renderer/src/components/ui/button.tsx",
+     "src/renderer/src/components/ui/tooltip.tsx",
+     "src/renderer/src/diagnostics/telemetry/telemetry.ts",
++    "src/renderer/src/hooks/use-cc-switch-model-catalog.ts",
+     "src/renderer/src/hooks/use-cc-switch-providers.ts",
+     "src/renderer/src/i18n/en-runtime-required.json",
+     "src/renderer/src/i18n/locales/en.json",
+--- a/src/main/cc-switch/cc-switch-model-catalog.ts
++++ b/src/main/cc-switch/cc-switch-model-catalog.ts
+@@ -0,0 +1,131 @@
++import { z } from 'zod'
++import {
++  isCcSwitchModelId,
++  type CcSwitchModel,
++  type CcSwitchModelCatalogRequest
++} from '../../shared/cc-switch/cc-switch-types'
++import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
++import { readFetchResponseJsonWithinLimit } from '../../shared/network/fetch-response-body'
++import { getMainHttpClient, type MainHttpClient } from '../network/http-client'
++import {
++  readCcSwitchModelCatalogSourceOffMain,
++  type CcSwitchModelCatalogSource
++} from './cc-switch-route-worker-client'
++
++const MAX_MODELS = 2048
++const MAX_CATALOG_BYTES = 2 * 1024 * 1024
++const REQUEST_TIMEOUT_MS = 15_000
++const CACHE_DURATION_MS = 5 * 60_000
++const MAX_CACHED_PROVIDERS = 32
++const MAX_PAGES = 8
++const modelPage = lazyZodSchema(() =>
++  z.object({
++    data: z
++      .array(
++        z.object({
++          id: z.string().refine(isCcSwitchModelId),
++          display_name: z.string().max(512).optional()
++        })
++      )
++      .max(MAX_MODELS),
++    has_more: z.boolean().optional(),
++    last_id: z.string().refine(isCcSwitchModelId).optional()
++  })
++)
++
++export async function fetchCcSwitchModelCatalog(
++  provider: CcSwitchModelCatalogSource,
++  send: MainHttpClient['fetch']
++): Promise<CcSwitchModel[]> {
++  const base = new URL(provider.baseURL)
++  const endpoint = `${provider.baseURL}${base.pathname === '/' ? '/v1' : ''}/models`
++  const headers: Record<string, string> = provider.bearer
++    ? { Authorization: `Bearer ${provider.key}` }
++    : { 'x-api-key': provider.key }
++  if (provider.app === 'claude') {
++    headers['anthropic-version'] = '2023-06-01'
++  }
++  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
++  const models = new Map<string, CcSwitchModel>()
++  const cursors = new Set<string>()
++  let cursor: string | undefined
++  for (let page = 0; page < MAX_PAGES; page++) {
++    const url = new URL(endpoint)
++    if (cursor) {
++      url.searchParams.set('after_id', cursor)
++    }
++    let response: Response
++    try {
++      response = await send(url.href, { headers, signal, redirect: 'error' })
++    } catch {
++      throw new Error(
++        'Could not reach this provider’s model catalog. Check the connection and retry.'
++      )
++    }
++    if (!response.ok) {
++      await response.body?.cancel()
++      throw new Error(`This provider’s model catalog returned HTTP ${response.status}.`)
++    }
++    let listing: z.infer<typeof modelPage>
++    try {
++      listing = modelPage.parse(await readFetchResponseJsonWithinLimit(response, MAX_CATALOG_BYTES))
++    } catch {
++      throw new Error('This provider returned an invalid or oversized model catalog.')
++    }
++    for (const model of listing.data) {
++      const label = model.display_name || model.id
++      if (
++        [model.id, label].some(
++          (value) =>
++            value === provider.key || (provider.key.length >= 12 && value.includes(provider.key))
++        )
++      ) {
++        throw new Error('This provider’s model catalog contains sensitive configuration data.')
++      }
++      if (/\p{Cc}/u.test(label)) {
++        throw new Error('This provider returned an invalid model label.')
++      }
++      models.set(model.id, { id: model.id, label, reasoningLevels: [] })
++    }
++    if (models.size > MAX_MODELS) {
++      throw new Error('This provider’s model catalog exceeds the model limit.')
++    }
++    if (!listing.has_more) {
++      return [...models.values()]
++    }
++    if (!listing.last_id || cursors.has(listing.last_id)) {
++      throw new Error('This provider returned an invalid model catalog cursor.')
++    }
++    cursor = listing.last_id
++    cursors.add(cursor)
++  }
++  throw new Error('This provider’s model catalog exceeds the page limit.')
++}
++
++/** Cache by the full host configuration revision; credentials never cross IPC. */
++export function createCcSwitchModelCatalog(
++  resolve = readCcSwitchModelCatalogSourceOffMain,
++  http = getMainHttpClient
++) {
++  const cache = new Map<string, { expiresAt: number; result: Promise<CcSwitchModel[]> }>()
++  return async (input: CcSwitchModelCatalogRequest): Promise<CcSwitchModel[]> => {
++    const provider = await resolve({ app: input.app, providerId: input.providerId })
++    const cached = cache.get(provider.identity)
++    if (cached && !input.refresh && cached.expiresAt > Date.now()) {
++      return cached.result
++    }
++    if (cache.size >= MAX_CACHED_PROVIDERS) {
++      cache.delete(cache.keys().next().value!)
++    }
++    const client = http()
++    const send = provider.app === 'claude' && client.fetchClaude ? client.fetchClaude : client.fetch
++    const result = fetchCcSwitchModelCatalog(provider, send).catch((error: unknown) => {
++      if (cache.get(provider.identity)?.result === result) {
++        cache.delete(provider.identity)
++      }
++      throw error
++    })
++    cache.set(provider.identity, { expiresAt: Date.now() + CACHE_DURATION_MS, result })
++    return result
++  }
++}
+--- a/src/main/cc-switch/cc-switch-model-catalog.test.ts
++++ b/src/main/cc-switch/cc-switch-model-catalog.test.ts
+@@ -0,0 +1,48 @@
++import { expect, it } from 'vitest'
++import { fetchCcSwitchModelCatalog } from './cc-switch-model-catalog'
++import type { ResolvedCcSwitchProvider } from './cc-switch-provider'
++
++const provider: ResolvedCcSwitchProvider = {
++  app: 'claude',
++  providerId: `ccs-${'a'.repeat(64)}`,
++  model: 'catalog',
++  authentication: 'api',
++  name: 'Test',
++  baseURL: 'https://provider.invalid/v1',
++  protocol: 'anthropic',
++  key: 'synthetic-private-key',
++  bearer: true,
++  identity: 'b'.repeat(64),
++  endpointIdentity: 'c'.repeat(64),
++  reasoningLevels: []
++}
++
++it('parses paged Gemini catalogs without exposing secrets, claiming effort support or accepting malformed responses', async () => {
++  const models = await fetchCcSwitchModelCatalog(provider, async (url) =>
++    Response.json(
++      new URL(url).searchParams.has('after_id')
++        ? { data: [{ id: 'gemini-2.5-pro' }], has_more: false }
++        : {
++            data: [{ id: 'gemini-4-neon', display_name: 'Gemini Neon' }],
++            has_more: true,
++            last_id: 'gemini-4-neon'
++          }
++    )
++  )
++  expect(models).toEqual([
++    { id: 'gemini-4-neon', label: 'Gemini Neon', reasoningLevels: [] },
++    { id: 'gemini-2.5-pro', label: 'gemini-2.5-pro', reasoningLevels: [] }
++  ])
++  for (const data of [
++    { data: [{ id: 'https://wrong.invalid' }] },
++    { data: [{ id: 'gemini', display_name: provider.key }] },
++    { data: [], has_more: true, last_id: 'same-cursor' }
++  ]) {
++    await expect(
++      fetchCcSwitchModelCatalog(provider, async () => Response.json(data))
++    ).rejects.toThrow()
++  }
++  await expect(
++    fetchCcSwitchModelCatalog(provider, async () => new Response(provider.key, { status: 403 }))
++  ).rejects.toThrow('HTTP 403')
++})
+--- a/src/renderer/src/hooks/use-cc-switch-model-catalog.ts
++++ b/src/renderer/src/hooks/use-cc-switch-model-catalog.ts
+@@ -0,0 +1,55 @@
++import { useCallback, useEffect, useRef, useState } from 'react'
++import type { CcSwitchApp, CcSwitchModel } from '../../../shared/cc-switch/cc-switch-types'
++
++export function useCcSwitchModelCatalog(
++  app: CcSwitchApp | undefined,
++  providerId: string | undefined
++) {
++  const [revision, setRevision] = useState(0)
++  const forceRefresh = useRef(false)
++  const [state, setState] = useState<{
++    key: string
++    models: CcSwitchModel[]
++    error: string | null
++    loading: boolean
++  } | null>(null)
++  const key = `${app}:${providerId}`
++  const refresh = useCallback(() => {
++    forceRefresh.current = true
++    setRevision((value) => value + 1)
++  }, [])
++  useEffect(() => {
++    const api = window.api?.ccSwitch
++    if (!api?.models || !app || !providerId) {
++      return
++    }
++    let disposed = false
++    setState({ key, models: [], error: null, loading: true })
++    const refresh = forceRefresh.current
++    forceRefresh.current = false
++    void api.models({ app, providerId, refresh }).then(
++      (models) => {
++        if (!disposed) {
++          setState({ key, models, error: null, loading: false })
++        }
++      },
++      (cause: unknown) => {
++        if (!disposed) {
++          setState({
++            key,
++            models: [],
++            error: (cause instanceof Error ? cause.message : String(cause)).replace(
++              /^Error invoking remote method '[^']+': Error: /,
++              ''
++            ),
++            loading: false
++          })
++        }
++      }
++    )
++    return () => {
++      disposed = true
++    }
++  }, [app, providerId, key, revision])
++  return { ...(state?.key === key ? state : { models: [], error: null, loading: false }), refresh }
++}
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
+@@ -0,0 +1,45 @@
++import { useState } from 'react'
++import { defineFixture } from '@/component-fixtures/component-fixture'
++import { NativeChatModelRoutePicker } from './NativeChatModelRoutePicker'
++
++const sourceId = `ccs-${'a'.repeat(64)}`
++
++function GeminiModelFixture() {
++  const [model, setModel] = useState('claude-sonnet-4-5-20250929')
++  const [provider, setProvider] = useState<string | undefined>(sourceId)
++  return (
++    <div className="flex h-[540px] flex-col">
++      <NativeChatModelRoutePicker
++        client={{ value: 'claude', current: 'claude', onChange: () => undefined }}
++        choices={[{ value: 'claude-sonnet-4-5-20250929', label: 'Sonnet' }]}
++        currentValue={model}
++        currentProvider={provider}
++        providers={[
++          { id: sourceId, name: 'Any', authentication: 'api', current: false, models: [] }
++        ]}
++        canUseNative
++        canChangeRoute
++        readOnlyReason={null}
++        busy={false}
++        onSelect={async (next, source) => {
++          setModel(next)
++          setProvider(source?.id)
++        }}
++      />
++    </div>
++  )
++}
++
++export const geminiModels = defineFixture({
++  width: 680,
++  setup: () =>
++    Reflect.set(window.api, 'ccSwitch', {
++      models: async () =>
++        ['gemini-4-neon', 'gemini-2.5-pro', 'gemini-4-carbon'].map((id) => ({
++          id,
++          label: id,
++          reasoningLevels: []
++        }))
++    }),
++  render: () => <GeminiModelFixture />
++})
+--- a/src/main/foreign-sqlite-readers/foreign-sqlite-reader-protocol.ts
++++ b/src/main/foreign-sqlite-readers/foreign-sqlite-reader-protocol.ts
+@@ -1,6 +1,9 @@
+ // Keep this Electron-free so both worker and main-process clients can import it.
+ 
+-import type { CcSwitchRoute } from '../../shared/cc-switch/cc-switch-types'
++import type {
++  CcSwitchModelCatalogRequest,
++  CcSwitchRoute
++} from '../../shared/cc-switch/cc-switch-types'
+ import type { OpenCodeSessionCursor } from './opencode-binder-sessions-result'
+ import type { OpenCodePromptFailureQuery } from './opencode-prompt-failure-result'
+ 
+@@ -37,6 +40,15 @@
+   dbPath?: string
+ }
+ 
++export type CcSwitchModelCatalogSourceRequest = {
++  id: number
++  kind: 'ccSwitchModelCatalogSource'
++  source: Pick<CcSwitchModelCatalogRequest, 'app' | 'providerId'>
++  dbPath?: string
++}
++
++export type CcSwitchReaderRequest = CcSwitchRouteBindingRequest | CcSwitchModelCatalogSourceRequest
++
+ export type ForeignSqliteReaderResponse =
+   | { id: number; ok: true; value: unknown }
+   | { id: number; ok: false; error: string }
+--- a/src/main/foreign-sqlite-readers/foreign-sqlite-reader-dispatch.ts
++++ b/src/main/foreign-sqlite-readers/foreign-sqlite-reader-dispatch.ts
+@@ -1,6 +1,7 @@
+ import { bindCcSwitchCliRoute } from '../cc-switch/cc-switch-session-route'
++import { resolveCcSwitchProvider } from '../cc-switch/cc-switch-provider'
+ import type {
+-  CcSwitchRouteBindingRequest,
++  CcSwitchReaderRequest,
+   ForeignSqliteReaderRequest,
+   ForeignSqliteReaderResponse
+ } from './foreign-sqlite-reader-protocol'
+@@ -10,7 +11,7 @@
+ 
+ /** Structured-clone requests may carry unknown kinds despite the static type. */
+ export function handleForeignSqliteReaderRequest(
+-  request: ForeignSqliteReaderRequest | CcSwitchRouteBindingRequest
++  request: ForeignSqliteReaderRequest | CcSwitchReaderRequest
+ ): ForeignSqliteReaderResponse {
+   // Destructuring here preserves request narrowing through kind and exhaustiveness at never.
+   const { id, kind } = request
+@@ -24,6 +25,13 @@
+         return { id, ok: true, value: readOpenCodePromptFailure(request) }
+       case 'ccSwitchRouteBinding':
+         return { id, ok: true, value: bindCcSwitchCliRoute(request.route, request.dbPath) }
++      case 'ccSwitchModelCatalogSource': {
++        const { app, baseURL, key, bearer, identity } = resolveCcSwitchProvider(
++          { ...request.source, model: 'catalog' },
++          request.dbPath
++        )
++        return { id, ok: true, value: { app, baseURL, key, bearer, identity } }
++      }
+     }
+     return unknownKind(id, kind)
+   } catch (err) {
+--- a/src/main/foreign-sqlite-readers/foreign-sqlite-reader-entry.ts
++++ b/src/main/foreign-sqlite-readers/foreign-sqlite-reader-entry.ts
+@@ -3,7 +3,7 @@
+ import type { OpenCodeSqliteWorkerRequest } from '../ai-vault/scanners/opencode/reader-transport/session-scanner-opencode-sqlite-worker-protocol'
+ import { handleForeignSqliteReaderRequest } from './foreign-sqlite-reader-dispatch'
+ import type {
+-  CcSwitchRouteBindingRequest,
++  CcSwitchReaderRequest,
+   ForeignSqliteReaderRequest,
+   ForeignSqliteReaderResponse
+ } from './foreign-sqlite-reader-protocol'
+@@ -21,7 +21,7 @@
+ type ReaderRequest =
+   | OpenCodeSqliteWorkerRequest
+   | ForeignSqliteReaderRequest
+-  | CcSwitchRouteBindingRequest
++  | CcSwitchReaderRequest
+ 
+ function isOpenCodeRequest(request: ReaderRequest): request is OpenCodeSqliteWorkerRequest {
+   return (
+--- a/src/main/cc-switch/cc-switch-route-worker-client.ts
++++ b/src/main/cc-switch/cc-switch-route-worker-client.ts
+@@ -1,8 +1,14 @@
+-import type { CcSwitchRoute, CcSwitchRouteBinding } from '../../shared/cc-switch/cc-switch-types'
++import { z } from 'zod'
++import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
++import type {
++  CcSwitchModelCatalogRequest,
++  CcSwitchRoute,
++  CcSwitchRouteBinding
++} from '../../shared/cc-switch/cc-switch-types'
+ import { isCcSwitchRouteBinding } from '../../shared/cc-switch/cc-switch-types'
+ import { FOREIGN_SQLITE_READER_ENTRY_FILENAME } from '../foreign-sqlite-readers/foreign-sqlite-reader-entry-path'
+ import type {
+-  CcSwitchRouteBindingRequest,
++  CcSwitchReaderRequest,
+   ForeignSqliteReaderResponse
+ } from '../foreign-sqlite-readers/foreign-sqlite-reader-protocol'
+ import {
+@@ -17,6 +23,17 @@
+ const IDLE_TEARDOWN_MS = 30_000
+ const MAX_QUEUED_READS = 8
+ const MAX_CONSECUTIVE_DEATHS = 2
++const catalogSourceSchema = lazyZodSchema(() =>
++  z.strictObject({
++    app: z.enum(['claude', 'codex']),
++    baseURL: z.url().max(2048),
++    key: z.string().min(1).max(4096),
++    bearer: z.boolean(),
++    identity: z.string().regex(/^[a-f0-9]{64}$/)
++  })
++)
++
++export type CcSwitchModelCatalogSource = z.infer<typeof catalogSourceSchema>
+ 
+ const createWorker: WorkerThreadFactory = () =>
+   spawnWorkerThread(
+@@ -30,7 +47,7 @@
+ /** Bind on the execution host's reader thread; a failed read must prevent session creation. */
+ export class CcSwitchRouteWorkerClient {
+   private readonly queue: WorkerThreadRequestQueue<
+-    CcSwitchRouteBindingRequest,
++    CcSwitchReaderRequest,
+     ForeignSqliteReaderResponse
+   >
+ 
+@@ -78,6 +95,29 @@
+     this.queue.dispose()
+     await this.queue.retired()
+   }
++
++  async modelCatalogSource(
++    source: Pick<CcSwitchModelCatalogRequest, 'app' | 'providerId'>,
++    dbPath?: string
++  ): Promise<CcSwitchModelCatalogSource> {
++    const response = await this.queue.dispatch(
++      (id) => ({
++        id,
++        kind: 'ccSwitchModelCatalogSource',
++        source: { app: source.app, providerId: source.providerId },
++        dbPath
++      }),
++      READ_TIMEOUT_MS
++    )
++    if (!response.ok) {
++      throw new Error(response.error)
++    }
++    const result = catalogSourceSchema.safeParse(response.value)
++    if (!result.success || result.data.app !== source.app) {
++      throw new Error('CC Switch reader returned an invalid model catalog source.')
++    }
++    return result.data
++  }
+ }
+ 
+ let sharedClient: CcSwitchRouteWorkerClient | undefined
+@@ -86,3 +126,11 @@
+   sharedClient ??= new CcSwitchRouteWorkerClient()
+   return sharedClient.bind(route)
+ }
++
++/** The API credential stays between the reader thread and main; only models reach the UI. */
++export function readCcSwitchModelCatalogSourceOffMain(
++  source: Pick<CcSwitchModelCatalogRequest, 'app' | 'providerId'>
++): Promise<CcSwitchModelCatalogSource> {
++  sharedClient ??= new CcSwitchRouteWorkerClient()
++  return sharedClient.modelCatalogSource(source)
++}
+--- a/src/main/cc-switch/cc-switch-route-worker-client.test.ts
++++ b/src/main/cc-switch/cc-switch-route-worker-client.test.ts
+@@ -81,6 +81,17 @@
+     )
+     expect(responses).toHaveLength(4)
+     expect(JSON.stringify(responses)).not.toMatch(/fixture-worker-credential|worker\.synthetic/)
++    const catalogSource = await client.modelCatalogSource(route, dbPath)
++    expect(catalogSource).toEqual({
++      app: 'codex',
++      baseURL: 'https://worker.synthetic.invalid/v1',
++      key: 'fixture-worker-credential',
++      bearer: true,
++      identity: expect.stringMatching(/^[a-f0-9]{64}$/)
++    })
++    await expect(client.modelCatalogSource(route, join(directory, 'missing.db'))).rejects.toThrow(
++      'CC Switch configuration was not found'
++    )
+     expect(await readFile(dbPath)).toEqual(original)
+     await client.dispose()
+     expect(workers.every((worker) => worker.threadId === -1)).toBe(true)
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteSidebar.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRouteSidebar.tsx
+@@ -0,0 +1,94 @@
++import { Layers, Sparkle, Sparkles } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
++import { ClaudeIcon, OpenAIIcon } from '@/components/status-bar/accounts/provider-icons'
++import { useTranslate } from '@/i18n/use-translate'
++import type { CcSwitchApp } from '../../../../../../../shared/cc-switch/cc-switch-types'
++import { nativeChatModelBrand, type NativeChatModelBrand } from './native-chat-model-brand'
++
++type Brand = 'all' | NativeChatModelBrand
++
++export function NativeChatModelRouteSidebar(props: {
++  client?: { value: CcSwitchApp; onChange: (app: CcSwitchApp) => void }
++  models: readonly string[]
++  brand: Brand
++  onBrand: (brand: Brand) => void
++  busy: boolean
++}): React.JSX.Element {
++  const t = useTranslate()
++  const clients = {
++    claude: t('modelRoute.claudeClient', 'Claude Code'),
++    codex: t('modelRoute.codexClient', 'Codex')
++  }
++  const brands: { id: Brand; label: string }[] = [
++    { id: 'all', label: t('modelRoute.allBrands', 'All AI providers') },
++    { id: 'openai', label: t('modelRoute.openai', 'OpenAI') },
++    { id: 'anthropic', label: t('modelRoute.anthropic', 'Anthropic') },
++    { id: 'google', label: t('modelRoute.gemini', 'Gemini') },
++    { id: 'other', label: t('modelRoute.otherBrands', 'Other AI providers') }
++  ]
++  return (
++    <div
++      className="flex w-11 shrink-0 flex-col gap-1 bg-muted/30 p-1"
++      role="toolbar"
++      aria-label={
++        props.client
++          ? t('modelRoute.clients', 'AI clients')
++          : t('modelRoute.brands', 'AI providers')
++      }
++      aria-orientation="vertical"
++    >
++      {props.client
++        ? (['codex', 'claude'] as const).map((app) => (
++            <Tooltip key={app}>
++              <TooltipTrigger asChild>
++                <Button
++                  size="icon-sm"
++                  variant={props.client?.value === app ? 'secondary' : 'ghost'}
++                  aria-label={clients[app]}
++                  aria-pressed={props.client?.value === app}
++                  disabled={props.busy}
++                  onClick={() => props.client?.onChange(app)}
++                >
++                  {app === 'claude' ? <ClaudeIcon size={18} /> : <OpenAIIcon size={18} />}
++                </Button>
++              </TooltipTrigger>
++              <TooltipContent side="top">{clients[app]}</TooltipContent>
++            </Tooltip>
++          ))
++        : brands
++            .filter(
++              (entry) =>
++                entry.id === 'all' ||
++                props.models.some((model) => nativeChatModelBrand(model) === entry.id)
++            )
++            .map((entry) => (
++              <Tooltip key={entry.id}>
++                <TooltipTrigger asChild>
++                  <Button
++                    size="icon-sm"
++                    variant={props.brand === entry.id ? 'secondary' : 'ghost'}
++                    aria-label={entry.label}
++                    aria-pressed={props.brand === entry.id}
++                    data-current={props.brand === entry.id || undefined}
++                    onClick={() => props.onBrand(entry.id)}
++                  >
++                    {entry.id === 'openai' ? (
++                      <OpenAIIcon size={18} />
++                    ) : entry.id === 'anthropic' ? (
++                      <ClaudeIcon size={18} />
++                    ) : entry.id === 'all' ? (
++                      <Layers className="size-4" />
++                    ) : entry.id === 'google' ? (
++                      <Sparkle className="size-4" fill="currentColor" strokeWidth={0} />
++                    ) : (
++                      <Sparkles className="size-4" />
++                    )}
++                  </Button>
++                </TooltipTrigger>
++                <TooltipContent side="top">{entry.label}</TooltipContent>
++              </Tooltip>
++            ))}
++    </div>
++  )
++}

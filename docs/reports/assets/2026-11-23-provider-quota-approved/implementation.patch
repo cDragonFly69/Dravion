@@ -1,0 +1,323 @@
+--- apps/desktop-client/renderer/ProviderQuotaRail.test.tsx (before)
++++ apps/desktop-client/renderer/ProviderQuotaRail.test.tsx
+@@ -22,6 +22,10 @@
+ const trigger = (provider: "codex" | "claude" = "codex") => container.querySelector<HTMLButtonElement>(`[data-provider-quota="${provider}"]`)!;
+ const dialog = () => document.querySelector<HTMLDivElement>(".dv-provider-quota-card");
+ const footer = () => dialog()!.querySelector<HTMLButtonElement>("footer button")!;
++const selector = () => dialog()!.querySelector<HTMLSelectElement>("select")!;
++const selectProvider = async (provider: "codex" | "claude") => act(async () => {
++  selector().value = provider; selector().dispatchEvent(new Event("change", { bubbles: true }));
++});
+ const render = async () => act(async () => root.render(<ProviderQuotaRail />));
+ const advance = async (milliseconds: number) => act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
+ const enter = async (node: HTMLElement) => act(async () => { node.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })); });
+@@ -84,10 +88,10 @@
+   await leave(dialog()!); await advance(150); expect(dialog()).toBeNull();
+ });
+ 
+-it("opens on focus, enters the footer with ArrowRight and returns focus on Escape without reopening", async () => {
++it("opens on focus, enters the provider selector and returns focus on Escape without reopening", async () => {
+   await render(); await focus(trigger()); expect(dialog()).not.toBeNull();
+-  await key(trigger(), "ArrowRight"); expect(document.activeElement).toBe(footer());
+-  await key(footer(), "Escape");
++  await key(trigger(), "ArrowRight"); expect(document.activeElement).toBe(selector());
++  await key(selector(), "Escape");
+   expect(document.activeElement).toBe(trigger()); expect(dialog()).toBeNull();
+   await advance(500); expect(dialog()).toBeNull();
+   await act(async () => trigger().blur()); await focus(trigger()); expect(dialog()).not.toBeNull();
+@@ -104,6 +108,36 @@
+   expect(dialog()!.textContent).not.toContain("daily@example.invalid");
+ });
+ 
++it("switches the selector without losing focus, mixing accounts or requesting usage", async () => {
++  await render(); await focus(trigger()); await key(trigger(), "ArrowRight");
++  const control = selector(), originalPosition = dialog()!.style.cssText;
++  await selectProvider("claude"); await advance(500);
++  expect(selector()).toBe(control); expect(document.activeElement).toBe(control);
++  expect(dialog()!.style.cssText).toBe(originalPosition);
++  expect(dialog()!.textContent).toContain("claude@example.invalid");
++  expect(dialog()!.textContent).not.toContain("daily@example.invalid");
++  expect(trigger("claude").getAttribute("aria-expanded")).toBe("true");
++  await selectProvider("codex");
++  expect(dialog()!.textContent).toContain("daily@example.invalid");
++  for (const mock of [api.refresh, api.desktop, api.command, api.sync]) expect(mock).not.toHaveBeenCalled();
++  await selectProvider("claude"); await key(selector(), "Escape");
++  expect(document.activeElement).toBe(trigger("codex")); expect(dialog()).toBeNull();
++});
++
++it("keeps the reverse tab path through the selector and original trigger after switching providers", async () => {
++  await render(); await focus(trigger()); await key(trigger(), "Tab");
++  expect(document.activeElement).toBe(selector());
++  await selectProvider("claude"); await focus(footer());
++  const reverseTab = async (node: HTMLElement) => act(async () => {
++    node.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
++  });
++  await reverseTab(footer()); expect(document.activeElement).toBe(selector());
++  await reverseTab(selector()); expect(document.activeElement).toBe(trigger());
++  expect(selector().value).toBe("claude");
++  await key(trigger(), "Tab"); expect(document.activeElement).toBe(selector());
++  expect(selector().value).toBe("claude");
++});
++
+ it("closes the hovered Claude card after leaving even when Codex still has keyboard focus", async () => {
+   await render(); await focus(trigger()); await enter(trigger("claude")); await advance(80);
+   expect(document.activeElement).toBe(trigger());
+@@ -116,7 +150,7 @@
+ it("retains a hovered card when focus moves outside and closes after the pointer leaves", async () => {
+   const outside = document.createElement("button"); document.body.append(outside);
+   try {
+-    await render(); await focus(trigger()); await key(trigger(), "ArrowRight");
++    await render(); await focus(trigger()); await focus(footer());
+     expect(document.activeElement).toBe(footer());
+     await enter(dialog()!); await focus(outside); await advance(500);
+     expect(document.activeElement).toBe(outside); expect(dialog()).not.toBeNull();
+@@ -157,6 +191,31 @@
+   expect(row.querySelector("meter")!.getAttribute("aria-valuetext")).toBe("剩余 70%");
+   expect(row.querySelector("time")!.getAttribute("datetime")).toBe(new Date(QUOTA_NOW + 3_600_000).toISOString());
+   expect(row.querySelector("time")!.getAttribute("aria-label")).toContain("重置时间");
++  expect(row.querySelector(".dv-provider-quota-window")!.textContent).toBe("5 小时");
++  expect(row.querySelector("time")!.textContent).toMatch(/^\d{2}:\d{2}$/);
++  expect(row.querySelector(".dv-provider-quota-meta")!.textContent).toContain("重置");
++});
++
++it.each([89.99, 90, 95, 100])("marks only current nonzero remaining quota at or below ten percent (%s used)", async usedPercent => {
++  const usage = api.snapshot!.codexAccounts!.accounts[0]!.usage!.primary!;
++  usage.usedPercent = usedPercent;
++  await render(); await focus(trigger());
++  const row = dialog()!.querySelector<HTMLElement>(".dv-provider-quota-reading")!;
++  expect(row.dataset.low).toBe(String(usedPercent >= 90 && usedPercent < 100));
++  expect(row.dataset.exhausted).toBe(String(usedPercent === 100));
++  usage.resetsAt = QUOTA_NOW / 1000; await render();
++  const stale = dialog()!.querySelector<HTMLElement>(".dv-provider-quota-reading")!;
++  expect(stale.dataset.low).toBe("false"); expect(stale.dataset.exhausted).toBe("false");
++  expect(stale.querySelector("meter")).toBeNull(); expect(stale.textContent).toContain("上次读数");
++});
++
++it("keeps the exact reset timestamp accessible when another day's label is shortened", async () => {
++  const reset = new Date(QUOTA_NOW + 3 * 86_400_000).toISOString();
++  api.snapshot!.codexAccounts!.accounts[0]!.usage!.primary!.resetsAt = Date.parse(reset) / 1000;
++  await render(); await focus(trigger());
++  const time = dialog()!.querySelector("time")!;
++  expect(time.textContent).toMatch(/^\d{1,2}\/\d{1,2}$/);
++  expect(time.dateTime).toBe(reset); expect(time.getAttribute("aria-label")).toContain("2026");
+ });
+ 
+ it("keeps balance and failed readings distinct without manufacturing progress", async () => {
+@@ -177,7 +236,7 @@
+   api.snapshot!.desktop!.quota.rows[0]!.title = "每周限额";
+   await render(); await focus(trigger("claude"));
+   const row = dialog()!.querySelector(".dv-provider-quota-reading")!;
+-  expect(row.querySelector(".dv-provider-quota-window")!.textContent).toBe("周");
++  expect(row.querySelector(".dv-provider-quota-window")!.textContent).toBe("本周");
+   expect(row.getAttribute("aria-label")).toBe("每周限额");
+   expect(row.querySelector("meter")!.getAttribute("aria-label")).toBe("每周限额剩余比例");
+ });
+--- apps/desktop-client/renderer/ProviderQuotaRail.tsx (before)
++++ apps/desktop-client/renderer/ProviderQuotaRail.tsx
+@@ -17,9 +17,11 @@
+ export function ProviderQuotaRail() {
+   const { snapshot, error } = useDesktopSnapshot();
+   const [active, setActive] = useState<ProviderQuotaDriver | null>(null);
++  const [anchorDriver, setAnchorDriver] = useState<ProviderQuotaDriver>("codex");
+   const [position, setPosition] = useState({ left: 0, top: 0 });
+   const root = useRef<HTMLDivElement>(null);
+   const card = useRef<HTMLDivElement>(null);
++  const placement = useRef<{ anchor: ProviderQuotaDriver; top: number } | null>(null);
+   const openTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+   const suppressFocus = useRef(false);
+@@ -30,13 +32,15 @@
+   boundary.current.contains = contains;
+   const clearTimers = () => { clearTimeout(openTimer.current); clearTimeout(closeTimer.current); };
+   const close = () => { clearTimers(); pointerInside.current = false; setActive(null); };
+-  const trigger = () => root.current?.querySelector<HTMLButtonElement>(`[data-provider-quota="${active}"]`);
++  const trigger = () => root.current?.querySelector<HTMLButtonElement>(`[data-provider-quota="${anchorDriver}"]`);
++  const focusTrigger = () => {
++    suppressFocus.current = true;
++    trigger()?.focus({ preventScroll: true });
++    suppressFocus.current = false;
++  };
++  const open = (driver: ProviderQuotaDriver) => { setAnchorDriver(driver); setActive(driver); };
+   const dismiss = () => {
+-    if (card.current?.contains(document.activeElement)) {
+-      suppressFocus.current = true;
+-      trigger()?.focus({ preventScroll: true });
+-      suppressFocus.current = false;
+-    }
++    if (card.current?.contains(document.activeElement)) focusTrigger();
+     close();
+   };
+   usePopoverDismiss(active !== null, boundary, dismiss);
+@@ -48,13 +52,17 @@
+     return () => { clearTimers(); window.removeEventListener("blur", hide); document.removeEventListener("visibilitychange", visibility); };
+   }, []);
+   useLayoutEffect(() => {
+-    if (!active) return;
++    if (!active) { placement.current = null; return; }
+     const place = () => {
+       const anchor = trigger(), popover = card.current;
+       if (!anchor || !popover) return;
+       if (!anchor.getClientRects().length) { setActive(null); return; }
+       const rect = anchor.getBoundingClientRect();
+-      setPosition(submenuPosition(rect, rect, popover.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }));
++      const next = submenuPosition(rect, rect, popover.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight });
++      // Keep the selector steady when the account list shrinks; growing lists still stay inside the viewport.
++      if (placement.current?.anchor === anchorDriver) next.top = Math.min(next.top, placement.current.top);
++      placement.current = { anchor: anchorDriver, top: next.top };
++      setPosition(next);
+     };
+     place();
+     const observer = new ResizeObserver(place);
+@@ -62,7 +70,7 @@
+     if (root.current) observer.observe(root.current);
+     window.addEventListener("resize", place);
+     return () => { observer.disconnect(); window.removeEventListener("resize", place); };
+-  }, [active]);
++  }, [active, anchorDriver]);
+   const scheduleClose = () => {
+     clearTimers();
+     closeTimer.current = setTimeout(() => {
+@@ -77,16 +85,23 @@
+   return <div className="dv-provider-quota-rail" ref={root} onBlur={event => { if (!contains(event.relatedTarget)) scheduleClose(); }}>
+     {providers.map(({ id: driver, name, Icon }) => <button key={driver} type="button" className="dv-provider-quota-trigger"
+       data-provider-quota={driver} aria-label={`${name} 账号额度`} aria-expanded={active === driver} aria-controls={active === driver ? id : undefined} aria-haspopup="dialog"
+-      onMouseEnter={() => { pointerInside.current = true; clearTimers(); openTimer.current = setTimeout(() => setActive(driver), OPEN_DELAY_MS); }} onMouseLeave={leave}
+-      onFocus={() => { clearTimers(); if (!suppressFocus.current) setActive(driver); }} onClick={openPage}
++      onMouseEnter={() => { pointerInside.current = true; clearTimers(); openTimer.current = setTimeout(() => open(driver), OPEN_DELAY_MS); }} onMouseLeave={leave}
++      onFocus={() => { clearTimers(); if (!suppressFocus.current) open(driver); }} onClick={openPage}
+       onKeyDown={event => {
+-        if (active === driver && (event.key === "ArrowRight" || (event.key === "Tab" && !event.shiftKey))) {
+-          event.preventDefault(); card.current?.querySelector<HTMLButtonElement>("button")?.focus();
++        if (active && anchorDriver === driver && (event.key === "ArrowRight" || (event.key === "Tab" && !event.shiftKey))) {
++          event.preventDefault(); card.current?.querySelector<HTMLSelectElement>("select")?.focus();
+         }
+       }}><Icon size={23} className="dv-provider-quota-icon" /></button>)}
+     {provider && createPortal(<div id={id} ref={card} role="dialog" aria-label={`${provider.name} 账号额度`} className="dv-provider-quota-card"
+       style={position} onMouseEnter={() => { pointerInside.current = true; clearTimers(); }} onMouseLeave={leave} onBlur={event => { if (!contains(event.relatedTarget)) scheduleClose(); }}>
+-      <header><provider.Icon size={18} className="dv-provider-quota-icon" /><strong>{provider.name}</strong><span>剩余额度</span></header>
++      <header><provider.Icon size={18} className="dv-provider-quota-icon" />
++        <select aria-label="查看哪个服务的额度" value={provider.id} onChange={event => {
++          const selected = providers.find(item => item.id === event.target.value);
++          if (selected) { clearTimers(); setActive(selected.id); }
++        }} onKeyDown={event => {
++          if (event.key === "Tab" && event.shiftKey) { event.preventDefault(); focusTrigger(); }
++        }}>{providers.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
++        <span>剩余额度</span></header>
+       <div className="dv-provider-quota-content">
+         {error ? <p className="dv-provider-quota-empty" role="status">额度暂时无法读取：{error}</p>
+           : !snapshot ? <p className="dv-provider-quota-empty" role="status">正在读取账号额度…</p>
+@@ -99,12 +114,11 @@
+       </div>
+       <footer><button type="button" onClick={openPage} onKeyDown={event => {
+         if (event.key !== "Tab") return;
+-        const current = trigger();
+-        const next = active === "codex" ? root.current?.querySelector<HTMLButtonElement>('[data-provider-quota="claude"]')
++        const next = anchorDriver === "codex" ? root.current?.querySelector<HTMLButtonElement>('[data-provider-quota="claude"]')
+           : document.querySelector<HTMLButtonElement>("#dv-rail-account button");
+-        const target = event.shiftKey ? current : next;
++        const target = event.shiftKey ? card.current?.querySelector<HTMLSelectElement>("select") : next;
+         if (target) { event.preventDefault(); target.focus(); }
+-      }}>账号额度<ChevronRight size={14} aria-hidden="true" /></button></footer>
++      }}>账号与用量<ChevronRight size={14} aria-hidden="true" /></button></footer>
+     </div>, document.body)}
+   </div>;
+ }
+--- apps/desktop-client/renderer/ProviderQuotaReading.tsx (before)
++++ apps/desktop-client/renderer/ProviderQuotaReading.tsx
+@@ -1,11 +1,19 @@
+-import { RotateCcw } from "lucide-react";
+ import { quotaRemainingLabel, type EmployeeQuotaReading } from "../shared/employee-quota";
+ 
+-const shortTitle = (title: string) => title.replace(/^每(周|日|月)(?:限额)?$/, "$1")
+-  .replace(/^(\d+)\s*小时(?:限额)?$/, "$1h");
++const LOW_REMAINING_FRACTION = 0.1;
++const shortTitle = (title: string) => title.replace(/^每(周|日|月)(?:限额)?$/, "本$1")
++  .replace(/^(\d+)\s*小时(?:限额)?$/, "$1 小时");
+ const resetTime = (date: string) => new Date(date).toLocaleString("zh-CN", {
++  year: "numeric",
+   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+ });
++const shortResetTime = (date: string) => {
++  const reset = new Date(date), now = new Date();
++  const today = reset.getFullYear() === now.getFullYear() && reset.getMonth() === now.getMonth() && reset.getDate() === now.getDate();
++  return reset.toLocaleString("zh-CN", today
++    ? { hour: "2-digit", minute: "2-digit", hour12: false }
++    : { month: "numeric", day: "numeric" });
++};
+ 
+ export function ProviderQuotaReading({ row }: { row: EmployeeQuotaReading }) {
+   const known = row.state === "current" || row.state === "stale";
+@@ -13,7 +21,8 @@
+   const window = known && row.kind === "window" && fraction !== undefined;
+   const status = row.state === "stale" ? "上次读数" : row.state === "unavailable" ? "读取失败" : "暂无读数";
+   return <article className="dv-provider-quota-reading" data-window={window} data-state={row.state}
+-    data-exhausted={row.exhausted || fraction === 0} aria-label={row.title}>
++    data-exhausted={row.state === "current" && (row.exhausted || fraction === 0)}
++    data-low={row.state === "current" && !row.exhausted && window && fraction > 0 && fraction <= LOW_REMAINING_FRACTION} aria-label={row.title}>
+     <span className="dv-provider-quota-window" title={row.title}>{shortTitle(row.title)}</span>
+     {window ? <>
+       {row.state === "current" ? <meter min={0} max={1} value={fraction}
+@@ -23,8 +32,7 @@
+       {row.state === "stale" ? <span className="dv-provider-quota-meta" title={row.reason}
+         aria-label={row.reason ? `${status}：${row.reason}` : status}>{status}</span>
+         : <span className="dv-provider-quota-meta" title={row.resetsAt ? `重置时间：${resetTime(row.resetsAt)}` : "未提供重置时间"}>
+-          <RotateCcw size={10} aria-hidden="true" />
+-          {row.resetsAt ? <time dateTime={row.resetsAt} aria-label={`重置时间：${resetTime(row.resetsAt)}`}>{resetTime(row.resetsAt)}</time> : "重置未知"}
++          {row.resetsAt ? <><time dateTime={row.resetsAt} aria-label={`重置时间：${resetTime(row.resetsAt)}`}>{shortResetTime(row.resetsAt)}</time> 重置</> : "重置未知"}
+         </span>}
+     </> : <div className="dv-provider-quota-text">
+       {known && row.kind === "balance" && <strong className="dv-provider-quota-value">{row.value}</strong>}
+--- apps/desktop-client/renderer/provider-quota-rail.css (before)
++++ apps/desktop-client/renderer/provider-quota-rail.css
+@@ -1,24 +1,27 @@
+ .dv-provider-quota-rail { display:flex; flex-direction:column; gap:7px; }
+ .dv-provider-quota-icon, .dv-provider-quota-icon path { fill:currentColor; }
+ .dv-provider-quota-trigger[aria-expanded=true] { color:var(--color-ink); background:var(--color-raised-hover); }
+-.dv-provider-quota-card { position:fixed; z-index:200; width:320px; max-width:calc(100vw - 16px); max-height:min(540px, calc(100vh - 16px)); display:flex; flex-direction:column; background:var(--color-menu); color:var(--color-ink); border:1px solid var(--color-edge); border-radius:14px; box-shadow:var(--shadow-lg); overflow:hidden; }
+-.dv-provider-quota-card > header { display:flex; align-items:center; flex:none; gap:8px; padding:12px 16px; border-bottom:1px solid var(--color-hairline); }
+-.dv-provider-quota-card > header strong { font-size:12px; font-weight:600; }
++.dv-provider-quota-card { --dv-quota-warning:light-dark(#a56013,#d5a365); position:fixed; z-index:200; width:320px; max-width:calc(100vw - 16px); max-height:min(540px, calc(100vh - 16px)); display:flex; flex-direction:column; background:var(--color-menu); color:var(--color-ink); border:1px solid var(--color-edge); border-radius:14px; box-shadow:var(--shadow-lg); overflow:hidden; }
++.dv-provider-quota-card > header { display:flex; align-items:center; flex:none; gap:7px; min-height:46px; padding:8px 15px; border-bottom:1px solid var(--color-hairline); }
++.dv-provider-quota-card > header select { font-family:inherit; font-size:13px; line-height:1.5; font-weight:600; color:var(--color-ink); border:0; border-radius:5px; padding:4px 2px; background:var(--color-menu); cursor:pointer; }
+ .dv-provider-quota-card > header > span { margin-left:auto; color:var(--color-ink-secondary); font-size:11px; }
+-.dv-provider-quota-content { min-height:0; overflow:auto; overscroll-behavior:contain; padding:0 16px; }
+-.dv-provider-quota-account { padding:12px 0; }
++.dv-provider-quota-content { min-height:0; overflow:auto; overscroll-behavior:contain; padding:0 15px; }
++.dv-provider-quota-account { padding:13px 0; }
+ .dv-provider-quota-account + .dv-provider-quota-account { border-top:1px solid var(--color-hairline); }
+-.dv-provider-quota-identity { display:flex; align-items:baseline; gap:10px; margin-bottom:6px; }
++.dv-provider-quota-identity { display:flex; align-items:baseline; gap:12px; margin-bottom:7px; }
+ .dv-provider-quota-identity strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:550; }
+-.dv-provider-quota-identity span { margin-left:auto; color:var(--color-ink-secondary); font-size:10px; flex:none; max-width:35%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+-.dv-provider-quota-reading { display:grid; grid-template-columns:32px minmax(20px,1fr) minmax(32px,max-content) 86px; align-items:center; gap:7px; min-height:23px; font-size:11px; }
+-.dv-provider-quota-window { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-ink-secondary); font-size:10px; }
++.dv-provider-quota-identity span { margin-left:auto; color:var(--color-ink-secondary); font-size:11px; flex:none; max-width:35%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-transform:capitalize; }
++.dv-provider-quota-reading { display:grid; grid-template-columns:37px minmax(20px,1fr) minmax(34px,max-content) 74px; align-items:center; gap:8px; min-height:27px; font-size:11px; }
++.dv-provider-quota-window { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--color-ink-secondary); font-size:11px; }
+ .dv-provider-quota-value { text-align:right; font-variant-numeric:tabular-nums; font-weight:600; white-space:nowrap; }
+-.dv-provider-quota-meta { display:flex; align-items:center; justify-content:flex-end; gap:3px; color:var(--color-ink-secondary); font-size:10px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+-.dv-provider-quota-reading meter, .dv-provider-quota-track { appearance:none; display:block; width:100%; height:5px; border:0; border-radius:3px; background:var(--color-raised-hover); overflow:hidden; }
+-.dv-provider-quota-reading meter::-webkit-meter-bar { height:5px; background:var(--color-raised-hover); border:0; border-radius:3px; box-shadow:none; }
+-.dv-provider-quota-reading meter::-webkit-meter-optimum-value { background:var(--color-ink-secondary); border-radius:3px; }
+-.dv-provider-quota-reading meter::-moz-meter-bar { background:var(--color-ink-secondary); border-radius:3px; }
++.dv-provider-quota-meta { display:flex; align-items:center; justify-content:flex-end; gap:3px; color:var(--color-ink-secondary); font-size:11px; white-space:nowrap; font-variant-numeric:tabular-nums; }
++.dv-provider-quota-reading { --dv-quota-meter:var(--color-ink-secondary); }
++.dv-provider-quota-reading meter, .dv-provider-quota-track { appearance:none; display:block; width:100%; height:4px; border:0; border-radius:4px; background:var(--color-raised-hover); overflow:hidden; }
++.dv-provider-quota-reading meter::-webkit-meter-bar { height:4px; background:var(--color-raised-hover); border:0; border-radius:4px; box-shadow:none; }
++.dv-provider-quota-reading meter::-webkit-meter-optimum-value { background:var(--dv-quota-meter); border-radius:4px; }
++.dv-provider-quota-reading meter::-moz-meter-bar { background:var(--dv-quota-meter); border-radius:4px; }
++.dv-provider-quota-reading[data-low=true] { --dv-quota-meter:var(--dv-quota-warning); }
++.dv-provider-quota-reading[data-low=true] .dv-provider-quota-value { color:var(--dv-quota-warning); }
+ .dv-provider-quota-reading[data-state=stale] .dv-provider-quota-value { color:var(--color-ink-secondary); }
+ .dv-provider-quota-reading[data-exhausted=true] .dv-provider-quota-value, .dv-provider-quota-reading[data-state=unavailable] .dv-provider-quota-text { color:var(--color-danger); }
+ .dv-provider-quota-reading[data-window=false] { grid-template-columns:minmax(32px,max-content) minmax(0,1fr); }
+@@ -29,6 +32,7 @@
+ .dv-provider-quota-reason { margin:4px 0 0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+ .dv-provider-quota-empty { padding:18px 0; }
+ .dv-provider-quota-card > footer { flex:none; border-top:1px solid var(--color-hairline); padding:5px; }
+-.dv-provider-quota-card > footer button { display:flex; align-items:center; justify-content:space-between; width:100%; padding:9px 12px; border-radius:9px; font-size:11px; color:var(--color-ink-secondary); cursor:pointer; }
++.dv-provider-quota-card > footer button { display:flex; align-items:center; justify-content:space-between; width:100%; padding:8px 10px; border-radius:8px; font-size:11px; color:var(--color-ink-secondary); cursor:pointer; }
+ .dv-provider-quota-card > footer button:hover { color:var(--color-ink); background:var(--color-raised-hover); }
+-.dv-provider-quota-card > footer button:focus-visible { outline:2px solid var(--color-ink-secondary); outline-offset:-2px; }
++.dv-provider-quota-card > footer button:focus-visible, .dv-provider-quota-card > header select:focus-visible { outline:2px solid var(--color-ink-secondary); outline-offset:-2px; }
++@media (pointer:coarse) { .dv-provider-quota-card > footer button, .dv-provider-quota-card > header select { min-height:44px; } }

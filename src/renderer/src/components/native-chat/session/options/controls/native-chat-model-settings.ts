@@ -1,0 +1,143 @@
+import type { Translate } from '@/i18n/use-translate'
+import {
+  isCcSwitchEffort,
+  type CcSwitchModel
+} from '../../../../../../../shared/cc-switch/cc-switch-types'
+import { orderEffortLevels } from '../../../../../../../shared/agent-session/options/view/effort-level-order'
+import { resolveOfficialModelReasoningLevels } from '../../../../../../../shared/cc-switch/official-model-reasoning-levels'
+import type { SessionOptionDescriptor } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+import {
+  nativeChatSessionChoiceLabel,
+  selectedNativeChatChoice
+} from '../../../../../../../shared/native-chat/input/session-options/native-chat-session-option-labels'
+import type { NativeChatCcSwitchControl } from './use-native-chat-cc-switch'
+import { isNativeChatSpeedOption } from './NativeChatSessionSpeedButton'
+import { sayNativeChatSessionOptionTranslated as say } from './native-chat-session-option-labels-text'
+
+export function defaultRoutedEffort(
+  levels: readonly { value: string }[],
+  nativeEffortValue?: string
+): string | undefined {
+  const ordered = orderEffortLevels(levels.filter((choice) => choice.value !== 'default'))
+  if (!ordered.length) {
+    return undefined
+  }
+  if (nativeEffortValue && ordered.some((choice) => choice.value === nativeEffortValue)) {
+    return nativeEffortValue
+  }
+  if (ordered.some((choice) => choice.value === 'medium')) {
+    return 'medium'
+  }
+  return ordered[Math.floor(ordered.length / 2)]?.value
+}
+
+const FALLBACK_API_REASONING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+
+export function isEffortOption(option: SessionOptionDescriptor): boolean {
+  return option.id === 'effort' || option.category === 'thought_level'
+}
+
+export function nativeChatModelSettings(
+  model: SessionOptionDescriptor,
+  options: readonly SessionOptionDescriptor[],
+  selection: NativeChatCcSwitchControl['selection'],
+  ccModel: CcSwitchModel | undefined,
+  allowNativeEffortFallback: boolean,
+  t: Translate,
+  catalogUnavailableFallback = false
+) {
+  const route = selection?.route
+  const modelOptions = options.filter((option) => option.category !== 'model')
+  const nativeEffort = modelOptions.find(isEffortOption)
+  const levels = route
+    ? orderEffortLevels(
+        routedReasoningChoices(
+          route.model,
+          ccModel,
+          model,
+          nativeEffort,
+          allowNativeEffortFallback,
+          catalogUnavailableFallback
+        ).filter((choice) => choice.value !== 'default')
+      )
+    : []
+  const nativeEffortValue =
+    nativeEffort?.kind.type === 'select' && nativeEffort.kind.currentValue !== 'default'
+      ? nativeEffort.kind.currentValue
+      : undefined
+  const currentEffort = route
+    ? (route.effort ?? defaultRoutedEffort(levels, nativeEffortValue))
+    : undefined
+  const shownOptions: readonly SessionOptionDescriptor[] = route
+    ? [
+        ...modelOptions.filter((option) => !isEffortOption(option)),
+        {
+          id: 'effort',
+          label: t('modelRoute.reasoning', 'Reasoning level'),
+          category: 'thought_level',
+          transport: 'agent-session',
+          valueSource: route.effort ? 'applied' : currentEffort ? 'default' : 'unknown',
+          settable:
+            (selection?.canChange === true || selection?.canChangeOptions === true) &&
+            levels.length > 0,
+          kind: {
+            type: 'select',
+            ...(currentEffort ? { currentValue: currentEffort } : {}),
+            choices: levels
+          }
+        }
+      ]
+    : modelOptions
+  const effort = shownOptions.find(isEffortOption)
+  const speed = shownOptions.find(isNativeChatSpeedOption)
+  const effortChoice = effort ? selectedNativeChatChoice(effort) : null
+  const effortLabel = effortChoice
+    ? nativeChatSessionChoiceLabel(effortChoice, say, 'effort')
+    : undefined
+  return { shownOptions, effort, speed, effortLabel }
+}
+
+export function routedReasoningChoices(
+  modelId: string,
+  sourceModel: CcSwitchModel | undefined,
+  nativeModel: SessionOptionDescriptor,
+  nativeEffort: SessionOptionDescriptor | undefined,
+  allowNativeEffortFallback = true,
+  catalogUnavailableFallback = false
+) {
+  if (
+    sourceModel &&
+    (sourceModel.reasoningLevels.length ||
+      sourceModel.reasoningUnavailable ||
+      sourceModel.reasoningConfigured)
+  ) {
+    return sourceModel.reasoningLevels.map((value) => ({ value, label: value }))
+  }
+  const officialSpec = resolveOfficialModelReasoningLevels(modelId)
+  if (officialSpec) {
+    return officialSpec.unavailable
+      ? []
+      : officialSpec.levels.map((value) => ({ value, label: value }))
+  }
+  const nativeChoices =
+    nativeEffort?.kind.type === 'select'
+      ? nativeEffort.kind.choices.filter(
+          (choice) => !choice.unlisted && isCcSwitchEffort(choice.value)
+        )
+      : []
+  if (catalogUnavailableFallback || !allowNativeEffortFallback) {
+    return nativeChoices.length >= 2
+      ? nativeChoices
+      : FALLBACK_API_REASONING_LEVELS.map((value) => ({ value, label: value }))
+  }
+  if (
+    nativeModel.transport !== 'agent-session' ||
+    nativeModel.kind.type !== 'select' ||
+    nativeModel.kind.currentValue !== modelId ||
+    !nativeModel.kind.choices.some((choice) => choice.value === modelId && !choice.unlisted) ||
+    nativeChoices.length < 2
+  ) {
+    return []
+  }
+  return nativeChoices
+}

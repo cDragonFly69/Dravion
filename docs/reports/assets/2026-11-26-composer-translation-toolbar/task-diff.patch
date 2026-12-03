@@ -1,0 +1,164 @@
+--- a/apps/desktop-client/renderer/claude-chat.css
++++ b/apps/desktop-client/renderer/claude-chat.css
+@@ -109,9 +109,8 @@
+   .dv-reference-composer:focus-within { border-color: var(--dv-chat-composer-border); box-shadow: 0 1px 2px #0000000d; }
+   .dv-reference-composer [data-composer-row] { gap: 2px 8px; }
+   .dv-reference-composer .mention-editor { --color-ink: var(--dv-chat-strong); min-height: 48px; }
+-  .dv-reference-composer textarea { min-height: 77px; padding: 4px 8px; font-family: var(--font-sans); font-size: 15px; line-height: 23px; }
++  .dv-reference-composer textarea { padding: 4px 8px; font-family: var(--font-sans); font-size: 15px; line-height: 23px; }
+   .dv-reference-composer [data-composer-actions] { gap: 8px; }
+-  .dv-reference-composer [data-composer-tools] .dv-composer-translation-row { margin: 0; }
+   .dv-reference-composer .dv-send-button { width: 32px; height: 32px; background: var(--dv-chat-source); color: var(--color-app); }
+   .dv-reference-composer [data-tour="model"] { font-size: 12px; }
+   @container composer (max-width: 560px) {
+--- a/apps/desktop-client/renderer/composer.css
++++ b/apps/desktop-client/renderer/composer.css
+@@ -1,7 +1,8 @@
+ :root:not([data-chat-width]) main[data-chat-thread] { --dv-composer-max: 56rem; }
+ main[data-chat-thread] .chat-column-dock { max-width: calc(var(--dv-composer-max, var(--chat-column-max)) + 2 * var(--dv-composer-gutter, 20px)); }
+ main[data-chat-thread] [data-composer-backdrop] { inset-inline: calc(-1 * var(--dv-composer-gutter, 20px)); }
+-main[data-chat-thread] [data-tour="composer"]:not(.dv-reference-composer) textarea { min-height: calc(3lh + .5rem); }
++.dv-reference-composer textarea,
++main[data-chat-thread] [data-tour="composer"]:not(.dv-reference-composer) textarea { min-height: 128px; }
+ .dv-composer-toolbar {
+   position: relative;
+   z-index: 2;
+@@ -28,9 +29,9 @@
+ .dv-composer-workspace > button:disabled { cursor: default; }
+ .dv-composer-workspace-error { position: absolute; bottom: calc(100% + 8px); left: 0; max-width: min(440px, 100%); padding: 10px 12px; border: 1px solid var(--color-hairline); border-radius: 10px; background: var(--color-card); color: var(--color-danger); box-shadow: 0 4px 20px #00000010; overflow-wrap: anywhere; }
+ .dv-composer-workspace-error button { margin-left: 8px; color: var(--color-ink); text-decoration: underline; text-underline-offset: 3px; }
+-.dv-composer-translation-row { position: relative; margin-bottom: 8px; }
++.dv-composer-translation-row { position: relative; display: flex; align-items: center; }
+ .dv-composer-translation-row .dv-composer-translation { margin-left: 1px; }
+-.dv-composer-translation-row .dv-composer-translation-status { position: absolute; bottom: calc(100% + 8px); left: 0; max-width: 100%; padding: 10px 12px; margin-left: 0; border: 1px solid var(--color-hairline); border-radius: 10px; background: var(--color-card); box-shadow: 0 4px 20px #00000010; }
++.dv-composer-translation-row .dv-composer-translation-status { position: absolute; z-index: 3; bottom: calc(100% + 8px); left: 0; width: min(280px, 70cqw); max-width: none; padding: 10px 12px; margin-left: 0; border: 1px solid var(--color-hairline); border-radius: 10px; background: var(--color-card); box-shadow: 0 4px 20px #00000010; overflow-wrap: anywhere; }
+ .dv-reference-composer {
+   --dv-full-access-color: light-dark(#923b0f, #ff8549);
+   --dv-composer-send-color: #2d67c5;
+@@ -58,7 +59,7 @@
+   align-items: end;
+ }
+ .dv-reference-composer .mention-editor { grid-area: input; align-self: stretch; }
+-.dv-reference-composer textarea { min-height: 70px; padding: 2px 0; font-size: 14px; line-height: 22px; }
++.dv-reference-composer textarea { padding: 2px 0; font-size: 14px; line-height: 22px; }
+ .dv-reference-composer [data-composer-tools] { grid-area: tools; min-width: 0; flex-wrap: wrap; align-self: end; }
+ .dv-reference-composer [data-composer-actions] { grid-area: actions; min-width: 0; max-width:100%; gap: 8px; margin-left: 0; }
+ .dv-reference-composer .dv-send-button { width:28px; height:28px; color:#fff; }
+--- a/apps/desktop-client/scripts/smoke-conversation-welcome.mjs
++++ b/apps/desktop-client/scripts/smoke-conversation-welcome.mjs
+@@ -32,14 +32,24 @@
+   };
+   const measure = async label => {
+     await page.mouse.move(20, 15);
++    await page.evaluate(async () => {
++      await document.fonts.ready;
++      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
++    });
+     const value = await page.evaluate(() => {
+       const main = document.querySelector("main[data-chat-empty]"), heading = main.querySelector("[data-conversation-welcome]"),
+         input = main.querySelector("[data-tour='composer']"), starters = main.querySelector(".dv-welcome-starters");
+       const textarea = input.querySelector('textarea'), textStyle = getComputedStyle(textarea), avatar = heading.querySelector('.dv-brand-avatar');
++      const translation = input.querySelector('.dv-translation-toggle'), approval = input.querySelector('[data-approval-chip]');
++      const tools = input.querySelector('[data-composer-tools]');
+       const rect = node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom, right: r.right }; };
+       return { pane: rect(main), heading: rect(heading), input: rect(input), starters: rect(starters),
+         textarea: rect(textarea), inputLineHeight: parseFloat(textStyle.lineHeight),
+         inputPadding: parseFloat(textStyle.paddingTop) + parseFloat(textStyle.paddingBottom),
++        translation: rect(translation), approval: approval ? rect(approval) : null,
++        translationInTools: tools?.contains(translation) ?? false,
++        translationCount: input.querySelectorAll('.dv-translation-toggle').length,
++        compact: !input.classList.contains('dv-reference-composer'),
+         avatarBackground: avatar ? getComputedStyle(avatar).backgroundColor : null,
+         providerCount: input.querySelectorAll('[data-selected-provider]').length,
+         viewport: { width: innerWidth, height: innerHeight }, overflow: document.documentElement.scrollWidth > innerWidth,
+@@ -51,7 +61,19 @@
+     assert.ok(value.input.y >= value.heading.bottom - 1, JSON.stringify(value));
+     assert.ok(value.input.y - value.heading.bottom <= 12, "输入框紧邻问候区");
+     assert.ok(value.input.right <= value.pane.right + 1 && value.input.x >= value.pane.x - 1);
+-    assert.ok(value.textarea.height - value.inputPadding >= value.inputLineHeight * 3 - 1, "至少三行可编辑空间");
++    assert.ok(value.textarea.height - value.inputPadding >= value.inputLineHeight * 5 - 1, "至少五行可编辑空间");
++    assert.equal(value.translationCount, 1, "翻译只保留一个入口");
++    assert.ok(value.translation.y >= value.textarea.bottom - 1, "翻译位于编辑区下方");
++    assert.ok(value.translation.bottom <= value.input.bottom && value.translation.right <= value.input.right);
++    if (!value.compact) {
++      assert.ok(value.input.height >= 176, "移走顶部翻译行后，整体输入框仍加高");
++      assert.equal(value.translationInTools, true);
++      if (value.approval) {
++        assert.ok(value.translation.x >= value.approval.right, "翻译在权限按钮右侧");
++        assert.ok(value.translation.x - value.approval.right <= 16, "权限和翻译紧邻");
++        assert.ok(Math.abs(value.translation.y + value.translation.height / 2 - value.approval.y - value.approval.height / 2) <= 1, "权限和翻译垂直居中对齐");
++      }
++    }
+     assert.ok(value.input.width >= Math.min(896, value.pane.width - 40) - 1, "输入区随窗口展开，默认上限 896px");
+     if (value.avatarBackground !== null) assert.equal(value.avatarBackground, 'rgba(0, 0, 0, 0)');
+     assert.equal(value.providerCount, 0);
+@@ -143,7 +165,8 @@
+   assert.ok(widthPreferences[2].width > widthPreferences[1].width);
+   geometry.push({ label: 'width-preferences', widths: widthPreferences });
+   checks.push("标准、宽版和全宽均通过真实设置入口切换，宽度依次为 896px、1280px 和可用窗口宽度");
+-  checks.push("欢迎品牌图标透明无底块，输入区默认宽 896px、至少三行；外层无供应商，发送及翻译开关不改变输入区宽度");
++  checks.push("欢迎品牌图标透明无底块，输入区默认宽 896px、至少五行；外层无供应商，发送及翻译开关不改变输入区宽度");
++  checks.push("翻译统一位于编辑区下方，桌面紧邻权限按钮且垂直居中，窄窗和矮窗没有重叠或溢出");
+   checks.push("私人 Bot、Claude 和 Codex 共用欢迎页；浅深色、窄窗、矮窗及减少动态效果无溢出");
+   await writeFile(join(output, "welcome-geometry.json"), JSON.stringify(geometry, null, 2) + "\n");
+   await cdp.detach();
+--- a/third_party/openmausbot-ui/src/components/ChatView.tsx
++++ b/third_party/openmausbot-ui/src/components/ChatView.tsx
+@@ -1276,7 +1276,6 @@
+       <Composer
+         key={bot.threadId}
+         bot={profile}
+-        inlineTranslation={claudeChat}
+         modelControls={<ModelPicker key={bot.threadId} bot={bot} threadId={bot.threadId} contained showEffort />}
+         replyTo={replyTo}
+         onClearReply={clearReply}
+--- a/third_party/openmausbot-ui/src/components/Composer.tsx
++++ b/third_party/openmausbot-ui/src/components/Composer.tsx
+@@ -113,7 +113,6 @@
+   onRestoreReply,
+   locked: setupLocked = false,
+   modelControls,
+-  inlineTranslation = false,
+ }: {
+   bot?: Bot;
+   group?: Group;
+@@ -125,7 +124,6 @@
+   onRestoreReply?: (message: Message, threadId: string) => void;
+   locked?: boolean;
+   modelControls?: ReactNode;
+-  inlineTranslation?: boolean;
+ }) {
+   const bot = profile ? currentTaskBot(profile) : undefined;
+   const locked = setupLocked || Boolean(bot?.awaitingThreadSnapshot);
+@@ -838,9 +836,6 @@
+           </div>
+         )}
+         <div className={singleRow ? cn("min-w-0 flex-1 rounded-[26px] px-3 py-1.5", ELEVATED_FLOAT) : "contents"}>
+-        {(!inlineTranslation || singleRow || locked) && <div className="dv-composer-translation-row">
+-          {translationView}
+-        </div>}
+         <div data-composer-attachments>
+           <ComposerAttachments
+             items={attachments}
+@@ -889,9 +884,9 @@
+               {/* Simple mode shows a mode's chip only while it is on, so a choice made in the + menu or the bot panel stays in view. */}
+               {goal && (advanced || goal.on) && <GoalToggle {...goal} compact={simpleDock} />}
+               {(advanced || simpleDock) && approvalChoice && <ApprovalChip choice={approvalChoice} />}
+-              {inlineTranslation && <div className="dv-composer-translation-row">
++              <div className="dv-composer-translation-row">
+                 {translationView}
+-              </div>}
++              </div>
+               {modeBot && !remoteClient && advanced && (
+                 <PlaceChip
+                   bot={modeBot}
+@@ -1028,6 +1023,9 @@
+           )}
+           </div>
+         </div>
++        {(singleRow || locked) && <div className="dv-composer-translation-row">
++          {translationView}
++        </div>}
+         </div>
+         </div>
+         <ComposerWorkspaceToolbar threadID={threadId} groupID={group?.id} />

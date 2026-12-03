@@ -1,0 +1,62 @@
+# TA：Tavro 自有认证
+
+## 目标与当前状态
+
+本阶段实现 [Tavro 自有登录体系](../requirements.md#tavro-owned-sign-in-20261201)。用户已确认暂时没有登录域名、认证后端仓库或部署项目；因此按新建服务准备，不假定存在可接管的 Orca 云服务。
+
+2026-12-02 已在现有 cloud 工作区实现认证服务。桌面、CLI 与手机使用 Tavro 部署清单。隔离账号通过桌面浏览器回调、短码同意、刷新和退出。线上 GitHub 授权、组织邮件、消费服务与安装版仍待在 Tavro 的环境中验收。
+
+## 用户体验
+
+桌面点击登录后，进入 Tavro 自有 HTTPS 登录站，看到 Tavro 名称、图标、账号提供方及真实授权结果。手机和远程主机使用同一身份服务，继续由执行主机保存会话。
+
+本轮按用户指定的 GitHub 实施。登录站使用 Tavro 在 WorkOS AuthKit 配置的名称、图标及身份提供方。GitHub 的授权提示来自 Tavro 名下的 OAuth App。用户经认证后，客户端使用 Tavro 会话访问账号能力。
+
+Tavro 账号与模型供应商账号保持独立。用户不应为了本地聊天而被要求注册 Tavro 云账号；云账号仅控制真实部署的云能力。原 Orca 会话不自动认作 Tavro 会话，不按邮箱静默合并身份。
+
+## 复用与影响位置
+
+沿用现有客户端的 PKCE、loopback 回调、会话交换、刷新与密钥库封存。服务端复用 WorkOS 官方 Node SDK、Hono、jose 和 Node SQLite。Tavro 管理客户端身份、短码批准、会话轮换、组织权限及云服务签名。[来源登记](../source-provenance.md#tavro-auth-sources-20261202)
+
+主要客户端位置为 `src/main/tavro-profiles/cloud-auth/`、`src/main/tavro-profiles/cloud-session/`、`src/shared/tavro-account-server-sign-in.ts`。发行地址和客户端 ID 在 `src/shared/product/tavro-cloud.json`。服务在 `cloud/apps/auth/`，批准页直接读取已发布的 Tavro 图标路径。
+
+## 已核查的客户端接口
+
+下表记录服务已实现的客户端接口。桌面客户端和远程主机分别使用 `tavro-desktop` 与 `tavro-server`。
+
+| 接口                                              | 作用与约束                                                                                                              |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `/v1/desktop/auth/authorize`                      | 接收 client ID、S256 challenge、state、nonce、scope、loopback redirect 和 profile ID；客户端不持有服务端 OAuth secret。 |
+| `/v1/desktop/auth/session`                        | 消费一次性 code，校验 verifier、redirect、nonce 与 state，返回真实会话。                                                |
+| `/v1/desktop/auth/refresh`                        | 轮换 refresh token，检测重放并撤销对应会话族。                                                                          |
+| `/v1/desktop/auth/capabilities`                   | 返回当前账号、组织与实际可用权限；未部署能力不能返回可用。                                                              |
+| `/v1/desktop/auth/profile`                        | 用 access token 和 refresh token 共同证明长期登录后创建云 profile。                                                     |
+| `/v1/desktop/auth/org`                            | 校验组织成员资格后切换组织。                                                                                            |
+| `/v1/desktop/auth/logout`                         | 撤销 refresh 会话，不只清浏览器 Cookie。                                                                                |
+| `/v1/desktop/auth/relay-token`、`connector-token` | 只为自有、已部署服务签发其受众对应的令牌。                                                                              |
+| `/v1/server-sign-in/requests`                     | 创建手机或终端批准请求，返回短码与保密 claim token。                                                                    |
+| `/v1/server-sign-in/requests/poll`、`close`       | 处理 pending、slow_down、approved、denied、expired 与取消；claim token 不出现在页面或日志。                             |
+
+服务还提供组织成员及邀请管理、WorkOS 邮件邀请的登录入口、可选的控制台票据交换与分享身份验证。每项消费服务需有真实部署。[认证 HTTP 路由](../../cloud/apps/auth/src/app.mjs) · [浏览器路径](../../cloud/apps/auth/src/browser-sign-in.mjs)
+
+## 部署顺序
+
+运营方在 Tavro 的 WorkOS 和 GitHub 应用分别配置提供方回调和认证服务回调，将 Node 24 服务运行在单实例、持久卷与 HTTPS 入口之后。待服务可访问，填写发行清单并从同一份配置构建桌面、CLI 和手机。用真实 GitHub 账户验收登录、重启、退出与主机短码，再对接对应的消费服务。[配置和命令](../../cloud/apps/auth/README.md)
+
+## 外部资源与验收
+
+线上交付需要可管理的 HTTPS 地址、可部署的服务器或云项目、持久卷、Tavro 的 WorkOS 环境和 GitHub OAuth App。密钥在部署平台注入。Relay、Connector、Wake、控制台和分享依赖各自的服务与权限。
+
+完成条件是授权链路全程使用 Tavro 控制的页面和服务，安装版可以真实登录、重启恢复、刷新及退出；手机与远程主机的来源校验通过，Orca 令牌不能获得 Tavro 权限。报告必须分别保留本地测试、线上授权、安装验收证据。
+
+## 完成记录
+
+2026-12-01：在分支 `desktop/scheduler-visuals`、HEAD `c276d0b22a8afa28490083d9a300300216298abc` 核对现有 PKCE、会话接口与手机批准协议，完成本实施范围。未修改运行时代码，也未运行登录网络请求。当前等待可用部署环境信息；[核查报告](../reports/2026-12-01-tavro-owned-sign-in.md)记录这一边界。
+
+2026-12-02 在同一工作区完成本地实现。本地 Chrome 的桌面回调显示实际的会话交换结果，手机表单验证同源后主机取得会话，退出后 access 和 refresh 都返回 401。HTTP 用例覆盖跨重启、拒绝、取消、单次授权、签名及角色约束。下游验签直接使用桌面、Relay 和 Wake 仓内代码。运行命令、结果和浏览器截图见[交付报告](../reports/2026-12-02-tavro-github-sign-in.md)及[验收记录](../reports/assets/2026-12-02-tavro-github-sign-in/session-and-cloud-verification.md)。
+
+最终服务复跑通过 22 项，桌面签名与下游互通通过 1 项，客户端 10 个文件共 86 项通过。实际账号服务两次从同一临时数据库启动，两个已登记客户端均返回 200。已复现并修正桌面控制台备用地址沿用旧 Orca 环境配置的问题。真实 GitHub 授权、生产邮件与安装版待部署后复核。
+
+全仓默认基线与当前分支没有共同祖先。改用本地 `main` 和单项 60 秒上限后，54 项中有 22 项通过、32 项失败。[服务和全仓记录](../reports/assets/2026-12-02-tavro-github-sign-in/session-and-cloud-verification.md) · [客户端检查](../reports/assets/2026-12-02-tavro-github-sign-in/client-checks.json)
+
+2026-12-02 补充账号服务的语言、模块和部署图。按现有实现复核了源码入口、认证地址配置和架构图语法，服务端 22 项用例再次通过。[架构与代码入口](../architecture.md#tavro-account-architecture)

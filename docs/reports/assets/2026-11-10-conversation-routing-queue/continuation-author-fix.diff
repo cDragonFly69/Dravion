@@ -1,0 +1,49 @@
+--- before-continuation/platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchPeople.swift
++++ platforms/desktop/Sources/Relay/WorkforceUI/WorkbenchPeople.swift
+@@ -328,7 +328,7 @@
+             ScrollViewReader { proxy in
+                 ScrollView {
+                     VStack(spacing: 12) {
+-                        RelayDirectMessageList(messages: messages, author: role.name, app: app, openReceipt: model.open(receipt:))
++                        RelayDirectMessageList(messages: messages, authorName: model.host.name, app: app, openReceipt: model.open(receipt:))
+                         RelayDispatchStrip(app: model.app, host: model.host, channelID: channel)
+                         Color.clear.frame(height: 1).id("end")
+                     }.padding(20)
+@@ -353,15 +353,15 @@
+ /// Measure the latest replies before bottom anchoring; lazy height estimates can otherwise leave the viewport empty.
+ struct RelayDirectMessageList: View {
+     let messages: [RelayChannelMessage]
+-    let author: String
++    let authorName: (String) -> String
+     var app: RelayAppModel?
+     let openReceipt: (String) -> Void
+     private static let initialVisibleMessageCount = 20
+     @State private var initialHistoryCount: Int
+ 
+-    init(messages: [RelayChannelMessage], author: String, app: RelayAppModel? = nil,
++    init(messages: [RelayChannelMessage], authorName: @escaping (String) -> String, app: RelayAppModel? = nil,
+          openReceipt: @escaping (String) -> Void) {
+-        self.messages = messages; self.author = author; self.app = app; self.openReceipt = openReceipt
++        self.messages = messages; self.authorName = authorName; self.app = app; self.openReceipt = openReceipt
+         _initialHistoryCount = State(initialValue: max(0, messages.count - Self.initialVisibleMessageCount))
+     }
+ 
+@@ -379,6 +379,6 @@
+     }
+ 
+     private func row(_ message: RelayChannelMessage) -> some View {
+-        RelayWorkbenchMessage(message: message, author: author, openReceipt: openReceipt, app: app).id(message.id)
++        RelayWorkbenchMessage(message: message, author: authorName(message.authorID), openReceipt: openReceipt, app: app).id(message.id)
+     }
+ }
+--- before-continuation/platforms/desktop/Tests/RelaySessionTests/RelayConversationSwitchTests.swift
++++ platforms/desktop/Tests/RelaySessionTests/RelayConversationSwitchTests.swift
+@@ -50,7 +50,7 @@
+         ScrollViewReader { proxy in
+             ScrollView {
+                 VStack(spacing: 12) {
+-                    RelayDirectMessageList(messages: messages, author: "测试工程师", openReceipt: { _ in })
++                    RelayDirectMessageList(messages: messages, authorName: { _ in "测试工程师" }, openReceipt: { _ in })
+                     Color.clear.frame(height: 1).id("end")
+                 }.padding(20)
+             }

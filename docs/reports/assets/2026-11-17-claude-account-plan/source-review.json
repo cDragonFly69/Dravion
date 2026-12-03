@@ -1,0 +1,576 @@
+{
+  "date": "2026-11-17",
+  "evidenceType": "local-source-review-only",
+  "branch": "desktop/scheduler-visuals",
+  "head": "c83bdab4650eb18945bff7893c8540d0c3bbb83a",
+  "basis": "Working-tree contents, including pre-existing uncommitted changes; not an installed-app runtime verification.",
+  "productCodeChangedByThisTask": false,
+  "accountLoginOrModelInvocationPerformed": false,
+  "files": [
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Models.swift",
+      "sha256": "47a7cd239994ea3f18b44984bc255c272a1ee246c9f8836988595d9248916b86",
+      "lineCount": 870,
+      "matches": [
+        {
+          "line": 104,
+          "text": "public struct RelayConnection: Codable, Identifiable, Equatable, Sendable {"
+        },
+        {
+          "line": 111,
+          "text": "public var binaryPath: String"
+        },
+        {
+          "line": 137,
+          "text": "public var quotaAccountID: String?"
+        },
+        {
+          "line": 143,
+          "text": "keyEnvironment: String = \"\", binaryPath: String = \"\", requiresAuth: Bool = true,"
+        },
+        {
+          "line": 147,
+          "text": "self.baseURL = baseURL; self.keyEnvironment = keyEnvironment; self.binaryPath = binaryPath"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Providers.swift",
+      "sha256": "fe343efc3e6101acce3c7271e376b59e065e501a84d22006d4c6d99b314c1953",
+      "lineCount": 1245,
+      "matches": [
+        {
+          "line": 219,
+          "text": "public func binary(_ connection: RelayConnection) throws -> String {"
+        },
+        {
+          "line": 420,
+          "text": "let auth = try await process.run(.init(command: command, arguments: [\"login\", \"status\"], directory: store.directory.path, timeout: 10))"
+        },
+        {
+          "line": 424,
+          "text": "let auth = try await process.run(.init(command: command, arguments: [\"auth\", \"status\"], directory: store.directory.path, timeout: 10))"
+        },
+        {
+          "line": 733,
+          "text": "var environment = selectedClient?.environment(base: RelayEnvironment.child()) ?? RelayEnvironment.child()"
+        },
+        {
+          "line": 752,
+          "text": "args = [\"-p\", \"--verbose\", \"--output-format\", \"stream-json\", \"--strict-mcp-config\", \"--mcp-config\", mcp,"
+        },
+        {
+          "line": 770,
+          "text": "if let id = request.sessionID { args += [\"--resume\", id] }"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/ProcessRunner.swift",
+      "sha256": "27849d1486770d5f24bbe0662cc01916909c350a7364deb96e1d30df06dc0283",
+      "lineCount": 337,
+      "matches": [
+        {
+          "line": 4,
+          "text": "public enum RelayEnvironment {"
+        },
+        {
+          "line": 5,
+          "text": "public static func child(extra: [String: String] = [:]) -> [String: String] {"
+        },
+        {
+          "line": 24,
+          "text": "environment.merge(extra) { _, new in new }"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/CCSwitchExecution.swift",
+      "sha256": "d0ab3a5e28bffb13d9e3a3730f34591069ef0a5ba194293e8661c9c52521a222",
+      "lineCount": 29,
+      "matches": [
+        {
+          "line": 19,
+          "text": "func environment(base: [String: String]) -> [String: String] {"
+        },
+        {
+          "line": 22,
+          "text": "for name in RelayCCSwitchConfiguration.modelEnvironmentKeys + [\"ANTHROPIC_AUTH_TOKEN\", \"ANTHROPIC_API_KEY\", \"ANTHROPIC_BASE_URL\", \"CLAUDE_CODE_OAUTH_TOKEN\"] {"
+        },
+        {
+          "line": 25,
+          "text": "environment.merge(profile.claudeEnvironment) { _, selected in selected }"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/SessionPool.swift",
+      "sha256": "e1070fc5fd0b0e7cf039342a28a697e61cf16ba4679b654834ad13ed16d5a0cc",
+      "lineCount": 250,
+      "matches": [
+        {
+          "line": 11,
+          "text": "public struct RelaySessionKey: Codable, Equatable, Sendable {"
+        },
+        {
+          "line": 12,
+          "text": "public var connectionID: String"
+        },
+        {
+          "line": 19,
+          "text": "connectionID = connection.id; provider = connection.kind; model = role.model"
+        },
+        {
+          "line": 29,
+          "text": "func identity(_ clientID: String) -> String {"
+        },
+        {
+          "line": 31,
+          "text": "provider.rawValue + \"::\" + (provider == .api ? connectionID + \"::\" : \"\") + clientID"
+        },
+        {
+          "line": 167,
+          "text": "/// The live Claude seat standing in the way of `key` (same purpose, different project, connection or model)."
+        },
+        {
+          "line": 171,
+          "text": "return live.first { $0.key.provider == .claude && $0.key.purpose == key.purpose }"
+        },
+        {
+          "line": 173,
+          "text": "/// An idle seat that may make room for `key`: the Claude seat of the same purpose, or for other clients the"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Workforce/WorkforceModels.swift",
+      "sha256": "aa23d7a19d101658d8c1911916603503ca60c0a6d8baa377ae0ce41b7ce10daf",
+      "lineCount": 450,
+      "matches": [
+        {
+          "line": 184,
+          "text": "public var connectionID: String?"
+        },
+        {
+          "line": 197,
+          "text": "public mutating func selectModel(role: RelayRole, connection: RelayConnection) {"
+        },
+        {
+          "line": 198,
+          "text": "if connectionID != connection.id || ccSwitchProviderID != role.ccSwitchProviderID || (model != nil && model != role.model) {"
+        },
+        {
+          "line": 199,
+          "text": "sessionID = nil"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/Relay/RelayClientSessions.swift",
+      "sha256": "d5072057114738b4b5446272f996673cc1745d1ced86c115217a665e6452950d",
+      "lineCount": 191,
+      "matches": [
+        {
+          "line": 30,
+          "text": "let claude = environment[\"CLAUDE_CONFIG_DIR\"].map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent(\".claude\")"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/Relay/RelayClientModels.swift",
+      "sha256": "44c18c29885f950d87caa2c392f00417f3ed79ae133e66f237428290dadd033e",
+      "lineCount": 118,
+      "matches": [
+        {
+          "line": 23,
+          "text": "let settings = (try? Data(contentsOf: home.appendingPathComponent(\".claude/settings.json\")))"
+        },
+        {
+          "line": 48,
+          "text": "let root = home.appendingPathComponent(\".claude/projects\")"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/Relay/RelayQuotaFeed.swift",
+      "sha256": "43e0b282ec040fbfaccfe92f7c9734cc02dcd19a407c1e23e377f38c4a37e8a8",
+      "lineCount": 286,
+      "matches": [
+        {
+          "line": 169,
+          "text": "guard let accountID = connection.quotaAccountID,"
+        },
+        {
+          "line": 180,
+          "text": "// The CLI sends as whoever it is signed in as, which is the provider's first account."
+        },
+        {
+          "line": 181,
+          "text": "guard let account = settings.shownAccounts.first(where: { $0.provider == provider && $0.isPrimary }) else {"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/Relay/APIUse/Providers/ClaudeCodeUsageService.swift",
+      "sha256": "0735c1d8e0be2316c4d28b15a80ab230e86e3d9110376441c763a0ae1b083431",
+      "lineCount": 611,
+      "matches": [
+        {
+          "line": 18,
+          "text": "/// The endpoint isn't public API — it is what Claude Code itself calls — so it"
+        },
+        {
+          "line": 22,
+          "text": "var keychainService = \"Claude Code-credentials\""
+        },
+        {
+          "line": 25,
+          "text": "var credentialsFile: URL = URL(fileURLWithPath: NSHomeDirectory())"
+        },
+        {
+          "line": 26,
+          "text": ".appending(path: \".claude/.credentials.json\")"
+        },
+        {
+          "line": 237,
+          "text": "[\"find-generic-password\", \"-s\", keychainService, \"-w\"],"
+        },
+        {
+          "line": 265,
+          "text": "guard let data = try? Data(contentsOf: credentialsFile) else { return nil }"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Automation/AutomationModules.swift",
+      "sha256": "9b8a70ad2a589a033a7c04507a26e7a84119d1f3066f1266402064e7057c6596",
+      "lineCount": 613,
+      "matches": [
+        {
+          "line": 5,
+          "text": "/// without any model call — no tokens. Installed per module; started by hand, on a schedule, or by an employee"
+        },
+        {
+          "line": 52,
+          "text": "public enum Trigger: String, Codable, Sendable { case manual, schedule, employee, afterRun }"
+        }
+      ]
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift",
+      "sha256": "4fa284f8a83971389cff7463fdd1c246a1d217c133b058b4f052ccd520d32518",
+      "lineCount": 2134,
+      "matches": [
+        {
+          "line": 940,
+          "text": "private func startRun(_ workflowID: String, occurrence: String, input: String) throws {"
+        },
+        {
+          "line": 945,
+          "text": "guard try database.claimOccurrence(occurrence, runID: run.id) else { return }"
+        },
+        {
+          "line": 1043,
+          "text": "func tick(now: Date = Date()) {"
+        },
+        {
+          "line": 1057,
+          "text": "try startRun(workflow.id, occurrence: \"\\(workflow.id):v\\(workflow.version):\\(trigger.id):\\(ISO8601DateFormatter().string(from: due))\", input: \"\")"
+        },
+        {
+          "line": 1128,
+          "text": "try startRun(workflow.id, occurrence: \"\\(workflow.id):\\(trigger.id):msg:\\(UUID().uuidString)\", input: text)"
+        }
+      ]
+    },
+    {
+      "path": "apps/desktop-client/renderer/settings.tsx",
+      "sha256": "91e3f6370b679f375b177689184904337d08d80689c78e20862a172a76af8ed3",
+      "lineCount": 122,
+      "matches": [
+        {
+          "line": 7,
+          "text": "import { LocalDSHConnection } from \"./LocalDSHConnection\";"
+        },
+        {
+          "line": 24,
+          "text": "export function ConnectionsPage({ snapshot }: { snapshot: NativeSnapshot }) {"
+        },
+        {
+          "line": 50,
+          "text": "{snapshot.platform === \"darwin\" && <button className={button} onClick={() => setEditing(editing === \"new\" ? null : \"new\")}>添加本地 DSH</button>}"
+        },
+        {
+          "line": 60,
+          "text": "{editing !== null && <LocalDSHConnection key={editing} connection={snapshot.state.connections.find(item => item.id === editing)} onSaved={() => setEditing(null)} />}"
+        }
+      ]
+    },
+    {
+      "path": "apps/desktop-client/renderer/DravionAssistantDetails.tsx",
+      "sha256": "9f62794a148171e667f90e8228f947dd5b5387ca7029d80bf2129ffa97b1b1fb",
+      "lineCount": 74,
+      "matches": [
+        {
+          "line": 18,
+          "text": "const assistantConnection = snapshot.state.connections.find(connection => connection.id === assistantRole?.connectionID);"
+        },
+        {
+          "line": 40,
+          "text": "<Field title=\"Bot 模型\">"
+        },
+        {
+          "line": 42,
+          "text": "<strong>{assistantConnection?.name ?? \"未连接\"}</strong>"
+        }
+      ]
+    },
+    {
+      "path": "apps/desktop-client/electron/main.ts",
+      "sha256": "c5bc827b14cd6471af7709de41d8519212069c57c99140e41ab4e3640ff62c9f",
+      "lineCount": 253,
+      "matches": [
+        {
+          "line": 24,
+          "text": "const root = fixtureRoot ? join(fixtureRoot, \"data\") : process.env.DRAVION_DATA_DIR ?? (process.platform === \"darwin\""
+        },
+        {
+          "line": 46,
+          "text": "return { present: true, visible: window.isVisible(), minimized: window.isMinimized(), hidden: process.platform === \"darwin\" && app.isHidden(),"
+        },
+        {
+          "line": 52,
+          "text": "if (process.platform === \"darwin\" && app.isHidden()) app.show();"
+        },
+        {
+          "line": 78,
+          "text": "return { host: { platform: process.platform, homeDir: homedir(), label: process.platform === \"darwin\" ? \"macOS\" : \"Windows\", session: \"unknown\", packaged: app.isPackaged },"
+        },
+        {
+          "line": 79,
+          "text": "windowChrome: process.platform === \"darwin\" ? \"mac-inset\" : \"win-caption\", windowFrame: true,"
+        },
+        {
+          "line": 88,
+          "text": "...(process.platform === \"darwin\" ? { titleBarStyle: \"hiddenInset\" as const, trafficLightPosition: { x: 17, y: 19 } } : { frame: false }),"
+        },
+        {
+          "line": 119,
+          "text": "if (process.platform === \"darwin\") {"
+        },
+        {
+          "line": 120,
+          "text": "const native = new NativeRuntime({ executable: app.isPackaged ? join(process.resourcesPath, \"dravion/Dravion Desktop Host.app/Contents/MacOS/DravionDesktopHost\")"
+        }
+      ]
+    },
+    {
+      "path": "apps/desktop-client/native/Sources/DravionDesktopHost/Commands.swift",
+      "sha256": "a9f987602749851bce3bd46014a9bacb70898dd369fb29a00162bdc86fffe0e8",
+      "lineCount": 218,
+      "matches": [
+        {
+          "line": 13,
+          "text": "let externalActions: Set<String> = [\"connection.probe\", \"connection.models\", \"automation.run\", \"automation.install\", \"automation.update\", \"github.refresh\", \"workflow.run\"]"
+        },
+        {
+          "line": 19,
+          "text": "let readOnly: Set<String> = [\"snapshot\", \"messages\", \"turn.changes\", \"model.catalog\", \"connection.probe\", \"run.events\", \"run.trajectory\", \"knowledge.search\", \"knowledge.receipt\", \"knowledge.read\", \"github.read\"]"
+        },
+        {
+          "line": 67,
+          "text": "case \"connection.save\":"
+        },
+        {
+          "line": 70,
+          "text": "try store.saveConnection(connection, secret: p[\"secret\"] as? String, clearSecret: p[\"clearSecret\"] as? Bool ?? false)"
+        },
+        {
+          "line": 72,
+          "text": "case \"connection.probe\":"
+        },
+        {
+          "line": 79,
+          "text": "do { try store.saveConnection(updated) }"
+        },
+        {
+          "line": 84,
+          "text": "try store.saveConnection(updated)"
+        }
+      ]
+    },
+    {
+      "path": "apps/desktop-client/shared/native-snapshot.ts",
+      "sha256": "f51cdd767a1543838ad242ad1859cc3d54153da6377d290ad6c77f3e167820e5",
+      "lineCount": 153,
+      "matches": [
+        {
+          "line": 25,
+          "text": "export const nativeConnectionSchema = z.object({"
+        },
+        {
+          "line": 27,
+          "text": "apiKind: z.string(), baseURL: z.string(), keyEnvironment: z.string(), binaryPath: z.string(),"
+        },
+        {
+          "line": 31,
+          "text": "quotaAccountID: z.string().optional(),"
+        },
+        {
+          "line": 102,
+          "text": "version: countSchema, roles: z.array(nativeRoleSchema), connections: z.array(nativeConnectionSchema),"
+        },
+        {
+          "line": 142,
+          "text": "export type NativeConnection = z.infer<typeof nativeConnectionSchema>;"
+        }
+      ]
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-admission.ts",
+      "sha256": "971baac92a28bf93aee3ec337b2a196556c706bb7d1ceed79947a590cda4d820",
+      "lineCount": 143,
+      "matches": [
+        {
+          "line": 15,
+          "text": "const DEFAULT_CONNECTION_CONCURRENT = 1;"
+        },
+        {
+          "line": 16,
+          "text": "const CLAUDE_MAXIMUM = 2;"
+        },
+        {
+          "line": 51,
+          "text": "connection(id: string): NativeConnection {"
+        },
+        {
+          "line": 85,
+          "text": "const sessionScope = fingerprint([request.channelID, role.id, connection.id, agentKey, role.model, role.effort, role.prompt,"
+        },
+        {
+          "line": 113,
+          "text": "return { employeeID: role.id, connectionID: connection.id, agentKey, modelID: role.model, workspaceDirectory, readOnly,"
+        },
+        {
+          "line": 121,
+          "text": "modelPolicy: state.modelPolicies.find(policy => policy.connectionID === connection.id && policy.model === role.model) ?? null } };"
+        },
+        {
+          "line": 130,
+          "text": "if (active.some(work => work.binding.employeeID === binding.employeeID || work.binding.sessionScope === binding.sessionScope)) throw new HostError(\"等待员工当前调用结束。\", 409);"
+        },
+        {
+          "line": 133,
+          "text": "const connectionMaximum = z.number().int().positive().parse(connection.maxConcurrentSessions ?? DEFAULT_CONNECTION_CONCURRENT);"
+        }
+      ]
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-native-agent.ts",
+      "sha256": "b02c6c9f1ef7279dc9641353fdc40f597e63a4138abde1be748f7dccab588241",
+      "lineCount": 51,
+      "matches": [
+        {
+          "line": 4,
+          "text": "import { nativeConnectionSchema, nativeRoleSchema } from \"../shared/native-snapshot\";"
+        },
+        {
+          "line": 16,
+          "text": "async run(work: WorkspaceWork, nativeSessionID: string | undefined, emit: (event: WorkspaceAgentEvent) => void): Promise<ExecutionResult> {"
+        },
+        {
+          "line": 20,
+          "text": "const connection = nativeConnectionSchema.parse(work.binding.details?.connection);"
+        },
+        {
+          "line": 25,
+          "text": "if (event.kind === \"accepted\") emit({ type: \"started\", nativeSessionID: event.nativeSessionID });"
+        },
+        {
+          "line": 29,
+          "text": "const call: Call = { done: this.system.request(\"system.agent.run\", {"
+        },
+        {
+          "line": 32,
+          "text": "...(nativeSessionID ? { nativeSessionID } : {}), browserScope: work.channelID,"
+        }
+      ]
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-data.ts",
+      "sha256": "3015e3bc7bfa2d60b1d4e2fd770b22a0198b602c317e655fb77ea8f372346627",
+      "lineCount": 51,
+      "matches": [
+        {
+          "line": 12,
+          "text": "/** The imported record is the live record. There is no writable legacy state.json or parallel config cache. */"
+        },
+        {
+          "line": 17,
+          "text": "return storedStateSchema.parse(this.database.record(\"desktop:state\", \"current\")?.value);"
+        },
+        {
+          "line": 19,
+          "text": "updateState(change: (state: DesktopState) => DesktopState): void {"
+        },
+        {
+          "line": 20,
+          "text": "const prior = this.database.record(\"desktop:state\", \"current\");"
+        },
+        {
+          "line": 22,
+          "text": "this.database.put(\"desktop:state\", \"current\", next, prior?.revision ?? 0);"
+        },
+        {
+          "line": 25,
+          "text": "if (this.database.record(\"desktop:state\", \"current\")) throw new WorkspaceError(\"WORKSPACE_EXISTS\", \"工作区已初始化，不能覆盖配置。\");"
+        },
+        {
+          "line": 26,
+          "text": "this.database.atomic(() => this.database.put(\"desktop:state\", \"current\", storedStateSchema.parse(state), 0));"
+        }
+      ]
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-runtime.ts",
+      "sha256": "b49cde88f3e795b7f319a4cdb931ab5ddcfb1a9cee361bb1058c8cca6ba02128",
+      "lineCount": 456,
+      "matches": [
+        {
+          "line": 203,
+          "text": "if (method === \"connection.save\") {"
+        },
+        {
+          "line": 206,
+          "text": "const operation = prior.then(() => this.saveConnection(params), () => this.saveConnection(params));"
+        },
+        {
+          "line": 282,
+          "text": "private async saveConnection(p: Params): Promise<unknown> {"
+        }
+      ]
+    }
+  ],
+  "officialSources": [
+    {
+      "url": "https://code.claude.com/docs/en/authentication",
+      "checkedOn": "2026-11-17",
+      "supports": "Separate CLAUDE_CONFIG_DIR per claude.ai account."
+    },
+    {
+      "url": "https://code.claude.com/docs/en/headless",
+      "checkedOn": "2026-11-17",
+      "supports": "CLI programmatic execution; bare mode does not use subscription OAuth credentials."
+    },
+    {
+      "url": "https://code.claude.com/docs/en/cli-reference",
+      "checkedOn": "2026-11-17",
+      "supports": "auth status version-dependent output and agent turn controls."
+    },
+    {
+      "url": "https://code.claude.com/docs/en/legal-and-compliance",
+      "checkedOn": "2026-11-17",
+      "supports": "Own-account sign-in through the unmodified official CLI; credential-use boundaries."
+    }
+  ]
+}

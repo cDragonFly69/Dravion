@@ -1,0 +1,587 @@
+--- a/src/shared/cc-switch/cc-switch-types.ts
++++ b/src/shared/cc-switch/cc-switch-types.ts
+@@ -5,6 +5,8 @@
+   id: string
+   label: string
+   reasoningLevels: string[]
++  /** Explicitly configured in CC Switch, including a mapping to an otherwise built-in model. */
++  configured?: true
+ }
+ 
+ export type CcSwitchProvider = {
+--- a/src/main/cc-switch/cc-switch-settings.ts
++++ b/src/main/cc-switch/cc-switch-settings.ts
+@@ -92,9 +92,10 @@
+     if (!isCcSwitchModelId(id)) {
+       throw new Error('This provider has an invalid model ID.')
+     }
+-    if (!models.has(id)) {
+-      models.set(id, { id, label: id, reasoningLevels: [] })
+-    }
++    models.set(id, {
++      ...(models.get(id) ?? { id, label: id, reasoningLevels: [] }),
++      configured: true
++    })
+   }
+   if (settings.modelCatalog === undefined) {
+     return [...models.values()]
+@@ -121,7 +122,8 @@
+     models.set(id, {
+       id,
+       label: label && label.length <= 512 && !/\p{Cc}/u.test(label) ? label : id,
+-      reasoningLevels: [...new Set(levels)]
++      reasoningLevels: [...new Set(levels)],
++      configured: true
+     })
+   }
+   return [...models.values()]
+@@ -168,7 +170,9 @@
+         })
+       ),
+       models: models.map((model) => {
+-        const field = CC_SWITCH_CLAUDE_MODEL_ENV.find((key) => nonempty(env[key]) === model.id)
++        const field = CC_SWITCH_CLAUDE_MODEL_ENV.find(
++          (key) => nonempty(env[key]) === model.id && nonempty(env[`${key}_NAME`])
++        )
+         const label = field && nonempty(env[`${field}_NAME`])
+         return label && label.length <= 512 && !/\p{Cc}/u.test(label) ? { ...model, label } : model
+       }),
+--- a/src/main/cc-switch/cc-switch-provider.test.ts
++++ b/src/main/cc-switch/cc-switch-provider.test.ts
+@@ -49,7 +49,8 @@
+           'model = "fixture-codex-model"\nmodel_provider = "synthetic-provider"\n[model_providers."synthetic-provider"] # route\nbase_url = "https://codex.synthetic.invalid/v1"\nwire_api = "responses"',
+         modelCatalog: {
+           models: [
+-            { id: 'fixture-codex-model', displayName: 'Fixture model', reasoningLevels: ['high'] }
++            { id: 'fixture-codex-model', displayName: 'Fixture model', reasoningLevels: ['high'] },
++            { model: 'gpt-5.5', displayName: 'Mapped official ID', reasoningLevels: ['high'] }
+           ]
+         }
+       })
+@@ -76,8 +77,21 @@
+     expect(codex?.models).toContainEqual({
+       id: 'fixture-codex-model',
+       label: 'Fixture model',
+-      reasoningLevels: ['high']
+-    })
++      reasoningLevels: ['high'],
++      configured: true
++    })
++    expect(codex?.models.filter((model) => model.configured)).toEqual([
++      { id: 'gpt-5.5', label: 'Mapped official ID', reasoningLevels: ['high'], configured: true },
++      {
++        id: 'fixture-codex-model',
++        label: 'Fixture model',
++        reasoningLevels: ['high'],
++        configured: true
++      }
++    ])
++    expect(other?.models.filter((model) => model.configured).map((model) => model.id)).toEqual([
++      'other-model'
++    ])
+     expect(other?.cliProtocolNotice).toBe(true)
+     expect(JSON.stringify([claude, codex, other])).not.toMatch(/credential|synthetic\.invalid/)
+     expect(
+@@ -157,6 +171,7 @@
+         env: {
+           ANTHROPIC_BASE_URL: 'https://models.synthetic.invalid',
+           ANTHROPIC_AUTH_TOKEN: 'fixture-private-credential',
++          ANTHROPIC_MODEL: 'custom-fable',
+           ANTHROPIC_DEFAULT_FABLE_MODEL: 'custom-fable',
+           ANTHROPIC_DEFAULT_FABLE_MODEL_NAME: 'Custom Fable',
+           ANTHROPIC_REASONING_MODEL: 'custom-thinking'
+@@ -174,6 +189,7 @@
+       expect(official.name).toBe(app === 'claude' ? 'Claude Official' : 'OpenAI Official')
+       expect(official.unavailableReason).toBeUndefined()
+       expect(official.models.length).toBeGreaterThan(0)
++      expect(official.models.some((model) => model.configured)).toBe(false)
+       const request = { app, providerId: official.id, model: app === 'claude' ? 'opus' : 'gpt-5.5' }
+       const resolved = resolveCcSwitchCliProvider(request, path)
+       expect(resolved.authentication).toBe('official')
+@@ -186,12 +202,14 @@
+     expect(providers[1]!.models).toContainEqual({
+       id: 'custom-fable',
+       label: 'Custom Fable',
+-      reasoningLevels: []
++      reasoningLevels: [],
++      configured: true
+     })
+     expect(providers[1]!.models).toContainEqual({
+       id: 'custom-thinking',
+       label: 'custom-thinking',
+-      reasoningLevels: []
++      reasoningLevels: [],
++      configured: true
+     })
+     expect(
+       resolveCcSwitchCliProvider(
+@@ -199,6 +217,7 @@
+         path
+       ).claudeModelEnvironment
+     ).toEqual({
++      ANTHROPIC_MODEL: 'custom-fable',
+       ANTHROPIC_DEFAULT_FABLE_MODEL: 'custom-fable',
+       ANTHROPIC_REASONING_MODEL: 'custom-thinking'
+     })
+--- a/src/renderer/src/components/native-chat/session/options/controls/native-chat-route-model-choices.ts
++++ b/src/renderer/src/components/native-chat/session/options/controls/native-chat-route-model-choices.ts
+@@ -15,9 +15,14 @@
+   return { app, providerId: provider.id, model, ...(isCcSwitchEffort(effort) ? { effort } : {}) }
+ }
+ 
+-export function nativeChatRouteModelChoices(current: readonly SessionOptionSelectChoice[]) {
+-  const choices = new Map(current.map((choice) => [choice.value, choice]))
+-  for (const app of ['codex', 'claude'] as const) {
++export function nativeChatRouteModelChoices(
++  current: readonly SessionOptionSelectChoice[],
++  client?: CcSwitchApp
++) {
++  const choices = new Map(
++    current.filter((choice) => !client || !choice.unlisted).map((choice) => [choice.value, choice])
++  )
++  for (const app of client ? [client] : (['codex', 'claude'] as const)) {
+     for (const model of getAgentSessionOptionLaunchCatalog(app)?.models ?? []) {
+       if (!choices.has(model.id)) {
+         choices.set(model.id, { value: model.id, label: model.label })
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+@@ -35,7 +35,6 @@
+ import { NativeChatSessionOptionRows } from './NativeChatSessionOptionRows'
+ import { NativeChatSessionOptionWriteGroup } from './NativeChatSessionOptionWriteGroup'
+ import { NativeChatPickerTrigger } from './NativeChatPickerTrigger'
+-import { getAgentSessionOptionLaunchCatalog } from '../../../../../../../shared/agent-session/options/agent-session-option-catalog'
+ import {
+   nativeChatRouteModelChoices,
+   nativeChatModelRoute
+@@ -75,12 +74,7 @@
+   const browsingCurrent = selectedClient === ccSwitch.app
+   const browsingProviders = browsingCurrent ? ccSwitch.providers : alternateCatalog.providers
+   const route = ccSwitch.selection?.route
+-  const localModels = selectedClient
+-    ? (getAgentSessionOptionLaunchCatalog(selectedClient)?.models.map(({ id, label }) => ({
+-        value: id,
+-        label
+-      })) ?? [])
+-    : []
++  const localModels = selectedClient ? nativeChatRouteModelChoices([], selectedClient) : []
+   const canOpen =
+     Boolean(route || ccSwitch.selection?.canChange) ||
+     [model, ...options].some(
+@@ -314,7 +308,8 @@
+                 : undefined
+             }
+             choices={nativeChatRouteModelChoices(
+-              browsingCurrent ? model.kind.choices : localModels
++              browsingCurrent ? model.kind.choices : localModels,
++              selectedClient
+             )}
+             currentValue={
+               browsingCurrent
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+@@ -60,21 +60,16 @@
+   const [saving, setSaving] = useState(false)
+   const [pendingModel, setPendingModel] = useState<string | null>(null)
+   const currentClient = !props.client || props.client.value === props.client.current
+-  const choices = new Map(props.choices.map((choice) => [choice.value, choice]))
+-  for (const provider of props.providers) {
+-    for (const entry of provider.models) {
+-      if (!choices.has(entry.id)) {
+-        choices.set(entry.id, { value: entry.id, label: entry.label })
+-      }
+-    }
+-  }
+   const matchesBrand = (model: string, selected = brand): boolean =>
+     Boolean(props.client) || selected === 'all' || nativeChatModelBrand(model) === selected
+   const suppliers = props.providers
+   const nativeChoices = props.choices.filter((choice) => matchesBrand(choice.value))
+   const provider = props.providers.find((entry) => entry.id === providerId)
+-  const providerChoices = [...choices.values()]
+-  const listed = providerChoices.filter((entry) => matchesBrand(entry.value))
++  const providerChoices =
++    provider?.models
++      .filter((entry) => entry.configured)
++      .map((entry) => ({ value: entry.id, label: entry.label })) ?? []
++  const choices = [...props.choices, ...providerChoices]
+   const selected = providerId === undefined || provider !== undefined
+   const requiresNewChat = !currentClient
+   const unavailableReason = provider?.unavailableReason
+@@ -146,7 +141,7 @@
+   return (
+     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+       <div
+-        className="flex min-h-0 max-h-[60vh] flex-1 divide-x divide-border overflow-hidden"
++        className="flex h-[60vh] min-h-0 flex-1 divide-x divide-border overflow-hidden"
+         aria-label={t('modelRoute.catalogLabel', 'Models and API providers')}
+       >
+         <div
+@@ -181,7 +176,7 @@
+                 .filter(
+                   (entry) =>
+                     entry.id === 'all' ||
+-                    [...choices.keys()].some((id) => nativeChatModelBrand(id) === entry.id)
++                    choices.some((choice) => nativeChatModelBrand(choice.value) === entry.id)
+                 )
+                 .map((entry) => (
+                   <Tooltip key={entry.id}>
+@@ -196,9 +191,7 @@
+                           setBrand(entry.id)
+                           setError(null)
+                           setPendingModel(null)
+-                          if (
+-                            !providerChoices.some((choice) => matchesBrand(choice.value, entry.id))
+-                          ) {
++                          if (!choices.some((choice) => matchesBrand(choice.value, entry.id))) {
+                             setProviderId(null)
+                           }
+                         }}
+@@ -230,7 +223,7 @@
+             <Button
+               variant={providerId === undefined ? 'secondary' : 'ghost-inset'}
+               size="sm"
+-              className="h-auto min-h-8 w-full justify-start whitespace-normal text-left"
++              className="h-auto min-h-10 w-full justify-start whitespace-normal text-left pointer-coarse:min-h-11"
+               data-current={providerId === undefined || undefined}
+               aria-pressed={providerId === undefined}
+               onClick={() => chooseSource()}
+@@ -254,7 +247,7 @@
+             <Button
+               variant="ghost-inset"
+               size="sm"
+-              className="my-1 w-full justify-start text-muted-foreground"
++              className="my-1 min-h-10 w-full justify-start pointer-coarse:min-h-11"
+               onClick={props.onManageAccount}
+             >
+               {t('modelRoute.manageAccount', 'Choose account…')}
+@@ -265,7 +258,7 @@
+               <Button
+                 variant={providerId === provider.id ? 'secondary' : 'ghost-inset'}
+                 size="sm"
+-                className="h-auto min-h-8 w-full justify-start whitespace-normal break-words text-left"
++                className="h-auto min-h-10 w-full justify-start whitespace-normal break-words text-left pointer-coarse:min-h-11"
+                 data-current={providerId === provider.id || undefined}
+                 aria-pressed={providerId === provider.id}
+                 onClick={() => chooseSource(provider)}
+@@ -310,7 +303,30 @@
+           {selected ? (
+             <NativeChatModelCombobox
+               key={providerId ?? 'native'}
+-              choices={listed}
++              choices={nativeChoices}
++              heading={
++                props.client
++                  ? t('modelRoute.officialModels', '{{client}} official models', {
++                      client: clientLabels[props.client.value]
++                    })
++                  : undefined
++              }
++              sourceModels={
++                provider && !provider.subscription && provider.authentication !== 'official'
++                  ? {
++                      heading: t('modelRoute.ccsModels', '{{provider}} · CCS models', {
++                        provider: provider.name
++                      }),
++                      choices: providerChoices.filter((choice) => matchesBrand(choice.value)),
++                      empty: t(
++                        'modelRoute.noCcsModels',
++                        'No models are configured in CCS for this provider. Enter a model ID in search to use it.'
++                      )
++                    }
++                  : undefined
++              }
++              fillHeight
++              density="default"
+               currentValue={
+                 pendingModel ??
+                 (currentClient && providerId === props.currentProvider
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelCombobox.tsx
+@@ -26,6 +26,13 @@
+ 
+ type NativeChatModelComboboxProps = {
+   choices: readonly SessionOptionSelectChoice[]
++  heading?: string
++  sourceModels?: {
++    heading: string
++    choices: readonly SessionOptionSelectChoice[]
++    empty: string
++  }
++  fillHeight?: boolean
+   currentValue: string | undefined
+   /** Choices stay listed and searchable, but cannot be picked. */
+   readOnly: boolean
+@@ -49,6 +56,9 @@
+ 
+ export function NativeChatModelCombobox({
+   choices,
++  heading,
++  sourceModels,
++  fillHeight = false,
+   currentValue,
+   readOnly,
+   readOnlyReason,
+@@ -67,10 +77,14 @@
+   )
+   const searching = Boolean(query.trim())
+   const customModel = query.trim()
++  const sourceChoices = sourceModels?.choices ?? []
++  const sourceCurrent = sourceChoices.some((choice) => choice.value === currentValue)
+   const canAddModel =
+     allowCustomModel &&
+     isCcSwitchModelId(customModel) &&
+-    !choices.some((choice) => choice.value === customModel)
++    ![...choices, ...sourceChoices].some(
++      (choice) => choice.value === customModel || choice.label === customModel
++    )
+   // Membership ignores the selection, so picking a model never moves rows in the open list.
+   const folded = (choice: SessionOptionSelectChoice) => !searching && Boolean(choice.legacy)
+   // The current value stays listed even while a pending pick still carries its hidden flag.
+@@ -82,14 +96,14 @@
+   const needsUpdate = cliUpdate
+     ? cliUpdate.models.filter((model) => !choices.some((choice) => choice.value === model.id))
+     : []
+-  const renderChoice = (choice: SessionOptionSelectChoice) => {
++  const renderChoice = (choice: SessionOptionSelectChoice, fromSource = false) => {
+     const label = nativeChatSessionChoiceLabel(choice, say)
+     const current = choice.value === currentValue
+     return (
+       <CommandItem
+         key={choice.value}
+-        value={choice.value}
+-        keywords={[label, choice.description ?? '']}
++        value={fromSource ? `ccs:${choice.value}` : choice.value}
++        keywords={[choice.value, label, choice.description ?? '']}
+         selection="palette"
+         className={density === 'default' ? 'min-h-11' : 'min-h-9'}
+         disabled={busy || (readOnly && !current)}
+@@ -99,7 +113,13 @@
+         <NativeChatModelIcon model={choice.value} />
+         <NativeChatSessionOptionChoiceBody
+           label={label}
+-          description={nativeChatModelDescription(choice.value, choice.description, t)}
++          description={
++            fromSource
++              ? label !== choice.value
++                ? choice.value
++                : choice.description
++              : nativeChatModelDescription(choice.value, choice.description, t)
++          }
+         />
+         {/* Reserve the check slot so selecting a model cannot rewrap its label. */}
+         <span className="ml-auto flex size-3.5 shrink-0 items-center justify-center">
+@@ -112,17 +132,22 @@
+     <Command
+       surface="inline"
+       density={density}
++      className={fillHeight ? 'h-auto min-h-0 flex-1' : undefined}
+       label={searchLabel}
+       filter={modelChoiceFilter}
+-      defaultValue={currentValue}
++      defaultValue={sourceCurrent ? `ccs:${currentValue}` : currentValue}
+     >
+       <CommandInput ref={search} placeholder={searchLabel} value={query} onValueChange={setQuery} />
+       {readOnly && readOnlyReason ? (
+         <div className="px-3 py-1.5 text-xs text-muted-foreground">{readOnlyReason}</div>
+       ) : null}
+       <CommandList
+-        animateHeight
+-        className="max-h-[min(233px,60vh)] h-[min(var(--cmdk-list-height),233px,60vh)]"
++        animateHeight={!fillHeight}
++        className={
++          fillHeight
++            ? 'min-h-0 max-h-none flex-1 overflow-hidden [&_[cmdk-list-sizer]]:h-full'
++            : 'max-h-[min(233px,60vh)] h-[min(var(--cmdk-list-height),233px,60vh)]'
++        }
+         // cmdk rows override inherited aria-disabled, so announce pending writes on the list too.
+         aria-busy={busy}
+         // Keep focus in search; model changes can remove or disable the clicked option.
+@@ -134,9 +159,12 @@
+         <CommandEmpty>
+           {t('components.native-chat.composer.noModelsMatch', 'No models match your search.')}
+         </CommandEmpty>
+-        <NativeChatSessionOptionWriteGroup busy={busy}>
+-          <CommandGroup>
+-            {canAddModel ? (
++        <NativeChatSessionOptionWriteGroup
++          busy={busy}
++          className={fillHeight ? 'flex h-full min-h-0 flex-col' : undefined}
++        >
++          {canAddModel ? (
++            <CommandGroup className="shrink-0">
+               <CommandItem
+                 value={customModel}
+                 selection="palette"
+@@ -151,29 +179,60 @@
+                   })}
+                 />
+               </CommandItem>
+-            ) : null}
+-            {/* One keyed array, so a row moving between sections keeps its highlight. */}
+-            {[
+-              ...(cliUpdate
+-                ? needsUpdate.map((model) => (
+-                    <NativeChatModelNeedsCliUpdateRow
+-                      key={`cli-update:${model.id}`}
+-                      model={model}
+-                      update={cliUpdate}
+-                    />
+-                  ))
+-                : []),
+-              ...listed.filter((choice) => !folded(choice)).map(renderChoice),
+-              ...(legacyExpanded ? legacyChoices.map(renderChoice) : []),
+-              <AgentPickerLegacyModelsToggle
+-                key="legacy-toggle"
+-                total={legacyChoices.length}
+-                expanded={legacyExpanded}
+-                selection="palette"
+-                onToggle={toggleLegacy}
+-              />
+-            ]}
+-          </CommandGroup>
++            </CommandGroup>
++          ) : null}
++          <div
++            data-model-section="official"
++            className={
++              fillHeight
++                ? 'min-h-0 flex-1 overflow-y-auto scrollbar-sleek [&:has(>[cmdk-group][hidden])]:hidden'
++                : undefined
++            }
++          >
++            <CommandGroup heading={heading}>
++              {/* One keyed array, so a row moving between sections keeps its highlight. */}
++              {[
++                ...(cliUpdate
++                  ? needsUpdate.map((model) => (
++                      <NativeChatModelNeedsCliUpdateRow
++                        key={`cli-update:${model.id}`}
++                        model={model}
++                        update={cliUpdate}
++                      />
++                    ))
++                  : []),
++                ...listed.filter((choice) => !folded(choice)).map((choice) => renderChoice(choice)),
++                ...(legacyExpanded ? legacyChoices.map((choice) => renderChoice(choice)) : []),
++                <AgentPickerLegacyModelsToggle
++                  key="legacy-toggle"
++                  total={legacyChoices.length}
++                  expanded={legacyExpanded}
++                  selection="palette"
++                  onToggle={toggleLegacy}
++                />
++              ]}
++            </CommandGroup>
++          </div>
++          {sourceModels ? (
++            <div
++              data-model-section="ccs"
++              className={
++                fillHeight
++                  ? 'min-h-0 flex-1 overflow-y-auto border-t border-border scrollbar-sleek [&:has(>[cmdk-group][hidden])]:hidden'
++                  : 'border-t border-border'
++              }
++            >
++              <CommandGroup
++                heading={sourceModels.heading}
++                forceMount={!searching && sourceChoices.length === 0}
++              >
++                {sourceChoices.map((choice) => renderChoice(choice, true))}
++                {!searching && sourceChoices.length === 0 ? (
++                  <p className="px-2 py-3 text-xs text-muted-foreground">{sourceModels.empty}</p>
++                ) : null}
++              </CommandGroup>
++            </div>
++          ) : null}
+         </NativeChatSessionOptionWriteGroup>
+       </CommandList>
+     </Command>
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
+@@ -21,7 +21,12 @@
+         { value: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' }
+       ]
+     : choices
+-  ).map(({ value, label }) => ({ id: value, label, reasoningLevels: levels })),
++  ).map(({ value, label }) => ({
++    id: value,
++    label,
++    reasoningLevels: levels,
++    configured: true as const
++  })),
+   ...(index === 2 ? { cliProtocolNotice: true as const } : {})
+ }))
+ const claudeProviders = ['Claude 官方', 'Claude 开发 API', 'Claude 备用 API'].map(
+@@ -33,6 +38,7 @@
+       {
+         id: 'claude-sonnet-4-6',
+         label: 'Claude Sonnet 4.6',
++        configured: true as const,
+         reasoningLevels: ['low', 'medium', 'high']
+       }
+     ]
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -250,6 +250,9 @@
+     }
+   },
+   "modelRoute": {
++    "officialModels": "{{client}} official models",
++    "ccsModels": "{{provider}} · CCS models",
++    "noCcsModels": "No models are configured in CCS for this provider. Enter a model ID in search to use it.",
+     "useModelId": "Use model ID: {{model}}",
+     "sources": "API providers and subscriptions",
+     "subscription": "Subscription account",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -250,6 +250,9 @@
+     }
+   },
+   "modelRoute": {
++    "officialModels": "{{client}} 官方模型",
++    "ccsModels": "{{provider}} · CCS 模型",
++    "noCcsModels": "此供应商未在 CCS 中配置模型，可在搜索框输入模型 ID 使用。",
+     "useModelId": "使用模型 ID：{{model}}",
+     "sources": "API 供应商与订阅账号",
+     "subscription": "订阅账号",
+--- a/src/shared/native-chat/input/native-chat-session-options.ts
++++ b/src/shared/native-chat/input/native-chat-session-options.ts
+@@ -16,6 +16,8 @@
+   legacy?: true
+   /** Listed only by a matching search; never set on the current choice. */
+   hidden?: true
++  /** A saved or reported model kept selectable even though the client catalog does not list it. */
++  unlisted?: true
+ }
+ 
+ /** default describes catalog display, never running-agent evidence. dispatched is sent but unread and may be corrected by reports.
+--- a/src/shared/native-chat/input/session-options/native-chat-session-option-snapshot.ts
++++ b/src/shared/native-chat/input/session-options/native-chat-session-option-snapshot.ts
+@@ -234,10 +234,12 @@
+   // Callers reconcile tracked models into choices first; the trigger must never show an unlisted selection.
+   // Legacy rows fold away like the launch picker's; a picker opens the section when the chat is on one.
+   const { legacy, hidden } = classifyAgentModels(agent, args.legacyInventory ?? models)
++  const listedIds = new Set((args.legacyInventory ?? models).map((entry) => entry.id))
+   const modelChoices = models.map(({ id, label, description }) => ({
+     value: id,
+     label,
+     ...(description ? { description } : {}),
++    ...(!listedIds.has(id) ? { unlisted: true as const } : {}),
+     ...(legacy.has(id) ? { legacy: true as const } : {}),
+     ...(hidden.has(id) && id !== model.currentId ? { hidden: true as const } : {})
+   }))
+--- a/src/shared/agent-session/options/view/structured-agent-session-option-snapshot.ts
++++ b/src/shared/agent-session/options/view/structured-agent-session-option-snapshot.ts
+@@ -255,7 +255,12 @@
+   if (kind.type !== 'select' || kind.choices.some((choice) => choice.value === model)) {
+     return { ...option, fallbackModel: model }
+   }
+-  const choice = { value: model, label: unlistedModelLabel(agent, model), description: model }
++  const choice = {
++    value: model,
++    label: unlistedModelLabel(agent, model),
++    description: model,
++    unlisted: true as const
++  }
+   return { ...option, fallbackModel: model, kind: { ...kind, choices: [...kind.choices, choice] } }
+ }
+ 

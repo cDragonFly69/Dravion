@@ -1,0 +1,42 @@
+最终包独立复核：通过
+
+核验时间为 2026-11-28 03:31–03:33（Asia/Shanghai）。核验对象：
+dist/Dravion-20261128-code/mac-arm64/Dravion.app
+版本 1.4.214-local.1795807381496.c276d0b22a8a，构建提交标识 c276d0b22a8a，arm64。
+本记录只陈述签名完整性、资源及编译产物来源；完整应用行为另见最终包隐藏 E2E 回执。
+
+签名检查通过。提升环境执行 codesign --verify --deep --strict --verbose=4，退出码 0，
+输出 valid on disk 和 satisfies its Designated Requirement。只读核验前后三个包身份
+文件摘要一致。Apple Development 签名链完整，TeamIdentifier 为 GLW4LC32UW，
+CDHash 为 14d62f91d9ac2efe3122a227168de9671e809d51。未执行 Gatekeeper 或公证评估。
+详细证据：final-package-codesign.txt、final-package-codesign.result.json，
+final-package-codesign-identity.txt、final-package-codesign-identity.result.json。
+
+运行时完整来源核验通过。固定 code-server 4.146.0／Code OSS 1.146.0 归档大小
+247022529 字节，SHA256 为 aaf5fc548965bf9d9142951083877ac7391e13d1b4df3d2dbcfd739231250ea3。
+逐项读取归档中的 6093 个普通文件和 12 个符号链接，原始运行时和最终包均无缺失、
+非签名内容差异或额外文件；生成的 runtime.json 单独比较并保持一致。
+
+27 个 Mach-O 与原始文件摘要不同，但逐 slice 内存归一化后，其余字节全部一致。
+归一化仅排除尾部代码签名、LC_CODE_SIGNATURE、对应头部计数与 __LINKEDIT 大小字段；
+universal wrapper 按 CPU/subtype 和 payload 摘要比较。较首次包增加的第 27 个文件为
+node_modules/argon2/build/Release/argon2.node，属于此次补齐的根 node_modules。
+详细证据：final-package-runtime-provenance.json、final-package-runtime-provenance-run.txt，
+以及同名执行结果 JSON。核验耗时 3.904 秒，退出码 0，硬超时 60 秒。
+
+编译产物来源核验通过。包内全部 457 个 out/main 和 out/preload JavaScript 与当前
+构建目录逐字节相同；桥接 extension.cjs 与 package.json 与当前源码相同。12 个关键
+后端源码映射均与当前源文件一致，包含认证、扩展桥、安装器、IPC、manager、process、
+runtime、session、supervisor、validation、异步 child resolver 与注册入口。
+包内 app 版本、构建元数据与 build-identity.json 一致。
+详细证据：final-package-compiled-provenance.json、final-package-compiled-provenance-run.txt，
+以及同名执行结果 JSON。核验耗时 0.471 秒，退出码 0，硬超时 60 秒。
+
+最终包身份 SHA256：
+Contents/Info.plist：8ab4054d6ed31c07387da5f6f2de4a5ce240b6ff151dbcab4a1d714afb7ffcc6
+Contents/MacOS/Dravion：253184f64a7623927f5f57e17cb2650ac504d3231cd302e4b534331de231bc30
+Contents/_CodeSignature/CodeResources：d9caa41fb3e69af3aba43b215cd10d6c965314ce88ff434f43ee2bd574340787
+
+首次包缺失依赖的失败证据保留在 package-runtime-provenance.json，摘要为
+package-first-build-payload-review.txt。最终结果使用独立 final-package-* 标签，没有
+覆盖首次结果。本轮只读核验未修改应用、源码、Git 状态或用户配置，也没有重签应用。

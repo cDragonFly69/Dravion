@@ -1,0 +1,46 @@
+--- before/RelayNavigationTooltip.swift
++++ after/RelayNavigationTooltip.swift
+@@ -11,15 +11,7 @@
+ 
+     func body(content: Content) -> some View {
+         content
+-            .overlay(alignment: .trailing) {
+-                if visible {
+-                    RelayNavigationTooltipLabel(title: title)
+-                        .alignmentGuide(.trailing) { _ in -12 }
+-                        .transition(.opacity)
+-                        .allowsHitTesting(false)
+-                        .accessibilityHidden(true)
+-                }
+-            }
++            .modifier(RelayNavigationTooltipPlacement(title: title, visible: visible))
+             .onHover { inside in
+                 hovering = inside && enabled && motion.windowActive
+                 if !hovering { visible = false }
+@@ -45,6 +37,26 @@
+     }
+ }
+ 
++/// A zero-width anchor keeps the label's leading edge outside the button, regardless of label width.
++struct RelayNavigationTooltipPlacement: ViewModifier {
++    let title: String
++    let visible: Bool
++    static let gap: CGFloat = 12
++
++    func body(content: Content) -> some View {
++        content.overlay(alignment: .trailing) {
++            if visible {
++                RelayNavigationTooltipLabel(title: title)
++                    .frame(width: 0, alignment: .leading)
++                    .offset(x: Self.gap)
++                    .transition(.opacity)
++                    .allowsHitTesting(false)
++                    .accessibilityHidden(true)
++            }
++        }
++    }
++}
++
+ struct RelayNavigationTooltipLabel: View {
+     let title: String
+ 

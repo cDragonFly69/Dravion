@@ -1,0 +1,181 @@
+warning: /Users/dragonfly/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/dragonfly/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/dragonfly/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'desktop': failed storing manifest for 'desktop' in cache: attempt to write a readonly database
+warning: 'sparkle': failed storing manifest for 'sparkle' in cache: attempt to write a readonly database
+Building for debugging...
+[Computing dependencies]
+[1 / 39] DravionWorkBuddyBridge-product
+[2 / 36] RelayCore
+[5 / 39] RelayCore
+[8 / 42] RelayCore
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/CheckpointStore.swift:44:9: warning: stored property 'interruption' of 'Sendable'-conforming struct 'RelayCheckpointStore' contains non-Sendable type '() throws -> ()'; this is an error in the Swift 6 language mode
+ 42 |     /// 测试用：在捕获的每个阶段之间调用。抛错表示「捕获途中被打断」（例如应用退出）。
+ 43 |     /// 生产路径永远是 nil，所以不影响真实行为。
+ 44 |     var interruption: (() throws -> Void)?
+    |         |- warning: stored property 'interruption' of 'Sendable'-conforming struct 'RelayCheckpointStore' contains non-Sendable type '() throws -> ()'; this is an error in the Swift 6 language mode
+    |         `- note: a function type must be marked '@Sendable' to conform to 'Sendable'
+ 45 |     public init(directory: URL) { repository = directory.appendingPathComponent("objects.git", isDirectory: true) }
+ 46 | 
+[15 / 51] RelayCrashProbe-product
+[23 / 57] RelaySmoke-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:206:17: warning: result of 'try?' is unused [#NoUsage]
+ 204 |             let last = try? database.get(Date.self, "heartbeat", role.id)
+ 205 |             guard let previous = last else {
+ 206 |                 try? database.put("heartbeat", role.id, now)
+     |                 `- warning: result of 'try?' is unused [#NoUsage]
+ 207 |                 continue
+ 208 |             }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:213:13: warning: result of 'try?' is unused [#NoUsage]
+ 211 |             guard scheduled <= now else { continue }
+ 212 |             // Record the attempt even when skipped: the user asked for no catch-up queue.
+ 213 |             try? database.put("heartbeat", role.id, now)
+     |             `- warning: result of 'try?' is unused [#NoUsage]
+ 214 |             // QR6：周期身份由员工、日程版本与规范化后的计划时间决定，重启或重复 tick 都算同一个周期。
+ 215 |             // 先过不在岗、当日预算、模型时段这些便宜判断，再认领周期：被挡下的心跳不该白白消耗一个槽位。
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:403:9: warning: result of 'try?' is unused [#NoUsage]
+ 401 |             .flatMap { try? RelayInitiative.transition($0, to: .failed) } ?? .failed
+ 402 |         current.reason = reason; current.decidedAt = Date()
+ 403 |         try? database.put("initiative", current.id, current)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+ 404 |         revision += 1
+ 405 |     }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:1195:9: warning: result of 'try?' is unused [#NoUsage]
+1193 |         if result.usageReported { budget.tokens = budget.tokens.adding(result.usage) } else { budget.usageUnreported = true }
+1194 |         budget.updatedAt = now
+1195 |         try? database.put("duty-budget", key, budget)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+1196 |     }
+1197 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[24 / 57] RelayCore
+[31 / 56] WorkBuddyBridgeTests-product
+[46 / 67] WorkBuddyBridgeTests-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/SessionMergeDataTests.swift:33:22: warning: result of call to 'append' is unused [#NoUsage]
+31 |         try database.put("channel", channel.id, channel)
+32 |         let directID = RelayWorkforceHost.directChannel(role.id)
+33 |         try database.append(.init(id: "session-direct-message", channelID: directID, seq: 0,
+   |                      `- warning: result of call to 'append' is unused [#NoUsage]
+34 |                                   authorKind: .user, authorID: "user", text: "私聊消息，附件随任务保留。"))
+35 |         try database.append(.init(id: "session-channel-message", channelID: channel.id, seq: 0,
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/SessionMergeDataTests.swift:35:22: warning: result of call to 'append' is unused [#NoUsage]
+33 |         try database.append(.init(id: "session-direct-message", channelID: directID, seq: 0,
+34 |                                   authorKind: .user, authorID: "user", text: "私聊消息，附件随任务保留。"))
+35 |         try database.append(.init(id: "session-channel-message", channelID: channel.id, seq: 0,
+   |                      `- warning: result of call to 'append' is unused [#NoUsage]
+36 |                                   authorKind: .employee, authorID: role.id, text: "群消息。"))
+37 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[48 / 68] RelayCoreTests-product
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:92:68: note: expanded code originates here
+ 90 |         #expect(intent.runID != nil)
+ 91 |         #expect(store.state.runs.count == 1)
+ 92 |         #expect(try host.initiative(item.id)?.status == .executing)
+    |         `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try host.initiative(item.id)?.status == .executing,expression: .__fromSyntaxNode("try host.initiative(item.id)?.status == .executing"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+ 93 |         // 幂等键就是派发意图 ID，任务上是同一份记录。
+ 94 |         #expect(store.state.runs.first?.input.dispatchID == intent.dispatchID)
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:152:74: note: expanded code originates here
+150 | 
+151 |         host.approveInitiative(item.id)
+152 |         #expect(try host.initiative(item.id)?.status == .timeoutRejected)
+    |         `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try host.initiative(item.id)?.status == .timeoutRejected,expression: .__fromSyntaxNode("try host.initiative(item.id)?.status == .timeoutRejected"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+153 |         #expect(try host.database.dispatch(forInitiative: item.id) == nil)
+154 |     }
+
+macro expansion #expect:1:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+`- /Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/DispatchIntentTests.swift:182:68: note: expanded code originates here
+180 |         try await wait { (try? host.database.dispatch(forInitiative: item.id))??.status == .linked }
+181 |         #expect(store.state.runs.count == 1)
+182 |         #expect(try host.initiative(item.id)?.status == .executing)
+    |         `- note: in expansion of macro 'expect' here
+    +--- macro expansion #expect ---------------------------------------
+    |1 | Testing.__checkValue(try host.initiative(item.id)?.status == .executing,expression: .__fromSyntaxNode("try host.initiative(item.id)?.status == .executing"),comments: [],isRequired: false,sourceLocation: Testing.SourceLocation.__here()).__expected()
+    |  |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+    +-------------------------------------------------------------------
+183 |     }
+184 | 
+
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Tests/RelayCoreTests/PersonalAssistantTests.swift:137:22: warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+135 |         host.knowledge = try RelayKnowledgeStore(root: dir)
+136 |         let role = try #require(store.state.roles.first { $0.id == "engineer" })
+137 |         var policy = try store.policy(for: role)
+    |                      `- warning: no calls to throwing functions occur within 'try' expression [#UnnecessaryEffectMarker]
+138 |         policy.restrictHours = true
+139 |         policy.windows = [.init(startMinute: 0, endMinute: 0, weekdays: [Calendar.current.component(.weekday, from: Date()) % 7 + 1])]
+
+[#UnnecessaryEffectMarker]: <https://docs.swift.org/compiler/documentation/diagnostics/unnecessary-effect-marker>
+[48 / 68] Relay-product
+[60 / 98] Relay
+[61 / 98] Relay-product
+[62 / 98] Relay-product
+[63 / 98] RelayCoreTests-product
+[67 / 97] RelayCoreTests-product
+[71 / 97] Relay
+[72 / 97] Relay
+[73 / 97] Relay
+[74 / 97] Relay
+[76 / 97] Relay
+[77 / 97] Relay
+[79 / 97] Relay
+[80 / 97] Relay
+[81 / 97] Relay
+[82 / 97] Relay
+[83 / 97] Relay
+[84 / 97]
+[86 / 97] RelayCoreTests-product
+[86 / 97] Relay
+[86 / 97] Relay-product
+[86 / 97] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[86 / 97] Relay-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[87 / 97] Relay
+[92 / 105] Relay-product
+[93 / 104] Relay-product
+[93 / 104] Relay
+[94 / 104] Relay
+[95 / 104] Relay
+[96 / 106] Relay-product
+[99 / 104] RelaySessionTests-product
+[102 / 105] RelaySessionTests-product
+[104 / 108] RelaySessionTests-product
+[106 / 108] RelaySessionTests-product
+Build complete! (19.04秒)
+◇ Test run started.
+↳ Testing Library Version: 2403
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite SessionMergeDataTests started.
+◇ Test selectingAndConvertingKeepsMessagesEventsAttachmentsAndTaskState() started.
+✔ Test selectingAndConvertingKeepsMessagesEventsAttachmentsAndTaskState() passed after 0.019 seconds.
+✔ Suite SessionMergeDataTests passed after 0.019 seconds.
+✔ Test run with 1 test in 1 suite passed after 0.019 seconds.

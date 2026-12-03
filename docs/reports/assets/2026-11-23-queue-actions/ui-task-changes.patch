@@ -1,0 +1,586 @@
+--- before/third_party/openmausbot-ui/src/components/Composer.tsx
++++ after/third_party/openmausbot-ui/src/components/Composer.tsx
+@@ -1,6 +1,6 @@
+ // Modified by Dravion, 2026-11-23: shared Orb feedback, model controls and an integrated workspace toolbar above the existing draft.
+ import { ComposerWorkspaceToolbar, TaskIsolationChoice, TaskLongRunChoice } from "@dravion/chat-tools";
+-import { ComposerTranslation, type ComposerTranslationHandle } from "@dravion/desktop-extension";
++import { ComposerTranslation, moveQueuedToSideChat, readQueueEnabled, setQueueEnabled, useQueueEnabled, usePendingQueueTransfers, dismissQueueTransfer, type ComposerTranslationHandle } from "@dravion/desktop-extension";
+ import { directMessageSent, roomMessageSent } from "@/lib/product-events";
+ import { useComposerDictation } from "@/lib/use-composer-dictation";
+ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
+@@ -147,6 +147,15 @@
+   const groupBusyBotId = currentGroupTask?.busyBotId ?? (currentGroupTask?.working ? group?.busyBotId : (group?.threadId === threadId ? group?.busyBotId : null));
+   const groupWorking = group ? openTaskWorking(group) : false;
+   const busy = group ? Boolean(groupWorking || groupBusyBotId) : Boolean(bot?.busy);
++  const queueEnabled = useQueueEnabled();
++  const pendingTransfers = usePendingQueueTransfers(threadId);
++  const busyRef = useRef(busy);
++  busyRef.current = busy;
++  const queueBlocked = busy && !queueEnabled;
++  const toggleQueue = () => {
++    try { setQueueEnabled(!readQueueEnabled()); }
++    catch (error) { dispatch({ type: "error", message: `排队设置未能保存：${error instanceof Error ? error.message : String(error)}` }); }
++  };
+   const steerInstanceId = group
+     ? members?.find((member) => member.id === groupBusyBotId)?.modelSelection.instanceId
+     : bot?.modelSelection.instanceId;
+@@ -419,23 +428,37 @@
+     blocking,
+   );
+   const [steering, setSteering] = useState(false);
++  const queueActionsRef = useRef(new Set<string>());
++  const [pendingQueueActions, setPendingQueueActions] = useState<ReadonlySet<string>>(new Set());
++  const beginQueueAction = (queueId: string) => {
++    const key = `${threadId}:${queueId}`;
++    if (queueActionsRef.current.has(key)) return;
++    queueActionsRef.current.add(key);
++    setPendingQueueActions(new Set(queueActionsRef.current));
++    return () => {
++      queueActionsRef.current.delete(key);
++      setPendingQueueActions(new Set(queueActionsRef.current));
++    };
++  };
+   const interruptTurn = () => {
+     if (group) dispatch({ type: "interruptGroup", groupId: group.id, threadId });
+     else if (bot) dispatch({ type: "interrupt", botId: bot.id, threadId });
+   };
+   const queueHeadId = queuedMessages[0]?.queueId;
+   const steerQueued = () => {
+-    if (!queueHeadId) return;
++    if (!queueHeadId || steering) return;
++    const finish = beginQueueAction(queueHeadId);
++    if (!finish) return;
+     setSteering(true);
+-    const settle = () => setSteering(false);
++    const settle = () => { finish(); setSteering(false); };
+     if (group && canSteer) {
+       dispatch({ type: "steerGroupQueued", groupId: group.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
+     } else if (group) {
+-      dispatch({ type: "interruptGroup", groupId: group.id, threadId, queueId: queueHeadId, onError: settle });
++      dispatch({ type: "interruptGroup", groupId: group.id, threadId, queueId: queueHeadId, onSettled: settle });
+     } else if (bot && canSteer) {
+       dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
+     } else if (bot) {
+-      dispatch({ type: "interrupt", botId: bot.id, threadId, queueId: queueHeadId, onError: settle });
++      dispatch({ type: "interrupt", botId: bot.id, threadId, queueId: queueHeadId, onSettled: settle });
+     }
+   };
+   useEffect(() => setSteering(false), [threadId, queueHeadId]);
+@@ -443,6 +466,8 @@
+   const editQueued = (queueId: string) => {
+     const queued = queuedMessages.find((item) => item.queueId === queueId);
+     if (!queued) return;
++    const settle = beginQueueAction(queueId);
++    if (!settle) return;
+     const targetDraftId = draftId;
+     const onCancelled = () => {
+       const cited = splitTranscriptCitations(queued.text);
+@@ -456,8 +481,32 @@
+         input.setSelectionRange(cited.display.length, cited.display.length);
+       });
+     };
+-    if (group) dispatch({ type: "cancelGroupQueued", groupId: group.id, threadId, queueId, onCancelled });
+-    else if (bot) dispatch({ type: "cancelQueued", botId: bot.id, threadId, queueId, onCancelled });
++    if (group) dispatch({ type: "cancelGroupQueued", groupId: group.id, threadId, queueId, onCancelled, onSettled: settle });
++    else if (bot) dispatch({ type: "cancelQueued", botId: bot.id, threadId, queueId, onCancelled, onSettled: settle });
++  };
++  const cancelQueued = (queueId: string) => {
++    const settle = beginQueueAction(queueId);
++    if (!settle) return;
++    if (group) dispatch({ type: "cancelGroupQueued", groupId: group.id, threadId, queueId, onSettled: settle });
++    else if (bot) dispatch({ type: "cancelQueued", botId: bot.id, threadId, queueId, onSettled: settle });
++  };
++  const openQueuedSideChat = (queueId: string) => {
++    const ownerId = group?.id ?? bot?.id;
++    if (!ownerId) return;
++    const settle = beginQueueAction(queueId);
++    if (!settle) return;
++    dispatch({ type: "error", message: null });
++    void moveQueuedToSideChat({ ownerKind: group ? "group" : "bot", ownerId, threadId }, queueId).then(({ target, warning }) => {
++      dispatch({ type: "consumePendingQueued", threadId, queueId });
++      dispatch({ type: "openSideChat", target });
++      if (warning) dispatch({ type: "error", message: warning });
++    }).catch(error => {
++      dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
++    }).finally(settle);
++  };
++  const dismissTransfer = (queueId: string) => {
++    try { dismissQueueTransfer(queueId); }
++    catch (error) { dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) }); }
+   };
+   const steerAgainUntilRef = useRef(0);
+   const prevPendingCountRef = useRef(pendingCount);
+@@ -519,6 +568,7 @@
+   const steersNow = group ? canSteer : followUpFor(false) === "steer";
+   const sendNames = sendLabels({ simple: !advanced, busy, canSteer: steersNow, name: busyName, sendLabel });
+   const retryFailedSend = (failed: FailedComposerSend) => {
++    if (busyRef.current && !readQueueEnabled()) return;
+     const failedMode = failed.channelMode ?? "chat";
+     if (failed.requestText.includes("<attached-image ") && !imageTargetsSupport(failed.requestText, failedMode)) {
+       dispatch({ type: "error", message: t("composer.error.noImages") });
+@@ -554,6 +604,8 @@
+   const composedText = composeMessage(serializeThreadRefs(effectiveText, threads, currentBotId), attachments);
+   const send = (followUp: FollowUp | undefined = followUpFor(false), translated?: { text: string; id: string }) => {
+     if (locked || attachmentPending) return;
++    // Read the current preference after an asynchronous translation too; never clear a held draft.
++    if (busyRef.current && !readQueueEnabled()) return;
+     if (
+       attachments.some((attachment) => attachment.kind === "image") &&
+       !imageTargetsSupport(effectiveText, effectiveChannelMode)
+@@ -755,6 +807,19 @@
+           uploadImage={uploadImage}
+         />
+         {changeSummary}
++        {pendingTransfers.error && <p role="alert" className="mx-3 mb-1 text-[12px] text-ink-secondary">{pendingTransfers.error}</p>}
++        {pendingTransfers.items.map(item => <div key={item.queueId} data-queue-transfer-recovery role="status" className="relative z-[1] mx-3 mb-1 flex items-center gap-2 px-1 text-[12px] text-ink-secondary">
++          <span className="min-w-0 flex-1">{pendingQueueActions.has(`${threadId}:${item.queueId}`) ? "正在打开侧聊…" : "侧聊移转尚未确认，可重新读取同一结果。"}</span>
++          <button type="button" disabled={pendingQueueActions.has(`${threadId}:${item.queueId}`)} onClick={() => openQueuedSideChat(item.queueId)}
++            className="shrink-0 rounded px-2 py-1 hover:bg-raised focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50">重新打开侧聊</button>
++          <button type="button" disabled={pendingQueueActions.has(`${threadId}:${item.queueId}`)} onClick={() => dismissTransfer(item.queueId)}
++            aria-label="关闭侧聊恢复提示" title="关闭提示，已提交的会话可在会话列表中找到"
++            className="shrink-0 rounded px-1 py-1 hover:bg-raised focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"><X size={13} /></button>
++        </div>)}
++        {!queueEnabled && <div data-queue-disabled role="status" className="relative z-[1] mx-3 mb-1 flex items-center gap-2 px-1 text-[12px] text-ink-secondary">
++          <span className="min-w-0 flex-1">{queueBlocked ? "排队已关闭，执行期间暂不发送，内容保留在输入框。" : "排队已关闭，已有队列继续执行。"}</span>
++          <button type="button" onClick={toggleQueue} className="shrink-0 rounded px-1.5 py-1 underline underline-offset-2 hover:bg-raised focus-visible:ring-2 focus-visible:ring-accent/60">开启排队</button>
++        </div>}
+         <QueuedComposerMessages
+           items={queuedMessages}
+           oneThreadPerBot={state.config?.cloudStarter === true}
+@@ -763,11 +828,12 @@
+           steerInterrupts={!canSteer}
+           steerMode={group || !canSteer ? "next" : "all"}
+           steering={steering}
+-          onCancel={(queueId) => {
+-            if (group) dispatch({ type: "cancelGroupQueued", groupId: group.id, threadId, queueId });
+-            else if (bot) dispatch({ type: "cancelQueued", botId: bot.id, threadId, queueId });
+-          }}
++          onCancel={cancelQueued}
+           onEdit={locked ? undefined : editQueued}
++          onOpenSideChat={locked ? undefined : openQueuedSideChat}
++          queueEnabled={queueEnabled}
++          onToggleQueue={toggleQueue}
++          pendingIds={queuedMessages.filter(item => pendingQueueActions.has(`${threadId}:${item.queueId}`)).map(item => item.queueId)}
+         />
+         <div className="relative">
+           {/* Plain canvas behind the composer and the strip below it, so the transcript ends at the composer
+@@ -982,8 +1048,8 @@
+         {callShown && bot && !group && <CallButton bot={bot} placement="composer" fill={advanced || singleRow ? undefined : slot.fill} ink={slot.ink} inverse={singleRow} />}
+         {callShown && group && !advanced && <GroupCallButton group={group} members={members ?? []} placement="composer" fill={slot.fill} ink={slot.ink} />}
+         {hasContent && !locked && (
+-          <ComposerSendButton compact={simpleDock} waits={busy && !steersNow} label={sendNames.label} title={sendNames.title} look={slot.button}
+-            disabled={attachmentPending} onSend={(alternate) => send(followUpFor(alternate))} onChoose={send}
++          <ComposerSendButton compact={simpleDock} waits={busy && !steersNow} label={queueBlocked ? "排队已关闭，暂不发送" : sendNames.label} title={queueBlocked ? "当前任务结束后可发送；内容会保留在输入框" : sendNames.title} look={slot.button}
++            disabled={attachmentPending || queueBlocked} onSend={(alternate) => send(followUpFor(alternate))} onChoose={send}
+             menu={canSteer && followUpFor(false) ? { choices: followUpChoices(followUpDefault, canSteer), name: busyName, sendKey: sendLabel, alternateKey: alternateSendLabel(sendKey) } : undefined} />
+           )}
+           </div>
+--- before/third_party/openmausbot-ui/src/components/ComposerQueuedMessages.tsx
++++ after/third_party/openmausbot-ui/src/components/ComposerQueuedMessages.tsx
+@@ -1,4 +1,5 @@
+-import { CornerDownRight, ListStart, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
++// Modified by Dravion, 2026-11-23: working queue actions, pending feedback and an explicit queue switch.
++import { CornerDownRight, ListStart, ListX, MessageSquarePlus, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+ 
+ import type { BotQueuedMessages } from "../../shared/wire";
+ import { t } from "@/lib/i18n";
+@@ -51,6 +52,10 @@
+   steerInterrupts = false,
+   onCancel,
+   onEdit,
++  onOpenSideChat,
++  queueEnabled = true,
++  onToggleQueue,
++  pendingIds = [],
+   oneThreadPerBot = false,
+   onSeePlans,
+ }: {
+@@ -63,6 +68,10 @@
+   steerInterrupts?: boolean;
+   onCancel: (queueId: string) => void;
+   onEdit?: (queueId: string) => void;
++  onOpenSideChat?: (queueId: string) => void;
++  queueEnabled?: boolean;
++  onToggleQueue?: () => void;
++  pendingIds?: readonly string[];
+ }) {
+   if (!items.length) return null;
+ 
+@@ -105,7 +114,8 @@
+       <ul className="divide-y divide-hairline/25" aria-label={t("composer.queued.list")}>
+         {items.map((item, index) => {
+           const label = queuedMessageLabel(item.text);
+-          return <li key={item.queueId} data-queue-id={item.queueId} className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1">
++          const pending = pendingIds.includes(item.queueId);
++          return <li key={item.queueId} data-queue-id={item.queueId} aria-busy={pending || undefined} className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1">
+             <ListStart
+               size={13}
+               strokeWidth={1.5}
+@@ -124,7 +134,7 @@
+               <button
+                 type="button"
+                 onClick={onSteer}
+-                disabled={steering}
++                disabled={steering || pending}
+                 aria-label={steering ? t(steerInterrupts ? "composer.queued.stopping" : "composer.queued.steeringAria") : steerDescription}
+                 title={steerDescription}
+                 className="flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-ink-secondary outline-none hover:bg-raised-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-wait disabled:opacity-60"
+@@ -141,17 +151,24 @@
+             <button
+               type="button"
+               onClick={() => onCancel(item.queueId)}
++              disabled={pending}
+               aria-label={t("composer.queued.deleteAria", { index: index + 1, count: items.length })}
+               title={t("composer.queued.deleteTitle")}
+-              className="flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-secondary outline-none hover:bg-raised-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/60"
++              className="flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-secondary outline-none hover:bg-raised-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/60 disabled:cursor-wait disabled:opacity-50"
+             >
+               <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
+             </button>
+-            {onEdit && <SidebarPopoverMenu
++            {(onEdit || onOpenSideChat || onToggleQueue) && <SidebarPopoverMenu
+               ariaLabel={t("composer.queued.moreAria", { index: index + 1, count: items.length })}
+               triggerClassName="flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-secondary outline-none hover:bg-raised-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent/60"
+               renderTrigger={() => <MoreHorizontal size={15} aria-hidden="true" />}
+-              items={[{ key: "edit", label: t("composer.queued.editTitle"), icon: <Pencil size={14} />, onSelect: () => onEdit(item.queueId) }]}
++              items={[
++                ...(onEdit ? [{ key: "edit", label: t("composer.queued.editTitle"), icon: <Pencil size={14} />, disabled: pending, onSelect: () => onEdit(item.queueId) }] : []),
++                ...(onOpenSideChat ? [{ key: "side-chat", label: "在侧边聊天中打开", icon: <MessageSquarePlus size={14} />, disabled: pending,
++                  onSelect: () => onOpenSideChat(item.queueId) }] : []),
++                ...(onToggleQueue ? [{ key: "toggle-queue", label: queueEnabled ? "关闭排队" : "开启排队", icon: <ListX size={14} />,
++                  onSelect: onToggleQueue }] : []),
++              ]}
+             />}
+           </li>;
+         })}
+--- before/third_party/openmausbot-ui/src/components/ComposerQueuedMessages.test.ts
++++ after/third_party/openmausbot-ui/src/components/ComposerQueuedMessages.test.ts
+@@ -180,6 +180,30 @@
+     expect(interruptMarkup).not.toContain("aria-label=\"Steer queued message now\"");
+   });
+ 
++  it("opens the selected row in a side chat, exposes the queue switch, and locks only the pending row", async () => {
++    const container = document.createElement("div"); document.body.append(container);
++    const root = createRoot(container), onOpenSideChat = vi.fn(), onToggleQueue = vi.fn(), onCancel = vi.fn();
++    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++    const props = { items: [{ queueId: "q1", text: "first" }, { queueId: "q2", text: "second" }], onEdit: vi.fn(), onCancel, onOpenSideChat, onToggleQueue };
++    const openMore = async (index: number) => act(async () => (container.querySelector(`[aria-label="More actions for queued message ${index} of 2"]`) as HTMLButtonElement).click());
++    const item = (key: string) => document.querySelector(`[role="menu"]:not([aria-hidden="true"]) [role="menuitem"][data-menu-key="${key}"]`) as HTMLButtonElement;
++    try {
++      await act(async () => root.render(createElement(QueuedComposerMessages, props)));
++      await openMore(2);
++      await act(async () => item("side-chat").click());
++      expect(onOpenSideChat).toHaveBeenCalledWith("q2");
++      await openMore(1);
++      expect(item("toggle-queue").textContent).toBe("关闭排队");
++      await act(async () => item("toggle-queue").click()); expect(onToggleQueue).toHaveBeenCalledOnce();
++      await act(async () => root.render(createElement(QueuedComposerMessages, { ...props, queueEnabled: false, pendingIds: ["q1"] })));
++      const remove = container.querySelector('[aria-label="Delete queued message 1 of 2"]') as HTMLButtonElement;
++      expect(remove.disabled).toBe(true); await act(async () => remove.click()); expect(onCancel).not.toHaveBeenCalled();
++      await openMore(1);
++      expect(item("edit").disabled).toBe(true); expect(item("side-chat").disabled).toBe(true);
++      expect(item("toggle-queue").textContent).toBe("开启排队");
++    } finally { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals(); }
++  });
++
+   it("capable room chips offer the live head steer, one message at a time", () => {
+     const markup = renderToStaticMarkup(
+       createElement(QueuedComposerMessages, {
+--- before/third_party/openmausbot-ui/src/components/ChatView.tsx
++++ after/third_party/openmausbot-ui/src/components/ChatView.tsx
+@@ -99,6 +99,7 @@
+ import { ModelPicker } from "./ModelPicker";
+ import { ChatHeaderMenu, ChatMoreMenu } from "./ChatMoreMenu"; import { TeamOwnHelperHeader, TeamPrivateFirstLine, TeamPrivateHeader, TeamSharedHeader } from "./TeamPrivateChatsLine";
+ import { useChatFindRequests } from "@/lib/chat-find";
++import { ownsChatKeyboard } from "@/lib/chat-keyboard-scope";
+ import { CitationSelectionToolbar, SentCitations } from "./CitationUI";
+ import { SpeakButton } from "./SpeakButton";
+ import { CallOverlay } from "./CallView";
+@@ -833,7 +834,7 @@
+ 
+ const CHATHEAD_PILL = `flex min-w-0 items-center gap-2 rounded-full py-0.5 pl-1.5 text-ink ${ELEVATED_FLOAT}`;
+ 
+-export function ChatView({ bot: profile }: { bot: Bot }) {
++export function ChatView({ bot: profile, embedded = false }: { bot: Bot; embedded?: boolean }) {
+   const bot = useMemo(() => currentTaskBot(profile), [profile]);
+   const { state, dispatch } = useStore();
+   const showThreads = useShowThreads();
+@@ -861,6 +862,7 @@
+   useChatFindRequests(bot.threadId, findOpen, setFindOpen);
+   useEffect(() => {
+     const onFind = (event: KeyboardEvent) => {
++      if (!ownsChatKeyboard(bot.threadId, event.target, embedded)) return;
+       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+         event.preventDefault();
+         setFindOpen(true);
+@@ -868,7 +870,7 @@
+     };
+     window.addEventListener("keydown", onFind);
+     return () => window.removeEventListener("keydown", onFind);
+-  }, []);
++  }, [bot.threadId, embedded]);
+ 
+   const { messages: allMessages, activeLeafId } = bot;
+   const messages = useMemo(() => visibleMessages({ messages: allMessages, activeLeafId }), [allMessages, activeLeafId]);
+@@ -1029,12 +1031,12 @@
+   return (
+     <ThreadLinkContext value={threadLink}>
+     <EmployeeConversationWorkspace key={profile.id} bot={profile}>
+-    <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-app">
++    <main data-chat-thread={bot.threadId} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-app">
+       <CallOverlay bot={bot} />
+       <GlassScrollFrame className="flex flex-1 flex-col [--glass-tint:var(--color-app)]">
+       {/* z-[25]: above the room set-up card (z-20), below the CallOverlay (z-30). */}
+       <GlassBar edge="top" fade={!remoteClient} className="z-[25]">
+-      <div
++      {!embedded && <div
+         {...headerDragProps}
+         className={cn(
+           // A container query never matches the container itself, so the row that wraps is the child below.
+@@ -1142,9 +1144,8 @@
+           {phoneMenu ? <ChatMoreMenu bot={bot} phoneHeader /> : (advanced || remoteClient) && <ChatHeaderMenu key={`menu:${bot.threadId}`} bot={bot} />}
+         </div>
+         </div>
+-      </div>
+-
+-      {(advanced || remoteClient) && <BotActivityPicker bot={bot} />}{privateChat && team && <TeamPrivateFirstLine key={team.id} team={team} />}
++      </div>}
++      {!embedded && (advanced || remoteClient) && <BotActivityPicker bot={bot} />}{privateChat && team && <TeamPrivateFirstLine key={team.id} team={team} />}
+       {routineExecution && <div className="mx-5 mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[12px] text-ink-secondary">
+         <span className="min-w-0 flex-1 truncate">{t("routines.executionDetails", { name: routineExecution.routineName })}</span>
+         {canOpenResults && resultsThreadId && <button type="button" onClick={() => openThread(dispatch, { botId: bot.id, threadId: resultsThreadId }, state, showThreads)} className="rounded px-2 py-1 text-accent hover:bg-raised">{t("routines.results.back")}</button>}
+@@ -1284,7 +1285,8 @@
+       )}
+       <LiveCallBar bot={bot} />
+       {canWrite === false ? (
+-        <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
++        embedded ? <p className="p-4 text-[13px] text-ink-secondary">此会话为只读，可前往完整会话查看详情。</p>
++          : <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
+       ) : (
+       <Composer
+         key={bot.threadId}
+--- before/third_party/openmausbot-ui/src/components/GroupView.tsx
++++ after/third_party/openmausbot-ui/src/components/GroupView.tsx
+@@ -102,6 +102,7 @@
+ import { RoomBulletin } from "./RoomBulletin";
+ import { RoomHeader } from "./RoomHeader";
+ import { useChatFindRequests } from "@/lib/chat-find";
++import { ownsChatKeyboard } from "@/lib/chat-keyboard-scope";
+ import { simpleRoomHeader } from "@/lib/room-panel";
+ 
+ export function RoomToolChip({ message, roomId, threadId, live = false }: { message: Message; roomId?: string; threadId?: string; live?: boolean }) {
+@@ -896,7 +897,7 @@
+     </section>
+   );
+ }
+-export function GroupView({ group }: { group: Group }) {
++export function GroupView({ group, embedded = false }: { group: Group; embedded?: boolean }) {
+   const dockedChanges = latestTurnChangeMessage(group.messages, roomThreadWorking(group, group.threadId));
+   const { state, dispatch } = useStore();
+   const remoteClient = window.ogb?.remoteClient?.active === true;
+@@ -916,6 +917,7 @@
+   useChatFindRequests(group.threadId, findOpen, setFindOpen);
+   useEffect(() => {
+     const onFind = (event: KeyboardEvent) => {
++      if (!ownsChatKeyboard(group.threadId, event.target, embedded)) return;
+       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+         event.preventDefault();
+         setFindOpen(true);
+@@ -923,7 +925,7 @@
+     };
+     window.addEventListener("keydown", onFind);
+     return () => window.removeEventListener("keydown", onFind);
+-  }, []);
++  }, [group.threadId, embedded]);
+ 
+   const members = useMemo(
+     () => group.memberIds.map((id) => state.bots.find((b) => b.id === id)).filter((b): b is Bot => Boolean(b)),
+@@ -1021,7 +1023,7 @@
+   useEffect(() => setMembersOpen(false), [group.id]);
+ 
+   return (
+-    <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-app">
++    <main data-chat-thread={group.threadId} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-app">
+       <GroupCallOverlay group={group} members={members} />
+       {membersOpen && !remoteClient && !group.dm && (
+         <ManageMembersPanel group={group} onClose={closeMembers} triggerRef={membersTriggerRef} />
+@@ -1029,7 +1031,7 @@
+       <GlassScrollFrame className="flex flex-1 flex-col [--glass-tint:var(--color-app)]">
+       {/* z-[25]: above the room set-up card (z-20), below the GroupCallOverlay (z-30). */}
+       <GlassBar edge="top" fade={!advancedMode && !remoteClient} className="z-[25]">
+-      <RoomHeader
++      {!embedded && <RoomHeader
+         group={group}
+         members={members}
+         simple={simpleHeader}
+@@ -1040,7 +1042,7 @@
+         onToggleFolder={() => setFolderOpen((open) => !open)}
+         onOpenMembers={() => setMembersOpen(true)}
+         membersTriggerRef={membersTriggerRef}
+-      />
++      />}
+ 
+       <ProjectTeamControls groupID={group.id} />
+ 
+--- before/third_party/openmausbot-ui/src/hooks/use-transcript-viewport.ts
++++ after/third_party/openmausbot-ui/src/hooks/use-transcript-viewport.ts
+@@ -12,6 +12,7 @@
+ } from "react";
+ import { BOTTOM_FOLLOW_THRESHOLD, shouldResumeBottomFollow, useBottomFollowResize } from "@/lib/bottom-follow";
+ import { useFocusMessage } from "@/lib/focus-message";
++import { ownsChatKeyboard } from "@/lib/chat-keyboard-scope";
+ import {
+   TRANSCRIPT_WINDOW_SIZE,
+   expandWindowStart,
+@@ -118,7 +119,7 @@
+   // Effects from a render still see its old DOM. A matching nonce proves the requested window committed first.
+   const focusReady = transcriptShown && focus?.threadId === threadId && transcriptWindow.key === transcriptKey
+     && transcriptWindow.focusNonce === focus.nonce && windowedMessages.some(message => message.id === focus.messageId);
+-  useFocusMessage(threadId, focusReady);
++  useFocusMessage(threadId, focusReady, scrollRef);
+ 
+   // `follow` is omitted on purpose: re-arming only arms future content and never scrolls.
+   useEffect(() => {
+@@ -207,6 +208,7 @@
+ 
+   useEffect(() => {
+     const onKey = (e: KeyboardEvent) => {
++      if (!ownsChatKeyboard(threadId, e.target, Boolean(scrollRef.current?.closest("[data-side-chat]")))) return;
+       const typing = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement;
+       const ownKeys = typeof (e.target as Element | null)?.closest === "function" &&
+         Boolean((e.target as Element).closest(WIDGETS_WITH_OWN_ARROW_KEYS));
+@@ -217,7 +219,7 @@
+     };
+     window.addEventListener("keydown", onKey);
+     return () => window.removeEventListener("keydown", onKey);
+-  }, [setBottomFollow]);
++  }, [setBottomFollow, threadId]);
+ 
+   const canScroll = () => {
+     const el = scrollRef.current;
+--- before/third_party/openmausbot-ui/src/lib/focus-message.ts
++++ after/third_party/openmausbot-ui/src/lib/focus-message.ts
+@@ -1,5 +1,5 @@
+ // Transcript wrappers have no box and may contain auxiliary rows; use the shared message anchor.
+-import { useEffect } from "react";
++import { useEffect, type RefObject } from "react";
+ import { api, MESSAGE_PAGE_SIZE, useStore, type Action, type AppState, type Message } from "@/state/store";
+ import type { SearchHit } from "@/lib/search-hit";
+ import { t } from "@/lib/i18n";
+@@ -111,7 +111,7 @@
+   return null;
+ }
+ 
+-export function useFocusMessage(threadId: string, ready: boolean) {
++export function useFocusMessage(threadId: string, ready: boolean, container?: RefObject<HTMLElement | null>) {
+   const { state, dispatch } = useStore();
+   const focus = state.focusMessage;
+   useEffect(() => {
+@@ -125,7 +125,7 @@
+     let highlight: Highlight | null = null;
+     const attempt = () => {
+       if (cancelled) return;
+-      const wrapper = document.querySelector<HTMLElement>(`[data-mid="${CSS.escape(focus.messageId)}"]`);
++      const wrapper = (container?.current ?? document).querySelector<HTMLElement>(`[data-mid="${CSS.escape(focus.messageId)}"]`);
+       const row = wrapper ? messageContentElement(wrapper) : null;
+       target = focus.matchText ? row?.querySelector<HTMLElement>("[data-chat-bubble]") ?? row : row;
+       const bounds = target?.getBoundingClientRect();
+--- before/apps/desktop-client/renderer/DravionExtension.tsx
++++ after/apps/desktop-client/renderer/DravionExtension.tsx
+@@ -5,6 +5,7 @@
+ import { useStore } from "@/state/store";
+ import { BrowserPage } from "./browser";
+ import { RightPanel, RightPanelPage } from "./right-panel";
++import { SideChat } from "./SideChat";
+ import { chatPanelSelection } from "@/lib/chat-panel-selection";
+ import { useChiefStepOpen } from "@/lib/default-bot";
+ import { closeRightPanel, openRightPanel, useRightPanel, type RightPanelTab } from "./right-panel-state";
+@@ -35,6 +36,7 @@
+ export type { ComposerTranslationHandle } from "./translation";
+ export { MuseActivityRail } from "./MuseActivityRail";
+ export { DravionSidebarFooter } from "./DravionSidebarFooter";
++export { moveQueuedToSideChat, readQueueEnabled, setQueueEnabled, useQueueEnabled, usePendingQueueTransfers, dismissQueueTransfer } from "./queue-actions";
+ 
+ export function openDravion(page: WorkspacePageID | "assistant" | "browser" = "employees") {
+   window.dispatchEvent(new CustomEvent("dravion:open", { detail: page }));
+@@ -60,6 +62,12 @@
+     return () => window.removeEventListener("dravion:new-project", open);
+   }, []);
+   const panel = useRightPanel();
++  useEffect(() => {
++    if (!state.sideChat) return;
++    dispatch({ type: "toggleInspector", open: false });
++    dispatch({ type: "toggleSettings", open: false });
++    openRightPanel("side-chat");
++  }, [state.sideChat]);
+   const [browserMounted, setBrowserMounted] = useState(false);
+   useEffect(() => { if (panel.tab === "browser") setBrowserMounted(true); }, [panel.tab]);
+   const [browserScope, setBrowserScope] = useState<string>();
+@@ -71,11 +79,12 @@
+   const selectedThread = state.bots.find(bot => bot.id === state.selectedId)?.threadId ?? state.groups.find(group => group.id === state.selectedId)?.threadId;
+   const selectedEntity = state.bots.find(bot => bot.id === state.selectedId) ?? state.groups.find(group => group.id === state.selectedId);
+   const chiefStep = useChiefStepOpen();
+-  const { inspectorVisible } = chatPanelSelection(state, chiefStep, window.ogb?.remoteClient?.active === true);
+-  useEffect(() => {
+-    // Inspector owns the right edge and its exit while open; both panels keep their original state owners.
+-    if (inspectorVisible && panel.open) closeRightPanel();
+-  }, [inspectorVisible, panel.open]);
++  const { bot: panelBot, inspectorVisible } = chatPanelSelection(state, chiefStep, window.ogb?.remoteClient?.active === true);
++  const rightPanelSuppressed = inspectorVisible || Boolean(panelBot && state.settingsOpen);
++  useEffect(() => {
++    // The existing detail panel owns the right edge and its close button while open.
++    if (rightPanelSuppressed && panel.open) closeRightPanel();
++  }, [rightPanelSuppressed, panel.open]);
+   const changeMessage = change?.threadID === selectedEntity?.threadId ? selectedEntity?.messages.find(message => message.id === change?.messageID) : undefined;
+   const selectedChanges = turnChangesOf(changeMessage?.fileChanges);
+   const recentArtifacts = artifactsOf(selectedEntity);
+@@ -236,9 +245,10 @@
+     {newProject && <NewProjectDialog close={() => setNewProject(false)} />}
+     {(error || operationError) && <div className="dv-connection-error" role="alert">{error || operationError}</div>}
+     {snapshot?.fixture && <div className="dv-fixture-label" title="独立临时数据目录，没有调用真实模型">隔离预览</div>}
+-    <RightPanel suppressed={inspectorVisible} available={(["files", "browser", "network", "conversation", ...(window.ogb?.platform === "darwin" ? ["terminal"] : []),
++    <RightPanel suppressed={rightPanelSuppressed} available={([...(state.sideChat ? ["side-chat"] : []), "files", "browser", "network", "conversation", ...(window.ogb?.platform === "darwin" ? ["terminal"] : []),
+       ...(trajectoryRunID ? ["trajectory"] : []), ...(document ? ["document"] : []), ...(selectedChanges ? ["changes"] : [])] as RightPanelTab[])}>
+     <RightPanelPage tab="browser" keepMounted>{browserMounted && <BrowserPage scope={browserScope ?? scopeForThread(selectedThread ?? "")} active={panel.open && panel.tab === "browser"} />}</RightPanelPage>
++    <RightPanelPage tab="side-chat"><SideChat /></RightPanelPage>
+     <RightPanelPage tab="network"><NetworkPanel active={panel.open && panel.tab === "network"} /></RightPanelPage>
+     <RightPanelPage tab="document">{document && <aside className="dv-document" aria-label="参考文档" data-native-view-overlay><header><BookOpen size={17} /><h2>{label(document.title)}</h2><button type="button" className={button} onClick={closeRightPanel} aria-label="关闭参考文档"><PanelRightClose size={18} /></button></header>
+       <div className="dv-document-body"><ReactMarkdown remarkPlugins={[remarkGfm]}>{label(document.body)}</ReactMarkdown></div></aside>}
+--- before/apps/desktop-client/renderer/right-panel.tsx
++++ after/apps/desktop-client/renderer/right-panel.tsx
+@@ -1,5 +1,5 @@
+ import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+-import { BookOpen, FileDiff, Files, GitBranch, Globe, MessagesSquare, Network, PanelRight, TerminalSquare } from "lucide-react";
++import { BookOpen, FileDiff, Files, GitBranch, Globe, MessagesSquare, MessageSquarePlus, Network, PanelRight, TerminalSquare } from "lucide-react";
+ import { createPortal } from "react-dom";
+ import { PANEL_MAX_WIDTH, PANEL_MIN_WIDTH, useComputerPanelResize } from "@/components/computer-panel-resize";
+ import { closeRightPanel, openRightPanel, selectRightPanel, toggleRightPanel, useRightPanel, type RightPanelTab } from "./right-panel-state";
+@@ -10,6 +10,7 @@
+ const ContentPresent = createContext(false);
+ 
+ const tabs = [
++  ["side-chat", "侧边聊天", MessageSquarePlus],
+   ["files", "工作资料", Files], ["browser", "浏览器", Globe], ["terminal", "终端", TerminalSquare],
+   ["conversation", "会话", MessagesSquare], ["trajectory", "任务轨迹", GitBranch],
+   ["network", "网络", Network],
+--- before/apps/desktop-client/renderer/right-panel-state.ts
++++ after/apps/desktop-client/renderer/right-panel-state.ts
+@@ -1,6 +1,6 @@
+ import { useSyncExternalStore } from "react";
+ 
+-export type RightPanelTab = "files" | "browser" | "network" | "terminal" | "conversation" | "trajectory" | "document" | "changes";
++export type RightPanelTab = "files" | "browser" | "network" | "terminal" | "conversation" | "trajectory" | "document" | "changes" | "side-chat";
+ type PanelState = { open: boolean; tab: RightPanelTab };
+ let state: PanelState = { open: false, tab: "files" };
+ const listeners = new Set<() => void>();
+--- before/apps/desktop-client/renderer/chat-notices.vitest.config.ts
++++ after/apps/desktop-client/renderer/chat-notices.vitest.config.ts
+@@ -9,6 +9,8 @@
+   esbuild: { jsx: "automatic" },
+   test: {
+     include: ["apps/desktop-client/renderer/employee-conversations.test.tsx",
++      "apps/desktop-client/renderer/queue-actions.test.tsx",
++      "third_party/openmausbot-ui/src/lib/chat-keyboard-scope.test.ts",
+       "apps/desktop-client/renderer/message-navigation.test.tsx",
+       "third_party/openmausbot-ui/src/lib/message-position.test.ts",
+       "third_party/openmausbot-ui/src/lib/bottom-follow.test.ts",

@@ -1,0 +1,30 @@
+核验日期：2026-11-28（Asia/Shanghai）
+目标：dist/Dravion-20261128-code/mac-arm64/Dravion.app
+
+结论
+最终 App 的磁盘签名与 Designated Requirement 在沙箱外通过完整核验。此前的 invalid signature (arm64) 能在沙箱内复现，属于核验环境差异；本次未发现需要修复的 App 签名或嵌套签名。整个诊断只读，未修改包、源码或签名，也未执行重签。
+
+直接对照
+相同绝对路径、相同命令 /usr/bin/codesign --verify --deep --strict --verbose=4：沙箱内 exit 1；沙箱外 exit 0。主 Mach-O、Info.plist 和 CodeResources 的 SHA256 在两次命令前后均一致。沙箱外另一次 --verbose=2 核验也返回 0。
+
+沙箱外的最后两行是 valid on disk 和 satisfies its Designated Requirement。日志中的 Electron Framework、app_shim_loader、chrome_crashpad_handler、Dravion Helper 系列、Orca Agents 与其余框架均显示 validated，未出现失败的 nested code 路径。
+
+签名元数据也显示环境差异。沙箱内 codesign --display --verbose=4 输出 Authority=(unavailable)、Info.plist=not bound；沙箱外对同一包显示完整 Apple Development / Apple Worldwide Developer Relations / Apple Root CA 证书链、Info.plist entries=46。两者 CDHash 都是 61bd52a10355cbeb147cbd064a1de7e8d79b25ca，TeamIdentifier 都是 GLW4LC32UW。核验数据支持“沙箱限制导致验证结果失真”；本轮未定位到具体被拒绝的系统服务或系统调用，因此不进一步推断内核层原因。
+
+构建 hook 只读复核
+config/electron-builder.config.cjs 的 afterPack 在签名前应用 helper Info.plist 文案、更新主可执行文件 UUID 并签署自有辅助程序。当前配置没有 afterSign hook。主包两次深度核验通过，未观察到这些 hook 导致签名后的内容变化，无须调整 hook。
+
+下一步
+父任务可使用沙箱外 exit 0 的证据作为该包签名完整性验收结果，并继续隔离启动 smoke test；无需重签。后续同类最终签名 gate 应在可访问系统签名验证环境的进程中执行，并保留沙箱内失败作为环境诊断记录。本轮核验范围为签名完整性和 Designated Requirement；未执行 Gatekeeper 分发评估或公证核验。
+
+可复核证据
+- package-codesign-sandbox-comparison.txt / .result.json：完全相同命令的沙箱失败、命令前后哈希。
+- package-codesign-elevated-comparison.txt / .result.json：完全相同命令的沙箱外成功、命令前后哈希。
+- package-codesign-elevated-deep.txt / .result.json：第一次沙箱外 deep/strict 成功。
+- package-codesign-metadata.txt 和 package-codesign-elevated-metadata.txt：同一包的签名元数据对照。
+- packaged-signature.txt：保留父任务最初的沙箱失败输出。
+
+一致的包身份摘要
+Contents/Info.plist SHA256: 7d601de57f0de2e596842cebfa72ba87c3a62a54efa20d507a79dedeb9e2482a
+Contents/MacOS/Dravion SHA256: 70e5ef78f8019f4bd558053e874fc114c83946a1936ea29ad3630a049729667f
+Contents/_CodeSignature/CodeResources SHA256: 94b43c559cb1f4702724c51634ca381ba8ac0e1d43468af92f14128ebf581865

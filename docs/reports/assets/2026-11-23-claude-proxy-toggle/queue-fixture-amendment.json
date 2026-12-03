@@ -1,0 +1,51 @@
+{
+  "reason": "The original fixture advanced time before a real click; the host 1-second model-window tick could stop the running work first.",
+  "preserved": "Real button click and HTTP interrupt; current call cancels; next queued work stays behind model-hours gate; all original assertions retained.",
+  "original": "apps/desktop-client/scripts/smoke-queue-actions.ts",
+  "originalSHA256": "00ace617242fe9f0004496a8c38f356e1b45b0d1fb257d6b81c858ee7020e63c",
+  "supplementalScript": "packaged-queue-deterministic.ts",
+  "supplementalSHA256": "b0d2f2151b4a67405ad2b3d91f3c844deb1b04755c3a18de0210fec6cce09291",
+  "candidateAndFrozenInputsModified": false,
+  "changes": [
+    {
+      "before": "from \"../host/workspace-runtime\"",
+      "after": "from \"../../../../apps/desktop-client/host/workspace-runtime\""
+    },
+    {
+      "before": "from \"../host/server\"",
+      "after": "from \"../../../../apps/desktop-client/host/server\""
+    },
+    {
+      "before": "from \"../shared/native-snapshot\"",
+      "after": "from \"../../../../apps/desktop-client/shared/native-snapshot\""
+    },
+    {
+      "before": "from \"../../../third_party/openmausbot-ui/src/lib/composer-attachments\"",
+      "after": "from \"../../../../third_party/openmausbot-ui/src/lib/composer-attachments\""
+    },
+    {
+      "before": "resolve(import.meta.dirname, \"../../..\")",
+      "after": "resolve(import.meta.dirname, \"../../../..\")"
+    },
+    {
+      "before": "let hold = true;",
+      "after": "let hold = true;\nlet closeWindowOnManualStop = false;\nlet expectedManualAttempt = \"\";\nlet manualCancelCount = 0;"
+    },
+    {
+      "before": "    releases.delete(id); finish({ state: \"cancelled\", text: \"已停止\", usage: null });",
+      "after": "    if (closeWindowOnManualStop) {\n      assert.ok(requests.includes(\"POST /api/bots/assistant/interrupt\"), \"必须先收到真实停止请求\");\n      assert.equal(id, expectedManualAttempt);\n      manualCancelCount++;\n      fixtureNow = new Date(fixtureNow.getTime() + 60_001);\n      closeWindowOnManualStop = false;\n    }\n    releases.delete(id); finish({ state: \"cancelled\", text: \"已停止\", usage: null });"
+    },
+    {
+      "before": "\n  fixtureNow = new Date(fixtureNow.getTime() + 60_001);",
+      "after": "\n  closeWindowOnManualStop = true;\n  expectedManualAttempt = [...releases.keys()][0]!;\n  const expectedStopWork = calls.find(work => work.currentAttemptId === expectedManualAttempt)!;\n  const callsBeforeManualStop = calls.length;"
+    },
+    {
+      "before": "  await queued(main, blocked.assignmentIDs[0]!).getByRole(\"button\", { name: /停止|Stop/ }).click();",
+      "after": "  const stopResponse = page.waitForResponse(response => response.url().endsWith(\"/api/bots/assistant/interrupt\"));\n  await queued(main, blocked.assignmentIDs[0]!).getByRole(\"button\", { name: /停止|Stop/ }).click();\n  const stopped = await stopResponse;\n  assert.equal(stopped.status(), 200);\n  const stopRequest = stopped.request().postDataJSON();\n  assert.equal(stopRequest.threadId, mainThread);\n  assert.equal(stopRequest.turnId, expectedManualAttempt);\n  assert.equal(stopRequest.queueId, blocked.assignmentIDs[0]);\n  const stopResult = await stopped.json();\n  assert.notEqual(stopResult.outcome, \"already-stopped\");"
+    },
+    {
+      "before": "  assert.ok(!(await main.innerText()).includes(\"正在停止\"));",
+      "after": "  assert.ok(!(await main.innerText()).includes(\"正在停止\"));\n  assert.equal(closeWindowOnManualStop, false, \"停止进程已在关闭时段下完成\");\n  assert.equal(manualCancelCount, 1);\n  assert.equal(requests.filter(request => request === \"POST /api/bots/assistant/interrupt\").length, 1);\n  assert.equal(calls.length, callsBeforeManualStop);\n  assert.equal(runtime.host.engine.work(expectedStopWork.assignmentID).result.execution, \"cancelled\");\n  assert.equal(runtime.host.engine.work(blocked.assignmentIDs[0]!).state, \"queued\");\n  assert.equal(runtime.host.engine.work(blocked.assignmentIDs[0]!).callState, \"idle\");\n  await writeFile(join(output, \"manual-stop-proof.json\"), JSON.stringify({ stopRequest, stopResult, status: stopped.status(), manualCancelCount, callsBeforeManualStop, callsAfterManualStop: calls.length, nextWorkState: \"queued\", nextCallState: \"idle\", currentExecution: \"cancelled\" }, null, 2));"
+    }
+  ]
+}

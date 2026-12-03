@@ -1,0 +1,217 @@
+import { defineFixture } from '../../../component-fixtures/component-fixture'
+import { getDefaultSettings } from '../../../../../shared/tavro-profiles/constants'
+import { useAppStore } from '@/store'
+import type { AppState } from '@/store/types'
+import type { UsageRange } from '../usage-overview-types'
+import { openT3UsageModal, T3UsageModalHost, type T3UsageModalTab } from './T3UsageModal'
+
+const NOW = Date.UTC(2026, 11, 3, 4, 32)
+const HOUR = 3_600_000
+const CODEX_COSTS = [
+  18, 22, 14, 180, 32, 85, 28, 44, 120, 62, 195, 290, 145, 340, 220, 185, 68, 1240, 1780, 910, 1420
+]
+const CLAUDE_COSTS = [
+  6, 10, 8, 14, 18, 12, 9, 25, 34, 48, 82, 56, 38, 94, 44, 28, 18, 22, 16, 12, 10
+]
+
+function periods(range: UsageRange, values: number[]) {
+  const count = range === '24h' ? 24 : range === 'all' ? 90 : Number.parseInt(range, 10)
+  return Array.from({ length: count }, (_, index) => {
+    const at = new Date(
+      NOW - (count - index - (range === '24h' ? 0 : 1)) * (range === '24h' ? HOUR : 24 * HOUR)
+    )
+    const cost = values.at(index - count) ?? 0
+    return { day: at.toISOString().slice(0, 10), hour: at.toISOString(), cost }
+  })
+}
+
+function details(cost: number) {
+  return {
+    categoryCostUsd: {
+      input: cost * 0.35,
+      cacheRead: cost * 0.42,
+      cacheWrite: cost * 0.04,
+      output: cost * 0.19
+    },
+    cacheSavingsUsd: cost * 4.2
+  }
+}
+
+function usageState(range: UsageRange): Partial<AppState> {
+  const codexPeriods = periods(range, CODEX_COSTS)
+  const claudePeriods = periods(range, CLAUDE_COSTS)
+  const codexAmounts = (cost: number) => ({
+    inputTokens: Math.round(cost * 600000),
+    cachedInputTokens: Math.round(cost * 550000),
+    outputTokens: Math.round(cost * 4000),
+    reasoningOutputTokens: Math.round(cost * 1000),
+    totalTokens: Math.round(cost * 604000),
+    estimatedCostUsd: cost,
+    hasUnpricedUsage: false
+  })
+  const claudeAmounts = (cost: number) => ({
+    inputTokens: Math.round(cost * 20000),
+    cacheReadTokens: Math.round(cost * 150000),
+    cacheWriteTokens: Math.round(cost * 5000),
+    outputTokens: Math.round(cost * 2000),
+    estimatedCostUsd: cost,
+    hasUnpricedUsage: false
+  })
+  const codexCost = codexPeriods.reduce((sum, point) => sum + point.cost, 0)
+  const claudeCost = claudePeriods.reduce((sum, point) => sum + point.cost, 0)
+  const codexDaily = codexPeriods.map((point) => ({ day: point.day, ...codexAmounts(point.cost) }))
+  const claudeDaily = claudePeriods.map((point) => ({
+    day: point.day,
+    ...claudeAmounts(point.cost)
+  }))
+  const codexHourly =
+    range === '24h'
+      ? codexPeriods.map((point) => ({ hour: point.hour, ...codexAmounts(point.cost) }))
+      : []
+  const claudeHourly =
+    range === '24h'
+      ? claudePeriods.map((point) => ({ hour: point.hour, ...claudeAmounts(point.cost) }))
+      : []
+  const window =
+    range === '24h'
+      ? {
+          sinceTime: new Date(NOW - 24 * HOUR).toISOString(),
+          untilTime: new Date(NOW).toISOString()
+        }
+      : undefined
+  const common = { scope: 'all' as const, range, topProject: 'Synthetic fixture' }
+  const scan = {
+    enabled: true,
+    isScanning: false,
+    lastScanStartedAt: NOW,
+    lastScanCompletedAt: NOW,
+    lastScanError: null
+  }
+  return {
+    claudeUsageScope: 'all',
+    codexUsageScope: 'all',
+    openCodeUsageScope: 'all',
+    museUsageScope: 'all',
+    claudeUsageRange: range,
+    codexUsageRange: range,
+    openCodeUsageRange: range,
+    museUsageRange: range,
+    claudeUsageWindow: window,
+    codexUsageWindow: window,
+    openCodeUsageWindow: window,
+    museUsageWindow: window,
+    claudeUsageFailure: null,
+    codexUsageFailure: null,
+    openCodeUsageFailure: null,
+    museUsageFailure: null,
+    claudeUsageScanState: { ...scan, hasAnyClaudeData: true },
+    codexUsageScanState: { ...scan, hasAnyCodexData: true },
+    openCodeUsageScanState: { ...scan, enabled: false, hasAnyOpenCodeData: false },
+    museUsageScanState: { ...scan, enabled: false, hasAnyMuseData: false },
+    claudeUsageSummary: {
+      ...common,
+      ...claudeAmounts(claudeCost),
+      costDetails: details(claudeCost),
+      sessions: 97,
+      turns: 820,
+      zeroCacheReadTurns: 0,
+      cacheReuseRate: 0.86,
+      hasUnpricedModels: false,
+      topModel: 'claude-sonnet-4-6',
+      hasAnyClaudeData: true
+    },
+    codexUsageSummary: {
+      ...common,
+      ...codexAmounts(codexCost),
+      costDetails: details(codexCost),
+      sessions: 736,
+      events: 4120,
+      hasUnpricedModels: false,
+      topModel: 'gpt-6-astra',
+      hasAnyCodexData: true
+    },
+    openCodeUsageSummary: null,
+    museUsageSummary: null,
+    claudeUsageDaily: claudeDaily,
+    codexUsageDaily: codexDaily,
+    openCodeUsageDaily: [],
+    museUsageDaily: [],
+    claudeUsageHourly: claudeHourly,
+    codexUsageHourly: codexHourly,
+    openCodeUsageHourly: [],
+    museUsageHourly: [],
+    claudeUsageModelBreakdown: [
+      {
+        key: 'claude-sonnet-4-6',
+        label: 'claude-sonnet-4-6',
+        sessions: 97,
+        turns: 820,
+        ...claudeAmounts(claudeCost),
+        costDetails: details(claudeCost),
+        daily: claudeDaily,
+        hourly: claudeHourly
+      }
+    ],
+    codexUsageModelBreakdown: ['gpt-6-astra', 'gpt-5.4'].map((model, modelIndex) => {
+      const modelPoints = codexPeriods.map((point, index) => ({
+        ...point,
+        cost: point.cost * (index % 2 === modelIndex ? 0.8 : 0.2)
+      }))
+      const cost = modelPoints.reduce((sum, point) => sum + point.cost, 0)
+      return {
+        key: model,
+        label: model,
+        sessions: 368,
+        events: 2060,
+        ...codexAmounts(cost),
+        costDetails: details(cost),
+        hasInferredPricing: false,
+        daily: modelPoints.map((point) => ({ day: point.day, ...codexAmounts(point.cost) })),
+        hourly:
+          range === '24h'
+            ? modelPoints.map((point) => ({ hour: point.hour, ...codexAmounts(point.cost) }))
+            : []
+      }
+    }),
+    openCodeUsageModelBreakdown: [],
+    museUsageModelBreakdown: []
+  }
+}
+
+function fixture(tab: T3UsageModalTab, range: UsageRange = '90d') {
+  const observe = () => () => {}
+  const setRange = async (next: UsageRange) => {
+    useAppStore.setState(usageState(next))
+  }
+  return defineFixture({
+    width: 1616,
+    render: () => <T3UsageModalHost />,
+    interact: () => openT3UsageModal(tab),
+    store: {
+      settings: { ...getDefaultSettings('/fixture'), uiLanguage: 'zh' },
+      ...usageState(range),
+      observeClaudeUsage: observe,
+      observeCodexUsage: observe,
+      observeOpenCodeUsage: observe,
+      observeMuseUsage: observe,
+      setClaudeUsageRange: setRange,
+      setCodexUsageRange: setRange,
+      setOpenCodeUsageRange: setRange,
+      setMuseUsageRange: setRange,
+      setClaudeUsageScope: async () => {},
+      setCodexUsageScope: async () => {},
+      setOpenCodeUsageScope: async () => {},
+      setMuseUsageScope: async () => {},
+      refreshClaudeUsage: async () => {},
+      refreshCodexUsage: async () => {},
+      refreshOpenCodeUsage: async () => {},
+      refreshMuseUsage: async () => {},
+      refreshRateLimits: async () => {}
+    }
+  })
+}
+
+export const costOverview = fixture('cost')
+export const tokensOverview = fixture('tokens')
+export const hourlyOverview = fixture('cost', '24h')
+export const limitsOverview = fixture('limits')

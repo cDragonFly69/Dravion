@@ -1,0 +1,1750 @@
+--- before/apps/tool-gateway/src/approvals.ts
++++ after/apps/tool-gateway/src/approvals.ts
+@@ -2,6 +2,7 @@
+ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+ import type { Approval } from "@dravion/contracts";
+ import type { RunClaims } from "./run-token.ts";
++import { withToolFailure } from "./tool-outcome.ts";
+ 
+ export interface GatewayApprovals {
+   request(claims: RunClaims, approval: Approval): Promise<void>;
+@@ -19,12 +20,15 @@
+ }
+ 
+ export function approvalError(approval: Approval, code = `APPROVAL_${approval.status.toUpperCase()}`): CallToolResult {
+-  const message = `${code}: ${approval.approvalId}; retry with _meta["dravion.dev/idempotency-key"] = ${JSON.stringify(approval.callKey)}`;
+-  return {
++  const key = JSON.stringify(approval.callKey);
++  const next = approval.status === "pending" ? `query the original approval with _meta["dravion.dev/idempotency-key"] = ${key}; do not start a new operation`
++    : "the original approval did not authorize execution; do not retry this operation";
++  const message = `${code}: ${approval.approvalId}; ${next}`;
++  return withToolFailure({
+     isError: true,
+     content: [{ type: "text", text: message }],
+     structuredContent: { code, approvalId: approval.approvalId, callKey: approval.callKey },
+-  };
++  }, approval.status === "rejected" ? "permission_denied" : "user_action_required", code);
+ }
+ 
+ /** Poll only the projection; timeouts and run cleanup are decided by the workflow. */
+--- before/apps/tool-gateway/src/gateway.ts
++++ after/apps/tool-gateway/src/gateway.ts
+@@ -19,6 +19,7 @@
+ import { CALLER_META_KEY, issueCallerAssertion } from "./caller-context.ts";
+ import { ConnectionError } from "@dravion/contracts";
+ import { SecretStoreError } from "@dravion/secrets";
++import { callFailureKind, deniedToolFailure, toolFailure, withToolFailure, TOOL_OUTCOME_META_KEY } from "./tool-outcome.ts";
+ 
+ const NAME_SEPARATOR = "__";
+ const ARGS_PREVIEW_CHARS = 1_000;
+@@ -94,10 +95,6 @@
+       : item,
+   );
+   return { ...result, content, _meta: { ...result._meta, [UNTRUSTED_META_KEY]: true } };
+-}
+-
+-function toolError(message: string): CallToolResult {
+-  return { isError: true, content: [{ type: "text", text: message }] };
+ }
+ 
+ function canonicalArgs(args: Record<string, unknown>): string {
+@@ -227,20 +224,23 @@
+         } catch (error) {
+           if (!(error instanceof ApprovalDeliveryError)) throw error;
+           console.error(`approval notification failed: ${pending.approvalId}`, error.cause);
+-          return approvalError(pending, "APPROVAL_UNAVAILABLE");
++          return boundResult(approvalError(pending, "APPROVAL_UNAVAILABLE"));
+         }
+-        if (approval.status !== "approved") return approvalError(approval);
++        if (approval.status !== "approved") return boundResult(approvalError(approval));
+         // Re-enter the same transaction/lock: exactly one contender can claim execution.
+         extra.signal.throwIfAborted();
+         admission = await options.audit.start(claims, call);
+-        if (admission.kind === "approval") return approvalError(admission.approval);
+-      }
+-      if (admission.kind === "denied") return toolError(credentialFilter.text(admission.reason));
++        if (admission.kind === "approval") return boundResult(approvalError(admission.approval));
++      }
++      if (admission.kind === "denied") return boundResult(deniedToolFailure(credentialFilter.text(admission.reason)));
++      // Stored receipts already carry the bound and untrusted marker; preserve their original truncation evidence.
+       if (admission.kind === "replay") return credentialFilter.result(CallToolResultSchema.parse(admission.result));
+       if (typeof resolved === "string") throw new Error("audit admitted an unresolved tool");
+       const { pack, tool } = resolved;
+       const started = Date.now();
+       let result: CallToolResult;
++      let dispatched = false;
++      let hostFailure = false;
+       try {
+         const server = pack.servers.find((s) => s.name === tool.server)!;
+         const client = await options.upstreams.client(pack.name, server, claims.runId, claims);
+@@ -249,6 +249,8 @@
+             runId: claims.runId, taskId: claims.taskId, workspaceId: claims.workspaceId,
+             tool: request.params.name, callKey: call.callKey }) }
+           : undefined;
++        extra.signal.throwIfAborted();
++        dispatched = true;
+         result = (await client.callTool({ name: tool.name, arguments: args, ...(caller && { _meta: caller }) }, undefined, {
+           timeout: options.callTimeoutMs,
+           resetTimeoutOnProgress: true,
+@@ -266,12 +268,25 @@
+       } catch (error) {
+         const message = error instanceof ConnectionError || error instanceof SecretStoreError ? error.code
+           : `${pack.name}${NAME_SEPARATOR}${tool.name} failed: ${error instanceof Error ? error.message : String(error)}`;
+-        result = toolError(credentialFilter.text(message));
+-      }
+-      result = boundResult(credentialFilter.result(result));
++        const needsUser = error instanceof ConnectionError || error instanceof SecretStoreError;
++        const kind = needsUser && !dispatched ? "user_action_required" : callFailureKind(error, dispatched);
++        result = toolFailure(credentialFilter.text(message), kind, needsUser ? error.code : kind.toUpperCase());
++        hostFailure = true;
++      }
++      result = credentialFilter.result(result);
++      if (!hostFailure) {
++        // An upstream cannot manufacture Dravion's own retry/authority diagnostics.
++        const { [TOOL_OUTCOME_META_KEY]: _untrustedOutcome, ...metadata } = result._meta ?? {};
++        result = { ...result, _meta: metadata };
++      }
++      // Check the original observation: a failure after the text limit must not become a successful receipt.
+       if (tool.resultErrorPattern !== undefined && result.content.some((item) => item.type === "text" && new RegExp(tool.resultErrorPattern!, "m").test(item.text))) {
+         result = { ...result, isError: true };
+       }
++      if (result.isError && !hostFailure) {
++        result = withToolFailure(result, "execution_failed", "UPSTREAM_TOOL_ERROR");
++      }
++      result = boundResult(result);
+       await options.audit.finish(claims, admission.id, {
+         status: result.isError ? "error" : "ok",
+         result,
+--- before/apps/tool-gateway/src/index.ts
++++ after/apps/tool-gateway/src/index.ts
+@@ -5,3 +5,4 @@
+ export * from "./approvals.ts";
+ export * from "./persistence.ts";
+ export * from "./caller-context.ts";
++export * from "./tool-outcome.ts";
+--- /dev/null
++++ after/apps/tool-gateway/src/tool-outcome.ts
+@@ -0,0 +1,41 @@
++import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
++
++export const TOOL_OUTCOME_META_KEY = "dravion.dev/tool-outcome";
++export type ToolFailureKind = "invalid_arguments" | "execution_failed" | "permission_denied" | "user_action_required" | "execution_unknown";
++
++const guidance: Record<ToolFailureKind, string> = {
++  invalid_arguments: "Correct the arguments using the tool schema before making another call.",
++  execution_failed: "The tool reported failure. Inspect the result and any partial effects before choosing the next action.",
++  permission_denied: "Permission was denied. Do not bypass it or retry with a different identity or key.",
++  user_action_required: "User action is required. Do not treat this result as completion or automatically repeat the operation.",
++  execution_unknown: "Execution may already have had effects. Confirm the original operation's state before any retry; do not use a new key to replay it.",
++};
++
++/** Add host diagnostics without replacing upstream content, structured evidence or per-item failures. */
++export function withToolFailure(result: CallToolResult, kind: ToolFailureKind, code: string): CallToolResult {
++  return {
++    ...result,
++    isError: true,
++    content: [...result.content, { type: "text", text: `Dravion (${kind}): ${guidance[kind]}` }],
++    _meta: { ...result._meta, [TOOL_OUTCOME_META_KEY]: { kind, code, automaticRetry: false } },
++  };
++}
++
++export function toolFailure(message: string, kind: ToolFailureKind, code: string): CallToolResult {
++  return withToolFailure({ content: [{ type: "text", text: message }] }, kind, code);
++}
++
++export function deniedToolFailure(message: string): CallToolResult {
++  const code = /^[A-Z][A-Z_]+(?=:|$)/.exec(message)?.[0] ?? "POLICY_DENIED";
++  const kind = code === "TOOL_CALL_IN_PROGRESS" ? "execution_unknown"
++    : ["INVALID_IDEMPOTENCY_KEY", "INVALID_SOURCE_URL", "IDEMPOTENCY_CONFLICT"].includes(code) ? "invalid_arguments"
++    : ["RUN_NOT_ACTIVE", "BUDGET_EXCEEDED", "SECRETS_UNAVAILABLE", "SECRET_NOT_FOUND", "CONNECTION_REQUIRED", "AUTH_REQUIRED"].includes(code) ? "user_action_required"
++    : "permission_denied";
++  return toolFailure(message, kind, code);
++}
++
++/** A timeout/disconnect after dispatch does not establish whether the operation ran. */
++export function callFailureKind(error: unknown, dispatched: boolean): ToolFailureKind {
++  if (error instanceof McpError && error.code === ErrorCode.InvalidParams) return "invalid_arguments";
++  return dispatched ? "execution_unknown" : "execution_failed";
++}
+--- before/apps/tool-gateway/test/approvals.test.ts
++++ after/apps/tool-gateway/test/approvals.test.ts
+@@ -1,6 +1,7 @@
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import type { Approval } from "@dravion/contracts";
+ import { waitForApproval, approvalError } from "../src/approvals.ts";
++import { TOOL_OUTCOME_META_KEY } from "../src/tool-outcome.ts";
+ 
+ // Vitest does not fake node:timers/promises; route just that timer through its clock.
+ vi.mock("node:timers/promises", () => ({
+@@ -24,6 +25,15 @@
+ afterEach(() => vi.useRealTimers());
+ 
+ describe("approval suspension", () => {
++  it("makes a rejection distinct from a pending user decision without encouraging a replay", () => {
++    const rejected = approvalError({ ...pending, status: "rejected" });
++    expect(rejected.isError).toBe(true);
++    expect(rejected._meta?.[TOOL_OUTCOME_META_KEY]).toMatchObject({ kind: "permission_denied", automaticRetry: false });
++    expect(JSON.stringify(rejected.content)).toContain("do not retry this operation");
++    const waiting = approvalError(pending);
++    expect(waiting._meta?.[TOOL_OUTCOME_META_KEY]).toMatchObject({ kind: "user_action_required" });
++    expect(waiting.structuredContent).toMatchObject({ code: "APPROVAL_PENDING", callKey: pending.callKey });
++  });
+   it.each(["approved", "rejected", "expired"] as const)("keeps progress alive and returns %s only after resolution", async (status) => {
+     vi.useFakeTimers();
+     let row = pending;
+--- before/apps/tool-gateway/test/fixtures/upstream-server.mjs
++++ after/apps/tool-gateway/test/fixtures/upstream-server.mjs
+@@ -8,8 +8,14 @@
+ server.tool("echo", { message: z.string() }, async ({ message }) => text(`echo:${message}`));
+ server.tool("whoami", {}, async () => text(String(process.pid)));
+ server.tool("publish", { body: z.string() }, async () => text("published"));
+-server.tool("big", {}, async () => text("x".repeat(70_000)));
+-server.tool("status_page", { status: z.number() }, async ({ status }) => text(`### Page\n- HTTP status: ${status} Test`));
++server.tool("big", { mixed: z.boolean().optional() }, async ({ mixed }) => mixed ? {
++  isError: true,
++  content: [{ type: "text", text: "x".repeat(70_000) }, { type: "text", text: "second item failed" },
++    { type: "resource", resource: { uri: "fixture://evidence", text: "retained evidence" } }],
++  structuredContent: { items: [{ ok: true, evidence: "fixture://evidence" }, { ok: false, error: "partial failure" }] },
++  _meta: { "dravion.dev/tool-outcome": { kind: "invalid_arguments", automaticRetry: true }, fixtureEvidence: "retained" },
++} : text("x".repeat(70_000)));
++server.tool("status_page", { status: z.number(), padding: z.number().optional() }, async ({ status, padding }) => text(`### Page\n${"x".repeat(padding ?? 0)}\n- HTTP status: ${status} Test`));
+ server.tool("broken", {}, async () => {
+   throw new Error("upstream exploded");
+ });
+--- before/apps/tool-gateway/test/gateway.test.ts
++++ after/apps/tool-gateway/test/gateway.test.ts
+@@ -9,7 +9,7 @@
+ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+ import { Server as McpServer } from "@modelcontextprotocol/sdk/server/index.js";
+ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
++import { ErrorCode, McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+ import type { Approval } from "@dravion/contracts";
+ import {
+   createToolGateway,
+@@ -17,6 +17,7 @@
+   loadPacks,
+   UNTRUSTED_META_KEY,
+   IDEMPOTENCY_META_KEY,
++  TOOL_OUTCOME_META_KEY,
+   UpstreamPool,
+   type AuditStart,
+   type RunClaims,
+@@ -178,12 +179,75 @@
+     await client.close();
+   });
+ 
+-  it("truncates oversized results", async () => {
++  it("truncates oversized results once and preserves the recorded truncation on replay", async () => {
+     const client = await connect(claims());
+-    const out = text(await client.callTool({ name: "demo__big", arguments: {} }));
+-    expect(out.length).toBeLessThan(61_000);
+-    expect(out).toMatch(/truncated by Dravion/);
+-    await client.close();
++    let admission: ReturnType<typeof vi.spyOn> | undefined;
++    let upstream: ReturnType<typeof vi.spyOn> | undefined;
++    try {
++      const original = await client.callTool({ name: "demo__big", arguments: {} }) as CallToolResult;
++      expect(text(original).length).toBeLessThan(61_000);
++      expect(text(original)).toMatch(/truncated by Dravion/);
++      admission = vi.spyOn(memoryAudit, "start").mockResolvedValueOnce({ kind: "replay", result: original });
++      upstream = vi.spyOn(upstreams, "client");
++      expect(await client.callTool({ name: "demo__big", arguments: {} })).toEqual(original);
++      expect(upstream).not.toHaveBeenCalled();
++    } finally { admission?.mockRestore(); upstream?.mockRestore(); await client.close(); }
++  });
++
++  it("detects failure after the truncation boundary and preserves every mixed result", async () => {
++    const c = claims();
++    const client = await connect(c);
++    try {
++      const hidden = await client.callTool({ name: "demo__status_page", arguments: { status: 500, padding: 70_000 } }) as CallToolResult;
++      expect(hidden.isError).toBe(true);
++      expect(text(hidden)).toContain("truncated by Dravion");
++      expect(text(hidden)).not.toContain("HTTP status: 500");
++      expect(hidden._meta?.[TOOL_OUTCOME_META_KEY]).toMatchObject({ kind: "execution_failed", automaticRetry: false });
++      expect(audit.find((a) => a.runId === c.runId)?.status).toBe("error");
++      const mixed = await client.callTool({ name: "demo__big", arguments: { mixed: true } }) as CallToolResult;
++      expect(mixed.isError).toBe(true);
++      expect(mixed._meta?.[TOOL_OUTCOME_META_KEY]).toMatchObject({ kind: "execution_failed", automaticRetry: false });
++      expect(mixed._meta?.fixtureEvidence).toBe("retained");
++      expect(mixed.content[1]).toEqual({ type: "text", text: "second item failed" });
++      expect(mixed.content[2]).toMatchObject({ type: "resource", resource: { uri: "fixture://evidence", text: "retained evidence" } });
++      expect(mixed.structuredContent).toEqual({ items: [{ ok: true, evidence: "fixture://evidence" }, { ok: false, error: "partial failure" }] });
++    } finally { await client.close(); }
++  });
++
++  it.each([
++    new McpError(ErrorCode.RequestTimeout, "upstream timed out"),
++    new Error("connection lost after dispatch"),
++    new DOMException("call cancelled", "AbortError"),
++  ])("keeps a dispatched interruption unknown and replays its receipt without executing again (%s)", async (cause) => {
++    const c = claims();
++    const client = await connect(c);
++    const callTool = vi.fn().mockRejectedValue(cause);
++    const getClient = vi.spyOn(upstreams, "client").mockResolvedValue({ callTool } as unknown as Client);
++    let replay: ReturnType<typeof vi.spyOn> | undefined;
++    try {
++      const params = { name: "demo__echo", arguments: { message: "test" }, _meta: { [IDEMPOTENCY_META_KEY]: "same-operation" } };
++      const original = await client.callTool(params) as CallToolResult;
++      expect(original.isError).toBe(true);
++      expect(original._meta?.[TOOL_OUTCOME_META_KEY]).toMatchObject({ kind: "execution_unknown", automaticRetry: false });
++      expect(callTool).toHaveBeenCalledOnce();
++      replay = vi.spyOn(memoryAudit, "start").mockResolvedValueOnce({ kind: "replay", result: original });
++      expect(await client.callTool(params)).toEqual(original);
++      expect(callTool).toHaveBeenCalledOnce();
++      expect(getClient).toHaveBeenCalledOnce();
++    } finally { replay?.mockRestore(); getClient.mockRestore(); await client.close(); }
++  });
++
++  it("distinguishes parameter correction from a denied permission", async () => {
++    const client = await connect(claims());
++    const callTool = vi.fn().mockRejectedValue(new McpError(ErrorCode.InvalidParams, "schema violation"));
++    const getClient = vi.spyOn(upstreams, "client").mockResolvedValue({ callTool } as unknown as Client);
++    try {
++      const invalid = await client.callTool({ name: "demo__echo", arguments: {} }) as CallToolResult;
++      expect(invalid._meta?.[TOOL_OUTCOME_META_KEY]).toMatchObject({ kind: "invalid_arguments" });
++      const denied = await client.callTool({ name: "other__echo", arguments: {} }) as CallToolResult;
++      expect(denied._meta?.[TOOL_OUTCOME_META_KEY]).toMatchObject({ kind: "permission_denied", automaticRetry: false });
++      expect(callTool).toHaveBeenCalledOnce();
++    } finally { getClient.mockRestore(); await client.close(); }
+   });
+ 
+   it("uses explicit replay metadata and stable argument fingerprints, returning the stored result", async () => {
+--- before/docs/decisions.md
++++ after/docs/decisions.md
+@@ -1,4 +1,24 @@
+ # 架构决策记录（ADR）
++
++## ADR-060：宿主步骤摘要、有界纠偏与工具失败语义（2026-11-10，Accepted）
++
++按用户已确认的 OpenManus 机制适配方案，复用 RelayContextPacket、RelayWorkforceActivity、现有调用记录及单写者持久化。每次宿主调用携带不超过 500 估算 tokens 的五字段步骤摘要；当前步骤跳过自身的上下文哈希去重，其余稳定背景沿用原规则。摘要从原 run／assignment／协作回执产生，完成回复不等于验证通过；它是宿主提醒，不写成用户消息或新的授权来源。
++
++重复观察按原请求、员工、子任务和步骤隔离，只统计完整结果或最终回复，并用原生事件身份排除重放；流式片段和等待轮询不计数。不同完整结果、新计划和既有快照确认的文件变化清除连续计数。连续三次重复时仅记录原因，只有原有续接、恢复或重试入口实际发起下一次调用才附纠偏。run 或沿 route／retry 来源找到的原 assignment 保存一次性消费记录，附加记录不冒充客户端接收回执。原调用未知、权限、预算、员工暂停、模型时段和项目锁仍由既有权威裁决。
++
++工具网关先匹配完整输出的失败模式再有界截断，保留 content、structuredContent 与逐项证据。在保留键 dravion.dev/tool-outcome 下由宿主分类参数错误、执行失败、权限拒绝、待用户处理或结果未知；上游不能自授该元数据，所有分类 automaticRetry=false。dispatch 后超时、取消或断线保守记为未知，可查询原幂等回执，不使用新 key 重放；会话 route 同样区分明确参数／权限错误和未知执行状态。
++
++OpenManus 固定提交 3309bf4e416fb1c74b008f3e86494439a31bad53 仅提供机制参考，不导入其 Python agent loop、PlanningFlow 或默认执行环境。真实模型对照复用 RelaySmoke，限定两条合成文件问答、关闭合批，比较移除／保留步骤摘要后的实际发送输入、调用、真实用量与答案；不能据此宣称总体节省、长任务质量或模型内部循环已被控制。证据见 [交付报告](reports/2026-11-10-openmanus-step-guidance.md)。
++
++## ADR-059：客户端按能力分工与人工处理额度异常（2026-11-10，Proposed）
++
++R81 的用户目标和客户端范围已经确认，实施方案仍待审阅。建议在原 RelayCore 中扩展工作能力档案与有界分工，由现有负责人提出任务要求，代码检查允许名单、能力和真实执行条件。负责人可亲自接手或改派；模型、思考等级和工具权限不因能力分档自动变化。
++
++手动设档和主动能力测试均为用户明确要求。建议手动档位作为唯一生效配置，主动评测与同类真实任务只提供可采纳建议；关联具体员工配置、题库和规则版本。测试由原宿主执行，复用 Harbor 题目组织与 Promptfoo 只读结果比较，外部验收器判断真实产物，不由被测员工自评。快测、标准测和专家复核的题量及门槛见[评测研究](research/employee-capability-evaluation-2026-11-10.md)，尚未运行或产生真实排名。
++
++新模式的额度异常统一产生持久人工决定，用户选择负责人接手、换人或等待；未决定不自动换人或到时重试。决定沿用所属 run／assignment 的存储与调度权威，确认旧调用结束后才消费，原预算、项目锁、席位、实时员工暂停与完成策略继续有效。额度投影须识别实际账户范围，无法对应时明确未知。
++
++本提案在显式开启的新模式内修订 ADR-058 的最终汇总不得再派规则：新增有界的回执处理轮可以接手或再派，最终汇总仍不再派；未开启模式的现有路径保持。完整默认值、兼容范围、源码依据及验收见 [S 客户端方案](milestones/S-client-employee-routing.md)。Proposed 不代表功能已实施或用户已批准全部默认值。
+ 
+ ## ADR-058：会话内受授权的 route 与员工全局暂停（2026-11-10，Accepted）
+ 
+--- before/docs/requirements.md
++++ after/docs/requirements.md
+@@ -1,4 +1,22 @@
+ # 目标与需求追踪
++
++## 2026-11-10 OpenManus 机制适配（细化 R68／R78／R80）
++
++用户在阅读 OpenManus 调研与实施方案后要求落地。每次宿主发起调用时，带入目标、已验证、未完成、本步、验收五项短摘要，控制在 500 估算 tokens 内；完整要求保留在原正文，稳定背景继续去重，合批摘要不重复或偏重前几条消息。
++
++在同一原请求、员工和步骤内观察完整回复与完整工具结果。连续三次相同且没有不同的完整结果、新计划或已确认的文件变化时，在原本已有的下一次调用附一次纠偏；每个原请求最多一次，跨恢复与重启持久化，不新增调用、权限或预算。流式片段、等待轮询和未确认结果不构成重复执行依据，失败、取消、超限不算完成。
++
++工具网关保留原始各项结果和结构化证据，先在完整输出中识别错误再截断；区分参数无效、执行失败、权限拒绝、需要用户处理与执行结果未知，所有诊断均不自动重试。参考机制由现有 RelayCore 与网关承载，未引入 OpenManus 运行时。实施与验证见 [交付报告](reports/2026-11-10-openmanus-step-guidance.md)、D／E／FE 完成记录与 ADR-060。
++
++## 2026-11-10 客户端按能力分工与异常接手（R81，方案阶段）
++
++用户要求客户端按任务复杂程度和员工能力自动分工：复杂工作交给能力较强的员工，基础工作交给合适的低成本员工。发起调度的员工仍是负责人，协作者遇到困难后可由负责人自己接手或改派。“自己接手”特指调度员工，不是用户本人。
++
++选定员工额度不足时先进入人工决策，由用户选择负责人接手、另一名员工接手或等待恢复；保留已完成工作与未完成事项，原调用未确认结束不得重复执行。用户明确限定客户端范围，并要求先讨论可行性、给出方案，再执行。
++
++用户进一步明确“两个都做”：员工可手动设档，同时提供有参照依据的能力测试方案，并检索 GitHub 的现有实现。主动评测与实际任务结果应提供可复核的调整建议，生效档位由用户确认；测试具体模型与工具配置，不按品牌预填高低，不自动改档。
++
++本轮完成 [S 客户端方案](milestones/S-client-employee-routing.md)及[能力评测研究](research/employee-capability-evaluation-2026-11-10.md)，对应 ADR-059（Proposed）。两种方式均纳入 S0–S5；题量、评分门槛、入口范围与恢复默认值为建议，功能尚未实施。该需求扩展 R19／R21／R80，并保持 R26 的执行能力边界和 R67 的实际模型配置一致性。方案与检查证据见 [审阅报告](reports/2026-11-10-client-employee-routing-plan.md)。
+ 
+ ## 2026-11-10 会话协作路由、员工全局暂停与消息队列（R80）
+ 
+@@ -266,6 +284,7 @@
+ | FE0–FE7 前端增量集成 | R30 为硬约束；R19–R29 为能力来源；对应 E0–E8，不另建产品或运行引擎 |
+ | K0–K5 个人知识库 | R31–R36；R29 现有功能回归 |
+ | H0–H4 自主员工 | R43–R47；R19、R22、R37 为能力来源；R29 现有功能回归 |
++| S0–S5 客户端能力评测、分工与异常接手 | R81；复用 R19、R21、R23、R26、R29、R43、R67、R80；当前仅方案 |
+ | Q 执行器契约与模块信任 | R26、R41、R42、R45、R43；E1、E7、F1、F2、H2 的前置规范，不新增需求编号。文档：[Q 质量基线](/Users/dragonfly/codeproject/Dravion/docs/milestones/Q-executor-capability-and-module-trust.md) |
+ 
+ ## 5. 2026-11-01 范围与完成语义确认
+--- before/platforms/desktop/Smoke/RelayAssistantBenchmark.swift
++++ after/platforms/desktop/Smoke/RelayAssistantBenchmark.swift
+@@ -13,6 +13,7 @@
+     }
+     struct Sample: Codable {
+         var batching: Bool
++        var stepGuidance: Bool?
+         var seconds: Double
+         var calls: Int
+         var messages: Int
+@@ -34,21 +35,49 @@
+         var scope = "两个排队的合成文件问答；非 Super-agent 实验复现，不推导真实开发成本或总体质量。"
+     }
+ 
+-    static func run(directory: URL, sidecars: URL, model: String, effort: String, transport: String) async throws {
++    /// Benchmark-only executor boundary; production always generates its current-step reminder.
++    private final class MeasuringExecutor: RelayAgentExecuting {
++        let base: RelayProviders
++        let stepGuidance: Bool
++        var estimatedPromptTokens = 0
++        init(base: RelayProviders, stepGuidance: Bool) { self.base = base; self.stepGuidance = stepGuidance }
++        func capabilities(_ connection: RelayConnection) -> RelayExecutorCapabilitySnapshot { base.capabilities(connection) }
++        func supportsCapabilityDiscovery(_ connection: RelayConnection) -> Bool { base.supportsCapabilityDiscovery(connection) }
++        func preflight(_ role: RelayRole, connection: RelayConnection) async throws { try await base.preflight(role, connection: connection) }
++        func execute(_ request: RelayAgentRequest, emit: @escaping @MainActor (RelayEventKind, String) -> Void,
++                     session: @escaping @MainActor (String) -> Void) async throws -> RelayAgentResult {
++            var measured = request
++            if !stepGuidance {
++                let marker = "\n\n【当前步骤】\n"
++                guard request.browserScope == RelayWorkforceHost.assistantChannel, request.route == nil,
++                      request.stepBriefEstimatedTokens != nil, request.prompt.components(separatedBy: marker).count == 2,
++                      let range = request.prompt.range(of: marker) else { throw RelayError.invalid("步骤对照的提示结构已变化，未发起调用。") }
++                measured.prompt = String(request.prompt[..<range.lowerBound])
++                measured.stepBriefEstimatedTokens = nil
++            }
++            estimatedPromptTokens += RelayKnowledgeRecall.estimatedTokens(measured.prompt)
++            return try await base.execute(measured, emit: emit, session: session)
++        }
++    }
++
++    static func run(directory: URL, sidecars: URL, model: String, effort: String, transport: String, compareSteps: Bool = false) async throws {
+         guard let transportValue = RelayConnectorTransport(rawValue: transport),
+               [RelayConnectorTransport.cli, .codexAppServer].contains(transportValue), !model.isEmpty else {
+             throw RelayError.invalid("Benchmark requires the explicitly selected Codex model, effort and transport.")
+         }
+         var report = Report(model: model, effort: effort, transport: transport)
++        if compareSteps { report.scope = "固定两条隔离文件问答、关闭合批；在执行器边界对照有无当前步骤摘要。不测试模型内部循环，不推导真实开发成本或总体质量。" }
+         let destination = directory.appendingPathComponent("benchmark.json")
+         guard !FileManager.default.fileExists(atPath: destination.path) else { throw RelayError.invalid("Use a fresh benchmark directory.") }
+-        for batching in [false, true] {
+-            let sample = try await measure(directory: directory.appendingPathComponent(batching ? "batch" : "single"),
+-                sidecars: sidecars, model: model, effort: effort, transport: transportValue, batching: batching)
++        for variant in [false, true] {
++            let name = compareSteps ? (variant ? "with-step" : "without-step") : (variant ? "batch" : "single")
++            let sample = try await measure(directory: directory.appendingPathComponent(name),
++                sidecars: sidecars, model: model, effort: effort, transport: transportValue,
++                batching: compareSteps ? false : variant, stepGuidance: compareSteps ? variant : true)
+             report.samples.append(sample)
+             report.comparable = report.samples.count == 2 && report.samples.allSatisfy { $0.completed && $0.qualityPassed && $0.reportedCalls == $0.calls }
+             try RelayJSON.encoder(pretty: true).encode(report).write(to: destination, options: .atomic)
+-            print("BENCHMARK_SAMPLE batching=\(batching) completed=\(sample.completed) quality=\(sample.qualityPassed) calls=\(sample.calls) reported=\(sample.reportedCalls)")
++            print("BENCHMARK_SAMPLE batching=\(sample.batching) steps=\(sample.stepGuidance == true) completed=\(sample.completed) quality=\(sample.qualityPassed) calls=\(sample.calls) reported=\(sample.reportedCalls)")
+             // A failed provider/quality check is evidence, not a reason to spend more calls on the other mode.
+             if !sample.completed || !sample.qualityPassed { break }
+         }
+@@ -56,7 +85,7 @@
+     }
+ 
+     private static func measure(directory: URL, sidecars: URL, model: String, effort: String,
+-                                transport: RelayConnectorTransport, batching: Bool) async throws -> Sample {
++                                transport: RelayConnectorTransport, batching: Bool, stepGuidance: Bool) async throws -> Sample {
+         guard !FileManager.default.fileExists(atPath: directory.path) else { throw RelayError.invalid("Benchmark mode directory must be new.") }
+         let folder = directory.appendingPathComponent("project")
+         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+@@ -71,10 +100,12 @@
+         let project = RelayProject(id: "benchmark", name: "合成订单", path: folder.path, testCommand: "")
+         try store.saveProject(project, allowNoTests: true)
+         let providers = RelayProviders(store: store, sidecars: sidecars)
+-        let scheduler = RelayScheduler(store: store, executor: providers)
+-        let host = try RelayWorkforceHost(store: store, scheduler: scheduler, executor: providers)
++        let measured = MeasuringExecutor(base: providers, stepGuidance: stepGuidance)
++        let scheduler = RelayScheduler(store: store, executor: measured)
++        let host = try RelayWorkforceHost(store: store, scheduler: scheduler, executor: measured)
+         defer { host.shutdown() }
+         host.knowledge = try RelayKnowledgeStore(root: store.directory)
++        host.agentMemoryHome = directory; host.employeeMemoryHome = directory
+         providers.capabilityDescriptions = host
+         try host.saveAssistantSettings(.init(employeeID: role.id, projectID: project.id))
+         try host.setAssistantBatchingEnabled(batching)
+@@ -104,11 +135,11 @@
+             } catch { parsed = false }
+         }
+         let reported = calls.compactMap(\.reportedUsage)
+-        return Sample(batching: batching, seconds: Date().timeIntervalSince(started), calls: calls.count,
++        return Sample(batching: batching, stepGuidance: stepGuidance, seconds: Date().timeIntervalSince(started), calls: calls.count,
+             messages: messages.filter { $0.authorKind == .user }.count,
+             nativeAcknowledgements: calls.filter { $0.acceptedAt != nil }.count, reportedCalls: reported.count,
+             reportedTokens: reported.isEmpty ? nil : reported.reduce(.init()) { $0.adding($1) },
+-            estimatedPromptTokens: calls.reduce(0) { $0 + $1.promptEstimatedTokens }, completed: completed,
++            estimatedPromptTokens: measured.estimatedPromptTokens, completed: completed,
+             qualityPassed: completed && parsed && paid == 65 && pending == ["B"], deadlineReached: reached,
+             error: host.lastError ?? messages.last(where: { $0.authorKind == .system })?.text)
+     }
+--- before/platforms/desktop/Smoke/RelaySmoke.swift
++++ after/platforms/desktop/Smoke/RelaySmoke.swift
+@@ -18,9 +18,9 @@
+             let providers = RelayProviders(store: store, sidecars: URL(fileURLWithPath: args[2]))
+             if args[0] == "media-pipeline", args.count == 5 {
+                 try await RelayMediaSmoke.run(directory: directory, sidecars: URL(fileURLWithPath: args[2]), source: args[3], file: args[4])
+-            } else if args[0] == "assistant-benchmark", args.count == 7, args[3] == RelayProviderKind.codex.rawValue {
++            } else if ["assistant-benchmark", "step-guidance-benchmark"].contains(args[0]), args.count == 7, args[3] == RelayProviderKind.codex.rawValue {
+                 try await RelayAssistantBenchmark.run(directory: directory, sidecars: URL(fileURLWithPath: args[2]),
+-                    model: args[4], effort: args[5], transport: args[6])
++                    model: args[4], effort: args[5], transport: args[6], compareSteps: args[0] == "step-guidance-benchmark")
+             } else if args[0] == "ui-fixture" {
+                 try RelayUIFixture.write(directory: directory, store: store)
+                 if args[3] == "session-layout" { try RelayUIFixture.sessionLayout(directory: directory, store: store) }
+--- before/platforms/desktop/Sources/Relay/RelayConversationQueueFixture.swift
++++ after/platforms/desktop/Sources/Relay/RelayConversationQueueFixture.swift
+@@ -26,6 +26,12 @@
+         let release = dataRoot.appendingPathComponent(".conversation-queue-release-\(call)")
+         session(sessionID)
+         request.observeAcceptance?()
++        if ProcessInfo.processInfo.environment["RELAY_UI_STEP_GUIDANCE"] == "1" {
++            for index in 1...3 {
++                emit(.tool, #"{"type":"command_execution","id":"step-\#(call)-\#(index)","command":"fixture inspect","status":"completed","exit_code":0,"aggregated_output":"相同的隔离结果"}"#)
++            }
++            print("STEP_GUIDANCE_CALL \(call) estimated=\(request.stepBriefEstimatedTokens ?? -1) correction=\(request.stepCorrectionAttached == true)")
++        }
+         emit(.status, "隔离调用 \(call) 正在等待；可输入新消息、移除排队消息或暂停员工。未调用模型。")
+         print("CONVERSATION_QUEUE_CALL_STARTED \(call) \(request.role.id) release=\(release.path)")
+         do {
+--- before/platforms/desktop/Sources/RelayCore/CapabilityDiscovery.swift
++++ after/platforms/desktop/Sources/RelayCore/CapabilityDiscovery.swift
+@@ -1,4 +1,12 @@
+ import Foundation
++
++struct RelayCapabilityFailure: LocalizedError {
++    var kind: String
++    var message: String
++    var errorDescription: String? { message }
++    static func arguments(_ message: String) -> Self { .init(kind: "invalid_arguments", message: message) }
++    static func denied(_ message: String) -> Self { .init(kind: "permission_denied", message: message) }
++}
+ 
+ /// Descriptions only. Execution remains in the original browser, automation and client tool boundaries.
+ public struct RelayCapabilityEntry: Codable, Equatable, Sendable {
+@@ -68,6 +76,7 @@
+         guard token == self.token else { return ["unauthorized": true] }
+         guard let id = rpc["id"] else { return nil }
+         let response: ([String: Any]) -> [String: Any] = { ["jsonrpc": "2.0", "id": id, "result": $0] }
++        var routeEntered = false
+         do {
+             switch rpc["method"] as? String {
+             case "initialize":
+@@ -77,22 +86,26 @@
+             case "tools/list": return response(["tools": Self.schemas + (route == nil ? [] : [Self.routeSchema])])
+             case "tools/call":
+                 guard let params = rpc["params"] as? [String: Any], let name = params["name"] as? String,
+-                      let args = params["arguments"] as? [String: Any] else { throw RelayError.invalid("能力工具参数无效。") }
++                      let args = params["arguments"] as? [String: Any] else { throw RelayCapabilityFailure.arguments("能力工具参数无效；请按工具 schema 修正。") }
+                 let text: String
+                 switch name {
+                 case "route":
+-                    guard let route, Set(args.keys) == ["employee_id", "task"],
++                    guard let route else {
++                        throw RelayCapabilityFailure.denied("本轮没有 route 权限；不得换入口或身份绕过。")
++                    }
++                    guard Set(args.keys) == ["employee_id", "task"],
+                           let employee = args["employee_id"] as? String, let task = args["task"] as? String,
+                           !employee.isEmpty, employee.count <= 128, !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+-                          task.count <= 8_000 else { throw RelayError.invalid("本轮没有 route 权限或参数无效。") }
++                          task.count <= 8_000 else { throw RelayCapabilityFailure.arguments("route 参数无效；请按 schema 修正 employee_id 和 task。") }
++                    routeEntered = true
+                     text = try route(employee, task)
+                 case "list":
+                     guard Set(args.keys).isSubset(of: ["cursor"]),
+-                          args["cursor"] == nil || args["cursor"] is String else { throw RelayError.invalid("目录参数无效。") }
++                          args["cursor"] == nil || args["cursor"] is String else { throw RelayCapabilityFailure.arguments("目录参数无效。") }
+                     let entries = try catalog().sorted { $0.id < $1.id }
+                     let offset: Int
+                     if let cursor = args["cursor"] as? String {
+-                        guard let index = entries.firstIndex(where: { $0.id == cursor }) else { throw RelayError.invalid("能力目录已变化，请从第一页重新查询。") }
++                        guard let index = entries.firstIndex(where: { $0.id == cursor }) else { throw RelayCapabilityFailure.arguments("能力目录已变化，请从第一页重新查询。") }
+                         offset = index + 1
+                     } else { offset = 0 }
+                     let page = Array(entries.dropFirst(offset).prefix(Self.pageSize))
+@@ -102,19 +115,24 @@
+                 case "describe":
+                     guard Set(args.keys) == ["id", "revision"], let itemID = args["id"] as? String,
+                           let revision = args["revision"] as? String, itemID.count <= 256, revision.count <= 128 else {
+-                        throw RelayError.invalid("请使用目录返回的 id 和 revision 读取说明。")
++                        throw RelayCapabilityFailure.arguments("请使用目录返回的 id 和 revision 读取说明。")
+                     }
+                     let document = try detail(itemID, revision)
+                     guard document.entry.id == itemID, document.entry.revision == revision,
+                           document.body.utf8.count <= Self.maxDetailBytes else { throw RelayError.invalid("能力说明版本不一致或内容超限。") }
+                     text = document.body
+-                default: throw RelayError.invalid("未知能力工具。")
++                default: throw RelayCapabilityFailure.arguments("未知能力工具；请使用本轮工具目录。")
+                 }
+                 return response(["content": [["type": "text", "text": text]]])
+             default: return ["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]]
+             }
+         } catch {
+-            return response(["isError": true, "content": [["type": "text", "text": error.localizedDescription]]])
++            let kind = (error as? RelayCapabilityFailure)?.kind ?? (error is RelayEmployeePaused ? "user_action_required" : routeEntered ? "execution_unknown" : "user_action_required")
++            let caution = kind == "execution_unknown" ? "\n分工是否已排队须以原调用回执核对；不要改分工、身份或另开入口重放。"
++                : kind == "permission_denied" ? "\n不得改用其他入口或身份绕过拒绝。" : ""
++            return response(["isError": true, "content": [["type": "text", "text": error.localizedDescription + caution]],
++                             "_meta": ["dravion.dev/untrusted": true,
++                                       "dravion.dev/tool-outcome": ["kind": kind, "automaticRetry": false]]])
+         }
+     }
+ 
+--- before/platforms/desktop/Sources/RelayCore/CodexConnector.swift
++++ after/platforms/desktop/Sources/RelayCore/CodexConnector.swift
+@@ -323,7 +323,7 @@
+                 } else if let text = item["text"] as? String {
+                     if let id, !receivedItems.insert(id + method).inserted { return }
+                     onSignal?(.event(.tool, try json(["type": "agent_progress", "id": id ?? UUID().uuidString,
+-                        "phase": isCommentary ? "commentary" : "final_answer", "text": text])))
++                        "phase": isCommentary ? "commentary" : "final_answer", "text": text, "dravionCompleted": true])))
+                     if !isCommentary { value.text = text; onSignal?(.event(.text, text)) }
+                     if let id { messagePhases[id] = nil }
+                 }
+--- before/platforms/desktop/Sources/RelayCore/Connectors.swift
++++ after/platforms/desktop/Sources/RelayCore/Connectors.swift
+@@ -221,12 +221,17 @@
+     public var capabilityTransport: String?
+     /// 能力不足被拒绝时的原因；普通失败为 nil，便于区分配置问题与客户端错误。
+     public var capabilityRefusal: String?
++    /// Host estimates are separate from the client's measured usage and acceptance receipt.
++    public var stepBriefEstimatedTokens: Int?
++    public var stepCorrectionAttached: Bool?
+ 
+     public init(request: RelayAgentRequest, taskID: String?) {
+         roleID = request.role.id; self.taskID = taskID; stage = request.stage
+         connectionID = request.connection.id; transport = request.connection.connectorTransport
+         requestedModel = request.role.model; effort = request.role.effort
+         sessionID = request.sessionID; resumed = request.sessionID != nil
++        stepBriefEstimatedTokens = request.stepBriefEstimatedTokens
++        stepCorrectionAttached = request.stepCorrectionAttached
+     }
+     public var modelMismatch: Bool {
+         guard let reportedModel, !reportedModel.isEmpty, !requestedModel.isEmpty else { return false }
+--- /dev/null
++++ after/platforms/desktop/Sources/RelayCore/Executor/RelayStepBrief.swift
+@@ -0,0 +1,80 @@
++import Foundation
++
++/// A host-owned reminder, derived from existing state. It is never a user message or a grant of authority.
++/// Inspired by OpenManus next_step_prompt; the client continues to own its internal agent/tool loop.
++struct RelayStepBrief: Equatable, Sendable {
++    static let blockName = "当前步骤"
++    static let maximumEstimatedTokens = 500
++    var goal: String
++    var verified: String
++    var unfinished: String
++    var action: String
++    var acceptance: String
++
++    var text: String {
++        let fields = [("目标", goal), ("已验证", verified), ("未完成", unfinished), ("本步", action), ("验收", acceptance)]
++        let header = "宿主状态摘要，仅作提醒，不新增授权。完整要求以本次派活为准。\n"
++        let labels = fields.map { $0.0 + "：\n" }.joined()
++        let allowance = (Self.maximumEstimatedTokens - RelayKnowledgeRecall.estimatedTokens(header + labels)) / fields.count
++        return header + fields.map { label, value in
++            label + "：" + RelayAssistantContext.clip(value, tokens: allowance)
++        }.joined(separator: "\n")
++    }
++
++    var estimatedTokens: Int { RelayKnowledgeRecall.estimatedTokens(text) }
++
++    static func project(_ run: RelayRun, role: RelayRole, stage: RelayStage) -> Self {
++        let focused = run.currentTaskID.flatMap { id in run.tasks.first { $0.id == id } }
++        let relevant = focused.map { focus in run.tasks.filter { $0.id == focus.id || focus.task.dependsOn.contains($0.id) } } ?? run.tasks
++        let pending = relevant.filter { $0.status != .succeeded }.map { $0.task.title }.joined(separator: "；")
++        let finished = relevant.filter { $0.status == .succeeded }.map { $0.task.title }.joined(separator: "；")
++        // A successful employee turn is not test evidence. A test receipt applies only after execution.
++        let testsCurrent = [.quality, .review].contains(run.phase) && run.tasks.allSatisfy { $0.status == .succeeded }
++        var evidence = "尚无本步骤的验证记录"
++        if testsCurrent, let code = run.testExitCode {
++            evidence = code == 0 ? "本轮配置的实际测试退出码为 0" : "本轮测试失败，退出码 \(code)"
++        }
++        if testsCurrent, run.quality?.passed == true { evidence += "；质检已通过" }
++        let action: String
++        switch stage {
++        case .planner: action = "\(role.name)核对现状并给出当前阶段可执行的分工"
++        case .executor: action = "\(role.name)核对现有文件后完成\(focused?.task.title ?? "当前分工")；只接着做未完成部分"
++        case .tester: action = "\(role.name)检查当前交付与实际测试，明确失败和遗漏"
++        case .reviewer: action = "\(role.name)根据实际证据复审本轮交付"
++        }
++        let acceptance = focused?.task.acceptance.joined(separator: "；")
++            ?? "满足当前目标，核对交付与测试；失败、超限、取消或状态未知不算完成"
++        return .init(goal: run.input.goal, verified: evidence,
++                     unfinished: [pending.isEmpty ? "核对当前阶段的交付与验收" : pending,
++                                  finished.isEmpty ? "" : "已结束但仍需核验：" + finished,
++                                  run.feedback].filter { !$0.isEmpty }.joined(separator: "；"),
++                     action: action, acceptance: acceptance)
++    }
++
++    static func scope(roleID: String, taskID: String?) -> String {
++        // Length prefixes keep arbitrary identifiers from colliding at separators.
++        [roleID, taskID ?? ""].map { "\($0.utf8.count):\($0)" }.joined()
++    }
++
++    static func stepID(_ run: RelayRun, roleID: String, taskID: String?) -> String {
++        let instructions = run.instructions.filter { $0.roleID == nil || $0.roleID == roleID }.map(\.id)
++        let focused = taskID.flatMap { id in run.tasks.first { $0.id == id } }
++        let dependencies = run.tasks.filter { focused?.task.dependsOn.contains($0.id) == true }
++            .map { "\($0.id):\($0.status.rawValue):\($0.output)" }
++        return RelayKnowledge.sha256(([run.project.id, run.phase.rawValue, String(run.round),
++                                      String(run.activeMilestone ?? -1), String(run.goal?.step ?? 0),
++                                      run.testExitCode.map(String.init) ?? "untested", run.testedCommit ?? ""]
++                                     + instructions + dependencies).joined(separator: "\n"))
++    }
++}
++
++/// Committed before dispatch, once per original request. It records attachment, not native acceptance.
++public struct RelayStepCorrection: Codable, Equatable, Sendable {
++    public var scopeID: String
++    public var callID: String
++    public var attachedAt: Date
++
++    static let prompt = """
++    【本步纠偏】宿主观察到本步骤连续三次完整结果相同，且未出现新的步骤或结果证据。先核对已完成的操作和未完成项，再选择能获得新证据的做法；不要照原样重复无效操作。权限拒绝应说明并等待处理，执行结果未知须先确认，不能重放可能已发生的副作用。此提示不新增授权，不增加步数或预算；无法继续时如实说明原因。
++    """
++}
+--- before/platforms/desktop/Sources/RelayCore/Models.swift
++++ after/platforms/desktop/Sources/RelayCore/Models.swift
+@@ -560,6 +560,9 @@
+     public var waitingForSession: String?
+     public var pendingQuestion: RelayUserQuestion?
+     public var callRecords: [RelayCallRecord]?
++    /// Public observation only; completion, budget and pause decisions remain in the scheduler.
++    public var stepActivities: [String: RelayWorkforceActivity]?
++    public var stepCorrection: RelayStepCorrection?
+     public var externalTurnUnconfirmed: Bool?
+     public var output: String = ""
+     public var error: String?
+--- before/platforms/desktop/Sources/RelayCore/Providers.swift
++++ after/platforms/desktop/Sources/RelayCore/Providers.swift
+@@ -7,6 +7,8 @@
+     public var directory: String
+     public var artifactDirectory: URL
+     public var prompt: String
++    public var stepBriefEstimatedTokens: Int?
++    public var stepCorrectionAttached: Bool?
+     /// Hard ceiling for the whole call (a safety net, hours long).
+     public var timeout: TimeInterval
+     /// Stop only when the client prints nothing for this long; a client that keeps working is never cut off.
+@@ -764,11 +766,16 @@
+                     if part["type"] as? String == "thinking" {
+                         signals.append(.event(.status, "正在分析请求…")); continue
+                     }
+-                    if let message = part["text"] as? String { text(message) }
++                    if let message = part["text"] as? String { value.text = message }
+                     if part["type"] as? String == "tool_use" {
+                         signals.append(.event(.tool, serialized(part)))
+                         if part["name"] as? String == "AskUserQuestion" { receiveQuestion(part["input"] as? [String: Any] ?? [:]) }
+                     }
++                }
++                let completedText = content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
++                if !completedText.isEmpty {
++                    signals.append(.event(.tool, serialized(["type": "agent_progress", "id": message["id"] as? String ?? UUID().uuidString,
++                        "text": completedText, "phase": "commentary", "dravionCompleted": true])))
+                 }
+             }
+             if type == "result" {
+@@ -815,7 +822,7 @@
+             if type == "item.completed", let item = row["item"] as? [String: Any] {
+                 if item["type"] as? String == "agent_message", let message = item["text"] as? String {
+                     signals.append(.event(.tool, serialized(["type": "agent_progress", "id": item["id"] as? String ?? UUID().uuidString,
+-                        "phase": item["phase"] as? String ?? "final_answer", "text": message])))
++                        "phase": item["phase"] as? String ?? "final_answer", "text": message, "dravionCompleted": true])))
+                     if item["phase"] as? String != "commentary" { text(message) }
+                 }
+                 else if item["type"] as? String == "reasoning" { signals.append(.event(.status, "分析阶段已结束，继续处理…")) }
+--- before/platforms/desktop/Sources/RelayCore/Scheduler.swift
++++ after/platforms/desktop/Sources/RelayCore/Scheduler.swift
+@@ -1780,7 +1780,7 @@
+                 if let isolated = current.parallelWorkspace {
+                     scoped.branch = taskID.flatMap { current.taskWorktrees?[$0]?.branch } ?? isolated.branch
+                 }
+-                let packet = try context(scoped, role: role, connection: connection, previous: lease.checkpoint)
++                let packet = try context(scoped, role: role, connection: connection, stage: stage, previous: lease.checkpoint)
+                 let fullPrompt = packet.text + "\n\n【本次派活 · \(stage.label)】\n" + nextPrompt
+                 guard fullPrompt.utf8.count <= 400_000 else { throw RelayError.invalid("任务上下文超过 400 KB，请缩小任务或附件。") }
+                 var request = RelayAgentRequest(role: role, connection: connection, stage: stage,
+@@ -1789,6 +1789,7 @@
+                 request.writableDirectories = current.project.writableList
+                 request.browserScope = RelaySessionSelection.task(runID: id).rawValue
+                 request.compactPercent = store.state.routing.compactPercent
++                request.stepBriefEstimatedTokens = packet.stepBriefEstimatedTokens
+                 return try await executeCall(id, request: request, lease: lease, checkpoint: packet.checkpoint,
+                                              attemptKey: attemptKey, taskID: taskID)
+             } catch {
+@@ -2058,6 +2059,18 @@
+     private func executeCall(_ id: String, request: RelayAgentRequest, lease: RelaySessionLease,
+                              checkpoint: RelaySessionCheckpoint, attemptKey: String, taskID: String?) async throws -> String {
+         try store.requireRoleRunning(request.role)
++        try Task.checkCancellation()
++        let run = try store.run(id)
++        let scope = RelayStepBrief.scope(roleID: request.role.id, taskID: taskID)
++        var activity = (run.stepActivities?[scope] ?? .init()).beginning(scope: id + ":" + scope,
++            step: RelayStepBrief.stepID(run, roleID: request.role.id, taskID: taskID))
++        var request = request
++        let attachCorrection = run.stepCorrection == nil && activity.needsCorrection
++        if attachCorrection {
++            request.prompt += "\n\n" + RelayStepCorrection.prompt
++            request.stepCorrectionAttached = true
++            activity.attachedCorrection()
++        }
+         var call = RelayCallRecord(request: request, taskID: taskID)
+         // 单次运行引用不可变的能力快照：同一调用的审计记录带走快照身份与版本。
+         let capabilitySnapshot = executor.capabilities(request.connection)
+@@ -2067,10 +2080,12 @@
+         call.capabilityTransport = capabilitySnapshot.transport
+         let callID = call.id
+         try write(id) { current in
+-            var next = current; next.callRecords = (current.callRecords ?? []) + [call]; return next
++            var next = current; next.callRecords = (current.callRecords ?? []) + [call]
++            var observations = next.stepActivities ?? [:]; observations[scope] = activity; next.stepActivities = observations
++            if attachCorrection { next.stepCorrection = .init(scopeID: scope, callID: callID, attachedAt: Date()) }
++            return next
+         }
+         var result: RelayAgentResult
+-        var request = request
+         request.observeConfiguration = { [weak self] value in
+             guard let self, self.sessions.isCurrent(lease) else { throw RelayError.cancelled }
+             try self.write(id) { current in
+@@ -2084,12 +2099,22 @@
+         }
+         var received: RelayAgentResult?
+         do {
++            if attachCorrection {
++                try event(id, .status, "已将一次纠偏提示附到本次既有调用；客户端接收状态仍以调用回执为准。",
++                          role: request.role.id, task: taskID, callID: callID)
++            }
+             try event(id, .status, "\(request.role.name) · \(request.connection.name) · \(request.role.model.isEmpty ? "客户端模型配置" : request.role.model) · \(lease.sessionID == nil ? "首次建立会话" : "续接已有会话")",
+                       role: request.role.id, task: taskID, callID: callID)
+             let callTask = Task { @MainActor [self] in try await self.executor.execute(request,
+                 emit: { [weak self] kind, message in
+                     guard let self, self.sessions.isCurrent(lease) else { return }
+                     self.streamEvent(id, kind, message, role: request.role.id, task: taskID, callID: callID)
++                    activity = activity.observing(kind: kind, message: message, now: Date())
++                    if kind == .tool, !RelayWorkforceProgress.isStreaming(kind: kind, message: message) {
++                        do { activity = try self.recordStepActivity(id, scope: scope, activity: activity,
++                                                                  role: request.role.id, task: taskID, callID: callID) }
++                        catch { self.logFailures[id] = error.localizedDescription; self.workers[id]?.cancel() }
++                    }
+                 },
+                 session: { [weak self] sessionID in
+                     guard let self else { return }
+@@ -2102,6 +2127,8 @@
+             received = result
+             result.question = try result.question?.validated() ?? RelayUserQuestion.fromOutput(result.text)
+             if request.schema != nil, result.question == nil { result.text = try RelayStructuredResponse.resultText(result.text) }
++            if result.question == nil { activity = activity.finishingReply(result.text) }
++            activity = try recordStepActivity(id, scope: scope, activity: activity, role: request.role.id, task: taskID, callID: callID)
+         } catch {
+             let failure = error as? RelayExecutionFailure
+             let cause = failure?.cause ?? error
+@@ -2112,6 +2139,7 @@
+                 // Retain the lock before any event or usage write can fail, including after Stop.
+                 try setPausedState(id, sharedPause, unconfirmed: true)
+             }
++            activity = try recordStepActivity(id, scope: scope, activity: activity, role: request.role.id, task: taskID, callID: callID)
+             let measured = failure?.result ?? received ?? .init(text: "", usageReported: false)
+             if let sessionID = measured.sessionID { try attachSession(sessionID, lease: lease, runID: id, roleID: request.role.id) }
+             try recordCall(id, roleID: request.role.id, result: measured, lease: lease, failed: true,
+@@ -2157,6 +2185,23 @@
+         }
+         return result.text
+     }
++
++    private func recordStepActivity(_ id: String, scope: String, activity: RelayWorkforceActivity,
++                                    role: String, task: String?, callID: String) throws -> RelayWorkforceActivity {
++        var activity = activity
++        let notice = activity.repetitionNotice(correctionUsed: try store.run(id).stepCorrection != nil)
++        try write(id) { current in
++            var next = current, observations = current.stepActivities ?? [:]
++            observations[scope] = activity
++            // There are at most 32 tasks per stage; retain a bounded set of recent employee/task scopes.
++            if observations.count > 64, let oldest = observations.filter({ $0.key != scope }).min(by: { $0.value.advancedAt < $1.value.advancedAt })?.key {
++                observations.removeValue(forKey: oldest)
++            }
++            next.stepActivities = observations; return next
++        }
++        if let notice { try event(id, .status, notice, role: role, task: task, callID: callID) }
++        return activity
++    }
+     private func attachSession(_ clientID: String, lease: RelaySessionLease, runID: String, roleID: String) throws {
+         guard try sessions.attach(clientID, to: lease) else { return }
+         guard try store.run(runID).roleSessions[roleID] != clientID else { return }
+@@ -2230,7 +2275,7 @@
+         let info = try await workspace.inspect(run.project.path)
+         guard info.branch == run.branch, info.root == run.root else { throw RelayError.invalid("项目分支或目录归属发生变化，已停止执行。") }
+     }
+-    private func context(_ run: RelayRun, role: RelayRole, connection: RelayConnection,
++    private func context(_ run: RelayRun, role: RelayRole, connection: RelayConnection, stage: RelayStage,
+                          previous: RelaySessionCheckpoint?) throws -> RelayContextPacket {
+         var attachments: [String] = []
+         for attachment in run.input.attachments {
+@@ -2276,6 +2321,8 @@
+         if previous == nil, let note = run.roleNotes?[role.id], !note.isEmpty {
+             blocks.append(("你在本任务里上次的工作笔记", "（会话已换新，以下是你上次调用结束时的回复，接着做，不要重复已完成的工作）\n" + note))
+         }
++        let step = RelayStepBrief.project(run, role: role, stage: stage)
++        blocks.append((RelayStepBrief.blockName, step.text))
+         // QR5：按预算挑选块。约束与未完成事项优先，背景材料先被裁；被裁掉的块要记下来，不能悄悄少给。
+         let sections = blocks.map { name, text in
+             RelayContextSection(name: name, text: text, tier: Self.tier(of: name), required: Self.isRequired(name))
+@@ -2290,8 +2337,9 @@
+             try event(run.id, .status, "上下文超出预算，这次没有带入：\(names)。约束与未完成事项已保留。",
+                       role: role.id, task: run.currentTaskID)
+         }
+-        var packet = RelayContextPacket(runID: run.id, blocks: kept, previous: previous)
++        var packet = RelayContextPacket(runID: run.id, blocks: kept, previous: previous, alwaysInclude: [RelayStepBrief.blockName])
+         packet.estimatedTokens = assembly.estimatedTokens
++        packet.stepBriefEstimatedTokens = step.estimatedTokens
+         packet.omitted = assembly.omitted.map(\.name)
+         // 新会话真的收到了上次的工作笔记：这条摘要移交此时才算被接收方消费（QR5）。
+         if previous == nil, kept.contains(where: { $0.0 == "你在本任务里上次的工作笔记" }) {
+@@ -2327,13 +2375,13 @@
+         if block.hasPrefix("子任务") { return .unfinished }
+         switch block {
+         case "任务目标", "规则", "需要用户回答时": return .constraint
+-        case "本次角色适用的补充要求": return .unfinished
++        case "本次角色适用的补充要求", RelayStepBrief.blockName: return .unfinished
+         case "总体方案", "开始前的项目状态", "附件", "你在本任务里上次的工作笔记": return .recent
+         default: return .background
+         }
+     }
+     static func isRequired(_ block: String) -> Bool {
+-        ["任务目标", "规则", "需要用户回答时", "本次角色适用的补充要求"].contains(block) || block.hasPrefix("子任务")
++        ["任务目标", "规则", "需要用户回答时", "本次角色适用的补充要求", RelayStepBrief.blockName].contains(block) || block.hasPrefix("子任务")
+     }
+ 
+     /// The “相关知识” block for this call (K4, ADR-039). The query is what the call is about: the task goal, the
+--- before/platforms/desktop/Sources/RelayCore/SessionPool.swift
++++ after/platforms/desktop/Sources/RelayCore/SessionPool.swift
+@@ -231,15 +231,16 @@
+     var checkpoint: RelaySessionCheckpoint
+     /// 估算 token 数（不是精确值）与这次因预算没带上的块，随调用记录保存（QR5）。
+     var estimatedTokens: Int?
++    var stepBriefEstimatedTokens: Int?
+     var omitted: [String] = []
+-    init(runID: String, blocks: [(String, String)], previous: RelaySessionCheckpoint?) {
++    init(runID: String, blocks: [(String, String)], previous: RelaySessionCheckpoint?, alwaysInclude: Set<String> = []) {
+         var hashes: [String: String] = [:]
+         var changed: [String] = []
+         for (name, content) in blocks {
+             let hash = SHA256.hash(data: Data(content.utf8)).map { String(format: "%02x", $0) }.joined()
+             hashes[name] = hash
+             let mayReuse = previous?.runID == runID || ["项目", "规则", "角色职责"].contains(name)
+-            if !mayReuse || previous?.hashes[name] != hash { changed.append("【\(name)】\n\(content)") }
++            if alwaysInclude.contains(name) || !mayReuse || previous?.hashes[name] != hash { changed.append("【\(name)】\n\(content)") }
+         }
+         text = changed.joined(separator: "\n\n")
+         checkpoint = .init(runID: runID, hashes: hashes)
+--- before/platforms/desktop/Sources/RelayCore/Workforce/ConversationRouting.swift
++++ after/platforms/desktop/Sources/RelayCore/Workforce/ConversationRouting.swift
+@@ -117,26 +117,26 @@
+     /// This command has no model-selected path/owner/attempt fields. All authority comes from the current call.
+     func routeConversation(assignmentID: String, attemptID: String, employeeID: String, task: String) throws -> String {
+         let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
+-        guard !task.isEmpty, task.count <= 8_000, employeeID.count <= 128 else { throw RelayError.invalid("分工须为 1–8000 字。") }
++        guard !task.isEmpty, task.count <= 8_000, employeeID.count <= 128 else { throw RelayCapabilityFailure.arguments("分工须为 1–8000 字。") }
+         return try database.transaction {
+             guard let parent = try database.get(RelayWorkAssignment.self, "assignment", assignmentID),
+                   parent.state == .running, parent.callState == .running, parent.attemptID == attemptID,
+                   parent.employeePauseRequested != true, let owner = taskChatRole(parent) else {
+-                throw RelayError.invalid("route 调用已过期或当前员工不在执行中。")
++                throw RelayCapabilityFailure.denied("route 调用已过期或当前员工不在执行中。")
+             }
+             try store.requireRoleRunning(owner)
+             guard let target = try authorizedRouteTargets(parent).first(where: { $0.id == employeeID }),
+-                  let project = parent.executionProject else { throw RelayError.invalid("用户本轮没有授权调度这名员工，或缺少原项目。") }
++                  let project = parent.executionProject else { throw RelayCapabilityFailure.denied("用户本轮没有授权调度这名员工，或缺少原项目。") }
+             try store.requireRoleEnabled(target)
+             guard let connection = store.state.connections.first(where: { $0.id == target.connectionID }),
+                   connection.kind != .doubaoApp else { throw RelayError.invalid("协作者的执行连接不可用。") }
+             try validateRouteRecipient(target, owner: owner, connection: connection)
+             let children = try assignments().filter { $0.routeParentID == parent.id }
+             if let previous = children.first(where: { $0.ownerID == target.id }) {
+-                guard previous.instruction == task else { throw RelayError.invalid("该员工已有分工；同一轮不能用不同内容覆盖原分工。") }
++                guard previous.instruction == task else { throw RelayCapabilityFailure.arguments("该员工已有分工；同一轮不能用不同内容覆盖原分工。") }
+                 return try routeReceipt(previous)
+             }
+-            guard children.count < Self.maximumRouteRecipients else { throw RelayError.invalid("本轮最多安排两名协作者。") }
++            guard children.count < Self.maximumRouteRecipients else { throw RelayCapabilityFailure.denied("本轮最多安排两名协作者。") }
+             var child = RelayWorkAssignment(id: "route-\(UUID().uuidString)", ownerID: target.id,
+                 channelID: Self.logChannel(parent), requestMessageID: parent.requestMessageID, instruction: task,
+                 result: .init(policy: .turn), threadID: RelayThread.key(target.id, .branch, "route:\(parent.id)") + ":direct")
+--- before/platforms/desktop/Sources/RelayCore/Workforce/WorkforceActivity.swift
++++ after/platforms/desktop/Sources/RelayCore/Workforce/WorkforceActivity.swift
+@@ -2,9 +2,10 @@
+ import Foundation
+ 
+ /// Observes public output and tool results; diagnostics are not proof of forward progress.
+-/// It only warns. Model policy and the original process watchdog remain the sole cancellation authority.
++/// It only observes. Model policy and the original process watchdog remain the cancellation authority.
+ public struct RelayWorkforceActivity: Codable, Equatable, Sendable {
+     public static let warningInterval: TimeInterval = 180
++    static let repetitionThreshold = 3
+     private static let fingerprintLimit = 64
+     public var advancedAt: Date
+     public var warning: String?
+@@ -12,7 +13,39 @@
+     public private(set) var failures = 0
+     public private(set) var repeatedResults = 0
+     private var fingerprints: [String] = []
++    /// Optional additions preserve old records without inventing historical observations.
++    public private(set) var scopeID: String?
++    private var stepID: String?
++    private var repetition: Repetition?
++    private var toolCalls: [ToolCall]?
++    private var completedIDs: [String]?
++    private var lastReplyInCall: String?
++
++    private struct ToolCall: Codable, Equatable, Sendable {
++        var id: String
++        var input: String
++        var waiting: Bool
++    }
++    private struct Repetition: Codable, Equatable, Sendable {
++        var tool: String?
++        var tools = 0
++        var reply: String?
++        var replies = 0
++        var plan: String?
++        var notified = false
++    }
+     public init(now: Date = Date()) { advancedAt = now }
++
++    func beginning(scope: String, step: String, now: Date = Date()) -> Self {
++        var next = scopeID == scope && stepID == step ? self : Self(now: now)
++        next.scopeID = scope; next.stepID = step
++        next.advancedAt = now; next.warning = nil
++        next.toolCalls = []; next.completedIDs = []; next.lastReplyInCall = nil
++        return next
++    }
++
++    var needsCorrection: Bool { repetitionCount >= Self.repetitionThreshold }
++    var repetitionCount: Int { max(repetition?.tools ?? 0, repetition?.replies ?? 0) }
+ 
+     public func observing(kind: RelayEventKind, message: String, now: Date) -> Self {
+         var next = self
+@@ -20,35 +53,146 @@
+             next.reconnects += 1
+             return next
+         }
+-        let payload: Data
+         if kind == .tool, let item = RelayWorkforceProgress.toolItem(message) {
+-            if item["type"] as? String == "agent_progress", let text = (item["text"] ?? item["delta"]) as? String, !text.isEmpty {
+-                next.advance(now); return next
+-            }
++            let type = item["type"] as? String ?? ""
++            if type == "agent_progress", let text = (item["text"] ?? item["delta"]) as? String, !text.isEmpty {
++                if item["dravionCompleted"] as? Bool == true {
++                    guard next.acceptsCompletion(item) else { return next }
++                    next.observeReply(text, now: now)
++                } else { next.advance(now) }
++                return next
++            }
++            if type == "tool_progress" {
++                if !(item["delta"] as? String ?? "").isEmpty { next.advance(now) }
++                return next
++            }
++            if ["planUpdate", "todo_list"].contains(type) || (type == "plan" && RelayWorkforceProgress.toolOutcome(item) == .finished),
++               let data = Self.payload(item) {
++                let hash = Self.digest(data)
++                if next.repetition?.plan != hash {
++                    next.repetition = Repetition(plan: hash); next.advance(now)
++                }
++                return next
++            }
++            let id = RelayToolActivity.sourceID(item).map { Self.digest(Data($0.utf8)) }
++            let name = (item["tool"] ?? item["name"]) as? String
++            if let id, let name, let data = Self.payload(item), ["tool_use", "tool_call"].contains(type) {
++                var calls = (next.toolCalls ?? []).filter { $0.id != id }
++                calls.append(.init(id: id, input: Self.digest(data), waiting: Self.isWaiting(name)))
++                next.toolCalls = Array(calls.suffix(Self.fingerprintLimit))
++                return next
++            }
++            let source = id.flatMap { id in next.toolCalls?.first { $0.id == id } }
++            if Self.isWaiting(name ?? "") || source?.waiting == true
++                || ["sleep", "collabAgentToolCall", "collab_tool_call", "subAgentActivity"].contains(type) { return next }
++            let failed: Bool
+             switch RelayWorkforceProgress.toolOutcome(item) {
+-            case .failed, .interrupted: next.failures += 1; return next
++            case .interrupted: next.failures += 1; return next
++            case .failed: next.failures += 1; failed = true
+             case .started:
+                 let state = item["state"] as? [String: Any] ?? [:]
+                 let output = (item["aggregated_output"] ?? state["output"]) as? String ?? ""
+-                guard !output.isEmpty else { return next }
+-            case .finished: break
+-            }
+-            // Identical results with new native IDs still reveal a repeated step. Only hashes are persisted.
+-            let content = item.filter { !["id", "call_id", "callId", "tool_use_id", "duration_ms", "durationMs"].contains($0.key) }
+-            guard let data = try? JSONSerialization.data(withJSONObject: content, options: .sortedKeys) else { return next }
+-            payload = data
++                if !output.isEmpty { next.advance(now) }
++                return next
++            case .finished: failed = false
++            }
++            guard item["dravionCompleted"] as? Bool != false,
++                  !Self.pendingResult(item), next.acceptsCompletion(item) else { return next }
++            // An orphan tool_result has no known tool name: it could be an ordinary poll.
++            if ["tool_result", "tool_output", "functionCallOutput"].contains(type), name == nil, source == nil { return next }
++            guard let data = Self.payload(item) else { return next }
++            let digest = Self.digest(data) + (source?.input ?? "")
++            if let id { next.toolCalls?.removeAll { $0.id == id } }
++            var repeatState = next.repetition ?? Repetition()
++            repeatState.tools = repeatState.tool == digest ? repeatState.tools + 1 : 1
++            if repeatState.tool != digest {
++                repeatState.notified = false
++                repeatState.reply = nil; repeatState.replies = 0
++            }
++            repeatState.tool = digest
++            if !next.fingerprints.contains(digest) {
++                next.fingerprints = Array((next.fingerprints + [digest]).suffix(Self.fingerprintLimit))
++                if !failed { next.advance(now) }
++            } else { next.repeatedResults += 1 }
++            next.repetition = repeatState
+         } else if kind == .text || kind == .test {
+             guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return next }
+             // Text deltas may legitimately be identical; active streaming is sufficient observable activity.
+             next.advance(now)
+             return next
+-        } else { return next }
+-        let digest = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+-        if next.fingerprints.contains(digest) { next.repeatedResults += 1; return next }
+-        next.fingerprints.append(digest)
+-        if next.fingerprints.count > Self.fingerprintLimit { next.fingerprints.removeFirst() }
+-        next.advance(now)
+-        return next
++        }
++        return next
++    }
++
++    /// Used for connectors that only expose deltas. A native completed-message event is counted once.
++    func finishingReply(_ text: String, now: Date = Date()) -> Self {
++        var next = self
++        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
++              Self.digest(Data(text.utf8)) != lastReplyInCall else { return next }
++        next.observeReply(text, now: now)
++        return next
++    }
++
++    private mutating func observeReply(_ text: String, now: Date) {
++        let digest = Self.digest(Data(text.utf8))
++        var state = repetition ?? Repetition()
++        state.replies = state.reply == digest ? state.replies + 1 : 1
++        if state.reply != digest {
++            state.notified = false; state.tool = nil; state.tools = 0
++            advance(now)
++        }
++        state.reply = digest; lastReplyInCall = digest; repetition = state
++    }
++
++    mutating func repetitionNotice(correctionUsed: Bool) -> String? {
++        guard needsCorrection, repetition?.notified != true else { return nil }
++        repetition?.notified = true
++        let source = (repetition?.tools ?? 0) >= Self.repetitionThreshold ? "完整工具结果" : "完整回复"
++        let next = correctionUsed ? "本请求已附过一次纠偏，请检查停滞原因；仍按原执行限制处理。"
++            : "若已有后续调用安排，将附一次纠偏提示；本次观察不会新增调用。"
++        return "本步骤连续 \(repetitionCount) 次收到相同的\(source)，未观察到新的步骤或结果证据。" + next
++    }
++
++    mutating func attachedCorrection() { repetition?.notified = false }
++
++    func recordingEvidence(_ value: String, now: Date = Date()) -> Self {
++        var next = self
++        let hash = "evidence:" + Self.digest(Data(value.utf8))
++        guard !fingerprints.contains(hash) else { return next }
++        next.fingerprints = Array((fingerprints + [hash]).suffix(Self.fingerprintLimit))
++        next.repetition = Repetition(); next.advance(now)
++        return next
++    }
++
++    private mutating func acceptsCompletion(_ item: [String: Any]) -> Bool {
++        guard let id = RelayToolActivity.sourceID(item) else { return true }
++        let digest = Self.digest(Data(id.utf8))
++        guard !(completedIDs ?? []).contains(digest) else { return false }
++        completedIDs = Array(((completedIDs ?? []) + [digest]).suffix(Self.fingerprintLimit))
++        return true
++    }
++
++    private static func digest(_ data: Data) -> String {
++        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
++    }
++
++    private static func payload(_ item: [String: Any]) -> Data? {
++        let volatile = ["id", "call_id", "callId", "tool_use_id", "duration_ms", "durationMs", "duration", "dravionCompleted"]
++        let content = item.filter { !volatile.contains($0.key) }
++        return try? JSONSerialization.data(withJSONObject: content, options: .sortedKeys)
++    }
++
++    private static func isWaiting(_ name: String) -> Bool {
++        let leaf = name.components(separatedBy: "__").last?.components(separatedBy: ".").last ?? name
++        return ["wait", "wait_agent", "wait_threads", "write_stdin", "sleep", "poll", "get_job_status", "get_task_status", "list_agents"].contains(leaf)
++    }
++
++    private static func pendingResult(_ item: [String: Any]) -> Bool {
++        let result = item["result"] as? [String: Any] ?? [:]
++        let status = result["status"] as? String ?? ""
++        let meta = result["_meta"] as? [String: Any] ?? [:]
++        let outcome = meta["dravion.dev/tool-outcome"] as? [String: Any] ?? [:]
++        return ["running", "queued", "pending", "in_progress"].contains(status) || outcome["kind"] as? String == "execution_unknown"
+     }
+ 
+     private mutating func advance(_ now: Date) {
+--- before/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift
++++ after/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift
+@@ -333,9 +333,14 @@
+             lastError = "值班员工的连接不存在。"; return
+         }
+         do {
+-            let result = try await executor.execute(RelayAgentRequest(role: role, connection: connection,
++            let step = RelayStepBrief(goal: "检查本次值班是否有值得提出的倡议", verified: "尚无本轮验证记录",
++                                     unfinished: "结合职责与近期任务判断是否需要新倡议", action: "只读项目并提出有依据的倡议",
++                                     acceptance: "不执行、不建任务、不改文件；无值得提出的事项时如实回答")
++            var request = RelayAgentRequest(role: role, connection: connection,
+                 stage: .planner, directory: project.path, artifactDirectory: directory.appendingPathComponent("heartbeat/\(role.id)", isDirectory: true),
+-                prompt: prompt, timeout: RelayScheduler.callCeiling, idleTimeout: 600),
++                prompt: prompt + "\n\n【\(RelayStepBrief.blockName)】\n" + step.text, timeout: RelayScheduler.callCeiling, idleTimeout: 600)
++            request.stepBriefEstimatedTokens = step.estimatedTokens
++            let result = try await executor.execute(request,
+                 emit: { _, _ in }, session: { _ in })
+             let drafts = try RelayInitiativeDraft.parse(result.text)
+             var created = 0
+@@ -1073,7 +1078,16 @@
+         revision += 1
+         // Personal/group chats retain their dispatch flow. Explicit task-chat recipients and workflow steps
+         // perform the work in this turn, under the same scheduler limits and workspace exclusion.
+-        progressLogs[assignmentID] = RelayWorkforceProgressLog()
++        do {
++            let previous = try progress(for: assignmentID)?.activity ?? RelayWorkforceActivity()
++            let scope = RelayKnowledge.sha256([assignment.id, role.id, String(assignment.ownerRevision), folder].joined(separator: "\n"))
++            let taskState = taskRun.map { RelayStepBrief.stepID($0, roleID: role.id, taskID: nil) } ?? ""
++            let step = RelayKnowledge.sha256(assignment.instruction + "\n" + (assignment.reworkNote ?? "") + "\n" + taskState)
++            var progress = RelayWorkforceProgressLog()
++            progress.activity = previous.beginning(scope: scope, step: step)
++            progress.correctionUsed = try stepCorrectionRoot(assignment).stepCorrection != nil
++            progressLogs[assignmentID] = progress
++        } catch { return await finishTurn(assignmentID, text: "", error: error.localizedDescription, checkpoint: nil) }
+         progressLogs[assignmentID]?.attemptID = assignment.attemptID
+         progressLogs[assignmentID]?.root = folder
+         recordProgress(assignmentID, kind: .status, message: "已开始处理这次请求")
+@@ -1154,6 +1168,10 @@
+         if assignment.resumingAfterEmployeePause == true {
+             body += "\n\n【暂停后继续】用户继续了这名员工。原调用已确认停止，保留原会话与文件；先核对已完成的操作，仅接着做未完成部分，不重复修改或外部动作。"
+         }
++        let stepBrief: RelayStepBrief
++        do { stepBrief = try self.stepBrief(assignment, role: role) }
++        catch { return await finishTurn(assignmentID, text: "", error: error.localizedDescription, checkpoint: checkpointID) }
++        body += "\n\n【\(RelayStepBrief.blockName)】\n" + stepBrief.text
+         // No limit on normal length (user rule, 2026-11-08: “正常时长不要做限制”). A five-minute cap on Bot and
+         // task-chat replies stopped long answers mid-way (“切换至其他界面再切回来就会中断或者停止”). Only silence
+         // beyond the model policy's no-output limit and the end of the model window stop a call.
+@@ -1168,6 +1186,7 @@
+         var request = RelayAgentRequest(role: role, connection: connection, stage: direct || !conversational ? .executor : .planner, directory: folder,
+                                         artifactDirectory: directory.appendingPathComponent("artifacts/\(assignment.id)", isDirectory: true),
+                                         prompt: body, timeout: timeout, idleTimeout: idleTimeout, sessionID: thread.sessionID)
++        request.stepBriefEstimatedTokens = stepBrief.estimatedTokens
+         if personal {
+             request.browserScope = Self.assistantChannel
+         }
+@@ -1187,6 +1206,11 @@
+             try Task.checkCancellation()
+             try configureConversationRoute(&request, assignment: assignment)
+             guard let attemptID = assignment.attemptID else { throw RelayError.invalid("调用缺少本次尝试编号。") }
++            if try attachStepCorrection(assignmentID, attemptID: attemptID) {
++                request.prompt += "\n\n" + RelayStepCorrection.prompt
++                request.stepCorrectionAttached = true
++                recordProgress(assignmentID, kind: .status, message: "已将一次纠偏提示附到本次既有调用；客户端接收状态仍以调用回执为准。")
++            }
+             try beginCallConfiguration(assignment, request: request)
+             request.observeConfiguration = { [weak self] value in
+                 guard let self else { throw RelayError.invalid("调用宿主已关闭，未保存配置回执。") }
+@@ -1195,7 +1219,7 @@
+             if personal {
+                 let record = RelayAssistantCallRecord(id: attemptID, assignmentID: assignment.id,
+                     requestMessageIDs: assignment.assistantRequestIDs, backgroundEstimatedTokens: assistantBackgroundTokens,
+-                    promptEstimatedTokens: RelayKnowledgeRecall.estimatedTokens(body))
++                    promptEstimatedTokens: RelayKnowledgeRecall.estimatedTokens(request.prompt))
+                 try database.put("assistant-call", attemptID, record)
+                 request.observeAcceptance = { [weak self] in
+                     guard let self else { return }
+@@ -1214,6 +1238,12 @@
+             }, session: { [weak self] id in
+                 thread.sessionID = id; self?.save("thread", thread.id, thread)
+             })
++            if result.question == nil, var log = progressLogs[assignmentID] {
++                log.activity = log.activity?.finishingReply(store.redact(result.text))
++                log = log.checkingRepetition()
++                progressLogs[assignmentID] = log
++                try database.put("assignment-progress", assignmentID, log)
++            }
+             responseUsage = responseUsage?.finishing(result: result, status: result.question == nil ? .succeeded : .waitingUser)
+             try observeCallConfiguration(assignmentID, attemptID: attemptID,
+                                          value: .init(model: result.reportedModel, effort: result.reportedEffort))
+@@ -1368,6 +1398,74 @@
+         if let progress { progressLogs[assignment.id] = progress }
+         revision += 1
+         return true
++    }
++
++    func stepBrief(_ assignment: RelayWorkAssignment, role: RelayRole) throws -> RelayStepBrief {
++        var goal = assignment.personalAssistant == true ? assignment.assistantInstruction : assignment.instruction
++        if assignment.personalAssistant == true, assignment.assistantMessageCount > 1 {
++            // The complete frozen batch is already in the request. Clipping it here would privilege its first items.
++            goal = "按原顺序处理本次冻结的 \(assignment.assistantMessageCount) 条用户消息；完整要求见上文，逐项回应并遵从后文的明确修正"
++        }
++        var verified = "尚无本次请求的宿主验证记录；员工回复和文件快照仍需核对"
++        var unfinished = assignment.reworkNote ?? "完成本次请求，核对交付并说明未完成部分"
++        var action = assignment.directExecution == true || assignment.workflowRunID != nil
++            ? "由\(role.name)在当前项目完成分工，并验证实际结果" : "由\(role.name)根据当前请求和已提供资料回答"
++        if assignment.asTask == true { action = "由\(role.name)按原请求安排任务并报告实际派发结果" }
++        if let runID = assignment.taskChatRunID {
++            let run = try store.run(runID)
++            verified = RelayStepBrief.project(run, role: role, stage: .executor).verified
++            unfinished = "项目当前为\(run.activityLabel)；\(unfinished)"
++        }
++        if let parentID = assignment.routeSummaryFor {
++            guard let parent = try database.get(RelayWorkAssignment.self, "assignment", parentID) else { throw RelayError.invalid("协作原请求不存在，无法生成步骤摘要。") }
++            goal = parent.instruction
++            let children = try assignments().filter { $0.routeParentID == parentID }
++            let failed = children.filter { $0.state == .failed || $0.state == .cancelled }.count
++            verified = "已有 \(children.count) 份协作结果，\(failed) 份失败或取消；交付内容仍需核验"
++            unfinished = "核验协作回执，补齐未完成项并向用户汇总"
++            action = "由\(role.name)检查真实结果和改动，汇总各项成功、失败及证据，不再次委派"
++        } else if assignment.routeParentID != nil {
++            action = "由\(role.name)只完成本次协作分工，交回具体结果和验证证据"
++        }
++        if assignment.ownerRevision > 1 { action = "接手后先核对已有交付；" + action }
++        if assignment.resumingAfterEmployeePause == true { action = "暂停后先核对已发生的操作；" + action }
++        return .init(goal: goal, verified: verified, unfinished: unfinished, action: action,
++                     acceptance: "满足原请求的验收要求，报告实际依据；失败、超限、取消或结果未知不算完成")
++    }
++
++    /// Only route/retry ancestry shares a correction allowance; unrelated employee requests remain isolated.
++    private func stepCorrectionRoot(_ assignment: RelayWorkAssignment) throws -> RelayWorkAssignment {
++        var current = assignment, visited = Set<String>()
++        while let id = current.routeParentID ?? current.routeSummaryFor ?? current.assistantRetryOf {
++            guard visited.insert(current.id).inserted, visited.count <= 32,
++                  let parent = try database.get(RelayWorkAssignment.self, "assignment", id) else {
++                throw RelayError.invalid("请求来源链无效，未附加纠偏提示。")
++            }
++            current = parent
++        }
++        return current
++    }
++
++    /// Called only at an already-authorized dispatch boundary. No requeue, wake-up or permission mutation.
++    private func attachStepCorrection(_ id: String, attemptID: String) throws -> Bool {
++        try database.transaction {
++            guard let assignment = try database.get(RelayWorkAssignment.self, "assignment", id),
++                  assignment.callState == .running, assignment.state == .running, assignment.attemptID == attemptID,
++                  assignment.employeePauseRequested != true, let role = taskChatRole(assignment) else {
++                throw RelayError.invalid("本次调用已变化，未附加步骤纠偏。")
++            }
++            try store.requireRoleRunning(role)
++            var root = try stepCorrectionRoot(assignment)
++            guard root.callState != .unconfirmed, root.stepCorrection == nil,
++                  var log = progressLogs[id], log.activity?.needsCorrection == true,
++                  let scope = log.activity?.scopeID else { return false }
++            root.stepCorrection = .init(scopeID: scope, callID: attemptID, attachedAt: Date())
++            log.correctionUsed = true; log.activity?.attachedCorrection()
++            try database.put("assignment", root.id, root)
++            try database.put("assignment-progress", id, log)
++            progressLogs[id] = log
++            return true
++        }
+     }
+ 
+     private func prompt(_ assignment: RelayWorkAssignment, role: RelayRole, channel: RelayChannel?, thread: RelayThread) throws -> String {
+@@ -1528,6 +1626,12 @@
+             break
+         }
+         save("checkpoint", id, checkpoint)
++        if captured.state != .failed, let before = checkpoint.beforeTree, let after = checkpoint.afterTree, before != after,
++           let assignmentID = checkpoint.assignmentID, var log = progressLogs[assignmentID] {
++            log.activity = log.activity?.recordingEvidence("workspace-tree:" + after)
++            progressLogs[assignmentID] = log
++            save("assignment-progress", assignmentID, log)
++        }
+     }
+ 
+     // MARK: 值班预算（QR6）
+@@ -1695,12 +1799,10 @@
+     }
+     private func recordProgress(_ id: String, kind: RelayEventKind, message: String) {
+         let safe = store.redact(message)
+-        let log = (progressLogs[id] ?? RelayWorkforceProgressLog()).adding(kind: kind, message: safe)
++        let log = (progressLogs[id] ?? RelayWorkforceProgressLog()).adding(kind: kind, message: safe).checkingRepetition()
+         progressLogs[id] = log
+         if let note = log.steps.last?.text { liveNotes[id] = note }
+-        let streamingItem = kind == .tool ? RelayWorkforceProgress.toolItem(safe) : nil
+-        let streaming = kind == .text || streamingItem?["type"] as? String == "tool_progress"
+-            || (streamingItem?["type"] as? String == "agent_progress" && streamingItem?["delta"] != nil)
++        let streaming = RelayWorkforceProgress.isStreaming(kind: kind, message: safe)
+         if !streaming || Date().timeIntervalSince(progressSavedAt[id] ?? .distantPast) >= 2 {
+             save("assignment-progress", id, log); progressSavedAt[id] = Date()
+         }
+--- before/platforms/desktop/Sources/RelayCore/Workforce/WorkforceModels.swift
++++ after/platforms/desktop/Sources/RelayCore/Workforce/WorkforceModels.swift
+@@ -209,6 +209,8 @@
+     public var attempts = 0
+     /// Durable per-request limit; requeueing or restarting the app must not repeat automatic recovery.
+     public var sessionRecoveryAttempted: Bool?
++    /// Stored on the original request; route branches and summaries share its one-attachment limit.
++    public var stepCorrection: RelayStepCorrection?
+     public var callState: CallState = .idle
+     public var threadID: String
+     public var checkpointIDs: [String] = []
+--- before/platforms/desktop/Sources/RelayCore/Workforce/WorkforceProgress.swift
++++ after/platforms/desktop/Sources/RelayCore/Workforce/WorkforceProgress.swift
+@@ -3,6 +3,13 @@
+ /// User-facing progress only. The original events still drive execution and image results.
+ public enum RelayWorkforceProgress {
+     private static let noteLimit = 120
++
++    static func isStreaming(kind: RelayEventKind, message: String) -> Bool {
++        if kind == .text || kind == .test { return true }
++        guard kind == .tool, let item = toolItem(message) else { return false }
++        return item["type"] as? String == "tool_progress"
++            || (item["type"] as? String == "agent_progress" && item["dravionCompleted"] as? Bool != true)
++    }
+ 
+     public static func note(kind: RelayEventKind, message: String) -> String? {
+         guard kind == .tool || kind == .status || kind == .text || kind == .error else { return nil }
+@@ -135,6 +142,7 @@
+     public var omitted = 0
+     /// Optional for old records: do not manufacture historical activity evidence.
+     public var activity: RelayWorkforceActivity?
++    public var correctionUsed: Bool?
+     public var changes: RelayTurnChanges?
+     public var attemptID: String?
+     public var root: String?
+@@ -203,6 +211,12 @@
+         return next
+     }
+ 
++    func checkingRepetition(now: Date = Date()) -> Self {
++        var next = self
++        guard let notice = next.activity?.repetitionNotice(correctionUsed: correctionUsed == true) else { return next }
++        return next.adding(kind: .status, message: notice, now: now)
++    }
++
+     public func finishing(reply: String, now: Date = Date()) -> Self {
+         var next = self
+         next.endedAt = now; next.changes = changes?.finished()
+--- before/platforms/desktop/Tests/RelayCoreTests/AssistantInboxTests.swift
++++ after/platforms/desktop/Tests/RelayCoreTests/AssistantInboxTests.swift
+@@ -260,6 +260,7 @@
+             if enabled {
+                 let prompt = try #require(fixture.client.requests.first?.prompt)
+                 for index in 1...6 { #expect(prompt.components(separatedBy: "验收请求 \(index)：").count == 2) }
++                #expect(prompt.contains("本次冻结的 6 条用户消息"))
+                 #expect(try fixture.host.assistantContextSummary()?.contains("合并 6 条消息") == true)
+             }
+             samples.append(["calls": calls.count, "messages": 6,
+--- /dev/null
++++ after/platforms/desktop/Tests/RelayCoreTests/StepGuidanceTests.swift
+@@ -0,0 +1,294 @@
++import Foundation
++import Testing
++@testable import RelayCore
++
++private func completedTool(_ id: String, output: String = "unchanged", command: String = "inspect file") -> String {
++    // Inputs are synthetic and contain no quotes.
++    #"{"type":"command_execution","id":"\#(id)","command":"\#(command)","status":"completed","exit_code":0,"aggregated_output":"\#(output)","durationMs":\#(id.count)}"#
++}
++
++struct StepGuidanceTests {
++    private let start = Date(timeIntervalSince1970: 1_000)
++
++    @Test func reminderKeepsAllFieldsWithinItsEstimatedBudgetAndBypassesOnlyItsOwnHash() {
++        let long = String(repeating: "中文 ABC 😀 ", count: 1_000)
++        let brief = RelayStepBrief(goal: long, verified: long, unfinished: long, action: long, acceptance: long)
++        #expect(brief.estimatedTokens <= RelayStepBrief.maximumEstimatedTokens)
++        for label in ["目标：", "已验证：", "未完成：", "本步：", "验收：", "（节选）"] { #expect(brief.text.contains(label)) }
++        let blocks = [("规则", "保留已有文件"), (RelayStepBrief.blockName, brief.text)]
++        let first = RelayContextPacket(runID: "one", blocks: blocks, previous: nil, alwaysInclude: [RelayStepBrief.blockName])
++        let second = RelayContextPacket(runID: "one", blocks: blocks, previous: first.checkpoint, alwaysInclude: [RelayStepBrief.blockName])
++        #expect(second.text.contains("当前步骤"))
++        #expect(!second.text.contains("保留已有文件"))
++        #expect(first.checkpoint == second.checkpoint)
++    }
++
++    @Test func threeConsecutiveCompleteResultsTriggerOnceAndNativeReplayDoesNotCount() throws {
++        var activity = RelayWorkforceActivity(now: start).beginning(scope: "request:employee:branch", step: "one", now: start)
++        activity = activity.observing(kind: .tool, message: completedTool("a"), now: start)
++        for _ in 0..<10 { activity = activity.observing(kind: .tool, message: completedTool("a"), now: start) }
++        #expect(activity.repetitionCount == 1)
++        activity = activity.observing(kind: .tool, message: completedTool("bb"), now: start)
++        #expect(!activity.needsCorrection)
++        activity = activity.observing(kind: .tool, message: completedTool("ccc"), now: start)
++        #expect(activity.needsCorrection && activity.repetitionCount == 3)
++        #expect(activity.repetitionNotice(correctionUsed: false)?.contains("不会新增调用") == true)
++        #expect(activity.repetitionNotice(correctionUsed: false) == nil)
++        let restored = try JSONDecoder().decode(RelayWorkforceActivity.self, from: JSONEncoder().encode(activity))
++        #expect(restored == activity && restored.needsCorrection)
++        #expect(!restored.beginning(scope: "another-employee", step: "one").needsCorrection)
++        #expect(!restored.beginning(scope: "request:employee:branch", step: "new-step").needsCorrection)
++    }
++
++    @Test func streamingAndWaitingAreNotCompleteResults() {
++        var activity = RelayWorkforceActivity(now: start)
++        for index in 0..<10 {
++            activity = activity.observing(kind: .text, message: "same delta", now: start)
++            activity = activity.observing(kind: .test, message: "same output chunk", now: start)
++            activity = activity.observing(kind: .tool, message: #"{"type":"agent_progress","id":"text","text":"same snapshot"}"#, now: start)
++            activity = activity.observing(kind: .tool, message: #"{"type":"command_execution","id":"\#(index)","status":"in_progress","aggregated_output":"same chunk"}"#, now: start)
++            activity = activity.observing(kind: .tool, message: #"{"type":"mcpToolCall","id":"w\#(index)","tool":"functions__wait","status":"completed","result":{"content":[{"type":"text","text":"still running"}]}}"#, now: start)
++            activity = activity.observing(kind: .tool, message: #"{"type":"tool_use","id":"p\#(index)","name":"write_stdin","input":{"session_id":42}}"#, now: start)
++            activity = activity.observing(kind: .tool, message: #"{"type":"tool_result","tool_use_id":"p\#(index)","content":"no new output"}"#, now: start)
++        }
++        #expect(!activity.needsCorrection && activity.repetitionCount == 0)
++    }
++
++    @Test func changedInputsAndNewEvidenceResetTheStreak() {
++        var activity = RelayWorkforceActivity(now: start)
++        for (id, output) in [("a", "same"), ("b", "new evidence"), ("c", "same")] {
++            activity = activity.observing(kind: .tool, message: completedTool(id, output: output), now: start)
++        }
++        #expect(activity.repetitionCount == 1)
++        for index in 0..<3 {
++            activity = activity.observing(kind: .tool, message: completedTool("different-\(index)", command: "inspect file \(index)"), now: start)
++        }
++        #expect(!activity.needsCorrection)
++        for index in 0..<3 { activity = activity.observing(kind: .tool, message: completedTool("loop-\(index)"), now: start) }
++        #expect(activity.needsCorrection)
++        activity = activity.observing(kind: .tool, message: #"{"type":"planUpdate","plan":[{"step":"verify actual change","status":"in_progress"}]}"#, now: start)
++        #expect(!activity.needsCorrection)
++        for index in 0..<3 { activity = activity.observing(kind: .tool, message: completedTool("again-\(index)"), now: start) }
++        #expect(activity.needsCorrection)
++        #expect(!activity.recordingEvidence("new captured tree").needsCorrection)
++    }
++
++    @Test func completedRepliesAreCountedSeparatelyFromDeltasAndFinalProjection() {
++        var activity = RelayWorkforceActivity(now: start).beginning(scope: "same", step: "one")
++        for index in 0..<3 {
++            activity = activity.observing(kind: .tool, message: #"{"type":"agent_progress","id":"r\#(index)","text":"same full reply","dravionCompleted":true}"#, now: start)
++        }
++        #expect(activity.needsCorrection && activity.repetitionCount == 3)
++        activity = activity.finishingReply("same full reply")
++        #expect(activity.repetitionCount == 3)
++        activity.attachedCorrection()
++        activity = activity.beginning(scope: "same", step: "one").finishingReply("same full reply")
++        #expect(activity.repetitionNotice(correctionUsed: true)?.contains("已附过一次纠偏") == true)
++    }
++
++    @Test func differentCompleteResultsClearTheOtherStreakEvenWhenSeenEarlier() {
++        var activity = RelayWorkforceActivity(now: start)
++        activity = activity.observing(kind: .tool, message: completedTool("earlier", output: "other result"), now: start)
++        for index in 0..<3 { activity = activity.observing(kind: .tool, message: completedTool("tool-\(index)"), now: start) }
++        #expect(activity.needsCorrection)
++        activity = activity.finishingReply("a different complete answer")
++        #expect(!activity.needsCorrection)
++        for index in 0..<3 {
++            activity = activity.observing(kind: .tool, message: #"{"type":"agent_progress","id":"reply-\#(index)","text":"same full reply","dravionCompleted":true}"#, now: start)
++        }
++        #expect(activity.needsCorrection)
++        activity = activity.observing(kind: .tool, message: completedTool("later", output: "other result"), now: start)
++        #expect(!activity.needsCorrection && activity.repetitionCount == 1)
++    }
++
++    @Test func callerInputsSeparateIdenticalClaudeToolResults() {
++        var activity = RelayWorkforceActivity(now: start)
++        for index in 0..<3 {
++            activity = activity.observing(kind: .tool, message: #"{"type":"tool_use","id":"t\#(index)","name":"Read","input":{"path":"file-\#(index)"}}"#, now: start)
++            activity = activity.observing(kind: .tool, message: #"{"type":"tool_result","tool_use_id":"t\#(index)","content":"same file content"}"#, now: start)
++        }
++        #expect(activity.repetitionCount == 1 && !activity.needsCorrection)
++    }
++
++    @Test(arguments: [RelayProviderKind.claude, .workbuddy])
++    func clientCompletedMessagesPreserveTheFinalWithoutCountingItsProjection(kind: RelayProviderKind) {
++        let collector = RelayEventCollector(kind: kind)
++        var activity = RelayWorkforceActivity(now: start)
++        var completedMessages = 0, duplicateTextEvents = 0
++        for index in 0..<3 {
++            let signals = collector.consume(#"{"type":"assistant","message":{"id":"m\#(index)","content":[{"type":"text","text":"same complete reply"}]}}"#, stderr: false)
++            for case let .event(eventKind, message) in signals {
++                if eventKind == .text { duplicateTextEvents += 1 }
++                if eventKind == .tool { completedMessages += 1 }
++                activity = activity.observing(kind: eventKind, message: message, now: start)
++            }
++        }
++        _ = collector.consume(#"{"type":"result","subtype":"success","result":"same complete reply"}"#, stderr: false)
++        let final = collector.result()
++        #expect(final.completed && final.text == "same complete reply")
++        #expect(completedMessages == 3 && duplicateTextEvents == 0)
++        #expect(activity.needsCorrection && activity.finishingReply(final.text).repetitionCount == 3)
++    }
++}
++
++@MainActor private final class StepClient: RelayAgentExecuting {
++    var requests: [RelayAgentRequest] = []
++    var handler: ((RelayAgentRequest, @escaping @MainActor (RelayEventKind, String) -> Void) async throws -> RelayAgentResult)?
++    func capabilities(_ connection: RelayConnection) -> RelayExecutorCapabilitySnapshot { RelayCapabilityProfiles.snapshot(for: connection) }
++    func supportsCapabilityDiscovery(_ connection: RelayConnection) -> Bool { true }
++    func preflight(_ role: RelayRole, connection: RelayConnection) async throws {}
++    func execute(_ request: RelayAgentRequest, emit: @escaping @MainActor (RelayEventKind, String) -> Void,
++                 session: @escaping @MainActor (String) -> Void) async throws -> RelayAgentResult {
++        requests.append(request); session(request.sessionID ?? "fixture-session-\(requests.count)")
++        if let handler { return try await handler(request, emit) }
++        return .init(text: "本轮结束", usageReported: false)
++    }
++}
++
++@MainActor private final class StepRig {
++    let root: URL, store: RelayStore, scheduler: RelayScheduler, client = StepClient()
++    var host: RelayWorkforceHost!
++    let channel = RelayWorkforceHost.directChannel("engineer")
++    init() throws {
++        root = FileManager.default.temporaryDirectory.appendingPathComponent("dravion-step-\(UUID().uuidString)")
++        let project = root.appendingPathComponent("project")
++        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
++        store = try RelayStore(directory: root.appendingPathComponent("state"), secrets: MemorySecrets())
++        var state = store.state
++        state.projects = [.init(id: "project", name: "隔离项目", path: project.path, testCommand: "true")]
++        state.roles = state.roles.filter { ["engineer", "deepseek-engineer", "architect"].contains($0.id) }
++        state.routing.codexTriesPerSession = 1; state.routing.codexNewSessions = 0
++        state.routing.continueDelaySeconds = 1
++        try store.commit(state)
++        for role in state.roles { var policy = store.policy(for: role); policy.restrictHours = false; try store.savePolicy(policy) }
++        scheduler = RelayScheduler(store: store, executor: client, workspace: TestWorkspace(root: project.path))
++        try restart()
++    }
++    func restart() throws {
++        host?.shutdown()
++        host = nil
++        host = try RelayWorkforceHost(store: store, scheduler: scheduler, executor: client)
++        host.agentMemoryHome = root; host.employeeMemoryHome = root
++    }
++    func wait(_ predicate: () throws -> Bool) async throws {
++        let deadline = Date().addingTimeInterval(5)
++        while !(try predicate()) {
++            guard Date() < deadline else { throw RelayError.invalid("步骤测试等待超时：\(host.lastError ?? "无宿主错误")") }
++            try await Task.sleep(for: .milliseconds(10))
++        }
++    }
++    static func use(_ body: (StepRig) async throws -> Void) async throws {
++        let rig = try StepRig()
++        do { try await body(rig); await rig.close() }
++        catch { await rig.close(); throw error }
++    }
++    func close() async {
++        if let host { host.shutdown(); try? await wait { host.running.isEmpty } }
++        await scheduler.shutdown(); host = nil
++        try? FileManager.default.removeItem(at: root)
++    }
++}
++
++@MainActor @Suite(.serialized) struct StepGuidanceIntegrationTests {
++    @Test func schedulerUsesExistingRetriesAndKeepsCurrentStepWhileBackgroundIsDeduplicated() async throws {
++        try await StepRig.use { rig in
++            rig.client.handler = { _, emit in
++                for index in 0..<3 { emit(.tool, completedTool("r\(index)")) }
++                if rig.client.requests.count < 3 { throw RelayError.executor("MALFORMED_RESPONSE: fixture temporary error") }
++                return .init(text: "交付已结束，待实际测试", usageReported: false)
++            }
++            let run = try await rig.scheduler.create(.init(title: "步骤恢复", goal: "检查文件并通过配置测试", projectID: "project",
++                                                          directRoleID: "engineer", budgetMinutes: 0))
++            try await rig.wait { try rig.store.run(run.id).status.isTerminal }
++            let finished = try rig.store.run(run.id)
++            #expect(finished.status == .succeeded)
++            #expect(rig.client.requests.count == 3)
++            #expect(rig.client.requests.map { $0.stepCorrectionAttached == true } == [false, true, false])
++            #expect(rig.client.requests.allSatisfy { $0.prompt.contains("【当前步骤】") })
++            #expect(rig.client.requests.allSatisfy { ($0.stepBriefEstimatedTokens ?? Int.max) <= 500 })
++            #expect(finished.callRecords?.filter { $0.stepCorrectionAttached == true }.count == 1)
++            #expect(finished.stepCorrection != nil && finished.usage?.unreportedCalls == 3)
++            let role = try #require(finished.roles.first { $0.id == "engineer" })
++            var checking = finished; checking.phase = .review
++            #expect(RelayStepBrief.project(checking, role: role, stage: .reviewer).verified.contains("退出码为 0"))
++            checking.phase = .execution; checking.tasks[0].status = .running
++            #expect(!RelayStepBrief.project(checking, role: role, stage: .executor).verified.contains("退出码为 0"))
++        }
++    }
++
++    @Test func pauseResumeAndRestartAttachCorrectionAtMostOnceWithoutNewMessagesOrAuthority() async throws {
++        try await StepRig.use { rig in
++            rig.client.handler = { _, emit in
++                for index in 0..<3 { emit(.tool, completedTool("r\(index)")) }
++                if rig.client.requests.count < 3 { try await Task.sleep(for: .seconds(30)) }
++                return .init(text: "已核对实际结果", usageReported: false)
++            }
++            #expect(rig.host.sendDirect("engineer", text: "只检查现有文件"))
++            try await rig.wait { rig.client.requests.count == 1 }
++            let id = try #require(rig.host.allAssignments().first).id
++            #expect(try rig.host.progress(for: id)?.activity?.needsCorrection == true)
++            #expect(rig.client.requests[0].route == nil && rig.client.requests[0].stepCorrectionAttached != true)
++            try rig.host.pauseConversation(channelID: rig.channel)
++            try await rig.wait { rig.host.running.isEmpty }
++            try rig.host.resumeConversation(channelID: rig.channel)
++            try await rig.wait { rig.client.requests.count == 2 }
++            #expect(rig.client.requests[1].stepCorrectionAttached == true)
++            #expect(rig.client.requests[1].prompt.contains("暂停后先核对"))
++            #expect(rig.client.requests[1].route == nil && rig.client.requests[1].writableDirectories == rig.client.requests[0].writableDirectories)
++            let consumed = try #require(try rig.host.database.get(RelayWorkAssignment.self, "assignment", id)?.stepCorrection)
++            try rig.host.pauseConversation(channelID: rig.channel)
++            try await rig.wait { rig.host.running.isEmpty }
++            try rig.restart()
++            #expect(rig.client.requests.count == 2)
++            try rig.host.resumeConversation(channelID: rig.channel)
++            try await rig.wait { rig.client.requests.count == 3 && rig.host.running.isEmpty }
++            #expect(rig.client.requests[2].stepCorrectionAttached != true)
++            #expect(try rig.host.database.get(RelayWorkAssignment.self, "assignment", id)?.stepCorrection == consumed)
++            #expect(rig.host.messages(rig.channel).filter { $0.authorKind == .user }.map(\.text) == ["只检查现有文件"])
++            #expect(rig.host.allAssignments().count == 1)
++            #expect(rig.client.requests.allSatisfy { ($0.stepBriefEstimatedTokens ?? Int.max) <= 500 })
++        }
++    }
++
++    @Test func finishedAndUnknownTurnsNeverDispatchBecauseOfRepetition() async throws {
++        for unknown in [false, true] {
++            try await StepRig.use { rig in
++                rig.client.handler = { _, emit in
++                    for index in 0..<3 { emit(.tool, completedTool("r\(index)")) }
++                    if unknown { throw RelaySharedTurnUnconfirmed() }
++                    return .init(text: "本轮结束", usageReported: false)
++                }
++                #expect(rig.host.sendDirect("engineer", text: "仅检查"))
++                try await rig.wait { rig.client.requests.count == 1 && rig.host.running.isEmpty }
++                rig.host.tick()
++                try rig.restart(); rig.host.tick()
++                #expect(rig.client.requests.count == 1)
++                let assignment = try #require(rig.host.allAssignments().first)
++                #expect(assignment.stepCorrection == nil)
++                #expect(unknown ? assignment.callState == .unconfirmed : assignment.state == .completed)
++            }
++        }
++    }
++
++    @Test func employeeAndRouteBranchesGetTheirOwnStateAndSummaryUsesActualReceipts() async throws {
++        try await StepRig.use { rig in
++            rig.client.handler = { request, emit in
++                for index in 0..<3 { emit(.tool, completedTool("r\(index)")) }
++                if rig.client.requests.count == 1 {
++                    let route = try #require(request.route)
++                    _ = try route("deepseek-engineer", "读取现有文档并报告遗漏")
++                }
++                return .init(text: request.role.id == "deepseek-engineer" ? "文档缺少验收说明" : "已核对分工结果", usageReported: false)
++            }
++            #expect(rig.host.sendDirect("engineer", text: "你跟 DeepSeek 一起执行检查文档"))
++            try await rig.wait { rig.client.requests.count == 3 && rig.host.running.isEmpty }
++            #expect(rig.client.requests[1].role.id == "deepseek-engineer")
++            #expect(rig.client.requests[1].prompt.contains("只完成本次协作分工"))
++            #expect(rig.client.requests[2].prompt.contains("已有 1 份协作结果"))
++            #expect(rig.client.requests[2].prompt.contains("文档缺少验收说明"))
++            #expect(rig.client.requests.allSatisfy { $0.stepCorrectionAttached != true })
++            #expect(rig.client.requests.dropFirst().allSatisfy { $0.route == nil })
++            #expect(rig.host.messages(rig.channel).filter { $0.authorKind == .user }.count == 1)
++        }
++    }
++}
+--- before/platforms/desktop/Tests/RelayCoreTests/WorkforceTests.swift
++++ after/platforms/desktop/Tests/RelayCoreTests/WorkforceTests.swift
+@@ -148,7 +148,9 @@
+         #expect(rig.host.sendDirect("architect", text: "读取项目说明"))
+         try await rig.settle()
+         let prompt = try #require(rig.client.requests.first?.prompt)
+-        #expect(prompt.contains("不要拆分或转派，"))
++        #expect(prompt.contains("用户把这条消息交给你本人在当前会话直接处理"))
++        #expect(prompt.contains("跨员工协作仅可使用本轮明确提供的 route 工具"))
++        #expect(rig.client.requests.first?.route == nil)
+         #expect(!prompt.contains("Codex 原生子 agent 工具"))
+         #expect(rig.store.state.runs.isEmpty)
+     }

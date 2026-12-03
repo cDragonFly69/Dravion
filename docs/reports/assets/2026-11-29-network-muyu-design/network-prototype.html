@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tavro · 网络追踪交互方案</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="network-prototype.css">
+  <script src="network-prototype.js" defer></script>
+</head>
+<body>
+  <header class="review-bar">
+    <div><strong>Tavro / 网络</strong><span class="review-note">设计预览 · 全部为示例数据</span></div>
+    <nav aria-label="预览页面">
+      <button data-page="monitor" aria-pressed="true">追踪面板</button>
+      <button data-page="settings" aria-pressed="false">网络设置</button>
+    </nav>
+    <div class="review-options">
+      <label class="sr-only" for="scenario">演示状态</label>
+      <select id="scenario"><option value="normal">代理正常</option><option value="missing">未找到代理</option><option value="sampling-error">采样失败</option><option value="empty">暂无连接</option></select>
+      <button id="density" aria-pressed="false">Muyu 原始密度</button>
+      <button id="theme" aria-label="切换浅色主题"><span data-icon="sun"></span></button>
+    </div>
+  </header>
+
+  <main class="app-window" id="app-window">
+    <aside class="workspace-sidebar">
+      <div class="brand"><img src="../../../../assets/brand/tavro-mark.svg" alt=""><strong>Tavro</strong><span data-icon="panel"></span></div>
+      <div class="sidebar-content">
+        <div class="static-nav"><span data-icon="square"></span>新对话</div>
+        <div class="static-nav muted"><span data-icon="search"></span>搜索</div>
+        <p class="section-label">项目</p>
+        <div class="project-name"><span data-icon="folder"></span>Tavro</div>
+        <div class="conversation current">网络追踪</div>
+        <div class="conversation muted">代码审查</div>
+      </div>
+      <div class="sidebar-bottom"><span class="avatar">T</span><div>Tavro 账户<br><span class="muted">示例工作区</span></div><button class="icon-button" id="sidebar-settings" aria-label="打开网络设置"><span data-icon="settings"></span></button></div>
+    </aside>
+
+    <section class="workspace-main" aria-label="示例聊天工作区">
+      <div class="tab-bar"><span data-icon="square"></span><span>网络追踪</span><span class="muted">×</span><button class="icon-button open-monitor" aria-label="展开网络面板"><span data-icon="globe"></span></button></div>
+      <div class="chat-content">
+        <div class="message user-message">看一下这条连接是做什么的。</div>
+        <div class="message"><span class="assistant-label">Tavro</span><p>在右侧展开一条连接，可以查看发起者、路线、持续时间和收发数据。</p><p class="muted">需要进一步判断时，点击「问问 AI 这是做什么的」，连接摘要会放入当前对话草稿。</p></div>
+      </div>
+      <div class="composer-wrap"><div class="composer"><label class="sr-only" for="chat-draft">当前对话草稿</label><textarea id="chat-draft" placeholder="输入消息，或从网络面板引用一条连接…"></textarea><div class="composer-footer"><span class="muted">＋</span><span class="muted">Codex</span><span class="muted">模型</span><span class="spacer"></span><span class="demo-only">预览不发送消息</span></div></div><p class="workspace-footnote">本机 · Tavro 项目</p></div>
+    </section>
+
+    <aside class="network-panel" id="network-panel" aria-label="网络追踪">
+      <div class="panel-tabs"><span data-icon="files"></span><span data-icon="terminal"></span><span class="active-tool" data-icon="globe"></span><span class="spacer"></span><button id="close-monitor" class="icon-button" aria-label="收起网络面板"><span data-icon="panel"></span></button></div>
+      <header class="network-header"><h1>网络</h1><div class="header-actions"><button class="icon-button" id="show-filter" aria-label="筛选连接" aria-expanded="false"><span data-icon="search"></span></button><button class="icon-button" id="panel-settings" aria-label="网络设置"><span data-icon="settings"></span></button></div></header>
+      <div class="filter-area" id="filter-area" hidden>
+        <label class="sr-only" for="connection-filter">搜索域名或发起者</label><input id="connection-filter" type="search" placeholder="搜索域名或发起者">
+        <div class="filter-controls"><label class="sr-only" for="scope">连接范围</label><select id="scope"><option value="app">Tavro 相关</option><option value="computer">本机观察</option></select><label class="sr-only" for="route">路线筛选</label><select id="route"><option value="all">全部路线</option><option value="proxy">代理</option><option value="direct">直连</option><option value="blocked">已拦截</option><option value="flagged">已标记</option></select><button id="pause" aria-pressed="false">暂停刷新</button></div>
+      </div>
+      <div class="monitor-notice" id="monitor-notice" hidden></div>
+      <div class="connections" id="connections" aria-label="连接列表"></div>
+      <footer class="network-footer"><span id="monitor-status">仅展示 Tavro 相关连接</span><span id="connection-count"></span></footer>
+    </aside>
+
+    <section class="settings-view" id="settings-view" aria-label="网络设置" hidden>
+      <aside class="settings-nav"><h2>设置</h2><div class="settings-search"><span data-icon="search"></span>搜索设置</div><p class="section-label">初始设置</p><div class="static-nav current"><span data-icon="globe"></span>网络</div><div class="static-nav muted">内置浏览器</div><div class="static-nav muted">通用</div><p class="section-label">界面</p><div class="static-nav muted">外观</div><div class="static-nav muted">聊天界面</div></aside>
+      <section class="settings-body"><header class="settings-breadcrumb">设置 / 网络<button class="icon-button" id="close-settings" aria-label="关闭设置"><span data-icon="x"></span></button></header>
+        <div class="settings-scroll"><div class="settings-content"><h1>网络</h1><p class="muted intro">查看当前连接方式，管理直接连接和拦截的地址。</p>
+          <div class="settings-card">
+            <section class="settings-section"><h2>连接方式</h2><div class="detected-proxy"><span id="proxy-state">通过系统代理：127.0.0.1:7890</span><button id="detect"><span data-icon="refresh"></span>重新检测</button></div><p class="help" id="proxy-help">自动检查系统代理、环境配置和本机代理软件。</p><button class="text-button" id="manual-toggle" aria-expanded="false">手动填写代理地址</button><div id="manual-proxy" hidden><label for="proxy-url">代理地址</label><div class="input-action"><input id="proxy-url" type="url" placeholder="http://127.0.0.1:7890"><button id="apply-proxy">应用</button></div><p class="field-error" id="proxy-error" role="alert"></p></div></section>
+            <section class="settings-section"><div class="setting-row"><div><h2>让 Tavro 接管网络流量</h2><p class="help">找不到可用代理时，阻止未获准直连的受管流量。</p></div><button id="takeover" role="switch" aria-checked="true" aria-label="让 Tavro 接管网络流量" class="switch"><span></span></button></div><p class="help" id="takeover-scope">覆盖 Tavro 及已接入的本机执行器；不修改系统代理。</p></section>
+            <section class="settings-section"><h2>直连地址</h2><p class="help">这些地址不经过 Tavro 的上游代理。系统 VPN 仍可能处理连接。</p><ul class="rule-list" id="direct-rules"></ul><form class="input-action" id="direct-form"><label class="sr-only" for="direct-input">添加直连地址</label><input id="direct-input" placeholder="example.com 或 *.example.com" autocomplete="off"><button>添加</button></form><p class="field-error" id="direct-error" role="alert"></p></section>
+            <section class="settings-section"><h2>拦截地址</h2><p class="help">拒绝新的受管连接，并断开已经连接的匹配地址。规则同时匹配子域名。</p><ul class="rule-list" id="blocked-rules"></ul><form class="input-action" id="blocked-form"><label class="sr-only" for="blocked-input">添加拦截地址</label><input id="blocked-input" placeholder="example.com 或 *.example.com" autocomplete="off"><button>添加</button></form><p class="field-error" id="blocked-error" role="alert"></p></section>
+          </div>
+          <details class="advanced"><summary><span data-icon="chevron"></span>高级设置</summary><div class="advanced-body"><div class="setting-row"><div><h2>Claude 专用代理</h2><p class="help">显示覆盖关系，新会话使用保存后的配置。</p></div><select aria-label="Claude 专用代理" id="claude-mode"><option value="inherit">跟随连接方式</option><option value="proxy">使用专用代理</option></select></div><div id="claude-url-wrap" hidden><label for="claude-url">Claude 代理地址</label><input id="claude-url" placeholder="http://127.0.0.1:7897"><p class="help">演示草稿；产品中应校验并等待真实保存回执。</p></div><div class="setting-row"><div><h2>DNS 防泄漏</h2><p class="help">独立展示保存配置与当前生效状态；需要重启时明确提示。</p></div><span class="badge proxy">已生效 · 示例</span></div><p class="help">整机连接是观察数据。SSH、WSL 和独立应用的流量不计入本机受管保护。</p></div></details>
+          <p class="save-status" id="save-status" role="status">预览中的设置仅保存在当前页面，刷新后重置。</p>
+        </div></div>
+      </section>
+    </section>
+  </main>
+  <footer class="review-footer"><span id="review-caption">沿用 Muyu 的两行连接、路线标签、独立标记与展开详情；筛选和设置为 Tavro 补充入口。</span><span>本地交互原型 · 未连接真实流量</span></footer>
+</body>
+</html>

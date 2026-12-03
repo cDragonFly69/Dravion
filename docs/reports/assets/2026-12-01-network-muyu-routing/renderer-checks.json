@@ -1,0 +1,73 @@
+{
+  "sourceFiles": [
+    "src/renderer/src/components/settings/advanced/network/ManagedNetworkConnections.tsx",
+    "src/renderer/src/components/settings/advanced/network/NetworkConnectionRow.tsx",
+    "src/renderer/src/components/settings/advanced/network/network-connection-presentation.ts",
+    "src/renderer/src/components/right-sidebar/network/NetworkPanel.tsx",
+    "src/renderer/src/components/right-sidebar/network/use-network-connection-draft.ts",
+    "src/renderer/src/components/right-sidebar/network/NetworkPanel.fixture.tsx",
+    "src/renderer/src/components/ui/collapsible.tsx",
+    "src/renderer/src/components/ui/badge.tsx",
+    "src/renderer/src/components/ui/button.tsx",
+    "src/renderer/src/i18n/locales/zh.json",
+    "src/renderer/src/i18n/locales/en.json"
+  ],
+  "typecheck": {
+    "command": "TAVRO_BACKGROUND_LAUNCH=1 timeout 900 pnpm tc:web",
+    "exitCode": 0
+  },
+  "lint": {
+    "command": "timeout 900 pnpm exec oxlint <nine changed renderer TypeScript files>",
+    "exitCode": 0
+  },
+  "designSystem": {
+    "command": "timeout 900 pnpm exec oxlint --config config/oxlint-design-system.json <nine changed renderer TypeScript files>",
+    "exitCode": 0,
+    "remainingFindings": 0
+  },
+  "typeAware": {
+    "command": "timeout 900 pnpm exec oxlint --type-aware --config config/oxlint-code-quality-type-aware.json <nine changed renderer TypeScript files>",
+    "exitCode": 0,
+    "remainingFindings": 0
+  },
+  "format": {
+    "command": "timeout 900 pnpm exec oxfmt --check <eleven renderer files and verify-network-panel.mjs>",
+    "exitCode": 0
+  },
+  "localization": {
+    "removedUnreferencedNetworkKeys": [
+      "localDesktop",
+      "computerSidebarHelp",
+      "managedSidebarHelp",
+      "processId",
+      "sent",
+      "received",
+      "opened"
+    ],
+    "catalogsContainingRemovedKeys": ["en.json", "zh.json"],
+    "runtimeCatalogContainedRemovedKeys": false,
+    "extractionCommand": "timeout 900 pnpm verify:localization-extraction",
+    "extractionExitCode": 1,
+    "extractionSummary": "24701 extracted keys; 0 inline-default drift; only unrelated dravionTools.tools remains unreferenced.",
+    "runtimeCommand": "timeout 900 pnpm verify:localization-runtime-catalog",
+    "runtimeExitCode": 1,
+    "runtimeSummary": "Only unrelated dravionTools.tools is missing from en-runtime-required.json; no network catalog discrepancy."
+  },
+  "renderedVerification": "renderer-verification.json",
+  "postPrimitiveRefactorRenderedVerification": {
+    "status": "not-run",
+    "attempts": 2,
+    "reason": "Automatic permission approval review timed out before either fixture command started. No further retry was made.",
+    "browserStarted": false,
+    "fixtureServerStarted": false,
+    "priorEvidence": "renderer-verification.json retains the successful pre-refactor 20 screenshots, 9 checks and completed process cleanup. It does not prove a post-refactor render."
+  },
+  "reproduction": "TAVRO_BACKGROUND_LAUNCH=1 timeout 900 node docs/reports/assets/2026-12-01-network-muyu-routing/verify-network-panel.mjs",
+  "notes": [
+    "Fixtures use synthetic connection data and a real isolated browser draft store. They do not prove live proxy routing.",
+    "A cold fixture-shell resource returned HTTP 404; that first result is retained in renderer-verification.json. All 20 warm captures have no page errors and a separate page has no failing resource responses.",
+    "Only the draft is appended. No runtime send or new conversation is invoked.",
+    "Flags are local to the current mounted connection row.",
+    "The final gate fix moves the same classes into Collapsible network variants, Badge network size, and Button network-flag. Other primitive defaults remain unchanged; no lint suppression was added."
+  ]
+}

@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict'
+import { createServer, type Server } from 'node:http'
+import { existsSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import { test } from './desktop/electron-fixtures/tavro-app'
+import { expect } from '@stablyai/playwright-test'
+
+test('network sidebar shows real loopback direct and proxy destinations', async ({
+  electronApp,
+  tavroPage,
+  registerPostElectronShutdownCleanup
+}) => {
+  test.setTimeout(45_000)
+  const evidence = path.resolve('docs/reports/assets/2026-12-01-network-muyu-routing')
+  const errors: string[] = []
+  const result: Record<string, unknown> = { passed: false, syntheticOnly: true, viewport: { width: 1280, height: 860 }, errors }
+  const servers: Server[] = []
+  const child = electronApp.process()
+  const profile = await electronApp.evaluate(({ app }) => app.getPath('userData'))
+  registerPostElectronShutdownCleanup(async () => {
+    result.processExited = child.exitCode !== null || child.signalCode !== null
+    result.profileRemoved = !existsSync(profile)
+    writeFileSync(path.join(evidence, 'app-ui-result.json'), JSON.stringify(result, null, 2) + '\n')
+    assert.equal(result.processExited, true)
+    assert.equal(result.profileRemoved, true)
+  })
+  async function serve(server: Server): Promise<number> {
+    servers.push(server)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    assert.ok(address && typeof address !== 'string')
+    return address.port
+  }
+  try {
+    tavroPage.on('pageerror', (error) => errors.push(error.message))
+    await tavroPage.setViewportSize(result.viewport as { width: number; height: number })
+    await tavroPage.evaluate(async () => {
+      const state = window.__store!.getState()
+      await state.updateSettings({ uiLanguage: 'zh', theme: 'light' })
+      state.setRightSidebarTab('network')
+      state.setRightSidebarOpen(true)
+      state.setRightSidebarWidth(349)
+    })
+    const destinationPort = await serve(createServer((_request, response) => {
+      response.writeHead(200, { 'cache-control': 'no-store' }).end('direct fixture')
+    }))
+    const proxyPort = await serve(createServer((request, response) => {
+      if (request.url !== 'http://routing-fixture.example/connection?token=fixture-secret') {
+        response.writeHead(502).end('Only the synthetic fixture route is available')
+        return
+      }
+      response.writeHead(200, { 'cache-control': 'no-store' }).end('proxy fixture')
+    }))
+    const proxy = `http://127.0.0.1:${proxyPort}`
+    const responses = await electronApp.evaluate(async ({ session }, { destinationPort, proxy }) => {
+      const current = session.defaultSession
+      await current.setProxy({ mode: 'direct' })
+      const direct = await (await current.fetch(`http://127.0.0.1:${destinationPort}/connection`)).text()
+      await current.setProxy({ mode: 'fixed_servers', proxyRules: proxy, proxyBypassRules: '<-loopback>' })
+      try {
+        const proxied = await (await current.fetch('http://routing-fixture.example/connection?token=fixture-secret')).text()
+        return { direct, proxied }
+      } finally {
+        await current.setProxy({ mode: 'direct' })
+      }
+    }, { destinationPort, proxy })
+    expect(responses).toEqual({ direct: 'direct fixture', proxied: 'proxy fixture' })
+    const readEntries = () => tavroPage.evaluate(async () => (await window.api.settings.managedNetwork.connections('managed')).entries)
+    await expect.poll(async () => (await readEntries()).filter((entry) => entry.state === 'completed' && entry.routeEvidence === 'session' && (entry.proxyEndpoint === proxy || entry.port === String(destinationPort))).length).toBe(2)
+    const entries = (await readEntries()).filter((entry) => entry.host === 'routing-fixture.example' || entry.port === String(destinationPort))
+    const proxied = entries.find((entry) => entry.host === 'routing-fixture.example')!
+    const direct = entries.find((entry) => entry.port === String(destinationPort))!
+    expect(proxied).toMatchObject({ route: 'proxy', proxyEndpoint: proxy })
+    expect(direct).toMatchObject({ route: 'direct' })
+    expect(JSON.stringify(entries)).not.toMatch(/fixture-secret|connection\?|token=/)
+    const panel = tavroPage.getByRole('region', { name: '网络', exact: true })
+    await expect(panel).toBeVisible()
+    await expect(panel.getByRole('tab')).toHaveCount(0)
+    await expect(panel.getByRole('textbox')).toHaveCount(0)
+    const proxyRow = panel.locator(`[data-network-entry="${proxied.id}"]`)
+    const directRow = panel.locator(`[data-network-entry="${direct.id}"]`)
+    await expect(proxyRow.locator('[data-slot="badge"]')).toHaveText('代理')
+    await expect(directRow.locator('[data-slot="badge"]')).toHaveText('直连')
+    await proxyRow.locator('[data-slot="collapsible-trigger"]').click()
+    await expect(proxyRow.getByText(proxy, { exact: true })).toBeVisible()
+    await expect(proxyRow.getByText('本次请求代理解析，未确认实际连接。', { exact: true })).toBeVisible()
+    await panel.screenshot({ path: path.join(evidence, 'app-network-light.png'), animations: 'disabled' })
+    await tavroPage.evaluate(() => window.__store!.getState().updateSettings({ theme: 'dark' }))
+    await panel.screenshot({ path: path.join(evidence, 'app-network-dark.png'), animations: 'disabled' })
+    result.windowsHidden = await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every((window) => !window.isVisible() && !window.isFocused()))
+    expect(result.windowsHidden).toBe(true)
+    expect(errors).toEqual([])
+    result.entries = entries
+    result.defaultHasNoScopeTabsOrSearch = true
+    result.realIpcAndRequests = true
+    result.passed = true
+  } catch (error) {
+    result.error = String(error)
+    throw error
+  } finally {
+    for (const server of servers) server.closeAllConnections()
+    await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))))
+    result.serversClosed = servers.every((server) => !server.listening)
+    writeFileSync(path.join(evidence, 'app-ui-result.json'), JSON.stringify(result, null, 2) + '\n')
+  }
+})

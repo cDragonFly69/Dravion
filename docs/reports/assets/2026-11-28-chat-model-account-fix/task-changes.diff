@@ -1,0 +1,766 @@
+--- a/src/shared/native-chat/settings/native-chat-appearance-settings.ts
++++ b/src/shared/native-chat/settings/native-chat-appearance-settings.ts
+@@ -3,9 +3,9 @@
+ export type NativeChatAppearanceSettings = {
+   /** Absent: the system UI font while the IDE font is the default, else the IDE font. */
+   fontFamily?: string
+-  /** Chat text size in px, 12–20; absent = 13. Explicit 14 was stored as absent before 13. */
++  /** Chat text size in px, 12–20; absent = 15. Explicit user choices stay unchanged. */
+   fontSize?: number
+-  /** Code text size in px, 10–18; absent = 12. */
++  /** Code text size in px, 10–18; absent = 13. */
+   codeFontSize?: number
+   /** Transcript and composer width; absent = comfortable (46rem). */
+   width?: 'comfortable' | 'wide' | 'full'
+@@ -70,8 +70,8 @@
+   return settings?.nativeChatCiResultLines !== false
+ }
+ 
+-export const DEFAULT_NATIVE_CHAT_FONT_SIZE = 13
+-export const DEFAULT_NATIVE_CHAT_CODE_FONT_SIZE = 12
++export const DEFAULT_NATIVE_CHAT_FONT_SIZE = 15
++export const DEFAULT_NATIVE_CHAT_CODE_FONT_SIZE = 13
+ export const DEFAULT_NATIVE_CHAT_CONTRAST = 100
+ 
+ function normalizeSize(value: unknown, min: number, max: number, fallback: number): number {
+@@ -98,7 +98,7 @@
+     'codeFontSize' in value ? value.codeFontSize : undefined,
+     10,
+     18,
+-    12
++    DEFAULT_NATIVE_CHAT_CODE_FONT_SIZE
+   )
+   const contrast = normalizeSize('contrast' in value ? value.contrast : undefined, 50, 150, 100)
+   const matchTerminalInterface =
+--- a/src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts
++++ b/src/renderer/src/components/native-chat/appearance/native-chat-appearance-style.ts
+@@ -54,14 +54,16 @@
+ const NATIVE_CHAT_SYSTEM_FONT_FAMILY =
+   '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+ 
+-/** 20px at the default 13px, rounded so lines land on whole pixels at every size. */
++/** Keep the prose ratio when the user changes text size. */
+ function nativeChatLineHeightPx(fontSize: number): number {
+   return Math.round((fontSize * 20) / 13)
+ }
+ 
+-/** Labels, icons and spacing keep their 14px size at the 13px default; elsewhere they match Text size. */
++/** Controls follow text size, retaining the previous 14px floor at the default. */
+ function nativeChatUiFontSize(fontSize: number): number {
+-  return fontSize === DEFAULT_NATIVE_CHAT_FONT_SIZE ? 14 : Math.max(12, Math.min(20, fontSize))
++  return fontSize === DEFAULT_NATIVE_CHAT_FONT_SIZE
++    ? Math.max(14, fontSize)
++    : Math.max(12, Math.min(20, fontSize))
+ }
+ 
+ export function usesNativeChatSystemFont(
+@@ -210,7 +212,7 @@
+     '--chat-code-font-size': `${codeFontSize}px`,
+     '--chat-content-max-width': width === 'full' ? 'none' : width === 'wide' ? '60rem' : '46rem',
+     '--chat-inline-code-ratio': `${codeFontSize / fontSize}em`,
+-    '--chat-estimated-line-height': (22 * fontSize) / DEFAULT_NATIVE_CHAT_FONT_SIZE,
++    '--chat-estimated-line-height': nativeChatLineHeightPx(fontSize) + 2,
+     '--chat-estimated-chars-per-line': Math.max(
+       1,
+       Math.floor((((96 * columnWidthPx) / 736) * 14) / fontSize)
+--- a/src/renderer/src/components/native-chat/appearance/native-chat-appearance.css
++++ b/src/renderer/src/components/native-chat/appearance/native-chat-appearance.css
+@@ -1,17 +1,17 @@
+ /* Text steps are ratios of the text size setting, so the tiers scale together. */
+ .native-chat-appearance {
+-  --text-sm: var(--chat-font-size, 0.875rem);
+-  /* One line height for body text, paragraphs and list items alike (20px at the default 13px). */
+-  --text-sm--line-height: var(--chat-line-height, calc(1.25 / 0.875));
++  --text-sm: var(--chat-font-size, 0.9375rem);
++  /* Prose and list items share the line height resolved from text size. */
++  --text-sm--line-height: var(--chat-line-height, 1.4375rem);
+   /* Labels and controls follow the chat's 12-20 range even when message text follows the terminal. */
+   --chat-ui-size: var(--chat-ui-font-size, var(--text-sm));
+   --text-xs: min(var(--text-sm), calc(var(--chat-ui-size) * 12 / 14));
+   --text-2xs: min(var(--text-sm), calc(var(--chat-ui-size) * 11 / 14));
+   /* Floored so badges stay legible at the smallest setting. */
+   --text-3xs: max(9px, calc(var(--chat-ui-size) * 10 / 14));
+-  --text-chat-code: var(--chat-code-font-size, 0.75rem);
++  --text-chat-code: var(--chat-code-font-size, 0.8125rem);
+   --ring: var(--chat-focus-ring);
+-  /* Icons, gaps and row heights follow the UI size: 4px at the 13px default (UI size 14px). */
++  /* Icons, gaps and row heights scale with the UI text. */
+   --spacing: calc(var(--chat-ui-size) / 3.5);
+   --orca-pane-title-height: calc(var(--spacing) * 8);
+   font-family: var(--chat-font-family, var(--font-sans));
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatSessionOptionPopover.tsx
+@@ -4,6 +4,7 @@
+ import { translate } from '@/i18n/i18n'
+ import { useTranslate, type Translate } from '@/i18n/use-translate'
+ import { useCcSwitchProviders } from '@/hooks/use-cc-switch-providers'
++import { useNativeChatModelSourceControls } from './use-native-chat-model-source-controls'
+ import type {
+   CcSwitchApp,
+   CcSwitchProvider
+@@ -86,6 +87,7 @@
+     )
+   // Why here: this unmounts with the pill, so a picker that went away comes back closed.
+   const [open, setOpen] = useState(false)
++  const sourceControls = useNativeChatModelSourceControls(ccSwitch, selectedClient, setOpen)
+   const [view, setView] = useState<'models' | 'reasoning'>('models')
+   const { refresh } = ccSwitch
+   useEffect(() => {
+@@ -324,12 +326,13 @@
+             }
+             currentProvider={browsingCurrent ? route?.providerId : undefined}
+             providers={browsingProviders}
+-            canUseNative={
+-              ccSwitch.available ? ccSwitch.selection?.canChange === true : model.settable
+-            }
++            canUseNative={route ? ccSwitch.selection?.canChange === true : model.settable}
+             canChangeRoute={ccSwitch.selection?.canChange === true}
+             sourceRestriction={ccSwitch.selection?.sourceRestriction}
+-            readOnlyReason={ccSwitch.available ? (ccSwitch.selection?.reason ?? null) : modelReason}
++            nativeReadOnlyReason={modelReason}
++            nativeAccount={browsingCurrent ? ccSwitch.selection?.nativeAccount : undefined}
++            onManageAccount={sourceControls.manageAccount}
++            readOnlyReason={ccSwitch.available ? sourceControls.routeReason : modelReason}
+             sourceError={browsingCurrent ? ccSwitch.error : alternateCatalog.error}
+             catalogFallback={model.kind.choices.length === 0 && localModels.length > 0}
+             onRefresh={
+@@ -370,7 +373,7 @@
+               if (supplier && ccSwitch.app) {
+                 await ccSwitch.select(routeFor(value, supplier, ccSwitch.app))
+               } else {
+-                await (ccSwitch.available ? ccSwitch.select(null, value) : props.onPickModel(value))
++                await (route ? ccSwitch.select(null, value) : props.onPickModel(value))
+               }
+               focusReturn.notePick()
+               setView('reasoning')
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.tsx
+@@ -10,11 +10,13 @@
+ } from '../../../../../../../shared/native-chat/input/native-chat-session-options'
+ import type {
+   CcSwitchApp,
++  CcSwitchNativeAccount,
+   CcSwitchProvider,
+   CcSwitchSelection
+ } from '../../../../../../../shared/cc-switch/cc-switch-types'
+ import { NativeChatModelCombobox } from './NativeChatModelCombobox'
+ import { nativeChatModelBrand, type NativeChatModelBrand } from './native-chat-model-brand'
++import { getManagedAccountInlineLabel } from '../../../../../../../shared/agent-accounts/managed-account-display-names'
+ 
+ type Brand = 'all' | NativeChatModelBrand
+ 
+@@ -32,6 +34,9 @@
+   canChangeRoute: boolean
+   sourceRestriction?: CcSwitchSelection['sourceRestriction']
+   readOnlyReason: string | null
++  nativeReadOnlyReason?: string | null
++  nativeAccount?: CcSwitchNativeAccount
++  onManageAccount?: () => void
+   sourceError?: string | null
+   catalogFallback?: boolean
+   onRefresh?: () => void
+@@ -99,6 +104,20 @@
+       ? props.canChangeRoute
+       : props.canUseNative
+   const busy = saving || props.busy
++  const reason =
++    providerId === undefined && !props.currentProvider
++      ? (props.nativeReadOnlyReason ?? null)
++      : props.readOnlyReason
++  const account = props.nativeAccount
++  const accountLabel = account
++    ? account.kind === 'account' && account.email
++      ? getManagedAccountInlineLabel({ email: account.email, displayName: account.displayName })
++      : account.kind === 'api-key'
++        ? t('modelRoute.apiKeyAccount', 'API key configuration')
++        : account.kind === 'signed-out'
++          ? t('modelRoute.signedOutAccount', 'Not signed in')
++          : t('modelRoute.unknownAccount', 'Account not identified')
++    : null
+   const save = (model: string, startChat: boolean): void => {
+     setSaving(true)
+     setError(null)
+@@ -221,10 +240,29 @@
+                 setPendingModel(null)
+               }}
+             >
+-              <span className="flex-1">{t('modelRoute.nativeSource', 'Client configuration')}</span>
++              <span className="min-w-0 flex-1">
++                <span className="block">
++                  {t('modelRoute.nativeSource', 'Client configuration')}
++                </span>
++                {accountLabel ? (
++                  <span className="mt-1 block break-words text-xs font-normal text-muted-foreground">
++                    {accountLabel}
++                  </span>
++                ) : null}
++              </span>
+               {currentClient && !props.currentProvider ? (
+                 <Check className="size-3.5 shrink-0" />
+               ) : null}
++            </Button>
++          ) : null}
++          {props.onManageAccount ? (
++            <Button
++              variant="ghost-inset"
++              size="sm"
++              className="my-1 w-full justify-start text-muted-foreground"
++              onClick={props.onManageAccount}
++            >
++              {t('modelRoute.manageAccount', 'Choose account…')}
+             </Button>
+           ) : null}
+           {suppliers.map((provider) => (
+@@ -274,7 +312,7 @@
+                   : undefined)
+               }
+               readOnly={busy || !canSelect || Boolean(unavailableReason)}
+-              readOnlyReason={unavailableReason ?? (!canSelect ? props.readOnlyReason : null)}
++              readOnlyReason={unavailableReason ?? (!canSelect ? reason : null)}
+               busy={busy}
+               onSelect={(model) => void choose(model)}
+               cliUpdate={providerId === undefined ? props.cliUpdate : undefined}
+@@ -316,9 +354,8 @@
+           ) : null}
+         </div>
+       ) : null}
+-      {props.readOnlyReason || props.sourceError || error ? (
++      {props.sourceError || error ? (
+         <div className="max-h-32 shrink-0 space-y-1 overflow-y-auto border-t border-border px-3 py-2 text-xs text-muted-foreground scrollbar-sleek">
+-          {props.readOnlyReason ? <p>{props.readOnlyReason}</p> : null}
+           {props.sourceError ? (
+             <p>
+               {t('modelRoute.sourceError', 'CC Switch: {{error}}', { error: props.sourceError })}
+--- a/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
++++ b/src/renderer/src/components/native-chat/session/options/controls/NativeChatModelRoutePicker.fixture.tsx
+@@ -67,6 +67,7 @@
+   const [value, setValue] = useState('gpt-5.6-sol')
+   const [effort, setEffort] = useState('high')
+   const [created, setCreated] = useState('')
++  const [nativeSelection, setNativeSelection] = useState('')
+   const model: SessionOptionDescriptor = {
+     id: 'model',
+     label: 'Model',
+@@ -94,13 +95,17 @@
+   return (
+     <div className="flex min-h-[420px] items-end justify-end bg-background p-4">
+       <output data-created-chat={created}>{created}</output>
++      <output data-native-selection={nativeSelection} />
+       <NativeChatSessionOptionPopover
+         model={model}
+         options={options}
+         pendingIds={new Set()}
+         request={null}
+         isWorking={false}
+-        onPickModel={async (next) => setValue(next)}
++        onPickModel={async (next) => {
++          setNativeSelection(next)
++          setValue(next)
++        }}
+         onSet={(_, next) => setEffort(String(next))}
+         onAction={() => {}}
+         ccSwitch={{
+@@ -111,6 +116,12 @@
+             route,
+             canChange: !locked,
+             sourceRestriction,
++            nativeAccount: {
++              kind: 'account',
++              email: 'review@example.test',
++              displayName: '开发账号',
++              source: 'running'
++            },
+             ...(locked ? { reason: '会话正在处理消息，完成后可以切换 API 供应商。' } : {})
+           },
+           error: null,
+--- a/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts
++++ b/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-cc-switch.ts
+@@ -1,6 +1,7 @@
+ import { useCallback, useEffect, useRef, useState } from 'react'
+ import { useCcSwitchProviders } from '@/hooks/use-cc-switch-providers'
+ import { openModelRouteChat } from '@/lib/agent-session/launch/open-model-route-chat'
++import { getStructuredAgentSessionStatusFeed } from '@/runtime/native-chat/status/structured-agent-session-status-feed'
+ import {
+   isCcSwitchApp,
+   type CcSwitchApp,
+@@ -53,12 +54,32 @@
+         })
+     }
+     refreshCurrent.current = read
++    const status = getStructuredAgentSessionStatusFeed({ kind: 'local' })
++    const releaseStatus = status.activate()
++    let workStamp: string | undefined
++    const unsubscribe = status.subscribeSession(sessionId, () => {
++      const summary = status.getSnapshot().get(sessionId)
++      const next = JSON.stringify([
++        summary?.status,
++        summary?.hostExecutionOwned,
++        summary?.hostExecutionPhase,
++        summary?.stopping,
++        summary?.statusStartedAt,
++        summary?.status === 'idle' ? summary.updatedAt : null
++      ])
++      if (next !== workStamp) {
++        workStamp = next
++        read()
++      }
++    })
+     read()
+     window.addEventListener('focus', read)
+     return () => {
+       disposed = true
+       refreshCurrent.current = () => {}
+       window.removeEventListener('focus', read)
++      unsubscribe()
++      releaseStatus()
+     }
+   }, [api, app, sessionId])
+ 
+@@ -88,6 +109,7 @@
+       .finally(() => {
+         writing.current = false
+         setBusy(false)
++        refreshCurrent.current()
+       })
+   }
+ 
+--- a/src/shared/cc-switch/cc-switch-types.ts
++++ b/src/shared/cc-switch/cc-switch-types.ts
+@@ -33,8 +33,18 @@
+   route: CcSwitchRoute | null
+   canChange: boolean
+   reason?: string
++  reasonCode?: 'busy'
+   /** Saved Codex threads retain their provider ID; CC Switch endpoints share one ID. */
+   sourceRestriction?: 'native' | 'cc-switch' | 'official'
++  /** Identity for the same account home used by this chat's model catalog; no credentials. */
++  nativeAccount?: CcSwitchNativeAccount
++}
++
++export type CcSwitchNativeAccount = {
++  kind: 'account' | 'api-key' | 'signed-out' | 'unknown'
++  email?: string
++  displayName?: string
++  source: 'running' | 'next-turn'
+ }
+ 
+ export type CcSwitchApi = {
+--- a/src/main/cc-switch/cc-switch-ipc.ts
++++ b/src/main/cc-switch/cc-switch-ipc.ts
+@@ -10,6 +10,8 @@
+ import { listCcSwitchProviders } from './cc-switch-provider'
+ import { sessionCcSwitchSelection } from './cc-switch-session-policy'
+ import { bindCcSwitchCliRoute } from './cc-switch-session-route'
++import { readCcSwitchNativeAccount, type CcSwitchAccountReaders } from './cc-switch-native-account'
++import { agentSessionAccountHomePath } from '../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+ import {
+   changeCcSwitchSessionRoute,
+   readCcSwitchSessionSelection
+@@ -34,7 +36,14 @@
+   return { host, store, record }
+ }
+ 
+-export function registerCcSwitchHandlers(): void {
++export function registerCcSwitchHandlers(
++  settings: Pick<CcSwitchAccountReaders, 'getSettings'>,
++  accountService: { listAccounts: CcSwitchAccountReaders['readCodexAccounts'] }
++): void {
++  const accounts: CcSwitchAccountReaders = {
++    getSettings: () => settings.getSettings(),
++    readCodexAccounts: () => accountService.listAccounts()
++  }
+   ipcMain.handle('ccSwitch:list', (event, app: unknown) => {
+     assertMainFrame(event)
+     if (!isCcSwitchApp(app)) {
+@@ -59,11 +68,31 @@
+     const session = await host.conversation(record.sessionId)
+     return host.serialize(record.sessionId, async () => {
+       const current = store.requireWritableRecord(record.sessionId)
+-      return readCcSwitchSessionSelection(
++      const selection = await readCcSwitchSessionSelection(
+         current,
+         !(await host.launchChanges().canChange(record.sessionId)),
+         session.journal.reads
+       )
++      if (
++        current.provider !== 'codex' ||
++        (current.ccSwitch && current.ccSwitch.source !== 'official')
++      ) {
++        return selection
++      }
++      const liveHome = session.child?.accountHome
++      const home = agentSessionAccountHomePath(
++        liveHome ?? (await host.deps.launchAccountHome?.(current)) ?? current.accountHome
++      )
++      return home
++        ? {
++            ...selection,
++            nativeAccount: await readCcSwitchNativeAccount(
++              home,
++              liveHome ? 'running' : 'next-turn',
++              accounts
++            )
++          }
++        : selection
+     })
+   })
+   ipcMain.handle('ccSwitch:select', async (event, raw: unknown) => {
+--- a/src/main/ipc/register-core-handlers/register-core-handlers.ts
++++ b/src/main/ipc/register-core-handlers/register-core-handlers.ts
+@@ -165,7 +165,7 @@
+       store.getSettings()
+     )
+     registerNativeChatTranslationHandlers(store.getProfileStorageDirectory())
+-    registerCcSwitchHandlers()
++    registerCcSwitchHandlers(store, codexAccounts)
+     await registerCodeServerHandlers(store, runtime)
+     registerAgentHookHandlers(runtime, { getPtyIdForPaneKey })
+     registerCodexConfigSyncHandlers(codexAccounts.runtimeHomeService)
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -161,6 +161,11 @@
+     "brands": "AI providers",
+     "suppliers": "API providers",
+     "nativeSource": "Client configuration",
++    "apiKeyAccount": "API key configuration",
++    "signedOutAccount": "Not signed in",
++    "unknownAccount": "Account not identified",
++    "manageAccount": "Choose account…",
++    "busySource": "Finish or stop the current work and queued messages before changing the API provider.",
+     "builtinCatalog": "Built-in client models",
+     "refreshSources": "Refresh model sources",
+     "chooseProvider": "Choose an API provider",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -161,6 +161,11 @@
+     "brands": "AI 提供商",
+     "suppliers": "API 供应商",
+     "nativeSource": "客户端当前配置",
++    "apiKeyAccount": "API 密钥配置",
++    "signedOutAccount": "尚未登录",
++    "unknownAccount": "未识别到账号",
++    "manageAccount": "选择账号…",
++    "busySource": "当前工作和排队消息结束或停止后，可更换 API 供应商。",
+     "builtinCatalog": "客户端内置模型",
+     "refreshSources": "刷新模型来源",
+     "chooseProvider": "选择 API 供应商",
+--- a/docs/styleguide/native-chat.md
++++ b/docs/styleguide/native-chat.md
+@@ -8,13 +8,13 @@
+ 
+ | Step             | Default | Use it for                                                                                                 |
+ | ---------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+-| `text-sm`        | 13px    | Anything the user reads: message prose, tool and agent activity rows, card titles and bodies, the composer |
+-| `text-xs`        | 12px    | Labels, timestamps, counters, secondary lines under a row                                                  |
+-| `text-2xs`       | 11px    | Captions, attribution, uppercase category labels                                                           |
+-| `text-3xs`       | 10px    | Badges and mono pills                                                                                      |
+-| `text-chat-code` | 12px    | Code blocks, diffs, commands and tool output                                                               |
++| `text-sm`        | 15px    | Anything the user reads: message prose, tool and agent activity rows, card titles and bodies, the composer |
++| `text-xs`        | 12.86px | Labels, timestamps, counters, secondary lines under a row                                                  |
++| `text-2xs`       | 11.79px | Captions, attribution, uppercase category labels                                                           |
++| `text-3xs`       | 10.71px | Badges and mono pills                                                                                      |
++| `text-chat-code` | 13px    | Code blocks, diffs, commands and tool output                                                               |
+ 
+-The chat root (`.native-chat-appearance`) redefines these steps from the Text size setting, so every tier scales together; `text-chat-code` follows the Code text size setting. `text-sm` is the Text size itself, on one line height for prose and list items (20px at 13px). The smaller steps, the spacing unit, icons, padding and row heights follow the UI size: the Text size, except 14px at the 13px default, so they keep their earlier sizes (spacing 4px).
++The chat root (`.native-chat-appearance`) redefines these steps from the Text size setting, so every tier scales together; `text-chat-code` follows the Code text size setting. `text-sm` is the Text size itself, on one line height for prose and list items (23px at the 15px default). Smaller steps, spacing, icons, padding and row heights follow the UI size. Explicit user font sizes remain unchanged.
+ 
+ - Use spacing-scale utilities (`size-3.5`, `min-h-6.5`, `pl-3.25`), not pixel lengths (`min-h-[26px]`), or the element stays fixed while the rest scales.
+ - Size an element with one of these utilities only: a CSS rule that sets `font-size` outside a layer silently overrides them.
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -3,6 +3,12 @@
+ <a id="r97"></a>
+ 
+ ## R97　保留 Orca 原生桌面，迁入指定工具能力
++
++<a id="r97-chat-model-account-20261128"></a>
++
++2026-11-28 用户要求等待另一个会话结束后打开最新构建，同时放大聊天文字，修复“客户端当前配置”未显示 GPT 账号及模型无法选择的问题。原生模型选择使用原会话的模型接口；更换 API 来源仍遵守当前工作、消息队列和已保存会话的来源约束。账号按该会话运行中的配置目录或下一次启动目录识别，不借用另一个全局账号。
++
++默认聊天正文和输入框改为 15px，代码为 13px，保留显式字号设置；账号菜单显示邮箱／昵称并直达原生账号设置。源码与最终独立 App 已通过定向验收，整仓增量门禁仍有迁移相关失败。新包已发起普通启动，但检测到 Mac 锁屏，尚未确认可见窗口；解锁后继续确认。详见[报告](reports/2026-11-28-chat-model-account-fix.md)及[完成记录](milestones/OT-desktop.md#chat-model-account-20261128)。
+ 
+ <a id="r97-tabbar-spacing-20261128"></a>
+ 
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -469,6 +469,22 @@
+ 
+ 产品源码指纹在最终验证后与清单一致，真实 index SHA256 保持 `a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`。当前分支保留并行改动，未提交或推送；本轮未构建签名安装包、未替换安装版。[源码指纹](../reports/assets/2026-11-28-bot-settings-migration/source-changes.json) · [最终核对](../reports/assets/2026-11-28-bot-settings-migration/delivery-check.json)
+ 
++<a id="chat-model-account-20261128"></a>
++
++### 2026-11-28 聊天字号、模型选择与账号显示
++
++对应 [R97](../requirements.md#r97-chat-model-account-20261128)。已确认用户提及的另一 Dravion 会话结束，修复原生模型选择误入 API 来源切换流程的问题，保留真正来源切换的忙碌／队列保护及保存历史后的来源限制。菜单接入实际运行或下一次启动账号的安全身份摘要，新增“选择账号”入口；工作状态变化时更新来源可用性。
++
++正文和输入框默认 15px、23px 行高，代码默认 13px；显式设置保留，原字号恢复经过真实重载验证。修复默认字号变化后的虚拟列表估算行高，继续使用现有字体、间距与图标比例。
++
++账号边界及来源变更定向测试 3 文件／15 项通过；`npm run verify` 的类型、导入边界及 245 文件／1,409 项测试通过，每批 60 秒硬超时。最终结构整理后定向 lint、前后端类型及生产构建通过。整仓 `check:changed` 仍为 27／54 项失败，包含既有迁移未跟踪文件、规则基线及整仓测试 60 秒超时，未声称全绿。
++
++明暗主题、600／360px 组件验收通过。最终独立 App 隐藏验收确认原生模型保存／重载、忙碌时切换而不停止当前子进程、后端拒绝忙碌来源切换、停止后已打开菜单恢复、原历史／草稿保留、账号入口及显式字号保留；零页面异常，零真实模型请求，临时资料和测试进程已清理。
++
++新版为 `.dravion/chat-model-account-fix/package/mac-arm64/Dravion.app`，版本 `1.4.214-local.20261128.chat-model-account-fix`。42.377 秒完成打包和真实 PTY 自检，Dravion 名称、原图标、arm64、签名及 1,338 个 renderer、468 个 main、1 个 preload 文件核对通过。系统安装版未替换。
++
++用户可见打开前只读确认旧版两条会话均已结束，随后正常退出旧版并启动准确的新包路径。检测到 Mac 锁屏，新进程存在但尚无可见窗口确认；已请求用户解锁，未强制结束进程、未修改系统安全设置。代码、永久截图、失败记录和完整复核命令见[交付报告](../reports/2026-11-28-chat-model-account-fix.md)。
++
+ <a id="tabbar-spacing-20261128"></a>
+ 
+ ## 顶部标签栏间距完成记录（2026-11-28）
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,4 +1,14 @@
+ # 源码来源登记
++
++<a id="chat-model-account-20261128"></a>
++
++## 2026-11-28 聊天字号、模型选择与账号显示
++
++复用仓内已登记 Orca MIT 的原生 session option 接口、CC Switch 来源限制、账号身份服务、managed-account 名称和路径规范化、账号设置导航及共享会话状态流。本轮未引入外部源码或新依赖，没有建立另一套登录、密钥存储或模型执行器。
++
++模型选择恢复调用原生 `onPickModel`，只有真实来源变更进入 CC Switch 路由写入；状态流只在工作状态等关键字段变化时重读可用状态。账号映射只返回邮箱、昵称、身份类别与作用域；不返回凭据，不把未知路径归到全局选中账号。正文与代码字号沿用原 appearance tokens。
++
++验收脚本改编自仓内 `2026-11-28-model-picker-repair`、`2026-11-28-tabbar-spacing` 和 `2026-11-28-code-themes-conversations` 报告资产，复用隔离 HOME、合成 CC Switch 目录、本地 scripted CLI 与进程清理器。旧版启动前状态检查只保存数量与状态，不保存真实聊天内容。交付范围及锁屏导致的可见启动待确认见[报告](reports/2026-11-28-chat-model-account-fix.md)。
+ 
+ <a id="tabbar-spacing-20261128"></a>
+ 
+--- a/src/main/cc-switch/cc-switch-session-policy.ts
++++ b/src/main/cc-switch/cc-switch-session-policy.ts
+@@ -26,7 +26,7 @@
+     }
+   }
+   if (record.lease.unreconciled || hasCurrentWork) {
+-    return { route, canChange: false, reason: CCS_ROUTE_LOCKED }
++    return { route, canChange: false, reason: CCS_ROUTE_LOCKED, reasonCode: 'busy' }
+   }
+   return { route, canChange: true }
+ }
+--- /dev/null
++++ b/src/main/cc-switch/cc-switch-native-account.ts
+@@ -0,0 +1,50 @@
++import type { CcSwitchNativeAccount } from '../../shared/cc-switch/cc-switch-types'
++import type { GlobalSettings } from '../../shared/settings/global-settings-types'
++import type { CodexRateLimitAccountsState } from '../../shared/agent-accounts/managed-account-types'
++import { getManagedAccountDisplayName } from '../../shared/agent-accounts/managed-account-display-names'
++import { normalizeRuntimePathForComparison } from '../../shared/file-access/cross-platform-path'
++import { getSystemCodexHomePath } from '../codex/configuration/homes/codex-home-paths'
++
++export type CcSwitchAccountReaders = {
++  getSettings: () => Pick<GlobalSettings, 'codexManagedAccounts' | 'managedAccountDisplayNames'>
++  readCodexAccounts: () => Promise<CodexRateLimitAccountsState>
++}
++
++/** Match the catalog's account home, never the global selection of a different running chat. */
++export async function readCcSwitchNativeAccount(
++  home: string,
++  source: CcSwitchNativeAccount['source'],
++  readers: CcSwitchAccountReaders
++): Promise<CcSwitchNativeAccount> {
++  const settings = readers.getSettings()
++  const normalized = normalizeRuntimePathForComparison(home)
++  const account = settings.codexManagedAccounts.find(
++    (entry) =>
++      entry.managedHomeRuntime !== 'wsl' &&
++      normalizeRuntimePathForComparison(entry.managedHomePath) === normalized
++  )
++  if (account) {
++    const displayName = getManagedAccountDisplayName(
++      settings.managedAccountDisplayNames,
++      'codex',
++      account.id
++    )
++    return {
++      kind: 'account',
++      email: account.email,
++      ...(displayName ? { displayName } : {}),
++      source
++    }
++  }
++  if (normalized !== normalizeRuntimePathForComparison(getSystemCodexHomePath())) {
++    return { kind: 'unknown', source }
++  }
++  const { systemDefault } = await readers.readCodexAccounts()
++  if (systemDefault?.authKind === 'api-key') {
++    return { kind: 'api-key', source }
++  }
++  if (systemDefault?.authKind === 'oauth' && systemDefault.email) {
++    return { kind: 'account', email: systemDefault.email, source }
++  }
++  return { kind: systemDefault?.hasAuth === false ? 'signed-out' : 'unknown', source }
++}
+--- /dev/null
++++ b/src/main/cc-switch/cc-switch-native-account.test.ts
+@@ -0,0 +1,59 @@
++import { expect, test } from 'vitest'
++import { readCcSwitchNativeAccount } from './cc-switch-native-account'
++import { getSystemCodexHomePath } from '../codex/configuration/homes/codex-home-paths'
++import type { CodexManagedAccount } from '../../shared/agent-accounts/managed-account-types'
++
++const account = (id: string, home: string): CodexManagedAccount => ({
++  id,
++  email: `${id}@example.test`,
++  managedHomePath: home,
++  createdAt: 1,
++  updatedAt: 1,
++  lastAuthenticatedAt: 1
++})
++
++test('the running home identifies its own account, independent of another selected account', async () => {
++  const accounts = [
++    account('running', '/accounts/running'),
++    account('selected', '/accounts/selected')
++  ]
++  const identity = await readCcSwitchNativeAccount('/accounts/running', 'running', {
++    getSettings: () => ({
++      codexManagedAccounts: accounts,
++      managedAccountDisplayNames: { codex: { running: '工作账号' } }
++    }),
++    readCodexAccounts: async () => ({ accounts: [], activeAccountId: 'selected' })
++  })
++  expect(identity).toEqual({
++    kind: 'account',
++    email: 'running@example.test',
++    displayName: '工作账号',
++    source: 'running'
++  })
++})
++
++test('an unrecognized home never borrows the globally selected identity', async () => {
++  const identity = await readCcSwitchNativeAccount('/custom/unknown', 'next-turn', {
++    getSettings: () => ({ codexManagedAccounts: [account('selected', '/accounts/selected')] }),
++    readCodexAccounts: async () => ({ accounts: [], activeAccountId: 'selected' })
++  })
++  expect(identity).toEqual({ kind: 'unknown', source: 'next-turn' })
++})
++
++test('system API credentials do not claim a ChatGPT subscription identity', async () => {
++  const identity = await readCcSwitchNativeAccount(getSystemCodexHomePath(), 'next-turn', {
++    getSettings: () => ({ codexManagedAccounts: [] }),
++    readCodexAccounts: async () => ({
++      accounts: [],
++      activeAccountId: null,
++      systemDefault: {
++        hasAuth: true,
++        authKind: 'api-key',
++        email: null,
++        providerAccountId: null,
++        workspaceLabel: null
++      }
++    })
++  })
++  expect(identity).toEqual({ kind: 'api-key', source: 'next-turn' })
++})
+--- /dev/null
++++ b/src/renderer/src/components/native-chat/session/options/controls/use-native-chat-model-source-controls.ts
+@@ -0,0 +1,40 @@
++import { useAppStore } from '@/store/index'
++import { useTranslate } from '@/i18n/use-translate'
++import type {
++  CcSwitchApp,
++  CcSwitchSelection
++} from '../../../../../../../shared/cc-switch/cc-switch-types'
++
++export function useNativeChatModelSourceControls(
++  control: { available: boolean; selection: CcSwitchSelection | null },
++  client: CcSwitchApp | undefined,
++  setOpen: (open: boolean) => void
++) {
++  const t = useTranslate()
++  const { selection } = control
++  const openSettingsTarget = useAppStore((state) => state.openSettingsTarget)
++  const openSettingsPage = useAppStore((state) => state.openSettingsPage)
++  return {
++    routeReason:
++      selection?.reasonCode === 'busy'
++        ? t(
++            'modelRoute.busySource',
++            'Finish or stop the current work and queued messages before changing the API provider.'
++          )
++        : (selection?.reason ?? null),
++    manageAccount:
++      control.available && client
++        ? () => {
++            setOpen(false)
++            openSettingsTarget({
++              pane: 'accounts',
++              repoId: null,
++              sectionId: `accounts-${client}`,
++              hostScope: { kind: 'local' },
++              intent: 'native-accounts'
++            })
++            openSettingsPage()
++          }
++        : undefined
++  }
++}
+--- /dev/null
++++ b/docs/reports/2026-11-28-chat-model-account-fix.md
+@@ -0,0 +1,69 @@
++# 聊天字号、模型选择与账号显示修复
++
++聊天正文和输入框默认放大到 15px，代码文字为 13px。“客户端当前配置”下切换模型不再误触发 API 来源锁定，菜单显示该会话对应的 GPT 账号，并提供“选择账号”入口。
++
++最终独立 App 已构建并完成隐藏验收。旧版已正常退出，新版进程已启动；当前 Mac 锁屏，尚未确认可见窗口，待用户解锁后继续。没有替换 `/Applications` 中的安装版，也没有提交或推送代码。
++
++## 问题与修复
++
++截图中的英文禁用提示来自“更换 API 来源”保护。原菜单把普通模型选择也交给了这一流程，因此正在工作的原生会话无法选模型。现在直接使用会话的原生模型接口，实际更换来源仍由原有后端规则校验。
++
++菜单通过共享状态流更新可用性，停止后无需关闭重开。账号根据该会话正在运行的账号目录识别；没有运行进程时读取下一次启动的账号目录。匹配不到时明确显示未识别，不借用另一个全局账号；API key 配置也不会被显示为 ChatGPT 订阅账号。
++
++正文默认由 13px 改为 15px，行高为 23px；代码由 12px 改为 13px。原有显式字号设置继续生效，虚拟列表估计行高同步调整，文字、图标与间距仍使用已有 appearance tokens。
++
++## 实际效果
++
++下面截图来自最终独立 App 的真实隐藏窗口，使用临时项目、合成账号与本地脚本。邮箱和模型名称是验收数据，没有真实模型调用。
++
++![聊天正文和输入框](assets/2026-11-28-chat-model-account-fix/packaged-final/chat-readable-default.png)
++
++![模型菜单中的当前账号](assets/2026-11-28-chat-model-account-fix/packaged-final/idle-native-model-account.png)
++
++[账号设置入口](assets/2026-11-28-chat-model-account-fix/packaged-final/native-account-settings.png)、[窄窗口深色菜单](assets/2026-11-28-chat-model-account-fix/picker-360-dark.png)及[用户原始截图](assets/2026-11-28-chat-model-account-fix/user-reported.png)均保留在本报告目录。
++
++## 验证与边界
++
++最终包验证了保存后重载、忙碌状态下的原生模型切换、API 来源拒绝、停止后的菜单恢复、原历史和未发送草稿保留，以及账号设置入口。实测正文／输入框 15px、行高 23px、代码变量 13px；用户显式设置为 13px 后重载仍为 13px，重置并重载后恢复 15px。
++
++| 验证 | 结果 |
++| --- | --- |
++| 账号身份、来源变更定向测试 | 3 文件／15 项通过 |
++| `npm run verify` | 类型、导入边界、245 文件／1,409 项测试通过；每批硬超时 60 秒 |
++| 最终定向格式、lint、前后端类型 | 通过 |
++| 600／360px、明暗菜单交互 | 通过，零页面异常 |
++| 最终 Electron 构建、Web 资源投影 | 通过 |
++| 独立 App 打包 | 42.377 秒，真实 PTY 自检通过 |
++| 包身份及资源 | 名称、原图标、arm64、签名通过；1,338 个 renderer、468 个 main、1 个 preload 文件一致 |
++| 最终包隐藏交互 | 7 组检查通过，零页面异常、零真实模型请求；测试进程和隔离资料已清理 |
++| 整仓 `check:changed` | 27／54 项失败，不能标为通过 |
++| 用户可见启动 | 准确新包进程已启动；检测到 Mac 锁屏，窗口显示待确认 |
++
++整仓门禁把大量尚未提交的迁移文件作为新改动，出现资源未跟踪、静态规则基线、格式、语言目录等失败，相关整仓测试在 60 秒被终止。本轮增加代码造成的两个文件行数超限已整理解决，定向 lint 与最终类型检查通过；没有通过改 Git 索引或放宽规则掩盖整仓失败。
++
++验收早期的旧标签 ID、审批卡替代输入框、思考等级显示文字以及直写设置后未重载的问题属于验收脚本适配，已修正。沙箱内组件监听报 `EPERM`、签名检查报信任错误，允许本机检查后原验收通过；保留失败命令回执。真实外部模型服务、Windows／Linux、远程主机和系统账号重新登录不在本轮证据范围内。
++
++## 构建与证据
++
++新版位于 `.dravion/chat-model-account-fix/package/mac-arm64/Dravion.app`，版本为 `1.4.214-local.20261128.chat-model-account-fix`，采用本机签名，未做分发公证。构建目录可以清理；本报告内的截图、脚本和结果为永久证据。
++
++关键回执为[目标测试](assets/2026-11-28-chat-model-account-fix/verification/target-tests.result.json)、[迁移验证](assets/2026-11-28-chat-model-account-fix/verification/migration/result.json)、[最终 lint](assets/2026-11-28-chat-model-account-fix/verification/target-lint-complete.result.json)、[最终类型](assets/2026-11-28-chat-model-account-fix/verification/types-complete.result.json)、[组件结果](assets/2026-11-28-chat-model-account-fix/fixture-result.json)、[包内容](assets/2026-11-28-chat-model-account-fix/package-result.json)和[包内交互](assets/2026-11-28-chat-model-account-fix/packaged-final/result.json)。[整仓门禁失败](assets/2026-11-28-chat-model-account-fix/verification/changed-gate-final.txt)单独保留。
++
++启动前[状态摘要](assets/2026-11-28-chat-model-account-fix/app-before-open.json)确认旧版两条会话均已完成，不记录真实内容。[可见窗口检查](assets/2026-11-28-chat-model-account-fix/visible-app-observed.json)记录准确新包路径和进程，但窗口列表为空；随后系统状态检查确认 `screenLocked: true`，已请求用户解锁。
++
++## 复核方式
++
++以下命令使用仓库中已有工具链。隐藏验收会新建并删除临时 HOME，浏览器和测试 App 在结束时关闭；不要把隐藏验收进程当作用户可见打开的 App。
++
++```sh
++cd /Users/dragonfly/codeproject/Dravion
++export PATH="$PWD/.dravion/orca-toolchain/node_modules/.bin:$PATH"
++export ORCA_PNPM_GLOBAL_VIRTUAL_STORE=0
++export PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false
++export ORCA_BACKGROUND_LAUNCH=1
++node docs/reports/assets/2026-11-28-chat-model-account-fix/verify-fixtures.mjs
++node_modules/.bin/tsx docs/reports/assets/2026-11-28-chat-model-account-fix/verify-app.ts .dravion/chat-model-account-fix/package/mac-arm64/Dravion.app /private/tmp/dravion-chat-model-review
++python3 docs/reports/assets/2026-11-28-chat-model-account-fix/verify-package.py .dravion/chat-model-account-fix/package/mac-arm64/Dravion.app
++```
++
++需求追溯至 [R97](../requirements.md#r97-chat-model-account-20261128)和 [OT 完成记录](../milestones/OT-desktop.md#chat-model-account-20261128)。复用来源见[来源登记](../source-provenance.md#chat-model-account-20261128)，本轮改动独立保存为[补丁](assets/2026-11-28-chat-model-account-fix/task-changes.diff)与[指纹清单](assets/2026-11-28-chat-model-account-fix/source-changes.json)，不混入已有迁移差异。

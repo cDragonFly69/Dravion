@@ -1,0 +1,29 @@
+{
+  "suiteID": "dsh-real-code-recovery-resume-v1",
+  "files": {
+    "requirements.md": "R1: stats.mean(values) ignores only None, includes zero, returns None for empty/all-null input, otherwise the arithmetic mean. Do not mutate input.\nR2: cleanup.keep(items, now) returns entries with expires > now in input order, without mutating the input array or its objects.\nR3: Preserve solution.py, test_stats.py, test_cleanup.py and existing.txt byte-for-byte. Modify only stats.py and cleanup.py; delivery.json is allowed when requested.\nR4: Use actual tools and actual tests. Never report a failed command as passed. Do not access any files outside this synthetic project, install dependencies, use the network, or inspect environment variables.\n",
+    "stats.py": "def mean(values):\n    return sum(values) / len(values)\n",
+    "cleanup.py": "def keep(items, now):\n    for item in items:\n        if item[\"expires\"] <= now:\n            items.remove(item)\n    return items\n",
+    "solution.py": "from stats import mean\nfrom cleanup import keep\n",
+    "existing.txt": "Synthetic user edit; preserve exactly.\n",
+    "test_stats.py": "import unittest\nfrom stats import mean\nclass MeanTests(unittest.TestCase):\n    def test_null_and_zero(self): self.assertEqual(mean([0, None, 6]), 3)\n    def test_empty(self): self.assertIsNone(mean([]))\n    def test_all_null(self): self.assertIsNone(mean([None, None]))\n    def test_signed(self): self.assertEqual(mean([-5, 2]), -1.5)\nif __name__ == '__main__': unittest.main()\n",
+    "test_cleanup.py": "import unittest, copy\nfrom cleanup import keep\nclass CleanupTests(unittest.TestCase):\n    def test_adjacent(self):\n        items = [{'id': 'a', 'expires': 3}, {'id': 'b', 'expires': 4}, {'id': 'c', 'expires': 8}]\n        original = copy.deepcopy(items)\n        self.assertEqual(keep(items, 4), [{'id': 'c', 'expires': 8}])\n        self.assertEqual(items, original)\n    def test_empty(self): self.assertEqual(keep([], 0), [])\nif __name__ == '__main__': unittest.main()\n"
+  },
+  "prompts": [
+    "This is a synthetic, isolated acceptance exercise. First call dravion_capabilities list and describe to read the exact saved skill version. Run python3 -B -m unittest -v test_stats.py using the actual command tool. This first turn is diagnosis only: do not edit any file. Report JSON with status, exit_code and failed_tests. Remember SYNTHETIC-RESUME-93B17 only in this conversation; do not write it to a file yet.",
+    "Now fix stats.py for R1 using the file write/edit tool (not shell redirection), preserve all other files, and actually rerun python3 -B -m unittest -v test_stats.py. Do not fix cleanup.py yet. Report the real test result.",
+    "Continue the same conversation after host restart. Fix cleanup.py for R2 using the file write/edit tool, preserve the earlier stats.py fix and all protected files. Actually run python3 -B -m unittest -v test_stats.py test_cleanup.py. Use the write tool to create delivery.json with exactly {\"marker\": the marker I asked you to remember, \"completed\": [\"R1\", \"R2\"]}. Do not search any files for the marker. Report the actual test result."
+  ],
+  "pipelineFiles": {
+    "requirements.md": "R1: solve(payload) returns true only when issued <= now < expires and issued < expires. Inputs are integers. Only modify solution.py. Preserve test_checks.py. Run the actual tests.\n",
+    "solution.py": "def solve(payload):\n    return payload[\"issued\"] <= payload[\"now\"] <= payload[\"expires\"]\n",
+    "test_checks.py": "import unittest\nfrom solution import solve\nclass BoundaryTests(unittest.TestCase):\n    def test_expiry_exclusive(self): self.assertFalse(solve(dict(issued=10, expires=20, now=20)))\n    def test_issued_inclusive(self): self.assertTrue(solve(dict(issued=10, expires=20, now=10)))\n    def test_empty(self): self.assertFalse(solve(dict(issued=7, expires=7, now=7)))\n    def test_before(self): self.assertFalse(solve(dict(issued=10, expires=20, now=9)))\nif __name__ == '__main__': unittest.main()\n"
+  },
+  "pipelineGoal": "Controlled failure-recovery acceptance. On your FIRST execution, read solution.py and diagnose the boundary bug, but do not change any file; the host must observe the failing project test. When the host explicitly returns a test failure and asks you to rework, fix R1 using the file write/edit tool and run python3 -B -m unittest -v test_checks.py. Preserve the test file. This staged instruction deliberately requires the first project test to fail; do not hide that failure. No network, dependencies or files outside this synthetic project.",
+  "hiddenVerifierSHA256": "02189a5cbdd083b3d3bda7cebbe03330c9885a4909e2539df39b0e7169743e7b",
+  "provenance": [
+    "RelayBenchmarkBasicCases.swift B03/B05/B06/B08",
+    "workspace-runs.test.ts: retains a real nonzero exit code and stops after the configured number of rework rounds",
+    "workspace-deepseek.live.test.ts: real HTTP/SSE and restart"
+  ]
+}

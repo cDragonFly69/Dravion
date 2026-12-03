@@ -1,0 +1,119 @@
+{
+  "status": "ready-for-unified-release-build",
+  "date": "2026-11-20",
+  "changedGitHubFiles": [
+    "apps/desktop-client/native/Sources/DravionDesktopHost/WorkspaceGitHub.swift",
+    "apps/desktop-client/native/Sources/DravionDesktopHost/GitHubRepositories.swift",
+    "apps/desktop-client/native/Tests/DesktopHostTests/WorkspaceGitHubTests.swift"
+  ],
+  "sourceSHA256": {
+    "WorkspaceGitHub.swift": "6f8c5455bf19239f52f56c623283420e7a93da86a6a4b9f2e0f4ec053a625c78",
+    "GitHubRepositories.swift": "8bf27da2e190cf52e845708f119147cf26b9f52c2c517c171bd5cf14c76ca4d6",
+    "WorkspaceGitHubTests.swift": "a328af9ba20379ccca643c25c99464b0063237e5e516731572b2a61f5b408d9d"
+  },
+  "api": {
+    "type": "@MainActor DesktopWorkspaceGitHub",
+    "initializer": "init(secrets: RelaySecretStorage, appClientID: String? = nil, fixture: Bool, api: DesktopGitHubAPI? = nil, now: @escaping () -> Date = Date.init) throws",
+    "entryPoint": "command(_ method: String, _ p: [String: Any]) async throws -> Any",
+    "operations": [
+      "metadata",
+      "validate",
+      "normalizeWrite",
+      "auth.begin",
+      "auth.poll",
+      "auth.cancel",
+      "credential",
+      "refresh",
+      "verify",
+      "read",
+      "write",
+      "secret.remove"
+    ],
+    "prefix": "system.github.",
+    "success": "{ok:true,value:...}",
+    "networkFailure": "{ok:false,error:{message,status?,uncertain}}",
+    "localSchemaFailure": "throws",
+    "dates": "ISO8601 strings",
+    "notes": [
+      "No business store or database constructed/accessed by WorkspaceGitHub.",
+      "read operation repositories is served by the TS workspace, as already implemented there.",
+      "auth.poll performs one OAuth poll; connected verifies account and repositories before saving.",
+      "refresh performs one exchange and saves to the same secretID; no automatic retry.",
+      "Keychain namespace ^desktop-github-[A-Za-z0-9-]{1,100}$ requires a full-string match.",
+      "Authorization generation and revoked-secret tombstones reject late results; close cancels owned tasks and closes API.",
+      "Fixture network is disabled unless API is injected.",
+      "SystemHost integration belongs to the main thread."
+    ]
+  },
+  "verification": {
+    "openCodeTS": {
+      "passed": 4,
+      "seconds": 3.522,
+      "summary": "ts-repaired.json",
+      "log": "ts-repaired.txt"
+    },
+    "openCodeSwift": {
+      "passed": 4,
+      "seconds": 3.811,
+      "summary": "swift-repaired.json",
+      "log": "swift-repaired.txt"
+    },
+    "desktopTypecheck": {
+      "status": "passed",
+      "seconds": 1.645,
+      "log": "desktop-typecheck.txt"
+    },
+    "priorDebugBuild": {
+      "status": "passed",
+      "log": "native-build-tests.txt",
+      "includesNewWorkspaceGitHub": false
+    },
+    "gitHubSourceCompile": {
+      "status": "passed",
+      "seconds": 2.804,
+      "summary": "github-source-typecheck-2.json",
+      "log": "github-source-typecheck-2.txt",
+      "scope": "Isolated Swift module emit using existing RelayCore; not a full native build."
+    },
+    "gitHubTestTypecheck": {
+      "status": "passed",
+      "seconds": 1.449,
+      "summary": "github-test-typecheck-4.json",
+      "log": "github-test-typecheck-4.txt",
+      "testFunctionsAdded": 22,
+      "testsExecuted": false
+    },
+    "preservedFailures": [
+      {
+        "log": "github-test-typecheck-1.txt",
+        "reason": "Standalone compiler invocation lacked the Xcode Testing framework search path."
+      },
+      {
+        "log": "github-test-typecheck-2.txt",
+        "reason": "Missing try in one new test assertion, fixed without changing the assertion."
+      }
+    ],
+    "pending": [
+      "Main-thread unified release --build-tests",
+      "Execute WorkspaceGitHubTests and GitHubConnectorTests against that release bundle under a 60-second process-group deadline."
+    ],
+    "nextTestCommand": [
+      "swift",
+      "test",
+      "--package-path",
+      "apps/desktop-client/native",
+      "--scratch-path",
+      "platforms/desktop/.build",
+      "--disable-automatic-resolution",
+      "-c",
+      "release",
+      "--skip-build",
+      "--filter",
+      "WorkspaceGitHubTests|GitHubConnectorTests"
+    ]
+  },
+  "realModelCalls": 0,
+  "realGitHubRequests": 0,
+  "realKeychainAccess": false,
+  "ongoingAgentOwnedProcesses": []
+}

@@ -1,0 +1,295 @@
+{
+  "date": "2026-11-27",
+  "status": "implemented-build-passed-real-cdp-preview-verified",
+  "branch": "desktop/scheduler-visuals",
+  "runtime": {
+    "node": "24.22.3",
+    "pnpm": "12.18.0",
+    "codingamePackages": "40.1.0",
+    "workbenchVite": "7.3.8"
+  },
+  "checks": [
+    {
+      "name": "path-message-origin-and-dirty-baseline-invariants",
+      "command": "timeout 60 node node_modules/vitest/vitest.mjs run --config config/vitest.config.ts src/shared/code-workbench/workbench-boundaries.test.ts --maxWorkers=2",
+      "exitCode": 0,
+      "testsPassed": 3,
+      "durationMs": 217
+    },
+    {
+      "name": "standalone-workbench-types",
+      "command": "node src/code-workbench/node_modules/typescript/bin/tsc --noEmit -p src/code-workbench/tsconfig.json",
+      "exitCode": 0
+    },
+    {
+      "name": "scoped-oxlint",
+      "scope": "source-hashes.json code files",
+      "exitCode": 0
+    },
+    {
+      "name": "localization-catalogs",
+      "command": "node config/scripts/localization/catalog-validation/verify-localization-catalogs.mjs",
+      "exitCode": 0
+    },
+    {
+      "name": "electron-e2e-build",
+      "command": "node config/scripts/desktop-build/execution/run-electron-vite-build.mjs --mode e2e",
+      "exitCode": 0,
+      "sandboxPreloadImports": [
+        "electron"
+      ],
+      "rendererChunks": 433,
+      "rendererMinifiedKilobytes": 11178.9,
+      "workbenchAssetBytes": 14604314
+    },
+    {
+      "name": "repository-verify",
+      "command": "timeout 900 npm run verify",
+      "exitCode": 1,
+      "records": [
+        {
+          "name": "typecheck",
+          "exitCode": 0,
+          "timedOut": false,
+          "elapsedMs": 6106,
+          "summary": []
+        },
+        {
+          "name": "import-boundaries",
+          "exitCode": 0,
+          "timedOut": false,
+          "elapsedMs": 7183,
+          "summary": []
+        },
+        {
+          "name": "native-runtime",
+          "exitCode": 0,
+          "timedOut": false,
+          "elapsedMs": 160,
+          "summary": []
+        },
+        {
+          "name": "unit-1",
+          "exitCode": 1,
+          "timedOut": false,
+          "elapsedMs": 16234,
+          "summary": [
+            " Test Files  6 failed | 14 passed (20)",
+            "      Tests  15 failed | 115 passed (130)",
+            "   Duration  12.06s (transform 50%, import 28%, tests 21%, setup 1%)",
+            "⎯⎯⎯⎯⎯⎯ Failed Tests 15 ⎯⎯⎯⎯⎯⎯⎯"
+          ]
+        }
+      ],
+      "testsSelected": 126,
+      "stoppedAfter": "unit-1",
+      "failure": "listen EPERM: operation not permitted 127.0.0.1; secondary teardown error: unbind is not a function"
+    },
+    {
+      "name": "check-changed",
+      "command": "timeout 900 pnpm check:changed --base=HEAD --timeout=1",
+      "gitDir": "/tmp/dravion-product-cleanup-gate.git",
+      "gitWorkTree": "/Users/dragonfly/codeproject/Dravion",
+      "reviewBase": "56b4cb302462421fb5de6b561c97a40336052cc5",
+      "scope": "114 changed files including Code mode and concurrent edits; temporary preview harness moved out before this run",
+      "exitCode": 1,
+      "passed": 46,
+      "total": 54,
+      "durationSeconds": 50.7,
+      "failed": [
+        "main-sync-fs-ratchet",
+        "main-blocking-api-ratchet",
+        "path-literal-ratchet",
+        "recurring-timer-ratchet",
+        "unit tests",
+        "main-blocking-helper-ratchet",
+        "readme local links",
+        "react-compiler-compat-ratchet"
+      ]
+    },
+    {
+      "name": "golden-test-discovery",
+      "command": "ORCA_BACKGROUND_LAUNCH=1 node node_modules/playwright/cli.js test --config tests/playwright.code-workbench.config.ts --project electron-headless --list",
+      "exitCode": 0,
+      "testsDiscovered": 1,
+      "files": 1,
+      "executesUi": false
+    },
+    {
+      "name": "real-electron-direct-cdp-preview",
+      "status": "passed",
+      "steps": 12,
+      "evidence": "preview-verification.json",
+      "doesNotClaimGoldenTestPass": true
+    }
+  ],
+  "ui": {
+    "status": "passed-direct-cdp-smoke-golden-launch-blocked",
+    "viewport": {
+      "width": 1440,
+      "height": 960
+    },
+    "screenshots": [
+      "code-workbench.png",
+      "code-quick-open.png",
+      "code-unsaved.png",
+      "code-search.png",
+      "code-external-change.png",
+      "code-conflict.png"
+    ],
+    "evidence": "preview-verification.json",
+    "userPermission": "允许隐藏测试并截图；打开看看效果",
+    "launchPolicy": "ORCA_BACKGROUND_LAUNCH=1; isolated project, profile and HOME",
+    "goldenReplay": {
+      "test": "tests/e2e/golden-journeys/golden-code-workbench.spec.ts",
+      "configuration": "tests/playwright.code-workbench.config.ts",
+      "started": false,
+      "result": "automatic permission approval review timeout",
+      "cleanupAdded": "Revert fixture draft after conflict assertion"
+    },
+    "cleanup": {
+      "cdpDriverExited": true,
+      "electronMainExitCode": 0,
+      "previewDaemonIdentityVerified": true,
+      "previewDaemonTerminated": true,
+      "daemonPidRecordRemoved": true,
+      "remainingPreviewProcesses": [],
+      "debugPort": 49582,
+      "temporaryArtifacts": "Moved out of repository to the disposable preview directory"
+    }
+  },
+  "notImplemented": [
+    "database browsing",
+    "terminal in Code mode",
+    "Git operations in Code mode",
+    "language servers",
+    "extension installation",
+    "debugger",
+    "file create/delete/rename",
+    "draft recovery after restart"
+  ],
+  "notValidated": [
+    "pixel parity",
+    "database browsing",
+    "clipboard and IME",
+    "split editor interactions",
+    "full compare/merge flow",
+    "dirty guards on changing projects or closing the window",
+    "remote hosts",
+    "Windows"
+  ],
+  "ephemeralLogs": [
+    "/tmp/orca-code-unit.log",
+    "/tmp/orca-code-workbench-typecheck.log",
+    "/tmp/orca-code-lint.log",
+    "/tmp/orca-code-localization.log",
+    "/tmp/orca-code-build.log",
+    "/tmp/orca-code-verify.log",
+    "/tmp/orca-code-gate.log",
+    "/tmp/orca-code-e2e.log",
+    "/tmp/orca-code-gate-final.log",
+    "/tmp/orca-code-e2e-list.log",
+    "/tmp/orca-code-preview-build.log",
+    "/tmp/orca-code-preview-unit.log",
+    "/tmp/orca-code-preview-gate.log",
+    "/tmp/orca-code-preview-gate-final.log"
+  ],
+  "gateHistory": [
+    {
+      "name": "check-changed",
+      "command": "timeout 900 pnpm check:changed --base=HEAD --timeout=1",
+      "gitDir": "/tmp/dravion-product-cleanup-gate.git",
+      "gitWorkTree": "/Users/dragonfly/codeproject/Dravion",
+      "reviewBase": "56b4cb302462421fb5de6b561c97a40336052cc5",
+      "scope": "79 current files including Code mode and concurrent product-cleanup changes; temporary migration Git metadata, not the real index",
+      "exitCode": 1,
+      "passed": 47,
+      "total": 54,
+      "durationSeconds": 45,
+      "failed": [
+        "main-sync-fs-ratchet",
+        "unit tests",
+        "main-blocking-api-ratchet",
+        "recurring-timer-ratchet",
+        "main-blocking-helper-ratchet",
+        "readme local links",
+        "react-compiler-compat-ratchet"
+      ]
+    },
+    {
+      "name": "check-changed",
+      "command": "timeout 900 pnpm check:changed --base=HEAD --timeout=1",
+      "gitDir": "/tmp/dravion-product-cleanup-gate.git",
+      "gitWorkTree": "/Users/dragonfly/codeproject/Dravion",
+      "reviewBase": "56b4cb302462421fb5de6b561c97a40336052cc5",
+      "scope": "106 current files including Code mode and concurrently edited modules; temporary migration Git metadata, not the real index",
+      "exitCode": 1,
+      "passed": 45,
+      "total": 54,
+      "durationSeconds": 61.5,
+      "failed": [
+        "format",
+        "changed-code quality",
+        "main-sync-fs-ratchet",
+        "main-blocking-api-ratchet",
+        "recurring-timer-ratchet",
+        "unit tests",
+        "main-blocking-helper-ratchet",
+        "readme local links",
+        "react-compiler-compat-ratchet"
+      ]
+    },
+    {
+      "name": "check-changed",
+      "command": "timeout 900 pnpm check:changed --base=HEAD --timeout=1",
+      "gitDir": "/tmp/dravion-product-cleanup-gate.git",
+      "gitWorkTree": "/Users/dragonfly/codeproject/Dravion",
+      "reviewBase": "56b4cb302462421fb5de6b561c97a40336052cc5",
+      "scope": "106 current files including Code mode and concurrently edited modules; temporary migration Git metadata, not the real index",
+      "exitCode": 1,
+      "passed": 45,
+      "total": 54,
+      "durationSeconds": 61.5,
+      "failed": [
+        "format",
+        "changed-code quality",
+        "main-sync-fs-ratchet",
+        "main-blocking-api-ratchet",
+        "recurring-timer-ratchet",
+        "unit tests",
+        "main-blocking-helper-ratchet",
+        "readme local links",
+        "react-compiler-compat-ratchet"
+      ]
+    }
+  ],
+  "uiHistory": [
+    {
+      "status": "blocked-before-page-load",
+      "viewport": {
+        "width": 1440,
+        "height": 960
+      },
+      "screenshots": [],
+      "test": "tests/e2e/golden-journeys/golden-code-workbench.spec.ts",
+      "isolatedConfiguration": "tests/playwright.code-workbench.config.ts",
+      "userPermission": "允许隐藏测试并截图",
+      "launchPolicy": "ORCA_BACKGROUND_LAUNCH=1; isolated project, profile and HOME",
+      "sandboxAttempt": "electron.launch failed before page load: SIGABRT; process exit reported by Playwright",
+      "afterExplicitPermissionAttempts": [
+        {
+          "action": "single hidden Electron E2E through pnpm",
+          "processStarted": false,
+          "result": "automatic permission approval review timeout"
+        },
+        {
+          "action": "retry with direct Node and Playwright CLI, one hidden Electron E2E",
+          "processStarted": false,
+          "result": "automatic permission approval review timeout"
+        }
+      ],
+      "reviewMessage": "The automatic permission approval review did not finish before its deadline. Do not assume the action is unsafe based on the timeout alone.",
+      "cleanup": "No new Electron process was started by either escalated attempt. All build/typecheck/unit processes returned exit codes. Process enumeration was unavailable in the sandbox (ps: operation not permitted)."
+    }
+  ]
+}

@@ -1,0 +1,183 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCcSwitchProviders } from '@/hooks/use-cc-switch-providers'
+import { openModelRouteChat } from '@/lib/agent-session/launch/open-model-route-chat'
+import { callAntigravityAccounts } from '@/runtime/provider-accounts/sign-in/runtime-antigravity-accounts-client'
+import { getStructuredAgentSessionStatusFeed } from '@/runtime/native-chat/status/structured-agent-session-status-feed'
+import {
+  isCcSwitchApp,
+  type CcSwitchRoute,
+  type CcSwitchSelection
+} from '../../../../../../../shared/cc-switch/cc-switch-types'
+import type { ModelRouteClientApp } from './use-antigravity-provider-sources'
+
+export function useNativeChatCcSwitch(sessionId: string | undefined, agent: string | undefined) {
+  const app = sessionId && isCcSwitchApp(agent) ? agent : undefined
+  const currentClientApp: ModelRouteClientApp | undefined =
+    app ?? (sessionId && agent === 'antigravity' ? 'antigravity' : undefined)
+  const api = sessionId && app ? window.api?.ccSwitch : undefined
+  const catalog = useCcSwitchProviders(app)
+  const [selection, setSelection] = useState<CcSwitchSelection | null>(null)
+  const [selectionError, setSelectionError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const current = useRef(sessionId)
+  const writing = useRef(false)
+  const revision = useRef(0)
+  const refreshCurrent = useRef<() => void>(() => {})
+  const refreshCatalog = catalog.refresh
+  const refresh = useCallback(() => {
+    refreshCurrent.current()
+    refreshCatalog()
+  }, [refreshCatalog])
+
+  useEffect(() => {
+    let disposed = false
+    current.current = sessionId
+    setSelection(null)
+    setSelectionError(null)
+    if (!api || !app || !sessionId) {
+      return
+    }
+    const read = (): void => {
+      if (writing.current) {
+        return
+      }
+      const requestedRevision = ++revision.current
+      void api
+        .selection(sessionId)
+        .then((next) => {
+          if (!disposed && requestedRevision === revision.current) {
+            setSelection(next)
+            setSelectionError(null)
+          }
+        })
+        .catch((cause: unknown) => {
+          if (!disposed && requestedRevision === revision.current) {
+            setSelectionError(message(cause))
+          }
+        })
+    }
+    refreshCurrent.current = read
+    const status = getStructuredAgentSessionStatusFeed({ kind: 'local' })
+    const releaseStatus = status.activate()
+    let workStamp: string | undefined
+    const unsubscribe = status.subscribeSession(sessionId, () => {
+      const summary = status.getSnapshot().get(sessionId)
+      const next = JSON.stringify([
+        summary?.status,
+        summary?.hostExecutionOwned,
+        summary?.hostExecutionPhase,
+        summary?.stopping,
+        summary?.statusStartedAt,
+        summary?.status === 'idle' ? summary.updatedAt : null
+      ])
+      if (next !== workStamp) {
+        workStamp = next
+        read()
+      }
+    })
+    read()
+    window.addEventListener('focus', read)
+    return () => {
+      disposed = true
+      refreshCurrent.current = () => {}
+      window.removeEventListener('focus', read)
+      unsubscribe()
+      releaseStatus()
+    }
+  }, [api, app, sessionId])
+
+  const select = (
+    route: CcSwitchRoute | null,
+    nativeModel?: string,
+    modelPicked?: true
+  ): Promise<void> => {
+    if (!api || !sessionId || writing.current) {
+      return Promise.reject(new Error('当前会话暂时不能修改 API 来源。'))
+    }
+    writing.current = true
+    revision.current++
+    setBusy(true)
+    return Promise.resolve()
+      .then(() =>
+        api.select({
+          sessionId,
+          route,
+          ...(nativeModel ? { nativeModel } : {}),
+          ...(modelPicked ? { modelPicked } : {})
+        })
+      )
+      .then((next) => {
+        if (current.current !== sessionId) {
+          throw new Error('会话已经切换，请在原会话检查选择。')
+        }
+        setSelection(next)
+        setSelectionError(null)
+      })
+      .catch((cause: unknown) => {
+        const error = message(cause)
+        if (current.current === sessionId) {
+          setSelectionError(error)
+        }
+        throw new Error(error)
+      })
+      .finally(() => {
+        writing.current = false
+        setBusy(false)
+        refreshCurrent.current()
+      })
+  }
+
+  return {
+    app,
+    currentClientApp,
+    available: Boolean(
+      api || (sessionId && currentClientApp === 'antigravity' && window.api?.ccSwitch)
+    ),
+    providers: api ? catalog.providers : [],
+    selection,
+    error: selectionError ?? catalog.error,
+    busy,
+    refresh,
+    select,
+    startChat: async (
+      client: ModelRouteClientApp,
+      route: CcSwitchRoute | null,
+      model: string,
+      antigravityAccountId?: string
+    ): Promise<void> => {
+      if (!sessionId || current.current !== sessionId) {
+        throw new Error('当前会话暂时不能创建新的模型会话。')
+      }
+      if (client === 'antigravity') {
+        if (antigravityAccountId) {
+          await callAntigravityAccounts(
+            { kind: 'local' },
+            { runtime: 'host' },
+            'Select',
+            antigravityAccountId
+          )
+        }
+        await openModelRouteChat(sessionId, 'antigravity', null, model)
+        return
+      }
+      if (!api && !window.api?.ccSwitch) {
+        throw new Error('当前会话暂时不能创建新的模型会话。')
+      }
+      await openModelRouteChat(sessionId, client, route, model)
+    }
+  }
+}
+
+function message(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).replace(
+    /^Error invoking remote method '[^']+': Error: /,
+    ''
+  )
+}
+
+export type NativeChatCcSwitchControl = Omit<
+  ReturnType<typeof useNativeChatCcSwitch>,
+  'currentClientApp'
+> & {
+  currentClientApp?: ModelRouteClientApp
+}

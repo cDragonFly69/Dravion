@@ -1,0 +1,859 @@
+--- /dev/null
++++ b/src/main/codex-accounts/account-management/codex-account-login-isolation.test.ts
+@@ -0,0 +1,155 @@
++import { afterEach, beforeEach, expect, test, vi } from 'vitest'
++import {
++  existsSync,
++  mkdirSync,
++  mkdtempSync,
++  readFileSync,
++  readdirSync,
++  rmSync,
++  writeFileSync
++} from 'node:fs'
++import { tmpdir } from 'node:os'
++import type * as Os from 'node:os'
++import { join } from 'node:path'
++import { parse } from 'smol-toml'
++import { installFakeAppEnvironment } from '../../../../config/scripts/test-runtime/environment/vitest-host-ports-setup'
++import { CodexAccountRegistration } from './codex-account-registration'
++import { CodexManagedHomePath } from '../managed-homes/codex-managed-home-path'
++import { CodexManagedHomeLifecycle } from '../managed-homes/codex-managed-home-lifecycle'
++import { CodexConfigMirror } from '../managed-homes/codex-config-mirror'
++import { CodexAccountIdentity } from '../credentials/codex-account-identity'
++import { createCodexAccountSettings } from './codex-account-settings-fixture'
++import { createCodexAuthJson } from '../runtime-home/runtime-home-service-test-harness'
++import type { CodexRateLimitAccountsState } from '../../../shared/agent-accounts/managed-account-types'
++import { createEmptyRateLimitState } from '../../../shared/agent-usage/rate-limits/rate-limit-state-factory'
++
++const { isolated } = vi.hoisted(() => ({ isolated: { home: '' } }))
++vi.mock('node:os', async (original) => ({
++  ...(await original<typeof Os>()),
++  homedir: () => isolated.home
++}))
++
++const systemConfig =
++  'model_provider="custom"\nforced_login_method="api"\ncli_auth_credentials_store="keyring"\n[model_providers.custom]\nbase_url="https://fixture.invalid/v1"\nwire_api="responses"\n'
++const systemAuth = '{"OPENAI_API_KEY":"synthetic-system-key"}\n'
++let root: string
++let profile: string
++let system: string
++
++beforeEach(() => {
++  root = mkdtempSync(join(tmpdir(), 'codex-account-login-'))
++  isolated.home = join(root, 'user')
++  profile = join(root, 'profile')
++  system = join(isolated.home, '.codex')
++  mkdirSync(system, { recursive: true })
++  mkdirSync(profile)
++  installFakeAppEnvironment({ getPath: () => profile })
++  writeFileSync(join(system, 'config.toml'), systemConfig)
++  writeFileSync(join(system, 'auth.json'), systemAuth)
++})
++
++afterEach(() => rmSync(root, { recursive: true, force: true }))
++
++function registration(login: (home: string) => Promise<void>) {
++  let settings = createCodexAccountSettings(isolated.home)
++  const store = { getSettings: () => settings }
++  const paths = new CodexManagedHomePath()
++  const identity = new CodexAccountIdentity((home, id) => paths.assert(home, id))
++  const snapshot = async (): Promise<CodexRateLimitAccountsState> => ({
++    accounts: settings.codexManagedAccounts,
++    activeAccountId: settings.activeCodexManagedAccountId,
++    activeAccountIdsByRuntime: settings.activeCodexManagedAccountIdsByRuntime,
++    systemDefault: identity.resolveSystemDefault('custom')
++  })
++  return {
++    store,
++    service: new CodexAccountRegistration({
++      store,
++      rateLimits: { refreshForCodexAccountChange: async () => createEmptyRateLimitState() },
++      runtimeHome: { clearLastWrittenAuthJson: () => {}, syncForCurrentSelection: () => {} },
++      selection: {
++        requireAccount: (id) => {
++          const account = settings.codexManagedAccounts.find((row) => row.id === id)
++          if (!account) {
++            throw new Error('Missing fixture account')
++          }
++          return account
++        },
++        saveSettings: (patch) => {
++          settings = { ...settings, ...patch }
++        },
++        snapshot
++      },
++      configMirror: new CodexConfigMirror(store, (home, id) => paths.assert(home, id)),
++      managedHomePaths: paths,
++      managedHomes: new CodexManagedHomeLifecycle(paths),
++      readIdentityFromHome: (home, id) => identity.readFromHome(home, id),
++      login
++    })
++  }
++}
++
++function expectSystemUnchanged(): void {
++  expect(readFileSync(join(system, 'config.toml'), 'utf8')).toBe(systemConfig)
++  expect(readFileSync(join(system, 'auth.json'), 'utf8')).toBe(systemAuth)
++}
++
++test('adds an independent OAuth identity while the system keeps its custom API provider and credentials', async () => {
++  const auth = createCodexAuthJson('new@example.test', 'new-account', 'synthetic-refresh')
++  const { service, store } = registration(async (home) => {
++    expect(home).not.toBe(system)
++    writeFileSync(join(home, 'auth.json'), auth)
++  })
++  const state = await service.add({ runtime: 'host' })
++  expect(state.accounts).toHaveLength(1)
++  expect(state.accounts[0]?.email).toBe('new@example.test')
++  const account = store.getSettings().codexManagedAccounts[0]!
++  expect(state.activeAccountId).toBe(account.id)
++  expect(readFileSync(join(account.managedHomePath, 'auth.json'), 'utf8')).toBe(auth)
++  expect(parse(readFileSync(join(account.managedHomePath, 'config.toml'), 'utf8'))).toMatchObject({
++    model_provider: 'openai',
++    cli_auth_credentials_store: 'file',
++    model_providers: { custom: { base_url: 'https://fixture.invalid/v1' } }
++  })
++  expectSystemUnchanged()
++})
++
++test.each(['Codex login cancelled.', 'Synthetic login refused'])(
++  'failed addition leaves no account or credential home: %s',
++  async (message) => {
++    const { service, store } = registration(async () => {
++      throw new Error(message)
++    })
++    await expect(service.add()).rejects.toThrow(message)
++    expect(store.getSettings().codexManagedAccounts).toEqual([])
++    expect(readdirSync(join(profile, 'codex-accounts'))).toEqual([])
++    expectSystemUnchanged()
++  }
++)
++
++test('reauthentication preserves the existing credential on cancellation and replaces it only after success', async () => {
++  const initial = createCodexAuthJson('first@example.test', 'first', 'synthetic-first')
++  const replacement = createCodexAuthJson('second@example.test', 'second', 'synthetic-second')
++  const { service, store } = registration(async (home) => {
++    writeFileSync(join(home, 'auth.json'), initial)
++  })
++  await service.add()
++  const account = store.getSettings().codexManagedAccounts[0]!
++  const authPath = join(account.managedHomePath, 'auth.json')
++  await expect(
++    service.reauthenticate(account.id, undefined, async (staging) => {
++      expect(staging).not.toBe(account.managedHomePath)
++      expect(existsSync(join(staging, 'auth.json'))).toBe(false)
++      throw new Error('Cancelled fixture login')
++    })
++  ).rejects.toThrow('Cancelled fixture login')
++  expect(readFileSync(authPath, 'utf8')).toBe(initial)
++  expect(existsSync(join(account.managedHomePath, '.orca-reauth-login'))).toBe(false)
++  const state = await service.reauthenticate(account.id, undefined, async (staging) => {
++    writeFileSync(join(staging, 'auth.json'), replacement)
++  })
++  expect(state.accounts[0]?.email).toBe('second@example.test')
++  expect(readFileSync(authPath, 'utf8')).toBe(replacement)
++  expect(existsSync(join(account.managedHomePath, '.orca-reauth-login'))).toBe(false)
++  expectSystemUnchanged()
++})
+--- a/src/main/codex-accounts/account-management/codex-account-registration.ts
++++ b/src/main/codex-accounts/account-management/codex-account-registration.ts
+@@ -33,14 +33,14 @@
+ import { hostSystemDefaultUsageId } from '../../../shared/agent-accounts/host-system-default-usage'
+ 
+ type CodexAccountRegistrationDependencies = {
+-  store: Store
+-  rateLimits: RateLimitService
+-  runtimeHome: CodexRuntimeHomeService
++  store: Pick<Store, 'getSettings'>
++  rateLimits: Pick<RateLimitService, 'refreshForCodexAccountChange'>
++  runtimeHome: Pick<CodexRuntimeHomeService, 'clearLastWrittenAuthJson' | 'syncForCurrentSelection'>
+   readIdentityFromHome: (
+     managedHomePath: string,
+     expectedAccountId: string
+   ) => Promise<ResolvedCodexIdentity>
+-  selection: CodexAccountSelection
++  selection: Pick<CodexAccountSelection, 'requireAccount' | 'saveSettings' | 'snapshot'>
+   configMirror: CodexConfigMirror
+   managedHomePaths: CodexManagedHomePath
+   managedHomes: CodexManagedHomeLifecycle
+@@ -69,7 +69,7 @@
+     const managedHome = await this.dependencies.managedHomes.create(accountId, target)
+     const { managedHomePath } = managedHome
+     try {
+-      await this.prepareManagedHomeForLogin(managedHomePath, accountId)
++      await this.dependencies.configMirror.safeSyncIntoManagedHome(managedHomePath, accountId)
+       await login(managedHomePath)
+       return await this.persistCapturedAccount(accountId, managedHome)
+     } catch (error) {
+@@ -86,7 +86,7 @@
+     const managedHome = await this.dependencies.managedHomes.create(accountId, target)
+     const { managedHomePath } = managedHome
+     try {
+-      await this.prepareManagedHomeForLogin(managedHomePath, accountId)
++      await this.dependencies.configMirror.safeSyncIntoManagedHome(managedHomePath, accountId)
+       await this.dependencies.managedHomes.importAuthFromHome(
+         sourceHome,
+         managedHomePath,
+@@ -116,11 +116,7 @@
+     const activateAfterLogin =
+       options?.activateIfSelectionWasEmpty === true && selectedAccountId === null
+ 
+-    await this.dependencies.configMirror.safeSyncIntoManagedHome(
+-      managedHomePath,
+-      undefined,
+-      account.id
+-    )
++    await this.dependencies.configMirror.safeSyncIntoManagedHome(managedHomePath, account.id)
+     await this.loginThroughStagingHome(managedHomePath, account.id, login)
+     const identity = await this.dependencies.readIdentityFromHome(managedHomePath, account.id)
+     if (!identity.email) {
+@@ -193,19 +189,6 @@
+         console.warn('[codex-accounts] Failed to remove reauthentication staging home:', error)
+       }
+     }
+-  }
+-
+-  private async prepareManagedHomeForLogin(
+-    managedHomePath: string,
+-    accountId: string
+-  ): Promise<void> {
+-    const canonicalConfig = await this.dependencies.configMirror.readForManagedHome(managedHomePath)
+-    this.dependencies.configMirror.assertOAuthAccountAddAllowed(canonicalConfig)
+-    await this.dependencies.configMirror.safeSyncIntoManagedHome(
+-      managedHomePath,
+-      canonicalConfig,
+-      accountId
+-    )
+   }
+ 
+   private async persistCapturedAccount(
+--- a/src/main/codex-accounts/login/codex-login-session.ts
++++ b/src/main/codex-accounts/login/codex-login-session.ts
+@@ -1,12 +1,10 @@
+ import { join } from 'node:path'
+ import type { WindowsHostInteractiveLoginSpawn } from '../../providers/shell-launch/windows/windows-interactive-login-spawn'
+-import { buildWindowsHostInteractiveLoginSpawn } from '../../providers/shell-launch/windows/windows-interactive-login-spawn'
+-import { withCliRuntimeOnPath } from '../../../shared/shell/command-resolution/node-cli-command-resolution'
+ import { CODEX_LOGIN_CANCELLED_MESSAGE } from '../../../shared/agent-accounts/codex/codex-auth-errors'
+ import { parseWslUncPath } from '../../../shared/file-access/wsl-paths'
+-import { resolveCodexCommand } from '../../codex-cli/command'
++import { codexOAuthLoginEnvironment } from '../../codex-cli/codex-oauth-login'
+ import { codexSpawnEnoent } from '../../codex-cli/windows-only-agent-cli'
+-import { getSpawnArgsForWindows } from '../../../shared/shell/launch/windows-batch-spawn'
++import { createHostCodexLoginSpawn } from './codex-login-spawn'
+ import { runWslProcess } from '../../wsl/execution/wsl-runner'
+ import { parseCodexLoginAuthUrl } from './codex-login-auth-url'
+ import { DEVICE_AUTH_TIMEOUT_MS, parseCodexDeviceAuthPrompt } from './codex-device-auth-prompt'
+@@ -123,11 +121,11 @@
+           args: buildWslCodexLoginArgs(wslInfo.distro, wslInfo.linuxPath, {
+             orcaOpensSignInLink: openAuthUrl !== null
+           }),
+-          env: process.env,
++          env: codexOAuthLoginEnvironment(process.env),
+           codexCommand: 'codex',
+           interactiveLogin: null
+         }
+-      : createHostLoginSpawn(managedHomePath, deviceAuth !== null)
++      : createHostCodexLoginSpawn(managedHomePath, deviceAuth !== null)
+     const child = dependencies.spawn({
+       command: spawnConfig.command,
+       args: spawnConfig.args,
+@@ -284,35 +282,6 @@
+     child.on('error', onError)
+     child.on('close', onClose)
+   })
+-}
+-
+-function createHostLoginSpawn(
+-  managedHomePath: string,
+-  deviceAuth: boolean
+-): {
+-  command: string
+-  args: string[]
+-  env: NodeJS.ProcessEnv
+-  codexCommand: string
+-  interactiveLogin: WindowsHostInteractiveLoginSpawn | null
+-} {
+-  const codexCommand = resolveCodexCommand()
+-  const loginArgs = deviceAuth ? ['login', '--device-auth'] : ['login']
+-  // Windows login needs a console to read paste-code and device-auth prompts.
+-  const interactiveLogin =
+-    process.platform === 'win32'
+-      ? buildWindowsHostInteractiveLoginSpawn(codexCommand, loginArgs)
+-      : null
+-  const { spawnCmd, spawnArgs } = interactiveLogin
+-    ? { spawnCmd: interactiveLogin.command, spawnArgs: interactiveLogin.args }
+-    : getSpawnArgsForWindows(codexCommand, loginArgs)
+-  return {
+-    command: spawnCmd,
+-    args: spawnArgs,
+-    env: withCliRuntimeOnPath(codexCommand, { ...process.env, CODEX_HOME: managedHomePath }),
+-    codexCommand,
+-    interactiveLogin
+-  }
+ }
+ 
+ async function assertWslCodexCliAvailable(wslInfo: {
+--- /dev/null
++++ b/src/main/codex-accounts/login/codex-login-spawn.ts
+@@ -0,0 +1,43 @@
++import {
++  buildWindowsHostInteractiveLoginSpawn,
++  type WindowsHostInteractiveLoginSpawn
++} from '../../providers/shell-launch/windows/windows-interactive-login-spawn'
++import { withCliRuntimeOnPath } from '../../../shared/shell/command-resolution/node-cli-command-resolution'
++import { getSpawnArgsForWindows } from '../../../shared/shell/launch/windows-batch-spawn'
++import { resolveCodexCommand } from '../../codex-cli/command'
++import {
++  buildCodexOAuthLoginArgs,
++  codexOAuthLoginEnvironment
++} from '../../codex-cli/codex-oauth-login'
++
++export function createHostCodexLoginSpawn(
++  managedHomePath: string,
++  deviceAuth: boolean
++): {
++  command: string
++  args: string[]
++  env: NodeJS.ProcessEnv
++  codexCommand: string
++  interactiveLogin: WindowsHostInteractiveLoginSpawn | null
++} {
++  const codexCommand = resolveCodexCommand()
++  const loginArgs = buildCodexOAuthLoginArgs(deviceAuth)
++  // Windows login needs a console to read paste-code and device-auth prompts.
++  const interactiveLogin =
++    process.platform === 'win32'
++      ? buildWindowsHostInteractiveLoginSpawn(codexCommand, loginArgs)
++      : null
++  const { spawnCmd, spawnArgs } = interactiveLogin
++    ? { spawnCmd: interactiveLogin.command, spawnArgs: interactiveLogin.args }
++    : getSpawnArgsForWindows(codexCommand, loginArgs)
++  return {
++    command: spawnCmd,
++    args: spawnArgs,
++    env: withCliRuntimeOnPath(codexCommand, {
++      ...codexOAuthLoginEnvironment(process.env),
++      CODEX_HOME: managedHomePath
++    }),
++    codexCommand,
++    interactiveLogin
++  }
++}
+--- a/src/main/codex-accounts/managed-homes/codex-config-mirror.ts
++++ b/src/main/codex-accounts/managed-homes/codex-config-mirror.ts
+@@ -1,14 +1,9 @@
+ import { existsSync, readFileSync } from 'node:fs'
+-import { readFile } from 'node:fs/promises'
+ import { homedir } from 'node:os'
+ import { join } from 'node:path'
+ import { isDefinitiveAbsence } from '../../../shared/errors/definitive-filesystem-absence'
+ import { createIntegrationStateFileCache } from '../../credentials/integration-state-file-cache'
+-import {
+-  parseWslUncPath,
+-  toLinuxPath,
+-  toWindowsWslPath
+-} from '../../../shared/file-access/wsl-paths'
++import { parseWslUncPath, toLinuxPath } from '../../../shared/file-access/wsl-paths'
+ import {
+   ensureCodexDaemonSocketGuard,
+   syncSystemConfigIntoManagedCodexHome
+@@ -21,11 +16,6 @@
+ import { syncWslCodexConfigInDistro } from '../../codex/configuration/settings/wsl-codex-config-sync'
+ 
+ const WSL_MANAGED_ROOT_MARKER = '/.local/share/orca/codex-accounts/'
+-
+-export type CanonicalCodexConfig = {
+-  contents: string
+-  sourceHomePath: string
+-}
+ 
+ export class CodexConfigMirror {
+   private readonly hostModelProvider = createIntegrationStateFileCache({
+@@ -71,52 +61,13 @@
+ 
+   async safeSyncIntoManagedHome(
+     managedHomePath: string,
+-    canonicalConfig?: CanonicalCodexConfig | null,
+     expectedAccountId?: string
+   ): Promise<void> {
+     try {
+-      await this.syncIntoManagedHome(managedHomePath, canonicalConfig, expectedAccountId)
++      await this.syncIntoManagedHome(managedHomePath, expectedAccountId)
+     } catch (error) {
+       console.warn('[codex-accounts] Failed to seed managed config:', error)
+     }
+-  }
+-
+-  /** The provider check at account add reads a WSL home's distro config off the main thread. */
+-  async readForManagedHome(managedHomePath: string): Promise<CanonicalCodexConfig | null> {
+-    const wslInfo = parseWslUncPath(managedHomePath)
+-    if (!wslInfo) {
+-      return this.readHostConfig()
+-    }
+-    const wslSystemHome = wslSystemCodexHome(wslInfo.linuxPath)
+-    if (!wslSystemHome) {
+-      return null
+-    }
+-    const sourceHomePath = toWindowsWslPath(wslSystemHome, wslInfo.distro)
+-    try {
+-      return {
+-        contents: await readFile(join(sourceHomePath, 'config.toml'), 'utf-8'),
+-        sourceHomePath
+-      }
+-    } catch (error) {
+-      if (!isDefinitiveAbsence(error)) {
+-        console.warn('[codex-accounts] Failed to read WSL canonical config:', error)
+-      }
+-      return null
+-    }
+-  }
+-
+-  assertOAuthAccountAddAllowed(canonicalConfig: CanonicalCodexConfig | null): void {
+-    const modelProvider = canonicalConfig
+-      ? readCodexTopLevelModelProvider(canonicalConfig.contents)
+-      : null
+-    if (!modelProvider || modelProvider === 'openai') {
+-      return
+-    }
+-
+-    // A custom-provider pin would prevent the new OAuth credentials from being used.
+-    throw new Error(
+-      `Orca cannot add a Codex OAuth account while ~/.codex/config.toml pins the custom provider ${JSON.stringify(modelProvider)}. Keep using the system-default account for this provider, or remove model_provider (or set it to "openai") before adding an OAuth account. Orca left your config unchanged.`
+-    )
+   }
+ 
+   /** Host homes sync before this returns; WSL homes sync in one helper run per distro. */
+@@ -137,7 +88,7 @@
+         continue
+       }
+       try {
+-        const synced = this.syncIntoManagedHome(account.managedHomePath, undefined, account.id)
++        const synced = this.syncIntoManagedHome(account.managedHomePath, account.id)
+         if (synced) {
+           pending.push(synced.catch(warn))
+         }
+@@ -154,7 +105,6 @@
+   /** Synchronous for a home whose ownership check is; otherwise the promise of its sync. */
+   private syncIntoManagedHome(
+     managedHomePath: string,
+-    canonicalConfig?: CanonicalCodexConfig | null,
+     expectedAccountId?: string
+   ): Promise<void> | undefined {
+     const distro = parseWslUncPath(managedHomePath)?.distro
+@@ -164,9 +114,7 @@
+         forLaunch: true
+       })
+     }
+-    const hostConfig = canonicalConfig === undefined ? this.readHostConfig() : canonicalConfig
+-    if (hostConfig === null) {
+-      // Guard long host homes even without source config.
++    if (!existsSync(join(homedir(), '.codex', 'config.toml'))) {
+       return thenWith(
+         this.assertManagedHomePath(managedHomePath, expectedAccountId),
+         ensureCodexDaemonSocketGuard
+@@ -178,7 +126,7 @@
+       (runtimeHomePath) =>
+         syncSystemConfigIntoManagedCodexHome({
+           runtimeHomePath,
+-          systemHomePath: hostConfig.sourceHomePath
++          systemHomePath: join(homedir(), '.codex')
+         })
+     )
+   }
+@@ -233,20 +181,6 @@
+   private readHostConfigContents(configPath: string): string {
+     return readFileSync(configPath, 'utf-8')
+   }
+-
+-  private readHostConfig(): CanonicalCodexConfig | null {
+-    const sourceHomePath = join(homedir(), '.codex')
+-    const primaryConfigPath = join(sourceHomePath, 'config.toml')
+-    if (!existsSync(primaryConfigPath)) {
+-      return null
+-    }
+-    try {
+-      return { contents: this.readHostConfigContents(primaryConfigPath), sourceHomePath }
+-    } catch (error) {
+-      console.warn('[codex-accounts] Failed to read canonical config:', error)
+-      return null
+-    }
+-  }
+ }
+ 
+ /** The guest user's ~/.codex for a managed home under its ~/.local/share/orca/codex-accounts. */
+--- a/src/main/codex-accounts/managed-homes/host-codex-managed-home-ownership.ts
++++ b/src/main/codex-accounts/managed-homes/host-codex-managed-home-ownership.ts
+@@ -35,6 +35,22 @@
+   throw new Error('unreachable')
+ }
+ 
++/** Classifies an already-authorized mirror target; this does not authorize access to a home. */
++export function hasCodexManagedAccountMarker(home: string): boolean {
++  try {
++    const marker = readMarker(home)
++    if (!marker.isFile || !marker.contents.trim()) {
++      throw new Error('Managed Codex home ownership marker is invalid.')
++    }
++    return true
++  } catch (error) {
++    if (isDefinitiveAbsence(error)) {
++      return false
++    }
++    throw error
++  }
++}
++
+ /** Only `untrusted` may clear selection; `indeterminate` must refuse use without erasing state. */
+ export type HostCodexManagedHomeVerdict =
+   | { kind: 'owned'; homePath: string }
+--- /dev/null
++++ b/src/main/codex-cli/codex-oauth-login.ts
+@@ -0,0 +1,26 @@
++export const CODEX_OAUTH_LOGIN_API_ENV_KEYS = [
++  'OPENAI_API_KEY',
++  'OPENAI_BASE_URL',
++  'CODEX_API_KEY'
++] as const
++
++/** Login overrides are process-local; shared API configuration remains available to chats. */
++export function buildCodexOAuthLoginArgs(deviceAuth = false): string[] {
++  return [
++    '-c',
++    'model_provider="openai"',
++    '-c',
++    'forced_login_method="chatgpt"',
++    '-c',
++    'cli_auth_credentials_store="file"',
++    'login',
++    ...(deviceAuth ? ['--device-auth'] : [])
++  ]
++}
++
++export function codexOAuthLoginEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
++  const apiKeys = new Set<string>(CODEX_OAUTH_LOGIN_API_ENV_KEYS)
++  return Object.fromEntries(
++    Object.entries(env).filter(([name]) => !apiKeys.has(name.toUpperCase()))
++  )
++}
+--- a/src/main/codex-cli/wsl-codex-command.ts
++++ b/src/main/codex-cli/wsl-codex-command.ts
+@@ -5,6 +5,7 @@
+   buildWslLoginShellCommand
+ } from '../../shared/shell/wsl/wsl-login-shell-command'
+ import { quotePosixShell } from '../../shared/shell/launch/shell-argument-quoting'
++import { buildCodexOAuthLoginArgs, CODEX_OAUTH_LOGIN_API_ENV_KEYS } from './codex-oauth-login'
+ 
+ export const WSL_CODEX_AVAILABILITY_TIMEOUT_MS = 5_000
+ export const WSL_CODEX_NOT_FOUND_MESSAGE = 'Codex CLI not found in the WSL login-shell PATH.'
+@@ -67,9 +68,10 @@
+     '  exit 127',
+     'fi',
+     `export CODEX_HOME=${quotePosixShell(linuxHomePath)}`,
++    `unset ${CODEX_OAUTH_LOGIN_API_ENV_KEYS.join(' ')}`,
+     // Avoid a second tab when Orca opens the link.
+     ...(options.orcaOpensSignInLink ? ['export BROWSER=true'] : []),
+-    'exec "$resolved" login'
++    `exec "$resolved" ${buildCodexOAuthLoginArgs().map(quotePosixShell).join(' ')}`
+   ].join('\n')
+   return buildWslCodexShellArgs(distro, command)
+ }
+--- a/src/main/codex/configuration/settings/codex-config-runtime-owned-values.ts
++++ b/src/main/codex/configuration/settings/codex-config-runtime-owned-values.ts
+@@ -6,6 +6,8 @@
+   applyCodexSharedSqliteHome,
+   readCodexSharedSqliteHome
+ } from '../toml/config-toml-shared-sqlite-home'
++import { hasCodexManagedAccountMarker } from '../../../codex-accounts/managed-homes/host-codex-managed-home-ownership'
++import { applyManagedCodexOAuthConfig } from './codex-managed-oauth-config'
+ 
+ /**
+  * Values the managed home owns: never mirrored from, or promoted to, the user's own config.
+@@ -31,8 +33,11 @@
+   previousConfig: string | null,
+   daemonSocketPathExceedsLimit: boolean
+ ): string {
++  const accountConfig = hasCodexManagedAccountMarker(runtimeHomePath)
++    ? applyManagedCodexOAuthConfig(config)
++    : config
+   return applyCodexSharedSqliteHome(
+-    applyCodexDaemonOverride(config, runtimeHomePath, daemonSocketPathExceedsLimit),
++    applyCodexDaemonOverride(accountConfig, runtimeHomePath, daemonSocketPathExceedsLimit),
+     readCodexSharedSqliteHome(previousConfig ?? '')
+   )
+ }
+--- /dev/null
++++ b/src/main/codex/configuration/settings/codex-managed-oauth-config.test.ts
+@@ -0,0 +1,117 @@
++import { afterEach, beforeEach, expect, test } from 'vitest'
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { parse } from 'smol-toml'
++import { syncSystemConfigIntoManagedCodexHome } from './codex-config-mirror'
++import { extractOrdinaryCodexSettings } from '../toml/config-toml-runtime-owned-sections'
++import {
++  applyManagedCodexOAuthConfig,
++  stripManagedCodexOAuthConfig
++} from './codex-managed-oauth-config'
++import {
++  applyCodexSharedSqliteHome,
++  CODEX_SHARED_SQLITE_HOME_MARKER
++} from '../toml/config-toml-shared-sqlite-home'
++
++let root: string
++let systemHome: string
++let runtimeHome: string
++const source =
++  'model = \'original-model\' # preserve promotion baseline\nmodel_provider="custom"\nforced_login_method="api"\ncli_auth_credentials_store="keyring"\nopenai_base_url="https://fixture.invalid/v1"\nforced_chatgpt_workspace_id="required-workspace"\n[model_providers.custom]\nname="Fixture API"\nbase_url="https://fixture.invalid/v1"\nwire_api="responses"\n'
++
++beforeEach(() => {
++  root = mkdtempSync(join(tmpdir(), 'codex-oauth-mirror-'))
++  systemHome = join(root, 'system')
++  runtimeHome = join(root, 'moved-account-home')
++  mkdirSync(systemHome)
++  mkdirSync(runtimeHome)
++  writeFileSync(join(systemHome, 'config.toml'), source)
++  writeFileSync(join(runtimeHome, '.orca-managed-home-linked'), 'account-1\n')
++})
++afterEach(() => rmSync(root, { recursive: true, force: true }))
++
++test('repeated mirrors preserve account OAuth, system API config, history markers and ordinary setting promotion', () => {
++  const homes = { systemHomePath: systemHome, runtimeHomePath: runtimeHome }
++  expect(syncSystemConfigIntoManagedCodexHome(homes)).toBe(true)
++  const file = join(runtimeHome, 'config.toml')
++  let runtime = readFileSync(file, 'utf8')
++  expect(parse(runtime)).toMatchObject({
++    model_provider: 'openai',
++    cli_auth_credentials_store: 'file',
++    forced_chatgpt_workspace_id: 'required-workspace'
++  })
++  expect(parse(runtime)).not.toHaveProperty('openai_base_url')
++  expect(parse(runtime)).not.toHaveProperty('forced_login_method')
++  expect(runtime).toContain("model = 'original-model' # preserve promotion baseline")
++  writeFileSync(file, applyCodexSharedSqliteHome(runtime, systemHome))
++  expect(syncSystemConfigIntoManagedCodexHome(homes)).toBe(true)
++  runtime = readFileSync(file, 'utf8')
++  expect(runtime).toContain(CODEX_SHARED_SQLITE_HOME_MARKER)
++  expect(readFileSync(join(systemHome, 'config.toml'), 'utf8')).toBe(source)
++  expect(syncSystemConfigIntoManagedCodexHome(homes)).toBe(true)
++  expect(readFileSync(file, 'utf8')).toBe(runtime)
++  writeFileSync(file, runtime.replace("'original-model'", "'changed-model'"))
++  expect(syncSystemConfigIntoManagedCodexHome(homes)).toBe(true)
++  expect(readFileSync(join(systemHome, 'config.toml'), 'utf8')).toBe(
++    source.replace("'original-model'", "'changed-model'")
++  )
++  expect(parse(readFileSync(file, 'utf8')).model_provider).toBe('openai')
++})
++
++test.each([
++  'profiles={ work={model_provider="custom",model="profile-model"} }\n',
++  'profiles.work.model_provider="custom"\nprofiles.work.model="profile-model"\n',
++  '[profiles."work"]\n"model_provider"="""custom"""\nmodel="profile-model"\n'
++])('profile providers cannot override an account identity: %s', (profiles) => {
++  const config = `"model_provider"='''custom'''\nprofile="work"\n${profiles}`
++  const runtime = applyManagedCodexOAuthConfig(config)
++  expect(parse(runtime)).toMatchObject({
++    model_provider: 'openai',
++    profile: 'work',
++    profiles: { work: { model_provider: 'openai', model: 'profile-model' } }
++  })
++  expect(applyManagedCodexOAuthConfig(runtime)).toBe(runtime)
++  expect(parse(stripManagedCodexOAuthConfig(runtime))).toEqual({
++    profile: 'work',
++    profiles: { work: { model: 'profile-model' } }
++  })
++})
++
++test('a missing system config cannot receive account authentication defaults through promotion', () => {
++  const homes = { systemHomePath: systemHome, runtimeHomePath: runtimeHome }
++  expect(syncSystemConfigIntoManagedCodexHome(homes)).toBe(true)
++  const file = join(runtimeHome, 'config.toml')
++  writeFileSync(file, `${readFileSync(file, 'utf8')}\n[plugins."fixture@market"]\nenabled=true\n`)
++  rmSync(join(systemHome, 'config.toml'))
++  expect(syncSystemConfigIntoManagedCodexHome(homes)).toBe(true)
++  expect(existsSync(join(systemHome, 'config.toml'))).toBe(false)
++  const promoted = parse(extractOrdinaryCodexSettings(readFileSync(file, 'utf8'), true))
++  expect(promoted).not.toHaveProperty('model_provider')
++  expect(promoted).not.toHaveProperty('forced_login_method')
++  expect(promoted).not.toHaveProperty('cli_auth_credentials_store')
++  expect(promoted).not.toHaveProperty('sqlite_home')
++  expect(promoted).toMatchObject({ plugins: { 'fixture@market': { enabled: true } } })
++})
++
++test('the system-default mirror keeps the custom API route', () => {
++  rmSync(join(runtimeHome, '.orca-managed-home-linked'))
++  expect(
++    syncSystemConfigIntoManagedCodexHome({
++      systemHomePath: systemHome,
++      runtimeHomePath: runtimeHome
++    })
++  ).toBe(true)
++  expect(parse(readFileSync(join(runtimeHome, 'config.toml'), 'utf8'))).toMatchObject({
++    model_provider: 'custom',
++    forced_login_method: 'api',
++    cli_auth_credentials_store: 'keyring'
++  })
++  expect(readFileSync(join(systemHome, 'config.toml'), 'utf8')).toBe(source)
++})
++
++test('malformed auth configuration fails without printing its contents', () => {
++  expect(() => applyManagedCodexOAuthConfig('model_provider = "synthetic-secret')).toThrow(
++    'Managed Codex account config is not valid TOML.'
++  )
++})
+--- /dev/null
++++ b/src/main/codex/configuration/settings/codex-managed-oauth-config.ts
+@@ -0,0 +1,100 @@
++import { parse, stringify, type TomlTable } from 'smol-toml'
++import {
++  createTomlLineScanState,
++  getTomlTableHeader,
++  isTomlStructuralLine,
++  updateTomlLineScanState
++} from '../toml/config-toml-line-scan'
++import { parseTomlKeyPath, parseTomlTableHeaderPath } from '../toml/config-toml-key-path'
++
++const OAUTH_SETTINGS = {
++  model_provider: 'openai',
++  cli_auth_credentials_store: 'file'
++} as const
++const AUTH_ROUTE_KEYS = new Set([
++  ...Object.keys(OAUTH_SETTINGS),
++  'forced_login_method',
++  'openai_base_url'
++])
++
++function readConfig(config: string): TomlTable {
++  try {
++    return parse(config)
++  } catch {
++    // TOML parser errors can include API credentials from the offending line.
++    throw new Error('Managed Codex account config is not valid TOML.')
++  }
++}
++
++function isTable(value: unknown): value is TomlTable {
++  return value !== null && typeof value === 'object' && !Array.isArray(value)
++}
++
++/** Preserve ordinary settings byte-for-byte so their promotion baselines remain comparable. */
++function withoutAuthAndProfiles(config: string): string {
++  let state = createTomlLineScanState()
++  let table: string[] = []
++  let skipAssignment = false
++  const kept: string[] = []
++  for (const line of config.split('\n')) {
++    if (isTomlStructuralLine(state)) {
++      const header = getTomlTableHeader(line)
++      if (header) {
++        table = parseTomlTableHeaderPath(header)?.segments ?? []
++        skipAssignment = false
++      } else {
++        const key = parseTomlKeyPath(line)
++        const path = key && line[key.end] === '=' ? [...table, ...key.segments] : []
++        skipAssignment =
++          path[0] === 'profiles' || (path.length === 1 && AUTH_ROUTE_KEYS.has(path[0]!))
++      }
++    }
++    if (table[0] !== 'profiles' && !skipAssignment) {
++      kept.push(line)
++    }
++    state = updateTomlLineScanState(state, line)
++  }
++  return kept.join('\n').trimEnd()
++}
++
++function accountAuthConfig(config: string, oauth: boolean): string {
++  const parsed = readConfig(config)
++  const newline = config.includes('\r\n') ? '\r\n' : '\n'
++  const profiles = parsed.profiles
++  if (profiles !== undefined && !isTable(profiles)) {
++    throw new Error('Managed Codex account profiles must be TOML tables.')
++  }
++  const blocks = [withoutAuthAndProfiles(config)]
++  if (isTable(profiles)) {
++    const adjusted = Object.fromEntries(
++      Object.entries(profiles).map(([name, profile]) => {
++        if (!isTable(profile)) {
++          throw new Error('Managed Codex account profile must be a TOML table.')
++        }
++        const ordinary = Object.fromEntries(
++          Object.entries(profile).filter(([key]) => !AUTH_ROUTE_KEYS.has(key))
++        )
++        return [name, oauth ? { ...ordinary, model_provider: 'openai' } : ordinary]
++      })
++    )
++    blocks.push(stringify({ profiles: adjusted }).trimEnd().replaceAll('\n', newline))
++  }
++  if (oauth) {
++    blocks.unshift(
++      Object.entries(OAUTH_SETTINGS)
++        .map(([key, value]) => `${key} = ${JSON.stringify(value)}`)
++        .join(newline)
++    )
++  }
++  return blocks.filter(Boolean).join(newline) + newline
++}
++
++/** An account's default route stays OAuth; explicit CLI/API route overrides still take precedence. */
++export function applyManagedCodexOAuthConfig(config: string): string {
++  return accountAuthConfig(config, true)
++}
++
++/** Account defaults must never seed the system provider when its source config is missing. */
++export function stripManagedCodexOAuthConfig(config: string): string {
++  return accountAuthConfig(config, false)
++}
+--- a/src/main/codex/configuration/settings/config-settings-promotion.ts
++++ b/src/main/codex/configuration/settings/config-settings-promotion.ts
+@@ -33,6 +33,7 @@
+   startCodexNativeSourceCheck
+ } from './codex-native-source-check'
+ import { migrateGuestCarryForward } from './codex-config-guest-carry-forward'
++import { hasCodexManagedAccountMarker } from '../../../codex-accounts/managed-homes/host-codex-managed-home-ownership'
+ 
+ export type CodexSettingsBaselineSnapshotOptions = {
+   conflicts?: ReadonlyMap<string, CodexSettingsConflict>
+@@ -264,7 +265,10 @@
+   const systemContent =
+     writeTargetObservation.kind === 'present' && writeTargetObservation.value.trim() !== ''
+       ? writeTargetObservation.value
+-      : extractOrdinaryCodexSettings(runtimeTomlObservation.value)
++      : extractOrdinaryCodexSettings(
++          runtimeTomlObservation.value,
++          hasCodexManagedAccountMarker(runtimeHomePath)
++        )
+   const withPromotedSettings = upsertPromotedSettingsInContent(systemContent, updates)
+   // Plan against the seeded content to avoid appending registration tables already copied from runtime.
+   const nextContent = applyCodexRegistrationPromotions(
+--- a/src/main/codex/configuration/toml/config-toml-runtime-owned-sections.ts
++++ b/src/main/codex/configuration/toml/config-toml-runtime-owned-sections.ts
+@@ -1,5 +1,6 @@
+ import { stripCodexDaemonOverride } from '../shared-server/codex-daemon-socket-path-guard'
+ import { stripCodexSharedSqliteHome } from './config-toml-shared-sqlite-home'
++import { stripManagedCodexOAuthConfig } from '../settings/codex-managed-oauth-config'
+ import {
+   createTomlLineScanState,
+   getTomlTableHeader,
+@@ -288,7 +289,7 @@
+ }
+ 
+ // Seed missing canonical configs from runtime settings while excluding runtime-owned trust.
+-export function extractOrdinaryCodexSettings(config: string): string {
++export function extractOrdinaryCodexSettings(config: string, managedOAuth = false): string {
+   const sections = deduplicateProjectTomlSections(getTomlSections(config))
+   const projectHeaders = new Set(
+     sections
+@@ -296,7 +297,8 @@
+       .map((section) => getTomlSectionHeaderKey(section))
+   )
+   // The daemon override and shared sqlite_home belong to the managed home and must not be promoted.
+-  return stripCodexSharedSqliteHome(
++  const ordinary = stripCodexSharedSqliteHome(
+     stripCodexDaemonOverride(stripRuntimeOwnedTomlSections(config, projectHeaders))
+   ).trimEnd()
+-}
++  return managedOAuth ? stripManagedCodexOAuthConfig(ordinary).trimEnd() : ordinary
++}

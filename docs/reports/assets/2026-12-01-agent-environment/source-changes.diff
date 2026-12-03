@@ -1,0 +1,4109 @@
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -1,4 +1,8 @@
+ # Dravion 架构：DSH 演进与 v1.2 平台基线
++
++2026-12-01 Agent 环境检测接入现有执行主机 RPC，能力标识为 `agent.environment.v1`。只读检测使用 workspace 权限，配置和还原要求 host-admin；前端只能提交 Agent 和服务端报告／恢复记录 ID，不能提交任意命令、路径或设置。聊天与设置共用同一面板，远端不回退到本机。
++
++报告按主机指纹及 Agent 持久保存，打开不重复联网；应用配置要求15分钟内的报告、当前代理路线及精确原值一致。系统配置由该宿主用户的一份恢复记录串行管理，复用活进程锁，先落盘原值再执行；null表示原本未设置。还原跳过后来手改的字段并保留冲突记录。macOS支持时区／地区／语言配置，其他平台只读；定位服务不自动修改。[实现与验证](reports/2026-12-01-agent-environment.md)
+ 
+ 2026-12-01 网络观察与代理保护解耦：普通 Electron 应用、更新器及内置浏览器请求的目标元数据接入已有 NetworkMonitor，浏览器复用 webRequest 单一所有者及共享请求生命周期。严格代理和 Claude 专用代理继续由现有转发器记录，观察器跳过这些已接管通道，避免重复；没有新增转发层或改变出口策略。
+ 
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -2,6 +2,22 @@
+ 
+ <a id="chat-translation-settings-repair-20261201"></a>
+ 
++<a id="agent-environment-20261201"></a>
++
++## 2026-12-01 Agent 环境检测与可回滚系统配置
++
++对应[R97环境检测](../requirements.md#r97-agent-environment-20261201)。聊天和Agent设置共用检测Sheet，跟随真实执行主机读取持久报告；首次没有报告或手动重检才联网。显示出口、定位服务、时区、地区、首选语言与官方匿名接口响应，HTTP401不表示账号可用。
++
++macOS一键配置显示精确原值／目标值，使用host-admin RPC提交服务端计划ID。报告限制15分钟，要求当前路线和系统原值一致；主机用户共享一份带指纹的恢复记录，先持久保存再修改，复用活进程锁。重启、部分失败与切换Agent后保留还原入口；后来的手改值不覆盖，冲突记录保留。其他平台只读，定位服务不自动修改。
++
++4项网络边界测试通过；真实临时文件service测试2项通过，验证不联网重开、原始null值恢复、缓存损坏仍能还原、陈旧报告／路线变化／异宿主拒绝。首次沙箱进程身份查询被阻止，获准重跑后通过。26张最终生产fixture截图覆盖13状态及浅深色，0页面错误；320px英文恢复按钮与变更预览复核通过，fixture服务及浏览器关闭。[测试](../reports/assets/2026-12-01-agent-environment/verification/service-persistence-tests-authorized.result.json) · [界面回执](../reports/assets/2026-12-01-agent-environment/renderer-verification.json)
++
++系统事务17项通过，额外覆盖管理员授权后对原进程identity、锁和journal指纹的复核，旧授权在进程消失／锁释放／记录改变后拒绝；守卫只执行printf等无害命令。真实macOS适配器仅只读读取，配置／还原测试不写用户系统；当前目录只有Claude／Codex可见入口，Gemini共享契约不等于已接入Agent。[事务回执转录](../reports/assets/2026-12-01-agent-environment/verification/system-environment-transaction-tests.txt) · [只读脱敏摘录](../reports/assets/2026-12-01-agent-environment/verification/system-environment-adapter-readonly.txt)
++
++最终限定39文件的门禁42项中26通过、16失败，耗时45.2秒（外层66.763秒），每项60秒／总900秒上限未触发。本轮5处类型断言和5处提前schema创建已修复；格式、lint、代码质量、关联测试、RPC目录与导入边界通过。16项失败均在此前网络任务出现，包含更新器3错、迁移及阻塞基线、本地化、runner和其他工具页React Compiler。新增59个受保护键齐全，清单剩余陈旧警告由此前58处排序差异造成。真实Git索引SHA256保持`a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`，临时仓库清理。[门禁](../reports/assets/2026-12-01-agent-environment/scoped-gate-result.json) · [归属对照](../reports/assets/2026-12-01-agent-environment/scoped-gate-analysis.json) · [保护清单](../reports/assets/2026-12-01-agent-environment/protected-copy-verification.json)
++
++最终e2e模式桌面构建成功18.84秒，源码不变，保存2668个编译产物指纹；并非签名安装包。安装核对仍为`1.4.214-local.1796110244153.c276d0b22a8a`，ASAR为`519373ceea32e48ade4c118798729f7e0ab95c5a3eb7a5667c9a2a99068b29ab`，未替换旧App；此前签名自动审批超时和稳定签名身份问题仍保留。[构建回执](../reports/assets/2026-12-01-agent-environment/verification/desktop-build.result.json) · [报告](../reports/2026-12-01-agent-environment.md)
++
+ <a id="network-muyu-routing-20261201"></a>
+ 
+ ## 2026-12-01 Muyu 网络侧栏与目标代理路线
+@@ -17,6 +33,8 @@
+ 最终规范修复将39px行、14px标签及标记状态的相同样式移入 Collapsible、Badge、Button 专用变体，显式处理 null 路线并删除7个废弃翻译键；9个 TypeScript 文件的普通 lint、类型感知 lint、设计系统及 Web 类型检查通过。修后 fixture 复验和完整应用隐藏验收各两次自动审批超时，均未启动，停止重试；旧截图不代表修后复验。本次收尾未构建、未安装或替换应用。[前端检查](../reports/assets/2026-12-01-network-muyu-routing/renderer-checks.json) · [权限记录](../reports/assets/2026-12-01-network-muyu-routing/validation-environment.json) · [报告](../reports/2026-12-01-network-muyu-routing.md)
+ 
+ 最终限定门禁覆盖27文件，42项中25项通过、17项失败，耗时75.9秒；外层103.534秒、940秒硬超时未触发，内部使用timeout900。格式、lint、变更代码质量、关联测试、导入边界通过，本轮24项新增规范问题已消除。17项失败均在前一轮出现，最终诊断未点名这27个文件；问题属于更新器3处类型错误、迁移／阻塞基线、生成目录、本地化、runner登记及其他工具页React Compiler，不标为通过。真实Git索引SHA256仍为`a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0`，临时验证仓库已清理。[门禁回执](../reports/assets/2026-12-01-network-muyu-routing/scoped-gate-result.json) · [完整输出](../reports/assets/2026-12-01-network-muyu-routing/scoped-gate-output.txt) · [失败对照](../reports/assets/2026-12-01-network-muyu-routing/scoped-gate-analysis.json) · [执行记录](../reports/assets/2026-12-01-network-muyu-routing/verification/final-scoped-gate.result.json)
++
++同日环境检测收尾已完成包含该网络改动的统一e2e模式构建（18.84秒），没有重试此前被拦截的网络侧栏完整应用截图。环境检测新增对既有出口策略的只读查询，覆盖同一`http-client`、Electron client和network service；对应补丁和产物以环境报告记录为准，旧网络截图仍保持原证据时间。[后续构建](../reports/assets/2026-12-01-agent-environment/verification/desktop-build.result.json)
+ 
+ ## 2026-12-01 聊天翻译设置页崩溃修复
+ 
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -3,6 +3,14 @@
+ <a id="r97"></a>
+ 
+ ## R97　保留 Tavro 桌面基线，迁入指定工具能力
++
++<a id="r97-agent-environment-20261201"></a>
++
++### 2026-12-01 按 Agent 检测环境，并可还原系统配置
++
++用户要求把 Muyu 的环境检测加入 Tavro：使用 Claude 时显示对应检测，一键配置成功后，可从固定入口还原为配置前的系统状态。检测入口位于聊天顶部及 Agent 设置，跟随实际执行主机，显示网络出口、定位服务、时区、地区、首选语言和官方接口的匿名连通性。
++
++一键配置前列出当前值和目标值，明确影响该主机的系统设置。先持久保存原值再修改；重启、切换 Agent 和部分失败后仍能还原。还原保留用户后来手改的字段并说明冲突，不覆盖新值。macOS 支持配置时区、地区和首选语言；定位服务提供手动指引，其他系统只检测。已保存报告直接显示，只有首次无报告或点击重新检测才联网；匿名 HTTP 响应不代表登录或模型权限。[实现与证据](reports/2026-12-01-agent-environment.md)
+ 
+ <a id="r97-network-muyu-routing-20261201"></a>
+ 
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,4 +1,14 @@
+ # 源码来源登记
++
++<a id="agent-environment-20261201"></a>
++
++## 2026-12-01 Muyu 环境检测与系统还原
++
++只读检查本机 Muyu 2.0.6 包内的合成环境检测 fixture 和界面翻译，确认参考功能包括网络出口、定位服务、时区、地区、首选语言及匿名接口连通性。参考总结卡和连续检测行的结构，没有导入其私有实现、图标、账号资料或真实检测数据；没有采用未经证实的账号封禁判断。参考文件与边界保存在[观测记录](reports/assets/2026-12-01-agent-environment/reference-observations.json)。
++
++复用仓内已登记 Orca MIT 来源的 Sheet、SettingsGroup、Button、主题变量、执行主机归属和 RPC 权限；宿主复用现有 HTTP 代理通道、受管出口策略、进程执行器、管理员命令执行、主机／进程身份、活进程文件锁及安全原子写入。新增环境检测的业务组合与配置事务，没有新增依赖、第二套代理或认证来源。
++
++地理定位使用 ipapi.co 的匿名 JSON 响应，按 IP、国家、时区、语言白名单和大小上限解析。官方 API 仅以无凭据、禁重定向的 GET 检查响应，不抓取账号或模型权限。公开官方文档检索未获得可用正文，系统读取以本机命令和真实只读探测验证；写入只以隔离适配器及无害授权后守卫验证，未改用户真实系统设置。[交付报告](reports/2026-12-01-agent-environment.md)
+ 
+ <a id="network-muyu-routing-20261201"></a>
+ 
+--- /dev/null
++++ b/src/main/agent-environment/agent-environment-cache.ts
+@@ -0,0 +1,141 @@
++import { join } from 'node:path'
++import { createHash } from 'node:crypto'
++import { z } from 'zod'
++import {
++  AGENT_ENVIRONMENT_AGENTS,
++  type AgentEnvironmentAgent
++} from '../../shared/agent-environment/agent-environment-types'
++import { isDefinitiveAbsence } from '../../shared/errors/definitive-filesystem-absence'
++import { readNodeFileWithinLimit } from '../../shared/file-content/node-bounded-file-reader'
++import { writeSecureFileAsync } from '../../shared/secure-storage/secure-file-async-write'
++import { lazyZodSchema } from '../../shared/schema/lazy-zod-schema'
++import { withFileTransactionLock } from '../filesystem/file-transaction-lock'
++import {
++  assertSystemEnvironmentStorage,
++  readSystemEnvironmentHostIdentity,
++  type SystemEnvironmentHostIdentity
++} from './system-environment-journal'
++
++const MAX_CACHE_BYTES = 64 * 1024
++const cachedReport = lazyZodSchema(() => {
++  const text = z.string().max(512)
++  const value = z.union([text, z.array(text).max(100), z.null()])
++  const route = z.strictObject({
++    kind: z.enum(['direct', 'proxy', 'unresolved']),
++    endpoint: z.string().max(2048).optional()
++  })
++  return z.strictObject({
++    version: z.literal(1),
++    report: z.strictObject({
++      id: z.uuid(),
++      agent: z.enum(AGENT_ENVIRONMENT_AGENTS),
++      checkedAt: z.number().int().nonnegative(),
++      platform: text,
++      configurable: z.boolean(),
++      route,
++      checks: z
++        .array(
++          z.strictObject({
++            id: z.enum(['egress', 'location', 'timezone', 'region', 'language', 'connectivity']),
++            status: z.enum(['ok', 'warning', 'unavailable']),
++            actual: text.nullable(),
++            expected: text.optional(),
++            detail: text.optional()
++          })
++        )
++        .max(6),
++      changes: z
++        .array(
++          z.strictObject({
++            key: z.enum(['timezone', 'locale', 'languages']),
++            before: value,
++            after: value
++          })
++        )
++        .max(3)
++    }),
++    network: z.strictObject({
++      egress: z.strictObject({ ip: text, country: text, timezone: text, locale: text }).nullable(),
++      apiStatus: z.number().int().min(100).max(599).nullable(),
++      route,
++      routeSignature: z.string().max(8192).nullable(),
++      sameRoute: z.boolean()
++    })
++  })
++})
++
++export type CachedAgentEnvironment = z.infer<typeof cachedReport>
++const cachedEnvelope = lazyZodSchema(() =>
++  cachedReport.extend({ host: z.string().regex(/^[0-9a-f]{64}$/) })
++)
++
++export class AgentEnvironmentCache {
++  constructor(
++    private readonly directory: string,
++    private readonly hostIdentity: SystemEnvironmentHostIdentity = readSystemEnvironmentHostIdentity
++  ) {}
++
++  path(agent: AgentEnvironmentAgent): string {
++    return join(this.directory, `${agent}.json`)
++  }
++
++  async transact<T>(agent: AgentEnvironmentAgent, action: () => Promise<T>): Promise<T> {
++    await assertSystemEnvironmentStorage(this.path(agent))
++    return withFileTransactionLock(this.path(agent), async () => {
++      await assertSystemEnvironmentStorage(this.path(agent))
++      return action()
++    })
++  }
++
++  async read(agent: AgentEnvironmentAgent): Promise<CachedAgentEnvironment | null> {
++    await assertSystemEnvironmentStorage(this.path(agent))
++    let raw: Buffer
++    try {
++      raw = (
++        await readNodeFileWithinLimit(this.path(agent), MAX_CACHE_BYTES, { regularFileOnly: true })
++      ).buffer
++    } catch (error) {
++      if (isDefinitiveAbsence(error)) {
++        return null
++      }
++      throw new Error('The saved environment check could not be read. Run the check again.', {
++        cause: error
++      })
++    }
++    let value: unknown
++    try {
++      value = JSON.parse(raw.toString('utf8'))
++    } catch {
++      throw new Error('The saved environment check is invalid. Run the check again.')
++    }
++    const parsed = cachedEnvelope.safeParse(value)
++    if (!parsed.success || parsed.data.report.agent !== agent) {
++      throw new Error('The saved environment check is invalid. Run the check again.')
++    }
++    if (parsed.data.host !== (await this.hostFingerprint())) {
++      throw new Error('The saved environment check belongs to another host. Run the check again.')
++    }
++    return {
++      version: parsed.data.version,
++      report: parsed.data.report,
++      network: parsed.data.network
++    }
++  }
++
++  async write(agent: AgentEnvironmentAgent, value: CachedAgentEnvironment): Promise<void> {
++    await assertSystemEnvironmentStorage(this.path(agent))
++    const envelope = { ...cachedReport.parse(value), host: await this.hostFingerprint() }
++    const written = await writeSecureFileAsync(this.path(agent), JSON.stringify(envelope), {
++      durable: true
++    })
++    if (!written) {
++      throw new Error('Could not securely save the environment check.')
++    }
++  }
++
++  private async hostFingerprint(): Promise<string> {
++    return createHash('sha256')
++      .update(await this.hostIdentity())
++      .digest('hex')
++  }
++}
+--- /dev/null
++++ b/src/main/agent-environment/agent-environment-network.test.ts
+@@ -0,0 +1,122 @@
++import { expect, test } from 'vitest'
++import type { SystemEnvironmentSnapshot } from '../../shared/agent-environment/agent-environment-types'
++import type { MainHttpClient } from '../network/http-client'
++import {
++  checkAgentEnvironmentNetwork,
++  parseAgentEnvironmentEgress
++} from './agent-environment-network'
++import { buildAgentEnvironmentReport } from './agent-environment-report'
++
++const GEO = {
++  ip: '203.0.113.9',
++  country_code: 'US',
++  timezone: 'America/Los_Angeles',
++  languages: 'en-US,es-US'
++}
++const SYSTEM: SystemEnvironmentSnapshot = {
++  platform: 'darwin',
++  configurable: true,
++  preferences: { timezone: 'Asia/Tokyo', locale: 'ja_JP', languages: ['ja-JP'] },
++  effectiveLocale: 'ja_JP',
++  effectiveLanguages: ['ja-JP'],
++  locationServices: 'enabled'
++}
++
++test('untrusted geolocation cannot supply commands or malformed system settings', () => {
++  expect(parseAgentEnvironmentEgress(GEO)).toEqual({
++    ip: '203.0.113.9',
++    country: 'US',
++    timezone: 'America/Los_Angeles',
++    locale: 'en-US'
++  })
++  for (const patch of [
++    { timezone: 'UTC; touch /tmp/unwanted' },
++    { timezone: 'Unknown/Timezone' },
++    { languages: 'en-US\n--script' },
++    { country_code: 'US;command' },
++    { ip: '<script>' }
++  ]) {
++    expect(() => parseAgentEnvironmentEgress({ ...GEO, ...patch })).toThrow()
++  }
++})
++
++test('probes omit credentials, refuse redirects and never treat anonymous HTTP as account access', async () => {
++  const requests: { url: string; init?: RequestInit }[] = []
++  const client: MainHttpClient = {
++    proxySession: () => null,
++    resolveRoute: async () => ({ kind: 'proxy', endpoint: 'http://127.0.0.1:7890' }),
++    fetch: async () => {
++      throw new Error('Claude must use its selected transport')
++    },
++    fetchClaude: async (url, init) => {
++      requests.push({ url, init })
++      return url.includes('ipapi.co') ? Response.json(GEO) : new Response('', { status: 401 })
++    }
++  }
++  const network = await checkAgentEnvironmentNetwork('claude', client)
++  expect(requests.map(({ url }) => url).sort()).toEqual([
++    'https://api.anthropic.com/v1/models',
++    'https://ipapi.co/json/'
++  ])
++  for (const { init } of requests) {
++    expect(init?.credentials).toBe('omit')
++    expect(init?.redirect).toBe('error')
++    expect(init?.method).toBe('GET')
++    expect(init?.headers).toEqual({ accept: 'application/json' })
++    expect(init?.body).toBeUndefined()
++  }
++  const report = buildAgentEnvironmentReport('claude', SYSTEM, network, 1)
++  expect(report.checks.find(({ id }) => id === 'connectivity')).toEqual({
++    id: 'connectivity',
++    status: 'ok',
++    actual: 'HTTP 401',
++    detail: 'anonymousOnly'
++  })
++  expect(report.changes).toEqual([
++    { key: 'timezone', before: 'Asia/Tokyo', after: 'America/Los_Angeles' },
++    { key: 'locale', before: 'ja_JP', after: 'en_US' },
++    { key: 'languages', before: ['ja-JP'], after: ['en-US', 'ja-JP'] }
++  ])
++})
++
++test('different PAC routes and a route changed during the probe cannot authorize configuration', async () => {
++  let changing = false
++  const client: MainHttpClient = {
++    proxySession: () => null,
++    resolveRoute: async (url) =>
++      url.includes('ipapi') && !changing
++        ? { kind: 'proxy', endpoint: 'http://127.0.0.1:7890' }
++        : { kind: 'direct' },
++    fetch: async (url) =>
++      url.includes('ipapi') ? Response.json(GEO) : new Response('', { status: 403 })
++  }
++  const different = await checkAgentEnvironmentNetwork('codex', client)
++  expect(different.sameRoute).toBe(false)
++  expect(buildAgentEnvironmentReport('codex', SYSTEM, different).changes).toEqual([])
++  client.fetch = async (url) => {
++    changing = true
++    return url.includes('ipapi') ? Response.json(GEO) : new Response('', { status: 401 })
++  }
++  const changed = await checkAgentEnvironmentNetwork('codex', client)
++  expect(changed.routeSignature).toBeNull()
++  expect(changed.route).toEqual({ kind: 'unresolved' })
++  expect(buildAgentEnvironmentReport('codex', SYSTEM, changed).changes).toEqual([])
++})
++
++test('oversized IP responses stay unavailable and cannot produce system changes', async () => {
++  const client: MainHttpClient = {
++    proxySession: () => null,
++    resolveRoute: async () => ({ kind: 'direct' }),
++    fetch: async (url) =>
++      url.includes('ipapi')
++        ? Response.json({ ...GEO, extra: 'x'.repeat(20 * 1024) })
++        : new Response('', { status: 401 })
++  }
++  const result = buildAgentEnvironmentReport(
++    'gemini',
++    SYSTEM,
++    await checkAgentEnvironmentNetwork('gemini', client)
++  )
++  expect(result.checks.find(({ id }) => id === 'egress')?.status).toBe('unavailable')
++  expect(result.changes).toEqual([])
++})
+--- /dev/null
++++ b/src/main/agent-environment/agent-environment-network.ts
+@@ -0,0 +1,139 @@
++import { isIP } from 'node:net'
++import { z } from 'zod'
++import type { AgentEnvironmentAgent } from '../../shared/agent-environment/agent-environment-types'
++import { waitForPromiseWithSignal } from '../../shared/concurrency/abort-signal-reason'
++import { readFetchResponseJsonWithinLimit } from '../../shared/network/fetch-response-body'
++import { cancelUnreadResponseBody } from '../lib/unread-response-body'
++import { getMainHttpClient, type MainHttpClient, type MainHttpRoute } from '../network/http-client'
++
++export const AGENT_ENVIRONMENT_GEO_URL = 'https://ipapi.co/json/'
++const OFFICIAL_API_URLS: Record<AgentEnvironmentAgent, string> = {
++  claude: 'https://api.anthropic.com/v1/models',
++  codex: 'https://api.openai.com/v1/models',
++  gemini: 'https://generativelanguage.googleapis.com/v1beta/models'
++}
++const NETWORK_TIMEOUT_MS = 15_000
++const MAX_GEO_RESPONSE_BYTES = 16 * 1024
++
++export type AgentEnvironmentEgress = {
++  ip: string
++  country: string
++  timezone: string
++  locale: string
++}
++
++export type AgentEnvironmentNetwork = {
++  egress: AgentEnvironmentEgress | null
++  apiStatus: number | null
++  route: MainHttpRoute
++  routeSignature: string | null
++  sameRoute: boolean
++}
++
++export function canonicalEnvironmentTimezone(value: string): string {
++  if (value.length > 100 || !/^[A-Za-z0-9_+./-]+$/.test(value)) {
++    throw new Error('Invalid timezone in the IP location response.')
++  }
++  return new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone
++}
++
++export function parseAgentEnvironmentEgress(value: unknown): AgentEnvironmentEgress {
++  const parsed = z
++    .object({
++      ip: z
++        .string()
++        .max(45)
++        .refine((value) => isIP(value) !== 0),
++      country_code: z.string().regex(/^[A-Z]{2}$/),
++      timezone: z.string().min(1).max(100),
++      languages: z.string().min(2).max(512)
++    })
++    .parse(value)
++  const language = parsed.languages.split(',')[0]!.trim()
++  if (!/^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{2,8})*$/.test(language)) {
++    throw new Error('Invalid language in the IP location response.')
++  }
++  return {
++    ip: parsed.ip,
++    country: parsed.country_code,
++    timezone: canonicalEnvironmentTimezone(parsed.timezone),
++    locale: new Intl.Locale(language, { region: parsed.country_code }).toString()
++  }
++}
++
++async function resolveRoutes(
++  agent: AgentEnvironmentAgent,
++  client: MainHttpClient
++): Promise<{ geo: MainHttpRoute; api: MainHttpRoute }> {
++  if (!client.resolveRoute) {
++    return {
++      geo: { kind: 'unresolved' },
++      api: { kind: 'unresolved' }
++    }
++  }
++  const source = agent === 'claude' ? 'claude' : 'app'
++  const signal = AbortSignal.timeout(NETWORK_TIMEOUT_MS)
++  const [geo, api] = await waitForPromiseWithSignal(
++    Promise.all([
++      client.resolveRoute(AGENT_ENVIRONMENT_GEO_URL, source),
++      client.resolveRoute(OFFICIAL_API_URLS[agent], source)
++    ]),
++    signal
++  )
++  return { geo, api }
++}
++
++export async function agentEnvironmentRouteSignature(
++  agent: AgentEnvironmentAgent,
++  client: MainHttpClient = getMainHttpClient()
++): Promise<string> {
++  return JSON.stringify(await resolveRoutes(agent, client))
++}
++
++function anonymousFetch(agent: AgentEnvironmentAgent, client: MainHttpClient, url: string) {
++  const request = agent === 'claude' && client.fetchClaude ? client.fetchClaude : client.fetch
++  return request.call(client, url, {
++    method: 'GET',
++    credentials: 'omit',
++    redirect: 'error',
++    cache: 'no-store',
++    headers: { accept: 'application/json' },
++    signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS)
++  })
++}
++
++export async function checkAgentEnvironmentNetwork(
++  agent: AgentEnvironmentAgent,
++  client: MainHttpClient = getMainHttpClient()
++): Promise<AgentEnvironmentNetwork> {
++  const before = await resolveRoutes(agent, client)
++  const [geo, api] = await Promise.allSettled([
++    (async () => {
++      const response = await anonymousFetch(agent, client, AGENT_ENVIRONMENT_GEO_URL)
++      if (!response.ok) {
++        await cancelUnreadResponseBody(response)
++        throw new Error(`IP location lookup returned HTTP ${response.status}.`)
++      }
++      return parseAgentEnvironmentEgress(
++        await readFetchResponseJsonWithinLimit<unknown>(response, MAX_GEO_RESPONSE_BYTES)
++      )
++    })(),
++    (async () => {
++      const response = await anonymousFetch(agent, client, OFFICIAL_API_URLS[agent])
++      await cancelUnreadResponseBody(response)
++      return response.status
++    })()
++  ])
++  const after = await resolveRoutes(agent, client)
++  const stable = JSON.stringify(before) === JSON.stringify(after)
++  return {
++    egress: geo.status === 'fulfilled' ? geo.value : null,
++    apiStatus: api.status === 'fulfilled' ? api.value : null,
++    route: stable ? after.api : { kind: 'unresolved' },
++    routeSignature: stable ? JSON.stringify(after) : null,
++    sameRoute:
++      stable &&
++      after.api.kind !== 'unresolved' &&
++      JSON.stringify(after.geo) === JSON.stringify(after.api)
++  }
++}
+--- /dev/null
++++ b/src/main/agent-environment/agent-environment-report.ts
+@@ -0,0 +1,127 @@
++import { randomUUID } from 'node:crypto'
++import { isDeepStrictEqual } from 'node:util'
++import type {
++  AgentEnvironmentAgent,
++  AgentEnvironmentCheck,
++  AgentEnvironmentReport,
++  SystemEnvironmentChange,
++  SystemEnvironmentSnapshot,
++  SystemPreferenceKey
++} from '../../shared/agent-environment/agent-environment-types'
++import {
++  canonicalEnvironmentTimezone,
++  type AgentEnvironmentNetwork
++} from './agent-environment-network'
++
++function localeFromSystem(value: string | null): Intl.Locale | null {
++  if (!value) {
++    return null
++  }
++  try {
++    return new Intl.Locale(value.split('@')[0]!.replaceAll('_', '-'))
++  } catch {
++    return null
++  }
++}
++
++function timezoneFromSystem(value: string | null): string | null {
++  if (!value) {
++    return null
++  }
++  try {
++    return canonicalEnvironmentTimezone(value)
++  } catch {
++    return null
++  }
++}
++
++function comparison(
++  id: AgentEnvironmentCheck['id'],
++  actual: string | null,
++  expected: string | undefined
++): AgentEnvironmentCheck {
++  return {
++    id,
++    status: !actual || !expected ? 'unavailable' : actual === expected ? 'ok' : 'warning',
++    actual,
++    expected
++  }
++}
++
++export function buildAgentEnvironmentReport(
++  agent: AgentEnvironmentAgent,
++  snapshot: SystemEnvironmentSnapshot,
++  network: AgentEnvironmentNetwork,
++  checkedAt = Date.now()
++): AgentEnvironmentReport {
++  const { egress } = network
++  const primaryLanguage = snapshot.effectiveLanguages[0] ?? null
++  const checks: AgentEnvironmentCheck[] = [
++    {
++      id: 'egress',
++      status: egress && network.sameRoute ? 'ok' : egress ? 'warning' : 'unavailable',
++      actual: egress ? `${egress.ip} · ${egress.country}` : null,
++      detail: network.sameRoute ? undefined : 'routeUnconfirmed'
++    },
++    {
++      id: 'location',
++      status: snapshot.locationServices === 'unavailable' ? 'unavailable' : 'ok',
++      actual: snapshot.locationServices
++    },
++    comparison('timezone', timezoneFromSystem(snapshot.preferences.timezone), egress?.timezone),
++    comparison(
++      'region',
++      localeFromSystem(snapshot.effectiveLocale)?.region ?? null,
++      egress?.country
++    ),
++    comparison(
++      'language',
++      localeFromSystem(primaryLanguage)?.language ?? null,
++      egress ? new Intl.Locale(egress.locale).language : undefined
++    ),
++    {
++      id: 'connectivity',
++      status:
++        network.apiStatus === null
++          ? 'unavailable'
++          : network.apiStatus === 403 || network.apiStatus === 429 || network.apiStatus >= 500
++            ? 'warning'
++            : 'ok',
++      actual: network.apiStatus === null ? null : `HTTP ${network.apiStatus}`,
++      detail: 'anonymousOnly'
++    }
++  ]
++  const changes: SystemEnvironmentChange[] = []
++  if (egress && network.sameRoute && snapshot.configurable) {
++    const propose = (key: SystemPreferenceKey, after: string | string[]) => {
++      const before = snapshot.preferences[key]
++      if (!isDeepStrictEqual(before, after)) {
++        changes.push({ key, before, after })
++      }
++    }
++    if (checks.find((check) => check.id === 'timezone')?.status === 'warning') {
++      propose('timezone', egress.timezone)
++    }
++    if (checks.find((check) => check.id === 'region')?.status === 'warning') {
++      propose('locale', egress.locale.replaceAll('-', '_'))
++    }
++    if (checks.find((check) => check.id === 'language')?.status === 'warning') {
++      propose('languages', [
++        egress.locale,
++        ...(snapshot.preferences.languages ?? snapshot.effectiveLanguages).filter(
++          (language) => language !== egress.locale
++        )
++      ])
++    }
++  }
++  return {
++    id: randomUUID(),
++    agent,
++    checkedAt,
++    platform: snapshot.platform,
++    configurable: snapshot.configurable,
++    route: network.route,
++    checks,
++    changes
++  }
++}
+--- /dev/null
++++ b/src/main/agent-environment/agent-environment-service.test.ts
+@@ -0,0 +1,140 @@
++import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { afterEach, expect, test } from 'vitest'
++import type { SystemEnvironmentPreferences } from '../../shared/agent-environment/agent-environment-types'
++import { AgentEnvironmentCache } from './agent-environment-cache'
++import type { AgentEnvironmentNetwork } from './agent-environment-network'
++import { AgentEnvironmentService } from './agent-environment-service'
++import type { SystemEnvironmentAdapter } from './system-environment-adapter'
++import { SystemEnvironmentTransaction } from './system-environment-transaction'
++
++const directories: string[] = []
++const ORIGINAL: SystemEnvironmentPreferences = {
++  timezone: 'Asia/Tokyo',
++  locale: null,
++  languages: null
++}
++const ROUTE = JSON.stringify({ geo: { kind: 'direct' }, api: { kind: 'direct' } })
++const NETWORK: AgentEnvironmentNetwork = {
++  egress: { ip: '203.0.113.9', country: 'US', timezone: 'America/Los_Angeles', locale: 'en-US' },
++  apiStatus: 401,
++  route: { kind: 'direct' },
++  routeSignature: ROUTE,
++  sameRoute: true
++}
++
++afterEach(async () => {
++  await Promise.all(
++    directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))
++  )
++})
++
++async function setup() {
++  const directory = await mkdtemp(join(await realpath(tmpdir()), 'tavro-environment-service-'))
++  directories.push(directory)
++  const systemPath = join(directory, 'system.json')
++  await writeFile(systemPath, JSON.stringify(ORIGINAL))
++  const preferences = async (): Promise<SystemEnvironmentPreferences> =>
++    JSON.parse(await readFile(systemPath, 'utf8'))
++  const adapter: SystemEnvironmentAdapter = {
++    async read() {
++      const values = await preferences()
++      return {
++        platform: 'darwin',
++        configurable: true,
++        preferences: values,
++        effectiveLocale: values.locale ?? 'ja_JP',
++        effectiveLanguages: values.languages ?? ['ja-JP'],
++        locationServices: 'disabled'
++      }
++    },
++    async write(key, value) {
++      await writeFile(systemPath, JSON.stringify({ ...(await preferences()), [key]: value }))
++    }
++  }
++  let calls = 0
++  let signature = ROUTE
++  const hostIdentity = async () => 'test-host'
++  const cache = new AgentEnvironmentCache(join(directory, 'reports'), hostIdentity)
++  const createService = () =>
++    new AgentEnvironmentService(
++      adapter,
++      new SystemEnvironmentTransaction({
++        adapter,
++        journalPath: join(directory, 'restore.json'),
++        hostIdentity
++      }),
++      cache,
++      {
++        check: async () => {
++          calls += 1
++          return NETWORK
++        },
++        signature: async () => signature
++      }
++    )
++  return {
++    cache,
++    createService,
++    directory,
++    preferences,
++    calls: () => calls,
++    changeRoute: () => {
++      signature = 'changed'
++    }
++  }
++}
++
++test('reports and recovery survive service restarts without network access, even with a damaged report', async () => {
++  const context = await setup()
++  const checked = await context.createService().check('claude')
++  expect(checked.report?.changes).toEqual([
++    { key: 'timezone', before: 'Asia/Tokyo', after: 'America/Los_Angeles' },
++    { key: 'locale', before: null, after: 'en_US' },
++    { key: 'languages', before: null, after: ['en-US', 'ja-JP'] }
++  ])
++  const reopened = await context.createService().status('claude')
++  expect(reopened.report?.id).toBe(checked.report?.id)
++  expect(context.calls()).toBe(1)
++  const applied = await context.createService().apply('claude', checked.report!.id)
++  expect(applied.restore?.phase).toBe('applied')
++  expect(await context.preferences()).toEqual({
++    timezone: 'America/Los_Angeles',
++    locale: 'en_US',
++    languages: ['en-US', 'ja-JP']
++  })
++  expect((await context.createService().status('codex')).restore?.id).toBe(applied.restore!.id)
++  await writeFile(context.cache.path('claude'), '{damaged')
++  const damaged = await context.createService().status('claude')
++  expect(damaged.report).toBeNull()
++  expect(damaged.reportError).toBeTruthy()
++  expect(damaged.restore?.id).toBe(applied.restore!.id)
++  const restored = await context.createService().restore('claude', applied.restore!.id)
++  expect(restored.restore).toBeNull()
++  expect(await context.preferences()).toEqual(ORIGINAL)
++  expect(context.calls()).toBe(1)
++})
++
++test('stale reports, changed routes and reports from another host cannot authorize system writes', async () => {
++  const context = await setup()
++  const checked = await context.createService().check('claude')
++  await expect(context.createService().apply('claude', 'wrong-id')).rejects.toThrow('outdated')
++  const cached = (await context.cache.read('claude'))!
++  await context.cache.write('claude', { ...cached, report: { ...cached.report, checkedAt: 1 } })
++  await expect(context.createService().apply('claude', checked.report!.id)).rejects.toThrow(
++    'outdated'
++  )
++  await context.cache.write('claude', cached)
++  context.changeRoute()
++  await expect(context.createService().apply('claude', checked.report!.id)).rejects.toThrow(
++    'route changed'
++  )
++  const otherHost = new AgentEnvironmentCache(
++    join(context.directory, 'reports'),
++    async () => 'other-host'
++  )
++  await expect(otherHost.read('claude')).rejects.toThrow('another host')
++  expect(await context.preferences()).toEqual(ORIGINAL)
++  expect((await context.createService().status('claude')).restore).toBeNull()
++})
+--- /dev/null
++++ b/src/main/agent-environment/agent-environment-service.ts
+@@ -0,0 +1,127 @@
++import { homedir } from 'node:os'
++import { join } from 'node:path'
++import type {
++  AgentEnvironmentAgent,
++  AgentEnvironmentStatus
++} from '../../shared/agent-environment/agent-environment-types'
++import { createSystemEnvironmentAdapter } from './system-environment-adapter'
++import { SystemEnvironmentTransaction } from './system-environment-transaction'
++import { AgentEnvironmentCache } from './agent-environment-cache'
++import {
++  agentEnvironmentRouteSignature,
++  checkAgentEnvironmentNetwork
++} from './agent-environment-network'
++import { buildAgentEnvironmentReport } from './agent-environment-report'
++
++const MAX_CONFIGURATION_REPORT_AGE_MS = 15 * 60_000
++
++export class AgentEnvironmentService {
++  private readonly checks = new Map<AgentEnvironmentAgent, Promise<AgentEnvironmentStatus>>()
++
++  constructor(
++    private readonly adapter = createSystemEnvironmentAdapter(),
++    private readonly transaction = new SystemEnvironmentTransaction({ adapter }),
++    private readonly cache = new AgentEnvironmentCache(
++      join(homedir(), '.tavro', 'agent-environment', 'reports')
++    ),
++    private readonly network = {
++      check: checkAgentEnvironmentNetwork,
++      signature: agentEnvironmentRouteSignature
++    }
++  ) {}
++
++  async status(agent: AgentEnvironmentAgent): Promise<AgentEnvironmentStatus> {
++    const restore = await this.transaction.status()
++    try {
++      return { report: (await this.cache.read(agent))?.report ?? null, restore }
++    } catch {
++      return {
++        report: null,
++        restore,
++        reportError: 'The saved environment check could not be read. Run the check again.'
++      }
++    }
++  }
++
++  check(agent: AgentEnvironmentAgent): Promise<AgentEnvironmentStatus> {
++    const pending = this.checks.get(agent)
++    if (pending) {
++      return pending
++    }
++    const operation = (async () => {
++      const network = await this.network.check(agent)
++      const report = buildAgentEnvironmentReport(agent, await this.adapter.read(), network)
++      await this.cache.transact(agent, async () => {
++        await this.cache.write(agent, { version: 1, report, network })
++      })
++      return { report, restore: await this.transaction.status() }
++    })().finally(() => this.checks.delete(agent))
++    this.checks.set(agent, operation)
++    return operation
++  }
++
++  async apply(agent: AgentEnvironmentAgent, reportId: string): Promise<AgentEnvironmentStatus> {
++    const cached = await this.cache.read(agent)
++    if (
++      !cached ||
++      cached.report.id !== reportId ||
++      Date.now() - cached.report.checkedAt > MAX_CONFIGURATION_REPORT_AGE_MS ||
++      cached.report.checkedAt > Date.now()
++    ) {
++      throw new Error('The environment check is outdated. Run the check again before configuring.')
++    }
++    if (
++      !cached.network.sameRoute ||
++      !cached.network.routeSignature ||
++      cached.report.changes.length === 0
++    ) {
++      throw new Error('There are no verified system settings to configure.')
++    }
++    if ((await this.network.signature(agent)) !== cached.network.routeSignature) {
++      throw new Error('The network route changed. Run the environment check again.')
++    }
++    await this.transaction.apply(agent, cached.report.changes)
++    if ((await this.network.signature(agent)) !== cached.network.routeSignature) {
++      throw new Error(
++        'The network route changed during configuration. The restore record is available; check again.'
++      )
++    }
++    return this.refreshSystemStatus(agent)
++  }
++
++  async restore(agent: AgentEnvironmentAgent, id: string): Promise<AgentEnvironmentStatus> {
++    await this.transaction.restore(id)
++    return this.refreshSystemStatus(agent)
++  }
++
++  private async refreshSystemStatus(agent: AgentEnvironmentAgent): Promise<AgentEnvironmentStatus> {
++    try {
++      await this.cache.transact(agent, async () => {
++        const cached = await this.cache.read(agent)
++        if (!cached) {
++          return
++        }
++        const report = buildAgentEnvironmentReport(
++          agent,
++          await this.adapter.read(),
++          cached.network,
++          cached.report.checkedAt
++        )
++        await this.cache.write(agent, { ...cached, report })
++      })
++    } catch {
++      return {
++        report: null,
++        restore: await this.transaction.status(),
++        reportError:
++          'System preferences were updated, but the saved check could not be refreshed. Run the check again.'
++      }
++    }
++    return this.status(agent)
++  }
++}
++
++let service: AgentEnvironmentService | undefined
++export function getAgentEnvironmentService(): AgentEnvironmentService {
++  return (service ??= new AgentEnvironmentService())
++}
+--- /dev/null
++++ b/src/main/agent-environment/system-environment-adapter.ts
+@@ -0,0 +1,239 @@
++import { realpath } from 'node:fs/promises'
++import { runProcess } from '@tavro/process-host'
++import { windowsPowerShellPath } from '@tavro/process-host/windows-system-binary'
++import type {
++  SystemEnvironmentSnapshot,
++  SystemPreferenceKey,
++  SystemPreferenceValue
++} from '../../shared/agent-environment/agent-environment-types'
++import { quotePosixShell } from '../../shared/shell/launch/shell-argument-quoting'
++import { runMacPrivilegedCommand } from '../cli/installation/cli-privileged-processes'
++import {
++  openLocalRegularFile,
++  readLocalFileBounded
++} from '../filesystem/local-file-io/local-regular-file-read'
++import {
++  parseSystemEnvironmentSnapshot,
++  SYSTEM_ENVIRONMENT_MAX_BYTES,
++  validateSystemPreference
++} from './system-environment-codec'
++import {
++  buildMacSystemEnvironmentWriteGuard,
++  type SystemEnvironmentWriteGuard
++} from './system-environment-write-guard'
++
++const READ_TIMEOUT_MS = 10_000
++const MAC_PREFERENCES_SCRIPT = `ObjC.import('Foundation');
++const domain = $.NSUserDefaults.standardUserDefaults.persistentDomainForName($.NSGlobalDomain);
++const own = (key) => {
++  const value = ObjC.deepUnwrap(domain.objectForKey(key));
++  return value === undefined ? null : value;
++};
++let locationServices = 'unavailable';
++try {
++  ObjC.import('CoreLocation');
++  ObjC.bindFunction('objc_msgSend', ['bool', ['id', 'SEL']]);
++  locationServices = $.objc_msgSend($.CLLocationManager, 'locationServicesEnabled') ? 'enabled' : 'disabled';
++} catch (_) {}
++JSON.stringify({
++  platform: 'darwin', configurable: true,
++  preferences: {
++    timezone: ObjC.unwrap($.NSTimeZone.systemTimeZone.name),
++    locale: own('AppleLocale'), languages: own('AppleLanguages')
++  },
++  effectiveLocale: ObjC.unwrap($.NSLocale.currentLocale.localeIdentifier),
++  effectiveLanguages: ObjC.deepUnwrap($.NSLocale.preferredLanguages),
++  locationServices
++});`
++const WINDOWS_PREFERENCES_SCRIPT = `$ErrorActionPreference = 'Stop';
++$languages = @((Get-WinUserLanguageList).LanguageTag);
++$locale = (Get-Culture).Name;
++@{
++  platform = 'win32'; configurable = $false;
++  preferences = @{ timezone = (Get-TimeZone).Id; locale = $locale; languages = $languages };
++  effectiveLocale = $locale; effectiveLanguages = $languages; locationServices = 'unavailable'
++} | ConvertTo-Json -Compress -Depth 3`
++
++export type SystemEnvironmentAdapter = {
++  read(): Promise<SystemEnvironmentSnapshot>
++  write(
++    key: SystemPreferenceKey,
++    value: SystemPreferenceValue,
++    guard?: SystemEnvironmentWriteGuard
++  ): Promise<void>
++}
++
++export class SystemEnvironmentWriteError extends Error {
++  constructor(
++    key: SystemPreferenceKey,
++    readonly cancelled = false
++  ) {
++    super(
++      cancelled
++        ? `System ${key} authorization was cancelled; the restore record was preserved`
++        : `Could not write system ${key}; the restore record was preserved`
++    )
++  }
++}
++
++async function readCommand(program: string, args: string[]): Promise<SystemEnvironmentSnapshot> {
++  try {
++    const result = await runProcess({
++      program,
++      args,
++      timeoutMs: READ_TIMEOUT_MS,
++      maxOutputBytes: SYSTEM_ENVIRONMENT_MAX_BYTES,
++      killOnOutputLimit: true
++    })
++    if (result.code !== 0 || result.timedOut || result.outputTruncated) {
++      throw new Error('System environment command failed')
++    }
++    return parseSystemEnvironmentSnapshot(JSON.parse(result.stdout))
++  } catch {
++    throw new Error('Could not read system environment preferences')
++  }
++}
++
++async function readSystemFile(path: string): Promise<string | null> {
++  let file: Awaited<ReturnType<typeof openLocalRegularFile>>
++  try {
++    file = await openLocalRegularFile(path)
++  } catch (error) {
++    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
++      return null
++    }
++    throw new Error('Could not read system environment preferences')
++  }
++  try {
++    return (await readLocalFileBounded(file.handle, SYSTEM_ENVIRONMENT_MAX_BYTES, file.stats.size))
++      .toString('utf8')
++      .trim()
++  } finally {
++    await file.handle.close()
++  }
++}
++
++function systemLocaleVariable(contents: string | null, name: string): string | null {
++  const line = contents?.split(/\r?\n/).find((item) => item.trimStart().startsWith(`${name}=`))
++  if (!line) {
++    return null
++  }
++  const value = line.slice(line.indexOf('=') + 1).trim()
++  return value.replace(/^(['"])(.*)\1$/, '$2') || null
++}
++
++async function readLinuxPreferences(): Promise<SystemEnvironmentSnapshot> {
++  let timezone: string | null = null
++  try {
++    const target = await realpath('/etc/localtime')
++    const match = /\/zoneinfo\/(?:posix\/|right\/)?(.+)$/.exec(target)
++    timezone = match?.[1] ?? null
++  } catch (error) {
++    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
++      throw new Error('Could not read the system timezone')
++    }
++  }
++  timezone ??= await readSystemFile('/etc/timezone')
++  const localeFile =
++    (await readSystemFile('/etc/locale.conf')) ?? (await readSystemFile('/etc/default/locale'))
++  const locale = systemLocaleVariable(localeFile, 'LANG')
++  const language = systemLocaleVariable(localeFile, 'LANGUAGE')
++  const effectiveLocale = locale?.replace(/\.[^@]+/, '').replaceAll('_', '-') ?? null
++  return parseSystemEnvironmentSnapshot({
++    platform: 'linux',
++    configurable: false,
++    preferences: { timezone, locale, languages: language?.split(':') ?? null },
++    effectiveLocale,
++    effectiveLanguages: language?.split(':') ?? (effectiveLocale ? [effectiveLocale] : []),
++    locationServices: 'unavailable'
++  })
++}
++
++async function writeMacPreference(
++  key: SystemPreferenceKey,
++  value: SystemPreferenceValue,
++  guard?: SystemEnvironmentWriteGuard
++): Promise<void> {
++  validateSystemPreference(key, value)
++  try {
++    if (key === 'timezone') {
++      if (!guard || typeof value !== 'string') {
++        throw new Error('A verified system timezone and write guard are required')
++      }
++      await runMacPrivilegedCommand(
++        `${buildMacSystemEnvironmentWriteGuard(guard)}\nexec /usr/sbin/systemsetup -settimezone ${quotePosixShell(value)}`
++      )
++      return
++    }
++    const preference = key === 'locale' ? 'AppleLocale' : 'AppleLanguages'
++    if (value === null) {
++      const current = await readCommand('/usr/bin/osascript', [
++        '-l',
++        'JavaScript',
++        '-e',
++        MAC_PREFERENCES_SCRIPT
++      ])
++      if (current.preferences[key] === null) {
++        return
++      }
++    }
++    const args =
++      value === null
++        ? ['delete', 'NSGlobalDomain', preference]
++        : [
++            'write',
++            'NSGlobalDomain',
++            preference,
++            ...(Array.isArray(value) ? ['-array', ...value] : ['-string', value])
++          ]
++    const result = await runProcess({
++      program: '/usr/bin/defaults',
++      args,
++      timeoutMs: READ_TIMEOUT_MS,
++      maxOutputBytes: SYSTEM_ENVIRONMENT_MAX_BYTES,
++      killOnOutputLimit: true
++    })
++    if (result.code !== 0 || result.timedOut || result.outputTruncated) {
++      throw new Error('System preference write failed')
++    }
++  } catch (error) {
++    const cancelled =
++      error instanceof Error && /(?:\(-128\)|user cancel(?:ed|led))/i.test(error.message)
++    throw new SystemEnvironmentWriteError(key, cancelled)
++  }
++}
++
++export function createSystemEnvironmentAdapter(): SystemEnvironmentAdapter {
++  return {
++    async read() {
++      if (process.platform === 'darwin') {
++        return readCommand('/usr/bin/osascript', ['-l', 'JavaScript', '-e', MAC_PREFERENCES_SCRIPT])
++      }
++      if (process.platform === 'win32') {
++        return readCommand(windowsPowerShellPath(), [
++          '-NoProfile',
++          '-NonInteractive',
++          '-Command',
++          WINDOWS_PREFERENCES_SCRIPT
++        ])
++      }
++      if (process.platform === 'linux') {
++        return readLinuxPreferences()
++      }
++      return {
++        platform: process.platform,
++        configurable: false,
++        preferences: { timezone: null, locale: null, languages: null },
++        effectiveLocale: null,
++        effectiveLanguages: [],
++        locationServices: 'unavailable'
++      }
++    },
++    async write(key, value, guard) {
++      if (process.platform !== 'darwin') {
++        throw new Error('System environment configuration is unavailable on this platform')
++      }
++      await writeMacPreference(key, value, guard)
++    }
++  }
++}
+--- /dev/null
++++ b/src/main/agent-environment/system-environment-codec.ts
+@@ -0,0 +1,200 @@
++import {
++  AGENT_ENVIRONMENT_AGENTS,
++  type AgentEnvironmentAgent,
++  type SystemEnvironmentChange,
++  type SystemEnvironmentRestore,
++  type SystemEnvironmentSnapshot,
++  type SystemPreferenceKey,
++  type SystemPreferenceValue
++} from '../../shared/agent-environment/agent-environment-types'
++
++export const SYSTEM_ENVIRONMENT_MAX_BYTES = 16 * 1024
++const PREFERENCE_KEYS = ['timezone', 'locale', 'languages'] as const
++const MAX_LANGUAGES = 16
++const MAX_PREFERENCE_LENGTH = 256
++const RESTORE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
++
++export function isSystemEnvironmentRecord(value: unknown): value is Record<string, unknown> {
++  return typeof value === 'object' && value !== null && !Array.isArray(value)
++}
++
++function hasKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
++  return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key))
++}
++
++function isPreferenceKey(value: unknown): value is SystemPreferenceKey {
++  return PREFERENCE_KEYS.some((key) => key === value)
++}
++
++function isPreferenceString(value: unknown): value is string {
++  return (
++    typeof value === 'string' &&
++    value.length > 0 &&
++    value.length <= MAX_PREFERENCE_LENGTH &&
++    [...value].every(
++      (character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127
++    )
++  )
++}
++
++function isLanguages(value: unknown): value is string[] {
++  return (
++    Array.isArray(value) &&
++    value.length <= MAX_LANGUAGES &&
++    value.every((item: unknown) => isPreferenceString(item))
++  )
++}
++
++export function equalSystemPreference(
++  left: SystemPreferenceValue,
++  right: SystemPreferenceValue
++): boolean {
++  if (Array.isArray(left) && Array.isArray(right)) {
++    return left.length === right.length && left.every((item, index) => item === right[index])
++  }
++  return left === right
++}
++
++export function validateSystemPreference(
++  key: SystemPreferenceKey,
++  value: unknown
++): asserts value is SystemPreferenceValue {
++  if (!isPreferenceKey(key)) {
++    throw new Error('Invalid system preference field')
++  }
++  if (key !== 'timezone' && value === null) {
++    return
++  }
++  if (key === 'languages') {
++    if (isLanguages(value) && value.every((item) => /^[A-Za-z][A-Za-z0-9_-]*$/.test(item))) {
++      return
++    }
++    throw new Error('Invalid system languages')
++  }
++  if (!isPreferenceString(value)) {
++    throw new Error(`Invalid system ${key}`)
++  }
++  if (key === 'locale') {
++    if (/^[A-Za-z][A-Za-z0-9_@=;,.-]*$/.test(value)) {
++      return
++    }
++    throw new Error('Invalid system locale')
++  }
++  if (!/^[A-Za-z][A-Za-z0-9_+\-/]*$/.test(value)) {
++    throw new Error('Invalid system timezone')
++  }
++  try {
++    new Intl.DateTimeFormat('en-US', { timeZone: value })
++  } catch {
++    throw new Error('Invalid system timezone')
++  }
++}
++
++export function parseSystemEnvironmentChanges(value: unknown): SystemEnvironmentChange[] {
++  if (!Array.isArray(value) || value.length === 0 || value.length > PREFERENCE_KEYS.length) {
++    throw new Error('Invalid system environment changes')
++  }
++  const seen = new Set<SystemPreferenceKey>()
++  return value.map((item: unknown) => {
++    if (
++      !isSystemEnvironmentRecord(item) ||
++      !hasKeys(item, ['key', 'before', 'after']) ||
++      !isPreferenceKey(item.key) ||
++      seen.has(item.key)
++    ) {
++      throw new Error('Invalid system environment changes')
++    }
++    validateSystemPreference(item.key, item.before)
++    validateSystemPreference(item.key, item.after)
++    if (equalSystemPreference(item.before, item.after)) {
++      throw new Error('System environment changes must change a value')
++    }
++    seen.add(item.key)
++    return {
++      key: item.key,
++      before: Array.isArray(item.before) ? [...item.before] : item.before,
++      after: Array.isArray(item.after) ? [...item.after] : item.after
++    }
++  })
++}
++
++export function validateSystemEnvironmentAgent(
++  value: unknown
++): asserts value is AgentEnvironmentAgent {
++  if (!AGENT_ENVIRONMENT_AGENTS.some((agent) => agent === value)) {
++    throw new Error('Invalid environment agent')
++  }
++}
++
++export function validateSystemEnvironmentRestoreId(value: unknown): asserts value is string {
++  if (typeof value !== 'string' || !RESTORE_ID.test(value)) {
++    throw new Error('Invalid system environment restore identifier')
++  }
++}
++
++export function parseSystemEnvironmentRestore(value: unknown): SystemEnvironmentRestore {
++  if (
++    !isSystemEnvironmentRecord(value) ||
++    !hasKeys(value, ['id', 'agent', 'createdAt', 'phase', 'changes', 'conflicts']) ||
++    typeof value.createdAt !== 'number' ||
++    !Number.isSafeInteger(value.createdAt) ||
++    value.createdAt < 0 ||
++    (value.phase !== 'prepared' && value.phase !== 'applied' && value.phase !== 'restoring') ||
++    !Array.isArray(value.conflicts) ||
++    value.conflicts.length > PREFERENCE_KEYS.length
++  ) {
++    throw new Error('Invalid system environment restore record')
++  }
++  validateSystemEnvironmentRestoreId(value.id)
++  validateSystemEnvironmentAgent(value.agent)
++  const changes = parseSystemEnvironmentChanges(value.changes)
++  const conflicts = value.conflicts.map((key: unknown) => {
++    if (!isPreferenceKey(key) || !changes.some((change) => change.key === key)) {
++      throw new Error('Invalid system environment restore conflicts')
++    }
++    return key
++  })
++  if (new Set(conflicts).size !== conflicts.length) {
++    throw new Error('Invalid system environment restore conflicts')
++  }
++  return {
++    id: value.id,
++    agent: value.agent,
++    createdAt: value.createdAt,
++    phase: value.phase,
++    changes,
++    conflicts
++  }
++}
++
++export function parseSystemEnvironmentSnapshot(value: unknown): SystemEnvironmentSnapshot {
++  if (
++    !isSystemEnvironmentRecord(value) ||
++    !isPreferenceString(value.platform) ||
++    typeof value.configurable !== 'boolean' ||
++    !isSystemEnvironmentRecord(value.preferences) ||
++    !hasKeys(value.preferences, PREFERENCE_KEYS) ||
++    !(value.preferences.timezone === null || isPreferenceString(value.preferences.timezone)) ||
++    !(value.preferences.locale === null || isPreferenceString(value.preferences.locale)) ||
++    !(value.preferences.languages === null || isLanguages(value.preferences.languages)) ||
++    !(value.effectiveLocale === null || isPreferenceString(value.effectiveLocale)) ||
++    !isLanguages(value.effectiveLanguages) ||
++    (value.locationServices !== 'enabled' &&
++      value.locationServices !== 'disabled' &&
++      value.locationServices !== 'unavailable')
++  ) {
++    throw new Error('Could not read valid system environment preferences')
++  }
++  return {
++    platform: value.platform,
++    configurable: value.configurable,
++    preferences: {
++      timezone: value.preferences.timezone,
++      locale: value.preferences.locale,
++      languages: value.preferences.languages === null ? null : [...value.preferences.languages]
++    },
++    effectiveLocale: value.effectiveLocale,
++    effectiveLanguages: [...value.effectiveLanguages],
++    locationServices: value.locationServices
++  }
++}
+--- /dev/null
++++ b/src/main/agent-environment/system-environment-journal.ts
+@@ -0,0 +1,261 @@
++import { constants, type Stats } from 'node:fs'
++import { createHash } from 'node:crypto'
++import { lstat, mkdir, open, unlink } from 'node:fs/promises'
++import { dirname, isAbsolute, join, parse, resolve } from 'node:path'
++import { homedir } from 'node:os'
++import type { SystemEnvironmentRestore } from '../../shared/agent-environment/agent-environment-types'
++import {
++  bestEffortFsyncDirectory,
++  writeSecureFileAsync
++} from '../../shared/secure-storage/secure-file-async-write'
++import { withManagedHookInstallLock } from '../agent-hooks/installation/locking/managed-hook-install-lock'
++import { readManagedHookHostIdentity } from '../agent-hooks/installation/locking/managed-hook-owner-identity'
++import { readLocalFileBounded } from '../filesystem/local-file-io/local-regular-file-read'
++import {
++  isSystemEnvironmentRecord,
++  parseSystemEnvironmentRestore,
++  SYSTEM_ENVIRONMENT_MAX_BYTES
++} from './system-environment-codec'
++import {
++  createSystemEnvironmentWriteGuard,
++  type SystemEnvironmentWriteGuard
++} from './system-environment-write-guard'
++
++export type SystemEnvironmentLock = <T>(
++  path: string,
++  hostIdentity: string,
++  operation: () => Promise<T>
++) => Promise<T>
++export type SystemEnvironmentHostIdentity = () => Promise<string>
++
++export const withSystemEnvironmentLock: SystemEnvironmentLock = (path, host, operation) =>
++  withManagedHookInstallLock(dirname(path), undefined, operation, host)
++
++function transactionLockPath(path: string): string {
++  return join(dirname(path), '.tavro', 'managed-hook-install.lock')
++}
++
++export async function readSystemEnvironmentHostIdentity(): Promise<string> {
++  const identity = await readManagedHookHostIdentity()
++  if (identity.startsWith('runtime:')) {
++    throw new Error('A persistent system environment host identity is unavailable')
++  }
++  return identity
++}
++
++export function systemEnvironmentJournalPath(): string {
++  // The host user's OS preferences have one owner across profiles and all three agents.
++  return join(homedir(), '.tavro', 'agent-environment', 'restore.json')
++}
++
++async function optionalStat(path: string): Promise<Stats | null> {
++  try {
++    return await lstat(path)
++  } catch (error) {
++    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
++      return null
++    }
++    throw new Error('Could not inspect the system environment restore path')
++  }
++}
++
++async function assertSafeDirectory(directory: string, create: boolean): Promise<void> {
++  const parent = dirname(directory)
++  if (parent !== directory) {
++    await assertSafeDirectory(parent, create)
++  }
++  const stat = await optionalStat(directory)
++  if (stat) {
++    if (!stat.isDirectory() || stat.isSymbolicLink()) {
++      throw new Error('System environment restore directories must not be symbolic links')
++    }
++    return
++  }
++  if (!create) {
++    return
++  }
++  try {
++    await mkdir(directory, { mode: 0o700 })
++  } catch (error) {
++    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
++      throw error
++    }
++  }
++  const created = await optionalStat(directory)
++  if (!created?.isDirectory() || created.isSymbolicLink()) {
++    throw new Error('Could not safely create the system environment restore directory')
++  }
++}
++
++async function assertSafePath(path: string): Promise<Stats | null> {
++  await assertSafeDirectory(dirname(path), false)
++  const stat = await optionalStat(path)
++  if (stat && (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1)) {
++    throw new Error('System environment restore record must be a regular unlinked file')
++  }
++  return stat
++}
++
++export async function assertSystemEnvironmentStorage(path: string): Promise<void> {
++  if (!isAbsolute(path) || parse(path).root === resolve(path)) {
++    throw new Error('Invalid system environment storage path')
++  }
++  await assertSafeDirectory(dirname(resolve(path)), true)
++  await assertSafePath(resolve(path))
++  const lock = await optionalStat(`${resolve(path)}.lock`)
++  if (lock && (!lock.isDirectory() || lock.isSymbolicLink())) {
++    throw new Error('Invalid system environment storage lock')
++  }
++}
++
++async function readJournal(
++  path: string,
++  hostIdentity: SystemEnvironmentHostIdentity
++): Promise<SystemEnvironmentRestore | null> {
++  const stat = await assertSafePath(path)
++  if (!stat) {
++    return null
++  }
++  if (stat.size > SYSTEM_ENVIRONMENT_MAX_BYTES) {
++    throw new Error('System environment restore record exceeds its size limit')
++  }
++  const handle = await open(
++    path,
++    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
++  )
++  let parsed: unknown
++  try {
++    const opened = await handle.stat()
++    if (
++      !opened.isFile() ||
++      opened.dev !== stat.dev ||
++      opened.ino !== stat.ino ||
++      opened.nlink !== 1
++    ) {
++      throw new Error('System environment restore record changed while opening it')
++    }
++    const contents = await readLocalFileBounded(handle, SYSTEM_ENVIRONMENT_MAX_BYTES, opened.size)
++    parsed = JSON.parse(contents.toString('utf8'))
++  } catch {
++    throw new Error('System environment restore record is invalid; it was preserved')
++  } finally {
++    await handle.close()
++  }
++  if (
++    !isSystemEnvironmentRecord(parsed) ||
++    Object.keys(parsed).length !== 3 ||
++    parsed.version !== 1 ||
++    typeof parsed.host !== 'string' ||
++    !/^[0-9a-f]{64}$/.test(parsed.host) ||
++    !Object.hasOwn(parsed, 'record')
++  ) {
++    throw new Error('System environment restore record is invalid; it was preserved')
++  }
++  if (parsed.host !== (await hostIdentity())) {
++    throw new Error('System environment restore record belongs to another host; it was preserved')
++  }
++  return parseSystemEnvironmentRestore(parsed.record)
++}
++
++export class SystemEnvironmentJournal {
++  private expected: SystemEnvironmentRestore | null = null
++
++  private constructor(
++    private readonly path: string,
++    private readonly lockStat: Stats,
++    private readonly host: string
++  ) {}
++
++  static async exists(path: string): Promise<boolean> {
++    if (!isAbsolute(path) || parse(path).root === resolve(path)) {
++      throw new Error('Invalid system environment restore path')
++    }
++    return (await assertSafePath(resolve(path))) !== null
++  }
++
++  static async locked<T>(
++    path: string,
++    lock: SystemEnvironmentLock,
++    hostIdentity: SystemEnvironmentHostIdentity,
++    operation: (journal: SystemEnvironmentJournal) => Promise<T>
++  ): Promise<T> {
++    const resolvedPath = resolve(path)
++    await assertSystemEnvironmentStorage(path)
++    const lockPath = transactionLockPath(resolvedPath)
++    await assertSafeDirectory(dirname(lockPath), true)
++    const existingLock = await optionalStat(lockPath)
++    if (
++      existingLock &&
++      (!existingLock.isFile() ||
++        existingLock.isSymbolicLink() ||
++        existingLock.size > SYSTEM_ENVIRONMENT_MAX_BYTES)
++    ) {
++      throw new Error('Invalid system environment restore lock')
++    }
++    const identity = await hostIdentity()
++    if (!identity || identity.length > 1024 || identity.startsWith('runtime:')) {
++      throw new Error('A persistent system environment host identity is unavailable')
++    }
++    const host = createHash('sha256').update(identity).digest('hex')
++    return lock(resolvedPath, host, async () => {
++      const lockStat = await optionalStat(lockPath)
++      if (!lockStat?.isFile() || lockStat.isSymbolicLink()) {
++        throw new Error('System environment restore lock is unavailable')
++      }
++      const journal = new SystemEnvironmentJournal(resolvedPath, lockStat, host)
++      journal.expected = await readJournal(resolvedPath, async () => host)
++      return operation(journal)
++    })
++  }
++
++  read(): SystemEnvironmentRestore | null {
++    return this.expected === null ? null : parseSystemEnvironmentRestore(this.expected)
++  }
++
++  async writeGuard(): Promise<SystemEnvironmentWriteGuard> {
++    await this.assertOwnership()
++    const guard = await createSystemEnvironmentWriteGuard(this.path, transactionLockPath(this.path))
++    await this.assertOwnership()
++    return guard
++  }
++
++  async assertOwnership(): Promise<void> {
++    await assertSafeDirectory(dirname(transactionLockPath(this.path)), false)
++    const currentLock = await optionalStat(transactionLockPath(this.path))
++    if (
++      !currentLock?.isFile() ||
++      currentLock.isSymbolicLink() ||
++      currentLock.dev !== this.lockStat.dev ||
++      currentLock.ino !== this.lockStat.ino
++    ) {
++      throw new Error('System environment restore lock was lost; the record was preserved')
++    }
++    if (
++      JSON.stringify(await readJournal(this.path, async () => this.host)) !==
++      JSON.stringify(this.expected)
++    ) {
++      throw new Error('System environment restore ownership changed; the record was preserved')
++    }
++  }
++
++  async write(record: SystemEnvironmentRestore): Promise<void> {
++    const parsed = parseSystemEnvironmentRestore(record)
++    await this.assertOwnership()
++    const envelope = { version: 1, host: this.host, record: parsed }
++    const written = await writeSecureFileAsync(this.path, JSON.stringify(envelope), {
++      durable: true
++    })
++    if (!written) {
++      throw new Error('Could not securely save the system environment restore record')
++    }
++    this.expected = parsed
++    await this.assertOwnership()
++  }
++
++  async remove(): Promise<void> {
++    await this.assertOwnership()
++    await unlink(this.path)
++    this.expected = null
++    await bestEffortFsyncDirectory(dirname(this.path))
++  }
++}
+--- /dev/null
++++ b/src/main/agent-environment/system-environment-transaction.test.ts
+@@ -0,0 +1,370 @@
++import {
++  access,
++  mkdir,
++  mkdtemp,
++  readFile,
++  realpath,
++  rm,
++  symlink,
++  utimes,
++  writeFile
++} from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { dirname, join } from 'node:path'
++import { afterEach, beforeEach, describe, expect, it } from 'vitest'
++import { runProcess } from '@tavro/process-host'
++import type {
++  SystemEnvironmentChange,
++  SystemEnvironmentPreferences,
++  SystemEnvironmentSnapshot,
++  SystemPreferenceKey,
++  SystemPreferenceValue
++} from '../../shared/agent-environment/agent-environment-types'
++import { withManagedHookInstallLock } from '../agent-hooks/installation/locking/managed-hook-install-lock'
++import {
++  SystemEnvironmentWriteError,
++  type SystemEnvironmentAdapter
++} from './system-environment-adapter'
++import { SystemEnvironmentTransaction } from './system-environment-transaction'
++import {
++  buildMacSystemEnvironmentWriteGuard,
++  type SystemEnvironmentWriteGuard
++} from './system-environment-write-guard'
++
++const INITIAL: SystemEnvironmentPreferences = { timezone: 'Etc/UTC', locale: null, languages: null }
++const CHANGES: SystemEnvironmentChange[] = [
++  { key: 'timezone', before: 'Etc/UTC', after: 'Asia/Tokyo' },
++  { key: 'locale', before: null, after: 'ja_JP' },
++  { key: 'languages', before: null, after: ['ja-JP', 'en-US'] }
++]
++
++class MemorySystem implements SystemEnvironmentAdapter {
++  preferences: SystemEnvironmentPreferences = structuredClone(INITIAL)
++  failure: SystemPreferenceKey | null = null
++  failureError?: Error
++  omitWrite = false
++  beforeWrite?: (guard?: SystemEnvironmentWriteGuard) => Promise<void>
++
++  async read(): Promise<SystemEnvironmentSnapshot> {
++    return {
++      platform: 'darwin',
++      configurable: true,
++      preferences: structuredClone(this.preferences),
++      effectiveLocale: this.preferences.locale,
++      effectiveLanguages: [...(this.preferences.languages ?? [])],
++      locationServices: 'disabled'
++    }
++  }
++
++  async write(
++    key: SystemPreferenceKey,
++    value: SystemPreferenceValue,
++    guard?: SystemEnvironmentWriteGuard
++  ): Promise<void> {
++    await this.beforeWrite?.(guard)
++    if (this.failure === key) {
++      throw this.failureError ?? new Error('External output must not escape: private-data')
++    }
++    if (!this.omitWrite) {
++      this.preferences = { ...this.preferences, [key]: structuredClone(value) }
++    }
++  }
++}
++
++describe('system environment ownership and persistent recovery', () => {
++  let directory: string
++  let journalPath: string
++  let system: MemorySystem
++
++  function transaction(
++    host = 'test-host',
++    adapter: SystemEnvironmentAdapter = system
++  ): SystemEnvironmentTransaction {
++    return new SystemEnvironmentTransaction({
++      adapter,
++      journalPath,
++      hostIdentity: async () => host
++    })
++  }
++
++  beforeEach(async () => {
++    directory = await mkdtemp(join(await realpath(tmpdir()), 'tavro-system-environment-'))
++    journalPath = join(directory, 'restore.json')
++    system = new MemorySystem()
++  })
++
++  afterEach(async () => {
++    await rm(directory, { recursive: true, force: true })
++  })
++
++  it('persists exact original values before writing and restores absent preferences after restart', async () => {
++    system.beforeWrite = async () => {
++      const envelope = JSON.parse(await readFile(journalPath, 'utf8'))
++      expect(envelope.record.phase).toBe('prepared')
++      expect(envelope.record.changes).toEqual([
++        { key: 'timezone', before: 'Etc/UTC', after: 'Asia/Tokyo' },
++        { key: 'locale', before: null, after: 'ja_JP' },
++        { key: 'languages', before: null, after: ['ja-JP', 'en-US'] }
++      ])
++    }
++    const applied = await transaction().apply('claude', CHANGES)
++    expect(applied.phase).toBe('applied')
++    expect(system.preferences).toEqual({
++      timezone: 'Asia/Tokyo',
++      locale: 'ja_JP',
++      languages: ['ja-JP', 'en-US']
++    })
++    system.beforeWrite = undefined
++    expect((await transaction().status())?.agent).toBe('claude')
++    await transaction().restore(applied.id)
++    expect(system.preferences).toEqual({ timezone: 'Etc/UTC', locale: null, languages: null })
++    await expect(access(journalPath)).rejects.toMatchObject({ code: 'ENOENT' })
++  })
++
++  it('rejects a stale plan before creating a journal or changing any system field', async () => {
++    system.preferences = { ...system.preferences, locale: 'en_GB' }
++    await expect(transaction().apply('codex', CHANGES)).rejects.toThrow('changed since')
++    expect(system.preferences).toEqual({ timezone: 'Etc/UTC', locale: 'en_GB', languages: null })
++    await expect(access(journalPath)).rejects.toMatchObject({ code: 'ENOENT' })
++  })
++
++  it('does not let a second agent replace the common restore record', async () => {
++    const results = await Promise.allSettled([
++      transaction().apply('claude', CHANGES),
++      transaction().apply('gemini', CHANGES)
++    ])
++    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
++    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1)
++    const record = await transaction().status()
++    expect(record?.changes).toEqual(CHANGES)
++    await transaction().restore(record!.id)
++    expect(system.preferences).toEqual(INITIAL)
++  })
++
++  it('keeps an active authorization owner even when its lock mtime is old', async () => {
++    let releaseWrite!: () => void
++    let announcePrepared!: () => void
++    const release = new Promise<void>((resolve) => {
++      releaseWrite = resolve
++    })
++    const prepared = new Promise<void>((resolve) => {
++      announcePrepared = resolve
++    })
++    system.beforeWrite = async () => {
++      announcePrepared()
++      await release
++    }
++    const pending = transaction().apply('claude', CHANGES)
++    await Promise.race([prepared, pending])
++    try {
++      const lockPath = join(dirname(journalPath), '.tavro', 'managed-hook-install.lock')
++      await utimes(lockPath, new Date(0), new Date(0))
++      const contender = new SystemEnvironmentTransaction({
++        adapter: system,
++        journalPath,
++        hostIdentity: async () => 'test-host',
++        lock: (path, host, operation) =>
++          withManagedHookInstallLock(dirname(path), undefined, operation, host, {
++            waitTimeoutMs: 100
++          })
++      })
++      await expect(contender.apply('codex', CHANGES)).rejects.toThrow('Timed out waiting')
++    } finally {
++      releaseWrite()
++    }
++    expect((await pending).phase).toBe('applied')
++    system.beforeWrite = undefined
++  })
++
++  it('recovers a prepared transaction after a partial apply failure without exposing external output', async () => {
++    system.failure = 'locale'
++    await expect(transaction().apply('codex', CHANGES)).rejects.toThrow(
++      'Could not write system locale; the restore record was preserved'
++    )
++    const recovered = await transaction().status()
++    expect(recovered?.phase).toBe('prepared')
++    expect(system.preferences).toEqual({ timezone: 'Asia/Tokyo', locale: null, languages: null })
++    system.failure = null
++    await transaction().restore(recovered!.id)
++    expect(system.preferences).toEqual(INITIAL)
++    expect(await transaction().status()).toBeNull()
++  })
++
++  it('restores independent fields after a failure and resumes remaining fields after restart', async () => {
++    const applied = await transaction().apply('gemini', CHANGES)
++    system.failure = 'timezone'
++    await expect(transaction().restore(applied.id)).rejects.toThrow(
++      'Could not restore system timezone'
++    )
++    expect(system.preferences).toEqual({ timezone: 'Asia/Tokyo', locale: null, languages: null })
++    expect((await transaction().status())?.phase).toBe('restoring')
++    system.failure = null
++    await transaction().restore(applied.id)
++    expect(system.preferences).toEqual(INITIAL)
++    expect(await transaction().status()).toBeNull()
++  })
++
++  it('retains the restore record and cancellation reason when administrator authorization is cancelled', async () => {
++    const applied = await transaction().apply('codex', CHANGES)
++    system.failure = 'timezone'
++    system.failureError = new SystemEnvironmentWriteError('timezone', true)
++    await expect(transaction().restore(applied.id)).rejects.toThrow('authorization was cancelled')
++    expect(system.preferences).toEqual({ timezone: 'Asia/Tokyo', locale: null, languages: null })
++    expect((await transaction().status())?.phase).toBe('restoring')
++  })
++
++  it.skipIf(process.platform !== 'darwin')(
++    'refuses delayed authorization after lock loss and rejects another process identity',
++    async () => {
++      let captured!: SystemEnvironmentWriteGuard
++      const outcomes: { code: number | null; stdout: string }[] = []
++      const executeGuard = (guard: SystemEnvironmentWriteGuard) =>
++        runProcess({
++          program: '/bin/sh',
++          args: ['-c', `${buildMacSystemEnvironmentWriteGuard(guard)}\nprintf 'authorized'`],
++          timeoutMs: 5_000,
++          maxOutputBytes: 1024,
++          killOnOutputLimit: true
++        })
++      system.beforeWrite = async (guard) => {
++        if (!guard) {
++          throw new Error('Missing transaction guard')
++        }
++        captured = guard
++        const valid = await executeGuard(guard)
++        outcomes.push({ code: valid.code, stdout: valid.stdout })
++        const reusedPid = await executeGuard({
++          ...guard,
++          parent: { ...guard.parent, identity: `${guard.parent.identity}-another-process` }
++        })
++        outcomes.push({ code: reusedPid.code, stdout: reusedPid.stdout })
++        const absentParent = await executeGuard({
++          ...guard,
++          parent: { ...guard.parent, pid: 2147483647 }
++        })
++        outcomes.push({ code: absentParent.code, stdout: absentParent.stdout })
++      }
++      system.failure = 'timezone'
++      await expect(transaction().apply('codex', CHANGES)).rejects.toThrow(
++        'Could not write system timezone'
++      )
++      expect(outcomes).toEqual([
++        { code: 0, stdout: 'authorized' },
++        { code: 75, stdout: '' },
++        { code: 75, stdout: '' }
++      ])
++      const orphaned = await executeGuard(captured)
++      expect(orphaned.code).toBe(75)
++      expect(orphaned.stdout).toBe('')
++      expect(system.preferences).toEqual(INITIAL)
++      expect((await transaction().status())?.phase).toBe('prepared')
++    }
++  )
++
++  it('preserves later user edits while restoring the other fields and retaining conflicts', async () => {
++    const applied = await transaction().apply('claude', CHANGES)
++    system.preferences = { ...system.preferences, timezone: 'Europe/Paris' }
++    await expect(transaction().restore(applied.id)).rejects.toThrow(
++      'changed after configuration: timezone'
++    )
++    expect(system.preferences).toEqual({ timezone: 'Europe/Paris', locale: null, languages: null })
++    expect((await transaction().status())?.conflicts).toEqual(['timezone'])
++    expect(JSON.parse(await readFile(journalPath, 'utf8')).record.conflicts).toEqual(['timezone'])
++    system.preferences = { ...system.preferences, timezone: 'Etc/UTC' }
++    await transaction().restore(applied.id)
++    expect(await transaction().status()).toBeNull()
++  })
++
++  it('does not call an unverified no-op write a success', async () => {
++    system.omitWrite = true
++    await expect(transaction().apply('codex', CHANGES)).rejects.toThrow(
++      'Could not verify system timezone'
++    )
++    const record = await transaction().status()
++    expect(record?.phase).toBe('prepared')
++    expect(system.preferences).toEqual(INITIAL)
++    await transaction().restore(record!.id)
++    expect(await transaction().status()).toBeNull()
++  })
++
++  it('refuses another host before reading or changing its system', async () => {
++    const record = await transaction().apply('claude', CHANGES)
++    const cannotRead: SystemEnvironmentAdapter = {
++      async read() {
++        throw new Error('Wrong host system was read')
++      },
++      async write() {
++        throw new Error('Wrong host system was changed')
++      }
++    }
++    const foreign = transaction('another-host', cannotRead)
++    await expect(foreign.status()).rejects.toThrow('belongs to another host')
++    await expect(foreign.apply('codex', CHANGES)).rejects.toThrow('belongs to another host')
++    await expect(foreign.restore(record.id)).rejects.toThrow('belongs to another host')
++    expect((await transaction().status())?.id).toBe(record.id)
++  })
++
++  it('returns no record without reading system preferences or creating a host identity', async () => {
++    const empty = new SystemEnvironmentTransaction({
++      journalPath,
++      hostIdentity: async () => {
++        throw new Error('Host identity was read')
++      },
++      adapter: {
++        async read() {
++          throw new Error('System was read')
++        },
++        async write() {
++          throw new Error('System was changed')
++        }
++      }
++    })
++    expect(await empty.status()).toBeNull()
++  })
++
++  it.each([
++    { label: 'malformed JSON', content: '{' },
++    { label: 'oversized data', content: 'x'.repeat(16 * 1024 + 1) },
++    { label: 'unknown version', content: '{"version":7,"record":{}}' }
++  ])('preserves $label records instead of treating them as absent', async ({ content }) => {
++    await writeFile(journalPath, content)
++    await expect(transaction().status()).rejects.toThrow('restore record')
++    await expect(transaction().apply('claude', CHANGES)).rejects.toThrow('restore record')
++    expect(await readFile(journalPath, 'utf8')).toBe(content)
++    expect(system.preferences).toEqual(INITIAL)
++  })
++
++  it.skipIf(process.platform === 'win32')('refuses journal and ancestor symlinks', async () => {
++    const target = join(directory, 'target.json')
++    await writeFile(target, 'unchanged')
++    await symlink(target, journalPath)
++    await expect(transaction().apply('claude', CHANGES)).rejects.toThrow('regular')
++    expect(await readFile(target, 'utf8')).toBe('unchanged')
++    await rm(journalPath)
++    const realDirectory = join(directory, 'real')
++    await mkdir(realDirectory)
++    const linkedDirectory = join(directory, 'linked')
++    await symlink(realDirectory, linkedDirectory, 'dir')
++    journalPath = join(linkedDirectory, 'restore.json')
++    await expect(transaction().apply('claude', CHANGES)).rejects.toThrow('symbolic links')
++    await expect(access(join(realDirectory, 'restore.json'))).rejects.toMatchObject({
++      code: 'ENOENT'
++    })
++  })
++
++  it('rejects unrecoverable or duplicate changes without a write', async () => {
++    await expect(
++      transaction().apply('claude', [{ key: 'timezone', before: null, after: 'Asia/Tokyo' }])
++    ).rejects.toThrow('Invalid system timezone')
++    await expect(transaction().apply('claude', [CHANGES[0], CHANGES[0]])).rejects.toThrow(
++      'Invalid system environment changes'
++    )
++    await expect(
++      transaction().apply('claude', [
++        { key: 'locale', before: null, after: 'en_US;$(touch /tmp/example)' }
++      ])
++    ).rejects.toThrow('Invalid system locale')
++    expect(system.preferences).toEqual(INITIAL)
++    await expect(access(journalPath)).rejects.toMatchObject({ code: 'ENOENT' })
++  })
++})
+--- /dev/null
++++ b/src/main/agent-environment/system-environment-transaction.ts
+@@ -0,0 +1,216 @@
++import { randomUUID } from 'node:crypto'
++import type {
++  AgentEnvironmentAgent,
++  SystemEnvironmentChange,
++  SystemEnvironmentRestore,
++  SystemEnvironmentSnapshot,
++  SystemPreferenceKey
++} from '../../shared/agent-environment/agent-environment-types'
++import {
++  createSystemEnvironmentAdapter,
++  SystemEnvironmentWriteError,
++  type SystemEnvironmentAdapter
++} from './system-environment-adapter'
++import {
++  equalSystemPreference,
++  parseSystemEnvironmentChanges,
++  parseSystemEnvironmentSnapshot,
++  validateSystemEnvironmentAgent,
++  validateSystemEnvironmentRestoreId
++} from './system-environment-codec'
++import {
++  SystemEnvironmentJournal,
++  readSystemEnvironmentHostIdentity,
++  systemEnvironmentJournalPath,
++  withSystemEnvironmentLock,
++  type SystemEnvironmentHostIdentity,
++  type SystemEnvironmentLock
++} from './system-environment-journal'
++
++type TransactionOptions = {
++  adapter?: SystemEnvironmentAdapter
++  journalPath?: string
++  lock?: SystemEnvironmentLock
++  hostIdentity?: SystemEnvironmentHostIdentity
++}
++
++function conflictsFor(
++  record: SystemEnvironmentRestore,
++  snapshot: SystemEnvironmentSnapshot
++): SystemPreferenceKey[] {
++  return record.changes
++    .filter(({ key, before, after }) => {
++      const current = snapshot.preferences[key]
++      return !equalSystemPreference(current, before) && !equalSystemPreference(current, after)
++    })
++    .map(({ key }) => key)
++}
++
++export class SystemEnvironmentTransaction {
++  private readonly adapter: SystemEnvironmentAdapter
++  private readonly journalPath: string
++  private readonly lock: SystemEnvironmentLock
++  private readonly hostIdentity: SystemEnvironmentHostIdentity
++
++  constructor(options: TransactionOptions = {}) {
++    this.adapter = options.adapter ?? createSystemEnvironmentAdapter()
++    this.journalPath = options.journalPath ?? systemEnvironmentJournalPath()
++    this.lock = options.lock ?? withSystemEnvironmentLock
++    this.hostIdentity = options.hostIdentity ?? readSystemEnvironmentHostIdentity
++  }
++
++  async status(): Promise<SystemEnvironmentRestore | null> {
++    if (!(await SystemEnvironmentJournal.exists(this.journalPath))) {
++      return null
++    }
++    return this.locked(async (journal) => {
++      const record = journal.read()
++      if (!record) {
++        return null
++      }
++      const snapshot = await this.read()
++      await journal.assertOwnership()
++      return { ...record, conflicts: conflictsFor(record, snapshot) }
++    })
++  }
++
++  async apply(
++    agent: AgentEnvironmentAgent,
++    input: SystemEnvironmentChange[]
++  ): Promise<SystemEnvironmentRestore> {
++    validateSystemEnvironmentAgent(agent)
++    const changes = parseSystemEnvironmentChanges(input)
++    return this.locked(async (journal) => {
++      if (journal.read()) {
++        throw new Error('Restore the existing system environment change first')
++      }
++      const snapshot = await this.read()
++      if (!snapshot.configurable) {
++        throw new Error('System environment configuration is unavailable on this platform')
++      }
++      if (
++        changes.some(({ key, before }) => !equalSystemPreference(snapshot.preferences[key], before))
++      ) {
++        throw new Error(
++          'System preferences changed since the environment check; check again before configuring'
++        )
++      }
++      const prepared: SystemEnvironmentRestore = {
++        id: randomUUID(),
++        agent,
++        createdAt: Date.now(),
++        phase: 'prepared',
++        changes,
++        conflicts: []
++      }
++      await journal.write(prepared)
++      for (const change of changes) {
++        const current = await this.read()
++        await journal.assertOwnership()
++        if (!equalSystemPreference(current.preferences[change.key], change.before)) {
++          throw new Error(
++            `System ${change.key} changed during configuration; the restore record was preserved`
++          )
++        }
++        await this.writeAndVerify(journal, change, 'after')
++      }
++      const verified = await this.read()
++      if (
++        changes.some(({ key, after }) => !equalSystemPreference(verified.preferences[key], after))
++      ) {
++        throw new Error(
++          'System environment configuration could not be verified; the restore record was preserved'
++        )
++      }
++      const applied: SystemEnvironmentRestore = { ...prepared, phase: 'applied' }
++      await journal.write(applied)
++      return applied
++    })
++  }
++
++  async restore(id: string): Promise<void> {
++    validateSystemEnvironmentRestoreId(id)
++    return this.locked(async (journal) => {
++      const record = journal.read()
++      if (!record || record.id !== id) {
++        throw new Error('The system environment restore record no longer matches')
++      }
++      await journal.write({ ...record, phase: 'restoring', conflicts: [] })
++      const failures: SystemPreferenceKey[] = []
++      let authorizationCancelled = false
++      for (const change of record.changes) {
++        const current = await this.read()
++        await journal.assertOwnership()
++        if (equalSystemPreference(current.preferences[change.key], change.before)) {
++          continue
++        }
++        if (!equalSystemPreference(current.preferences[change.key], change.after)) {
++          continue
++        }
++        try {
++          if (!current.configurable) {
++            throw new Error('This platform is read only')
++          }
++          await this.writeAndVerify(journal, change, 'before')
++        } catch (error) {
++          await journal.assertOwnership()
++          failures.push(change.key)
++          authorizationCancelled ||= error instanceof SystemEnvironmentWriteError && error.cancelled
++        }
++      }
++      const snapshot = await this.read()
++      const conflicts = conflictsFor(record, snapshot)
++      const pending = record.changes.filter(
++        ({ key, before }) => !equalSystemPreference(snapshot.preferences[key], before)
++      )
++      if (pending.length === 0) {
++        await journal.remove()
++        return
++      }
++      await journal.write({ ...record, phase: 'restoring', conflicts })
++      if (conflicts.length > 0) {
++        throw new Error(
++          `System preferences changed after configuration: ${conflicts.join(', ')}; those values and the restore record were preserved`
++        )
++      }
++      const failed = failures.length > 0 ? failures : pending.map(({ key }) => key)
++      throw new Error(
++        `Could not restore system ${failed.join(', ')}; ${authorizationCancelled ? 'authorization was cancelled; ' : ''}the restore record was preserved for retry`
++      )
++    })
++  }
++
++  private locked<T>(operation: (journal: SystemEnvironmentJournal) => Promise<T>): Promise<T> {
++    return SystemEnvironmentJournal.locked(
++      this.journalPath,
++      this.lock,
++      this.hostIdentity,
++      operation
++    )
++  }
++
++  private async read(): Promise<SystemEnvironmentSnapshot> {
++    return parseSystemEnvironmentSnapshot(await this.adapter.read())
++  }
++
++  private async writeAndVerify(
++    journal: SystemEnvironmentJournal,
++    change: SystemEnvironmentChange,
++    target: 'before' | 'after'
++  ): Promise<void> {
++    await journal.assertOwnership()
++    try {
++      await this.adapter.write(change.key, change[target], await journal.writeGuard())
++    } catch (error) {
++      if (error instanceof SystemEnvironmentWriteError) {
++        throw error
++      }
++      throw new SystemEnvironmentWriteError(change.key)
++    }
++    const verified = await this.read()
++    await journal.assertOwnership()
++    if (!equalSystemPreference(verified.preferences[change.key], change[target])) {
++      throw new Error(`Could not verify system ${change.key}; the restore record was preserved`)
++    }
++  }
++}
+--- /dev/null
++++ b/src/main/agent-environment/system-environment-write-guard.ts
+@@ -0,0 +1,91 @@
++import { createHash } from 'node:crypto'
++import { constants } from 'node:fs'
++import { open } from 'node:fs/promises'
++import { isAbsolute } from 'node:path'
++import { quotePosixShell } from '../../shared/shell/launch/shell-argument-quoting'
++import { readManagedHookProcessIdentity } from '../agent-hooks/installation/locking/managed-hook-owner-identity'
++import { readLocalFileBounded } from '../filesystem/local-file-io/local-regular-file-read'
++import { isSystemEnvironmentRecord, SYSTEM_ENVIRONMENT_MAX_BYTES } from './system-environment-codec'
++
++type FileWitness = { path: string; identity: string; sha256: string }
++export type SystemEnvironmentWriteGuard = {
++  journal: FileWitness
++  lock: FileWitness
++  parent: { pid: number; identity: string }
++}
++
++async function readWitness(path: string): Promise<{ witness: FileWitness; contents: string }> {
++  const handle = await open(
++    path,
++    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
++  )
++  try {
++    const stat = await handle.stat()
++    if (!stat.isFile() || stat.size > SYSTEM_ENVIRONMENT_MAX_BYTES) {
++      throw new Error('System environment ownership witness is invalid')
++    }
++    const bytes = await readLocalFileBounded(handle, SYSTEM_ENVIRONMENT_MAX_BYTES, stat.size)
++    return {
++      witness: {
++        path,
++        identity: `${stat.dev}:${stat.ino}`,
++        sha256: createHash('sha256').update(bytes).digest('hex')
++      },
++      contents: bytes.toString('utf8')
++    }
++  } finally {
++    await handle.close()
++  }
++}
++
++export async function createSystemEnvironmentWriteGuard(
++  journalPath: string,
++  lockPath: string
++): Promise<SystemEnvironmentWriteGuard> {
++  const [journal, lock] = await Promise.all([readWitness(journalPath), readWitness(lockPath)])
++  const owner: unknown = JSON.parse(lock.contents)
++  const identity = await readManagedHookProcessIdentity(process.pid)
++  if (
++    !isSystemEnvironmentRecord(owner) ||
++    owner.pid !== process.pid ||
++    typeof identity !== 'string' ||
++    identity.startsWith('runtime:') ||
++    owner.processIdentity !== identity
++  ) {
++    throw new Error('The original system environment owner is no longer available')
++  }
++  return { journal: journal.witness, lock: lock.witness, parent: { pid: process.pid, identity } }
++}
++
++function witnessChecks(witness: FileWitness): string[] {
++  if (
++    !isAbsolute(witness.path) ||
++    !/^\d+:\d+$/.test(witness.identity) ||
++    !/^[0-9a-f]{64}$/.test(witness.sha256)
++  ) {
++    throw new Error('Invalid system environment write guard')
++  }
++  const path = quotePosixShell(witness.path)
++  return [
++    `[ ! -L ${path} ] && [ -f ${path} ] || exit 75`,
++    `[ "$(/usr/bin/stat -f '%d:%i' ${path} 2>/dev/null)" = ${quotePosixShell(witness.identity)} ] || exit 75`,
++    `[ "$(/usr/bin/shasum -a 256 < ${path} 2>/dev/null | /usr/bin/cut -d ' ' -f 1)" = ${quotePosixShell(witness.sha256)} ] || exit 75`
++  ]
++}
++
++export function buildMacSystemEnvironmentWriteGuard(guard: SystemEnvironmentWriteGuard): string {
++  const identity = /^darwin:([0-9a-f-]{36}):(.+)$/i.exec(guard.parent.identity)
++  if (!Number.isSafeInteger(guard.parent.pid) || guard.parent.pid <= 0 || !identity) {
++    throw new Error('The original macOS environment owner cannot be verified')
++  }
++  // Run inside the authorized shell: a delayed AppleScript must not outlive its original owner.
++  return [
++    'set -eu',
++    ...witnessChecks(guard.lock),
++    ...witnessChecks(guard.journal),
++    `[ "$(/usr/sbin/sysctl -n kern.bootsessionuuid 2>/dev/null)" = ${quotePosixShell(identity[1])} ] || exit 75`,
++    `tavro_parent_identity=$(/usr/bin/env LC_ALL=C LANG=C /bin/ps -o lstart= -o command= -p ${guard.parent.pid} 2>/dev/null) || exit 75`,
++    `tavro_parent_identity=$(printf '%s' "$tavro_parent_identity" | /usr/bin/sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')`,
++    `[ "$tavro_parent_identity" = ${quotePosixShell(identity[2])} ] || exit 75`
++  ].join('\n')
++}
+--- a/src/main/host/electron-http-client.ts
++++ b/src/main/host/electron-http-client.ts
+@@ -1,14 +1,21 @@
+ import { net, session, type Session } from 'electron'
+-import type { MainHttpClient } from '../network/http-client'
++import type { MainHttpClient, MainHttpRoute } from '../network/http-client'
+ import { hasElectronProxyCredentialsForSession } from '../network/electron-proxy-credentials'
+ import {
+   applyProxySettingsToSession,
++  awaitProxySessionApplication,
+   getProxySessionApplicationReadiness
+ } from '../network/proxy-settings'
+ import { waitForPromiseWithSignal } from '../../shared/concurrency/abort-signal-reason'
+ import { fetchWithProxyLogin } from './electron-proxy-login-fetch'
+-import { managedClaudeProxy } from '../network/managed/network-desktop'
++import {
++  getManagedNetwork,
++  isManagedNetworkProtectionActive,
++  managedClaudeProxy
++} from '../network/managed/network-desktop'
+ import { installElectronProxyRequestGuard } from '../network/electron-proxy-request-guard'
++import { parseSessionProxyRoute } from '../network/managed/network-request-observer'
++import { findSessionProxyApplicationState } from '../network/proxy-session-application-state'
+ 
+ let claudeSession: { endpoint: string; ready: Promise<unknown>; session: Session } | undefined
+ 
+@@ -73,10 +80,32 @@
+   return selected.session.fetch(url, init)
+ }
+ 
++async function resolveHttpRoute(url: string, source: 'app' | 'claude'): Promise<MainHttpRoute> {
++  const effectiveSource = source === 'claude' && managedClaudeProxy() ? 'claude' : 'app'
++  const managed = effectiveSource === 'claude' || isManagedNetworkProtectionActive()
++  if (managed) {
++    const endpoint = getManagedNetwork().proxyFor(effectiveSource, new URL(url).hostname)
++    return endpoint ? { kind: 'proxy', endpoint } : { kind: 'direct' }
++  }
++  const current = session.defaultSession
++  if (!(await awaitProxySessionApplication(current))) {
++    throw new Error('The proxy policy could not be applied.')
++  }
++  const revision = findSessionProxyApplicationState(current)?.tail
++  const route = parseSessionProxyRoute(await current.resolveProxy(url))
++  if (findSessionProxyApplicationState(current)?.tail !== revision) {
++    throw new Error('The proxy policy changed during detection.')
++  }
++  return route.route === 'proxy'
++    ? { kind: 'proxy', endpoint: route.proxyEndpoint }
++    : { kind: route.route === 'direct' ? 'direct' : 'unresolved' }
++}
++
+ /** Chromium honors session/proxy state; read defaultSession per call because it throws before app readiness. */
+ export const electronHttpClient: MainHttpClient = {
+   fetch: fetchFromDefaultSession,
+   fetchClaude: fetchFromClaudeSession,
++  resolveRoute: resolveHttpRoute,
+   proxySession: () => session.defaultSession,
+   partitionSession: (partition) => session.fromPartition(partition)
+ }
+--- a/src/main/network/http-client.ts
++++ b/src/main/network/http-client.ts
+@@ -6,8 +6,14 @@
+ export type MainHttpClient = {
+   fetch(url: string, init?: RequestInit): Promise<Response>
+   fetchClaude?(url: string, init?: RequestInit): Promise<Response>
++  resolveRoute?(url: string, source: 'app' | 'claude'): Promise<MainHttpRoute>
+   proxySession(): Session | null
+   partitionSession?(partition: string): Session
++}
++
++export type MainHttpRoute = {
++  kind: 'direct' | 'proxy' | 'unresolved'
++  endpoint?: string
+ }
+ 
+ const nodeHttpClient: MainHttpClient = {
+--- a/src/main/network/managed/network-service.ts
++++ b/src/main/network/managed/network-service.ts
+@@ -217,7 +217,7 @@
+       [...this.endpoints.values()].some((endpoint) => new URL(endpoint).port === url.port)
+     )
+   }
+-  private route(source: NetworkSource, host: string): string | undefined {
++  proxyFor(source: NetworkSource, host: string): string | undefined {
+     const settings = this.activeSettings
+     if (
+       !this.ready ||
+@@ -286,7 +286,7 @@
+ 
+   private async connect(active: ManagedConnection) {
+     const { entry } = active
+-    const proxy = this.route(entry.source, entry.host)
++    const proxy = this.proxyFor(entry.source, entry.host)
+     if (this.closed || active.abort.signal.aborted || active.client.destroyed) {
+       throw new Error('Connection cancelled.')
+     }
+--- /dev/null
++++ b/src/main/runtime/rpc/methods/host-management/agent-environment.ts
+@@ -0,0 +1,34 @@
++import {
++  AgentEnvironmentParams,
++  AgentEnvironmentApplyParams,
++  AgentEnvironmentRestoreParams
++} from '../../../../../shared/rpc-contract/host-management/agent-environment-params'
++import { getAgentEnvironmentService } from '../../../../agent-environment/agent-environment-service'
++import { defineMethod } from '../../core'
++
++export const AGENT_ENVIRONMENT_METHODS = [
++  defineMethod({
++    name: 'agentEnvironment.status',
++    permission: 'workspace',
++    params: AgentEnvironmentParams,
++    handler: ({ agent }) => getAgentEnvironmentService().status(agent)
++  }),
++  defineMethod({
++    name: 'agentEnvironment.check',
++    permission: 'workspace',
++    params: AgentEnvironmentParams,
++    handler: ({ agent }) => getAgentEnvironmentService().check(agent)
++  }),
++  defineMethod({
++    name: 'agentEnvironment.apply',
++    permission: 'host-admin',
++    params: AgentEnvironmentApplyParams,
++    handler: ({ agent, reportId }) => getAgentEnvironmentService().apply(agent, reportId)
++  }),
++  defineMethod({
++    name: 'agentEnvironment.restore',
++    permission: 'host-admin',
++    params: AgentEnvironmentRestoreParams,
++    handler: ({ agent, id }) => getAgentEnvironmentService().restore(agent, id)
++  })
++] as const
+--- a/src/main/runtime/rpc/methods/rpc-method-registry.ts
++++ b/src/main/runtime/rpc/methods/rpc-method-registry.ts
+@@ -56,6 +56,7 @@
+ import { MANAGED_SERVER_METHODS } from './host-management/managed-server'
+ import { RECIPE_VM_WAKE_METHODS } from './host-management/recipe-vm-wake'
+ import { ENVIRONMENT_DOCTOR_METHODS } from './host-management/environment-doctor'
++import { AGENT_ENVIRONMENT_METHODS } from './host-management/agent-environment'
+ import { SPEECH_METHODS } from './speech/speech'
+ import { CLIENT_UI_METHODS } from './client-state/client-ui'
+ import { CLIENT_EVENT_METHODS } from './client-events/client-events'
+@@ -248,6 +249,7 @@
+   ...MANAGED_SERVER_METHODS,
+   ...RECIPE_VM_WAKE_METHODS,
+   ...ENVIRONMENT_DOCTOR_METHODS,
++  ...AGENT_ENVIRONMENT_METHODS,
+   ...SPEECH_METHODS,
+   ...WORKSPACE_PORT_METHODS,
+   ...LINK_PREVIEW_METHODS,
+--- /dev/null
++++ b/src/renderer/src/components/agent-environment/AgentEnvironmentButton.tsx
+@@ -0,0 +1,112 @@
++import { useMemo, useState } from 'react'
++import { ScanLine } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
++import { useTranslate } from '@/i18n/use-translate'
++import { useAppStore } from '@/store'
++import type { AgentDetectionTarget } from '@/lib/agent-session/launch/inventory/useDetectedAgents'
++import {
++  structuredAgentSessionOwnerForTab,
++  structuredAgentSessionTargetForHost
++} from '@/runtime/native-chat/session-ownership/structured-agent-session-owner'
++import type { AgentEnvironmentAgent } from '../../../../shared/agent-environment/agent-environment-types'
++import type { RuntimeClientTarget } from '../../../../shared/remote-runtime/host-catalog/runtime-client-target'
++import { AgentEnvironmentSheet } from './AgentEnvironmentSheet'
++import { environmentTargetForDetection, isEnvironmentAgent } from './agent-environment-target'
++
++function AgentEnvironmentButton({
++  agent,
++  target,
++  chat = false
++}: {
++  agent: AgentEnvironmentAgent
++  target: RuntimeClientTarget
++  chat?: boolean
++}): React.JSX.Element {
++  const t = useTranslate()
++  const [open, setOpen] = useState(false)
++  const label = t('agentEnvironment.open', 'Environment check')
++  const button = (
++    <Button
++      type="button"
++      variant={chat ? 'chat-tool-inset' : 'outline'}
++      size={chat ? 'icon-sm' : 'xs'}
++      aria-label={label}
++      onClick={(event) => {
++        event.stopPropagation()
++        setOpen(true)
++      }}
++    >
++      <ScanLine className="size-4" />
++      {chat ? null : label}
++    </Button>
++  )
++  return (
++    <>
++      {chat ? (
++        <Tooltip>
++          <TooltipTrigger asChild>{button}</TooltipTrigger>
++          <TooltipContent side="bottom" sideOffset={4}>
++            {label}
++          </TooltipContent>
++        </Tooltip>
++      ) : (
++        button
++      )}
++      {open ? (
++        <AgentEnvironmentSheet agent={agent} target={target} onClose={() => setOpen(false)} />
++      ) : null}
++    </>
++  )
++}
++
++export function NativeChatEnvironmentButton({
++  tabId,
++  worktreeId,
++  sessionId,
++  agent
++}: {
++  tabId: string
++  worktreeId: string
++  sessionId: string
++  agent?: string
++}): React.JSX.Element | null {
++  const owner = useAppStore((state) => {
++    const tab = state.unifiedTabsByWorktree[worktreeId]?.find(
++      (entry) => entry.id === tabId && entry.entityId === sessionId
++    )
++    return tab ? structuredAgentSessionOwnerForTab(state, tab) : null
++  })
++  const target = useMemo(() => structuredAgentSessionTargetForHost(owner), [owner])
++  return target && isEnvironmentAgent(agent) ? (
++    <AgentEnvironmentButton key={`${owner}:${agent}`} agent={agent} target={target} chat />
++  ) : null
++}
++
++export function AgentSettingsEnvironmentButton({
++  detectionTarget,
++  agent
++}: {
++  detectionTarget: AgentDetectionTarget
++  agent: string
++}): React.JSX.Element | null {
++  const target = environmentTargetForDetection(detectionTarget)
++  const kind = target?.kind
++  const environmentId = target?.kind === 'environment' ? target.environmentId : undefined
++  const stableTarget = useMemo<RuntimeClientTarget | null>(
++    () =>
++      kind === 'local'
++        ? { kind: 'local' }
++        : environmentId === undefined
++          ? null
++          : { kind: 'environment', environmentId },
++    [environmentId, kind]
++  )
++  return stableTarget && isEnvironmentAgent(agent) ? (
++    <AgentEnvironmentButton
++      key={`${kind}:${environmentId}:${agent}`}
++      agent={agent}
++      target={stableTarget}
++    />
++  ) : null
++}
+--- /dev/null
++++ b/src/renderer/src/components/agent-environment/AgentEnvironmentPanel.fixture.tsx
+@@ -0,0 +1,164 @@
++import { defineFixture } from '../../component-fixtures/component-fixture'
++import { getDefaultSettings } from '../../../../shared/tavro-profiles/constants'
++import type {
++  AgentEnvironmentReport,
++  AgentEnvironmentStatus,
++  SystemEnvironmentRestore
++} from '../../../../shared/agent-environment/agent-environment-types'
++import { AgentEnvironmentPanel, type AgentEnvironmentPanelProps } from './AgentEnvironmentPanel'
++import { AgentEnvironmentSystemChanges } from './AgentEnvironmentSystemChanges'
++
++const checkedAt = Date.UTC(2026, 11, 1, 3, 30)
++const normalReport: AgentEnvironmentReport = {
++  id: 'fixture-claude-environment',
++  agent: 'claude',
++  checkedAt,
++  platform: 'darwin',
++  configurable: true,
++  route: { kind: 'proxy', endpoint: 'http://127.0.0.1:7890' },
++  checks: [
++    { id: 'egress', status: 'ok', actual: '203.0.113.42 · US · Los Angeles' },
++    { id: 'location', status: 'ok', actual: 'enabled' },
++    { id: 'timezone', status: 'ok', actual: 'America/Los_Angeles' },
++    { id: 'region', status: 'ok', actual: 'en_US' },
++    { id: 'language', status: 'ok', actual: 'en-US' },
++    {
++      id: 'connectivity',
++      status: 'ok',
++      actual: 'api.anthropic.com · HTTP 401',
++      detail: 'anonymousOnly'
++    }
++  ],
++  changes: []
++}
++const mismatchReport: AgentEnvironmentReport = {
++  ...normalReport,
++  checks: normalReport.checks.map((check) => {
++    if (check.id === 'timezone') {
++      return {
++        ...check,
++        status: 'warning',
++        actual: 'Asia/Shanghai',
++        expected: 'America/Los_Angeles'
++      }
++    }
++    if (check.id === 'region') {
++      return { ...check, status: 'warning', actual: 'zh_CN', expected: 'en_US' }
++    }
++    if (check.id === 'language') {
++      return { ...check, status: 'warning', actual: 'zh-Hans-CN', expected: 'en-US' }
++    }
++    return check
++  }),
++  changes: [
++    { key: 'timezone', before: 'Asia/Shanghai', after: 'America/Los_Angeles' },
++    { key: 'locale', before: 'zh_CN', after: 'en_US' },
++    { key: 'languages', before: ['zh-Hans-CN', 'en-US'], after: ['en-US', 'zh-Hans-CN'] }
++  ]
++}
++const recovery: SystemEnvironmentRestore = {
++  id: 'fixture-restore',
++  agent: 'claude',
++  createdAt: checkedAt,
++  phase: 'applied',
++  changes: mismatchReport.changes,
++  conflicts: []
++}
++
++function environmentFixture(
++  status: AgentEnvironmentStatus,
++  options: {
++    width?: number
++    language?: 'zh' | 'en'
++    pending?: AgentEnvironmentPanelProps['pending']
++    error?: string
++    agent?: AgentEnvironmentPanelProps['agent']
++  } = {}
++) {
++  return defineFixture({
++    width: options.width ?? 688,
++    store: {
++      settings: { ...getDefaultSettings('/fixture'), uiLanguage: options.language ?? 'zh' }
++    },
++    render: () => (
++      <div className="bg-background p-4">
++        <AgentEnvironmentPanel
++          agent={options.agent ?? 'claude'}
++          hostName="Studio Mac"
++          status={status}
++          pending={options.pending ?? null}
++          error={options.error ?? null}
++          onCheck={() => {}}
++          onReload={() => {}}
++          onApply={() => {}}
++          onRestore={() => {}}
++        />
++      </div>
++    )
++  })
++}
++
++export const normal = environmentFixture({ report: normalReport, restore: null })
++export const inconsistent = environmentFixture({ report: mismatchReport, restore: null })
++export const restore = environmentFixture({ report: normalReport, restore: recovery })
++export const otherAgentRestore = environmentFixture(
++  { report: { ...normalReport, agent: 'codex' }, restore: recovery },
++  { agent: 'codex' }
++)
++export const conflicts = environmentFixture(
++  {
++    report: null,
++    restore: { ...recovery, phase: 'restoring', conflicts: ['timezone', 'languages'] }
++  },
++  { error: '部分系统设置在配置后已被修改。已还原可安全恢复的字段，其余修改保留。' }
++)
++export const narrow = environmentFixture({ report: mismatchReport, restore: null }, { width: 320 })
++export const narrowEnglishRestore = environmentFixture(
++  { report: null, restore: recovery },
++  { width: 320, language: 'en' }
++)
++export const authorizing = environmentFixture(
++  { report: mismatchReport, restore: null },
++  { pending: 'applying' }
++)
++export const unavailable = environmentFixture({
++  report: {
++    ...normalReport,
++    route: { kind: 'unresolved' },
++    checks: normalReport.checks.map((check) => ({
++      ...check,
++      status: 'unavailable',
++      actual: null,
++      detail: '请求超时，无法读取此项。'
++    }))
++  },
++  restore: null
++})
++export const damagedCache = environmentFixture({
++  report: null,
++  reportError: '已保存的检测结果无法读取，请重新检测。',
++  restore: recovery
++})
++
++function changesFixture(status: AgentEnvironmentStatus, width = 688, language: 'zh' | 'en' = 'zh') {
++  return defineFixture({
++    width,
++    store: { settings: { ...getDefaultSettings('/fixture'), uiLanguage: language } },
++    render: () => (
++      <div className="@container">
++        <AgentEnvironmentSystemChanges
++          agent="claude"
++          hostName="Studio Mac"
++          status={status}
++          disabled={false}
++          onApply={() => {}}
++          onRestore={() => {}}
++        />
++      </div>
++    )
++  })
++}
++
++export const changePreview = changesFixture({ report: mismatchReport, restore: null })
++export const narrowChangePreview = changesFixture({ report: mismatchReport, restore: null }, 320)
++export const narrowRestoreAction = changesFixture({ report: null, restore: recovery }, 320, 'en')
+--- /dev/null
++++ b/src/renderer/src/components/agent-environment/AgentEnvironmentPanel.tsx
+@@ -0,0 +1,305 @@
++import { CircleCheck, CircleHelp, RefreshCw, TriangleAlert } from 'lucide-react'
++import { Badge } from '@/components/ui/badge'
++import { Button } from '@/components/ui/button'
++import { SecuritySurface } from '@/components/ui/security-surface'
++import { SettingsGroup } from '@/components/settings/section-layout/SettingsGroup'
++import { useIntlLocale, useTranslate, type Translate } from '@/i18n/use-translate'
++import { cn } from '@/lib/class-names'
++import type {
++  AgentEnvironmentAgent,
++  AgentEnvironmentCheck,
++  AgentEnvironmentStatus
++} from '../../../../shared/agent-environment/agent-environment-types'
++import type { EnvironmentOperation } from './use-agent-environment'
++import { AgentEnvironmentSystemChanges } from './AgentEnvironmentSystemChanges'
++
++function checkName(id: AgentEnvironmentCheck['id'], t: Translate): string {
++  switch (id) {
++    case 'egress':
++      return t('agentEnvironment.check.egress', 'Network exit location')
++    case 'location':
++      return t('agentEnvironment.check.location', 'Location services')
++    case 'timezone':
++      return t('agentEnvironment.check.timezone', 'Time zone matches network location')
++    case 'region':
++      return t('agentEnvironment.check.region', 'Region matches network location')
++    case 'language':
++      return t('agentEnvironment.check.language', 'Language matches network location')
++    case 'connectivity':
++      return t('agentEnvironment.check.connectivity', 'Official API connectivity')
++  }
++}
++
++function operationName(operation: EnvironmentOperation, host: string, t: Translate): string {
++  switch (operation) {
++    case 'loading':
++      return t('agentEnvironment.loading', 'Reading saved results…')
++    case 'checking':
++      return t('agentEnvironment.checking', 'Checking environment…')
++    case 'applying':
++      return t(
++        'agentEnvironment.applying',
++        'Applying settings; confirm system authorization on {{host}} if prompted…',
++        { host }
++      )
++    case 'restoring':
++      return t(
++        'agentEnvironment.restoring',
++        'Restoring settings; confirm system authorization on {{host}} if prompted…',
++        { host }
++      )
++  }
++}
++
++function checkDetail(detail: string, t: Translate): string {
++  switch (detail) {
++    case 'anonymousOnly':
++      return t(
++        'agentEnvironment.detail.anonymousOnly',
++        'This anonymous request checks connectivity, not sign-in status or model access.'
++      )
++    case 'routeUnconfirmed':
++      return t(
++        'agentEnvironment.detail.routeUnconfirmed',
++        'The check could not confirm that it uses the same network route as this agent. Review the route before changing system settings.'
++      )
++    case 'routeUnavailable':
++      return t(
++        'agentEnvironment.detail.routeUnavailable',
++        'This agent’s network route is unavailable, so its network location could not be checked.'
++      )
++    default:
++      return detail
++  }
++}
++
++function CheckStatusIcon({
++  status
++}: {
++  status: AgentEnvironmentCheck['status']
++}): React.JSX.Element {
++  const Icon = status === 'ok' ? CircleCheck : status === 'warning' ? TriangleAlert : CircleHelp
++  return (
++    <Icon
++      aria-hidden
++      className={cn(
++        'size-4 shrink-0',
++        status === 'ok'
++          ? 'text-status-success'
++          : status === 'warning'
++            ? 'text-status-warning-text'
++            : 'text-muted-foreground'
++      )}
++    />
++  )
++}
++
++function CheckRow({ check }: { check: AgentEnvironmentCheck }): React.JSX.Element {
++  const t = useTranslate()
++  let actual = check.actual ?? t('agentEnvironment.unavailableValue', 'Unavailable')
++  if (check.id === 'location') {
++    if (check.actual === 'enabled') {
++      actual = t('agentEnvironment.locationEnabled', 'Enabled')
++    }
++    if (check.actual === 'disabled') {
++      actual = t('agentEnvironment.locationDisabled', 'Disabled')
++    }
++    if (check.actual === 'unavailable') {
++      actual = t('agentEnvironment.unavailableValue', 'Unavailable')
++    }
++  }
++  return (
++    <div data-settings-row className="flex items-start gap-3 py-4">
++      <div className="pt-0.5">
++        <CheckStatusIcon status={check.status} />
++      </div>
++      <div className="min-w-0 flex-1 space-y-1.5">
++        <div className="flex flex-wrap items-center justify-between gap-2">
++          <p className="text-sm font-medium">{checkName(check.id, t)}</p>
++          <Badge
++            variant={
++              check.status === 'ok'
++                ? 'success'
++                : check.status === 'warning'
++                  ? 'warning'
++                  : 'secondary'
++            }
++          >
++            {check.status === 'ok'
++              ? check.id === 'connectivity'
++                ? t('agentEnvironment.responded', 'Responded')
++                : t('agentEnvironment.ok', 'Normal')
++              : check.status === 'warning'
++                ? t('agentEnvironment.review', 'Review')
++                : t('agentEnvironment.unavailableValue', 'Unavailable')}
++          </Badge>
++        </div>
++        <p className="font-mono text-xs text-muted-foreground wrap-anywhere">{actual}</p>
++        {check.expected ? (
++          <p className="text-xs text-muted-foreground wrap-anywhere">
++            {t('agentEnvironment.expected', 'Expected: {{value}}', { value: check.expected })}
++          </p>
++        ) : null}
++        {check.detail ? (
++          <p className="text-xs text-muted-foreground wrap-anywhere">
++            {checkDetail(check.detail, t)}
++          </p>
++        ) : null}
++      </div>
++    </div>
++  )
++}
++
++export type AgentEnvironmentPanelProps = {
++  agent: AgentEnvironmentAgent
++  hostName: string
++  status: AgentEnvironmentStatus
++  pending: EnvironmentOperation | null
++  error: string | null
++  onCheck: () => void
++  onReload: () => void
++  onApply: () => void
++  onRestore: () => void
++}
++
++export function AgentEnvironmentPanel({
++  agent,
++  hostName,
++  status,
++  pending,
++  error,
++  onCheck,
++  onReload,
++  onApply,
++  onRestore
++}: AgentEnvironmentPanelProps): React.JSX.Element {
++  const t = useTranslate()
++  const locale = useIntlLocale()
++  const report = status.report
++  const allOk = Boolean(
++    report?.checks.length && report.checks.every((check) => check.status === 'ok')
++  )
++  const hasWarning = report?.checks.some((check) => check.status === 'warning')
++  const summary = allOk
++    ? t('agentEnvironment.summaryOk', 'All detected items are normal')
++    : hasWarning
++      ? t('agentEnvironment.summaryReview', 'Some settings need review')
++      : t('agentEnvironment.summaryUnavailable', 'Environment status is incomplete')
++  const route =
++    report?.route.kind === 'proxy'
++      ? t('agentEnvironment.routeProxy', 'Proxy: {{endpoint}}', {
++          endpoint: report.route.endpoint ?? t('agentEnvironment.unavailableValue', 'Unavailable')
++        })
++      : report?.route.kind === 'direct'
++        ? t('agentEnvironment.routeDirect', 'Network route: direct connection')
++        : t('agentEnvironment.routeUnresolved', 'Network route could not be determined')
++  const busy = pending !== null
++  return (
++    <SecuritySurface>
++      <div className="@container space-y-5 text-foreground">
++        <SettingsGroup>
++          <div className="flex flex-wrap items-center gap-3 py-4">
++            <CheckStatusIcon status={allOk ? 'ok' : hasWarning ? 'warning' : 'unavailable'} />
++            <div className="min-w-0 flex-1 basis-40 space-y-1">
++              <p className="text-sm font-semibold">{summary}</p>
++              <p className="text-xs text-muted-foreground">
++                {report
++                  ? t('agentEnvironment.checkedAt', 'Last checked: {{time}}', {
++                      time: new Intl.DateTimeFormat(locale, {
++                        dateStyle: 'medium',
++                        timeStyle: 'short'
++                      }).format(report.checkedAt)
++                    })
++                  : t('agentEnvironment.noReport', 'No saved result on this host.')}
++              </p>
++            </div>
++            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onCheck}>
++              <RefreshCw />
++              {t('agentEnvironment.recheck', 'Check again')}
++            </Button>
++          </div>
++        </SettingsGroup>
++        {pending ? (
++          <p role="status" className="text-xs text-muted-foreground">
++            {operationName(pending, hostName, t)}
++          </p>
++        ) : null}
++        {error || status.reportError ? (
++          <div
++            role="alert"
++            className="space-y-3 rounded-lg border border-status-warning-border bg-status-warning-background p-4"
++          >
++            {error ? (
++              <p className="text-sm text-status-warning-text wrap-anywhere">{error}</p>
++            ) : null}
++            {status.reportError ? (
++              <p className="text-sm text-status-warning-text wrap-anywhere">{status.reportError}</p>
++            ) : null}
++            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onReload}>
++              {t('agentEnvironment.reload', 'Reload saved state')}
++            </Button>
++          </div>
++        ) : null}
++        {report ? (
++          <>
++            <p className="text-xs text-muted-foreground wrap-anywhere">{route}</p>
++            <SettingsGroup>
++              {report.checks.map((check) => (
++                <CheckRow key={check.id} check={check} />
++              ))}
++            </SettingsGroup>
++          </>
++        ) : null}
++        <AgentEnvironmentSystemChanges
++          agent={agent}
++          hostName={hostName}
++          status={status}
++          disabled={busy}
++          onApply={onApply}
++          onRestore={onRestore}
++        />
++        <details className="rounded-lg border border-border p-4">
++          <summary className="cursor-pointer text-sm font-medium">
++            {t('agentEnvironment.manual', 'Manual system settings')}
++          </summary>
++          <div className="mt-3 space-y-2 text-xs text-muted-foreground">
++            <p>
++              {t('agentEnvironment.manualHost', 'Make these changes on {{host}}.', {
++                host: hostName
++              })}
++            </p>
++            {report?.platform === 'darwin' ? (
++              <>
++                <p>
++                  {t(
++                    'agentEnvironment.locationPath',
++                    'Location: System Settings > Privacy & Security > Location Services. Location services are never changed automatically.'
++                  )}
++                </p>
++                <p>
++                  {t(
++                    'agentEnvironment.preferencesPath',
++                    'Time zone: System Settings > General > Date & Time. Region and languages: System Settings > General > Language & Region.'
++                  )}
++                </p>
++              </>
++            ) : (
++              <p>
++                {t(
++                  'agentEnvironment.manualOtherPlatform',
++                  'Use this host’s system settings to review location access, time zone, region, and preferred languages. Location services are never changed automatically.'
++                )}
++              </p>
++            )}
++          </div>
++        </details>
++        <p className="text-xs text-muted-foreground">
++          {t(
++            'agentEnvironment.privacy',
++            'Checks anonymously contact ipapi.co for the network exit location and the agent’s official API. No account, key, or chat content is sent. An API response confirms connectivity only, not sign-in status or model availability.'
++          )}
++        </p>
++      </div>
++    </SecuritySurface>
++  )
++}
+--- /dev/null
++++ b/src/renderer/src/components/agent-environment/AgentEnvironmentSheet.tsx
+@@ -0,0 +1,66 @@
++import {
++  Sheet,
++  SheetContent,
++  SheetDescription,
++  SheetHeader,
++  SheetTitle
++} from '@/components/ui/sheet'
++import { useTranslate } from '@/i18n/use-translate'
++import { useStructuredAgentSessionHostPlace } from '@/components/native-chat/pane/ownership/use-structured-agent-session-host-label'
++import type { AgentEnvironmentAgent } from '../../../../shared/agent-environment/agent-environment-types'
++import type { RuntimeClientTarget } from '../../../../shared/remote-runtime/host-catalog/runtime-client-target'
++import { AgentEnvironmentPanel } from './AgentEnvironmentPanel'
++import { useAgentEnvironment } from './use-agent-environment'
++import { environmentAgentLabel } from './agent-environment-target'
++
++export function AgentEnvironmentSheet({
++  agent,
++  target,
++  onClose
++}: {
++  agent: AgentEnvironmentAgent
++  target: RuntimeClientTarget
++  onClose: () => void
++}): React.JSX.Element {
++  const t = useTranslate()
++  const hostName = useStructuredAgentSessionHostPlace(target)
++  const environment = useAgentEnvironment(target, agent)
++  return (
++    <Sheet
++      open
++      onOpenChange={(open) => {
++        if (!open) {
++          onClose()
++        }
++      }}
++    >
++      <SheetContent className="w-full sm:max-w-2xl">
++        <SheetHeader>
++          <div className="pr-8">
++            <SheetTitle>
++              {t('agentEnvironment.title', '{{agent}} environment check', {
++                agent: environmentAgentLabel(agent)
++              })}
++            </SheetTitle>
++          </div>
++          <SheetDescription>
++            {t('agentEnvironment.host', 'Host: {{host}}', { host: hostName })}
++          </SheetDescription>
++        </SheetHeader>
++        <div className="scrollbar-sleek min-h-0 flex-1 overflow-y-auto p-4 pt-0">
++          <AgentEnvironmentPanel
++            agent={agent}
++            hostName={hostName}
++            status={environment.status}
++            pending={environment.pending}
++            error={environment.error}
++            onCheck={environment.check}
++            onReload={environment.reload}
++            onApply={environment.apply}
++            onRestore={environment.restore}
++          />
++        </div>
++      </SheetContent>
++    </Sheet>
++  )
++}
+--- /dev/null
++++ b/src/renderer/src/components/agent-environment/AgentEnvironmentSystemChanges.tsx
+@@ -0,0 +1,183 @@
++import { RotateCcw } from 'lucide-react'
++import { Button } from '@/components/ui/button'
++import { SettingsGroup } from '@/components/settings/section-layout/SettingsGroup'
++import { useTranslate, type Translate } from '@/i18n/use-translate'
++import { environmentAgentLabel } from './agent-environment-target'
++import type {
++  AgentEnvironmentAgent,
++  AgentEnvironmentStatus,
++  SystemEnvironmentChange,
++  SystemPreferenceKey,
++  SystemPreferenceValue
++} from '../../../../shared/agent-environment/agent-environment-types'
++
++function preferenceName(key: SystemPreferenceKey, t: Translate): string {
++  switch (key) {
++    case 'timezone':
++      return t('agentEnvironment.preference.timezone', 'Time zone')
++    case 'locale':
++      return t('agentEnvironment.preference.locale', 'Region')
++    case 'languages':
++      return t('agentEnvironment.preference.languages', 'Preferred languages')
++  }
++}
++
++function preferenceValue(value: SystemPreferenceValue, t: Translate): string {
++  if (value === null) {
++    return t('agentEnvironment.unset', 'Not set')
++  }
++  return Array.isArray(value) ? value.join(', ') : value
++}
++
++function ChangePreview({
++  changes,
++  restoring = false
++}: {
++  changes: SystemEnvironmentChange[]
++  restoring?: boolean
++}): React.JSX.Element {
++  const t = useTranslate()
++  return (
++    <div className="divide-y divide-border">
++      {changes.map((change) => (
++        <div key={change.key} className="space-y-2 py-3">
++          <p className="text-sm font-medium">{preferenceName(change.key, t)}</p>
++          <dl className="grid gap-2 text-xs @sm:grid-cols-2 @sm:gap-4">
++            <div className="min-w-0 space-y-1">
++              <dt className="text-muted-foreground">
++                {restoring
++                  ? t('agentEnvironment.configuredValue', 'Configured value')
++                  : t('agentEnvironment.before', 'Current value')}
++              </dt>
++              <dd className="font-mono wrap-anywhere">
++                {preferenceValue(restoring ? change.after : change.before, t)}
++              </dd>
++            </div>
++            <div className="min-w-0 space-y-1">
++              <dt className="text-muted-foreground">
++                {restoring
++                  ? t('agentEnvironment.originalValue', 'Original value')
++                  : t('agentEnvironment.after', 'Will change to')}
++              </dt>
++              <dd className="font-mono wrap-anywhere">
++                {preferenceValue(restoring ? change.before : change.after, t)}
++              </dd>
++            </div>
++          </dl>
++        </div>
++      ))}
++    </div>
++  )
++}
++
++export function AgentEnvironmentSystemChanges({
++  agent,
++  status,
++  hostName,
++  disabled,
++  onApply,
++  onRestore
++}: {
++  agent: AgentEnvironmentAgent
++  status: AgentEnvironmentStatus
++  hostName: string
++  disabled: boolean
++  onApply: () => void
++  onRestore: () => void
++}): React.JSX.Element | null {
++  const t = useTranslate()
++  const { report, restore } = status
++  const impact = t(
++    'agentEnvironment.systemImpact',
++    'These are system settings on {{host}} and affect all apps. Confirm any administrator prompt on that host.',
++    { host: hostName }
++  )
++  if (restore) {
++    const owner = environmentAgentLabel(restore.agent)
++    return (
++      <SettingsGroup title={t('agentEnvironment.restoreTitle', 'Saved system settings')}>
++        <div className="space-y-3 py-4">
++          <p className="text-sm">
++            {restore.agent !== agent
++              ? t(
++                  'agentEnvironment.restoreOtherAgent',
++                  'Restore the settings saved for {{agent}} before configuring another agent.',
++                  { agent: owner }
++                )
++              : t(
++                  'agentEnvironment.restoreAvailable',
++                  'The original system settings are saved on this host and can be restored after switching agents or restarting Tavro.'
++                )}
++          </p>
++          {restore.phase !== 'applied' ? (
++            <p className="text-xs text-status-warning-text">
++              {t(
++                'agentEnvironment.incompleteChange',
++                'The saved system changes are not confirmed complete. You can restore the original settings.'
++              )}
++            </p>
++          ) : null}
++          {restore.conflicts.length > 0 ? (
++            <p role="alert" className="text-xs text-status-warning-text">
++              {t(
++                'agentEnvironment.conflicts',
++                'Changed manually since configuration: {{fields}}. These values are preserved. Restore again to recover the other fields; set each conflicting field back to its original value, then retry to clear the recovery record.',
++                {
++                  fields: restore.conflicts.map((key) => preferenceName(key, t)).join(', ')
++                }
++              )}
++            </p>
++          ) : null}
++          <ChangePreview changes={restore.changes} restoring />
++          <p className="text-xs text-muted-foreground">{impact}</p>
++          <Button
++            type="button"
++            variant="outline"
++            size="responsive-sm"
++            className="max-w-full"
++            disabled={disabled}
++            onClick={onRestore}
++          >
++            <RotateCcw className="@max-xs:hidden" />
++            <span className="truncate">
++              {t('agentEnvironment.restore', 'Restore {{agent}} system settings', { agent: owner })}
++            </span>
++          </Button>
++        </div>
++      </SettingsGroup>
++    )
++  }
++  if (!report) {
++    return null
++  }
++  if (!report.configurable) {
++    return (
++      <p className="text-xs text-muted-foreground">
++        {t(
++          'agentEnvironment.manualPlatform',
++          'This host supports detection. Adjust its system settings manually.'
++        )}
++      </p>
++    )
++  }
++  if (report.changes.length === 0) {
++    return null
++  }
++  return (
++    <SettingsGroup title={t('agentEnvironment.configureTitle', 'Review system changes')}>
++      <div className="py-4">
++        <p className="text-sm">
++          {t(
++            'agentEnvironment.configureDescription',
++            'Use the detected network location for these system settings. Your current values will be saved for restoration.'
++          )}
++        </p>
++        <ChangePreview changes={report.changes} />
++        <p className="mb-3 text-xs text-muted-foreground">{impact}</p>
++        <Button type="button" size="sm" disabled={disabled} onClick={onApply}>
++          {t('agentEnvironment.apply', 'Apply listed changes')}
++        </Button>
++      </div>
++    </SettingsGroup>
++  )
++}
+--- /dev/null
++++ b/src/renderer/src/components/agent-environment/agent-environment-target.ts
+@@ -0,0 +1,24 @@
++import type { AgentDetectionTarget } from '@/lib/agent-session/launch/inventory/useDetectedAgents'
++import { getAgentLabel } from '@/lib/agent-catalog/agent-catalog'
++import {
++  AGENT_ENVIRONMENT_AGENTS,
++  type AgentEnvironmentAgent
++} from '../../../../shared/agent-environment/agent-environment-types'
++import type { RuntimeClientTarget } from '../../../../shared/remote-runtime/host-catalog/runtime-client-target'
++
++export function isEnvironmentAgent(agent: string | undefined): agent is AgentEnvironmentAgent {
++  return AGENT_ENVIRONMENT_AGENTS.some((supported) => supported === agent)
++}
++
++export function environmentAgentLabel(agent: AgentEnvironmentAgent): string {
++  return agent === 'gemini' ? 'Gemini' : getAgentLabel(agent)
++}
++
++export function environmentTargetForDetection(
++  target: AgentDetectionTarget
++): RuntimeClientTarget | null {
++  if (target.kind === 'runtime') {
++    return { kind: 'environment', environmentId: target.environmentId }
++  }
++  return target.kind === 'local' && !target.contextKey ? { kind: 'local' } : null
++}
+--- /dev/null
++++ b/src/renderer/src/components/agent-environment/use-agent-environment.ts
+@@ -0,0 +1,233 @@
++import { useEffect, useRef, useState } from 'react'
++import type { Translate } from '@/i18n/use-translate'
++import { translate as t } from '@/i18n/i18n'
++import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
++import { ensureLocalRuntimeCapabilities } from '@/runtime/hosts/capabilities/local-runtime-capabilities'
++import {
++  AGENT_ENVIRONMENT_CAPABILITY,
++  type AgentEnvironmentAgent,
++  type AgentEnvironmentStatus
++} from '../../../../shared/agent-environment/agent-environment-types'
++import { errorMessage } from '../../../../shared/errors/error-message'
++import type { RuntimeClientTarget } from '../../../../shared/remote-runtime/host-catalog/runtime-client-target'
++
++const READ_TIMEOUT_MS = 30_000
++const CHECK_TIMEOUT_MS = 60_000
++const SYSTEM_AUTHORIZATION_TIMEOUT_MS = 180_000
++
++export type EnvironmentOperation = 'loading' | 'checking' | 'applying' | 'restoring'
++type EnvironmentState = {
++  status: AgentEnvironmentStatus
++  pending: EnvironmentOperation | null
++  error: string | null
++}
++type EnvironmentAction =
++  | { type: 'loading'; initial?: boolean }
++  | { type: 'checking' }
++  | { type: 'applying'; reportId: string }
++  | { type: 'restoring'; id: string }
++type ActionResult = { status?: AgentEnvironmentStatus; error: string | null }
++
++async function environmentCall(
++  target: RuntimeClientTarget,
++  method: string,
++  params: unknown,
++  timeoutMs: number,
++  t: Translate,
++  signal?: AbortSignal
++): Promise<AgentEnvironmentStatus> {
++  const unsupported = (): Error =>
++    new Error(
++      t('agentEnvironment.unsupported', 'Update Tavro on this host to use environment checks.')
++    )
++  if (target.kind === 'local') {
++    const capabilities = await ensureLocalRuntimeCapabilities()
++    if (capabilities === null) {
++      throw new Error(
++        t('agentEnvironment.hostUnavailable', 'Could not read this host’s capabilities. Try again.')
++      )
++    }
++    if (!capabilities.includes(AGENT_ENVIRONMENT_CAPABILITY)) {
++      throw unsupported()
++    }
++  }
++  const status = await callRuntimeRpc<AgentEnvironmentStatus>(target, method, params, {
++    timeoutMs,
++    signal,
++    wake: true,
++    paramsForStatus: (hostStatus) => {
++      if (
++        target.kind === 'environment' &&
++        !hostStatus?.capabilities?.includes(AGENT_ENVIRONMENT_CAPABILITY)
++      ) {
++        throw unsupported()
++      }
++      return params
++    }
++  })
++  signal?.throwIfAborted()
++  return status
++}
++
++async function performEnvironmentAction({
++  target,
++  agent,
++  action,
++  t,
++  signal,
++  onStatus,
++  onFailure,
++  onChecking
++}: {
++  target: RuntimeClientTarget
++  agent: AgentEnvironmentAgent
++  action: EnvironmentAction
++  t: Translate
++  signal?: AbortSignal
++  onStatus?: (status: AgentEnvironmentStatus) => void
++  onFailure?: (error: string) => void
++  onChecking?: () => void
++}): Promise<ActionResult> {
++  const readStatus = (): Promise<AgentEnvironmentStatus> =>
++    environmentCall(target, 'agentEnvironment.status', { agent }, READ_TIMEOUT_MS, t, signal)
++  try {
++    if (action.type === 'loading') {
++      const cached = await readStatus()
++      onStatus?.(cached)
++      if (!action.initial || cached.report || cached.reportError) {
++        return { status: cached, error: null }
++      }
++      onChecking?.()
++      const status = await environmentCall(
++        target,
++        'agentEnvironment.check',
++        { agent },
++        CHECK_TIMEOUT_MS,
++        t,
++        signal
++      )
++      return { status, error: null }
++    }
++    const method = {
++      checking: 'agentEnvironment.check',
++      applying: 'agentEnvironment.apply',
++      restoring: 'agentEnvironment.restore'
++    }[action.type]
++    const params =
++      action.type === 'applying'
++        ? { agent, reportId: action.reportId }
++        : action.type === 'restoring'
++          ? { agent, id: action.id }
++          : { agent }
++    return {
++      status: await environmentCall(
++        target,
++        method,
++        params,
++        action.type === 'checking' ? CHECK_TIMEOUT_MS : SYSTEM_AUTHORIZATION_TIMEOUT_MS,
++        t,
++        signal
++      ),
++      error: null
++    }
++  } catch (error) {
++    if (action.type !== 'applying' && action.type !== 'restoring') {
++      return { error: errorMessage(error) }
++    }
++    onFailure?.(errorMessage(error))
++    try {
++      return { status: await readStatus(), error: errorMessage(error) }
++    } catch (readError) {
++      return {
++        error: `${errorMessage(error)} ${t('agentEnvironment.statusRefreshFailed', 'Could not reload the saved recovery state: {{error}}', { error: errorMessage(readError) })}`
++      }
++    }
++  }
++}
++
++export function useAgentEnvironment(target: RuntimeClientTarget, agent: AgentEnvironmentAgent) {
++  const mounted = useRef(false)
++  const busy = useRef(true)
++  const [state, setState] = useState<EnvironmentState>({
++    status: { report: null, restore: null },
++    pending: 'loading',
++    error: null
++  })
++
++  useEffect(() => {
++    const controller = new AbortController()
++    mounted.current = true
++    busy.current = true
++    void performEnvironmentAction({
++      target,
++      agent,
++      action: { type: 'loading', initial: true },
++      t,
++      signal: controller.signal,
++      onStatus: (status) => setState((previous) => ({ ...previous, status })),
++      onChecking: () => setState((previous) => ({ ...previous, pending: 'checking' }))
++    }).then((result) => {
++      if (controller.signal.aborted) {
++        return
++      }
++      busy.current = false
++      setState((previous) => ({
++        status: result.status ?? previous.status,
++        pending: null,
++        error: result.error
++      }))
++    })
++    return () => {
++      mounted.current = false
++      controller.abort()
++    }
++  }, [agent, target])
++
++  const run = (action: EnvironmentAction): void => {
++    if (busy.current) {
++      return
++    }
++    busy.current = true
++    setState((previous) => ({ ...previous, pending: action.type, error: null }))
++    void performEnvironmentAction({
++      target,
++      agent,
++      action,
++      t,
++      onFailure: (error) => {
++        if (mounted.current) {
++          setState((previous) => ({ ...previous, error }))
++        }
++      }
++    }).then((result) => {
++      busy.current = false
++      if (mounted.current) {
++        setState((previous) => ({
++          status: result.status ?? previous.status,
++          pending: null,
++          error: result.error
++        }))
++      }
++    })
++  }
++
++  return {
++    ...state,
++    reload: () => run({ type: 'loading' }),
++    check: () => run({ type: 'checking' }),
++    apply: () => {
++      if (
++        state.status.report?.configurable &&
++        state.status.report.changes.length > 0 &&
++        !state.status.restore
++      ) {
++        run({ type: 'applying', reportId: state.status.report.id })
++      }
++    },
++    restore: () => {
++      if (state.status.restore) {
++        run({ type: 'restoring', id: state.status.restore.id })
++      }
++    }
++  }
++}
+--- a/src/renderer/src/components/native-chat/pane/actions/NativeChatPaneHeader.tsx
++++ b/src/renderer/src/components/native-chat/pane/actions/NativeChatPaneHeader.tsx
+@@ -16,6 +16,7 @@
+ import { isHostedBotChatTab } from '../../../../../../shared/bots/bot-home-tab'
+ import { useBotHomeRuleApplies } from '@/lib/bot-host-status'
+ import { NativeChatSettingsButton } from '../../appearance/NativeChatSettingsButton'
++import { NativeChatEnvironmentButton } from '@/components/agent-environment/AgentEnvironmentButton'
+ import type { NativeChatStructuredViewProps } from '../../native-chat-view-types'
+ import type { NativeChatHandOff } from './use-native-chat-hand-off'
+ 
+@@ -146,6 +147,12 @@
+             </span>
+           </TooltipContent>
+         </Tooltip>
++        <NativeChatEnvironmentButton
++          tabId={tabId}
++          worktreeId={worktreeId}
++          sessionId={nativeChat.sessionId}
++          agent={nativeChat.agent}
++        />
+         <NativeChatSettingsButton />
+       </div>
+     </div>
+--- a/src/renderer/src/components/settings/agents/launch/AgentCatalogRow.tsx
++++ b/src/renderer/src/components/settings/agents/launch/AgentCatalogRow.tsx
+@@ -80,6 +80,7 @@
+   chatRuntime?: React.ReactNode
+   /** Update for the user's own CLI, shown while a newer release is out. */
+   cliUpdate?: React.ReactNode
++  environmentCheck?: React.ReactNode
+   launchChoiceEditor?: (permissionControlRef: React.Ref<HTMLDivElement>) => React.ReactNode
+ }
+ 
+@@ -118,6 +119,7 @@
+   reserveOpensAsSlot = false,
+   chatRuntime,
+   cliUpdate,
++  environmentCheck,
+   expanded: cmdOpen,
+   onExpandedChange: setCmdOpen
+ }: AgentCatalogRowViewProps): React.JSX.Element {
+@@ -233,6 +235,7 @@
+               </div>
+             )
+           )}
++          {environmentCheck}
+           {cliUpdate}
+           <Switch
+             checked={isEnabled}
+--- a/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsCatalog.tsx
++++ b/src/renderer/src/components/settings/agents/launch/AgentLaunchSettingsCatalog.tsx
+@@ -1,6 +1,7 @@
+ import { useAppStateValue } from '@/store/retained-views/app-state-view'
+ import { useAppStateValueWithHostStatuses } from '@/store/slices/runtime-status/views/use-runtime-status-view'
+ import { AgentCliUpdateButton } from '@/components/agent-cli-update/AgentCliUpdateButton'
++import { AgentSettingsEnvironmentButton } from '@/components/agent-environment/AgentEnvironmentButton'
+ 
+ import { AgentLaunchChoiceEditor } from '@/components/agent/launch-settings/AgentLaunchChoiceEditor'
+ import {
+@@ -231,6 +232,9 @@
+     agent: (typeof catalog)[number],
+     isDetected: boolean
+   ): AgentCatalogRowProps => ({
++    environmentCheck: (
++      <AgentSettingsEnvironmentButton detectionTarget={detectionTarget} agent={agent.id} />
++    ),
+     cliUpdate: isDetected ? (
+       <AgentCliUpdateButton detectionTarget={detectionTarget} agent={agent.id} />
+     ) : undefined,
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -1,4 +1,73 @@
+ {
++  "agentEnvironment": {
++    "open": "Environment check",
++    "title": "{{agent}} environment check",
++    "host": "Host: {{host}}",
++    "unsupported": "Update Tavro on this host to use environment checks.",
++    "hostUnavailable": "Could not read this host’s capabilities. Try again.",
++    "statusRefreshFailed": "Could not reload the saved recovery state: {{error}}",
++    "check": {
++      "egress": "Network exit location",
++      "location": "Location services",
++      "timezone": "Time zone matches network location",
++      "region": "Region matches network location",
++      "language": "Language matches network location",
++      "connectivity": "Official API connectivity"
++    },
++    "preference": {
++      "timezone": "Time zone",
++      "locale": "Region",
++      "languages": "Preferred languages"
++    },
++    "loading": "Reading saved results…",
++    "checking": "Checking environment…",
++    "applying": "Applying settings; confirm system authorization on {{host}} if prompted…",
++    "restoring": "Restoring settings; confirm system authorization on {{host}} if prompted…",
++    "summaryOk": "All detected items are normal",
++    "summaryReview": "Some settings need review",
++    "summaryUnavailable": "Environment status is incomplete",
++    "checkedAt": "Last checked: {{time}}",
++    "noReport": "No saved result on this host.",
++    "recheck": "Check again",
++    "reload": "Reload saved state",
++    "routeProxy": "Proxy: {{endpoint}}",
++    "routeDirect": "Network route: direct connection",
++    "routeUnresolved": "Network route could not be determined",
++    "unavailableValue": "Unavailable",
++    "locationEnabled": "Enabled",
++    "locationDisabled": "Disabled",
++    "responded": "Responded",
++    "ok": "Normal",
++    "review": "Review",
++    "expected": "Expected: {{value}}",
++    "unset": "Not set",
++    "configuredValue": "Configured value",
++    "originalValue": "Original value",
++    "before": "Current value",
++    "after": "Will change to",
++    "systemImpact": "These are system settings on {{host}} and affect all apps. Confirm any administrator prompt on that host.",
++    "restoreTitle": "Saved system settings",
++    "restoreOtherAgent": "Restore the settings saved for {{agent}} before configuring another agent.",
++    "restoreAvailable": "The original system settings are saved on this host and can be restored after switching agents or restarting Tavro.",
++    "incompleteChange": "The saved system changes are not confirmed complete. You can restore the original settings.",
++    "conflicts": "Changed manually since configuration: {{fields}}. These values are preserved. Restore again to recover the other fields; set each conflicting field back to its original value, then retry to clear the recovery record.",
++    "restore": "Restore {{agent}} system settings",
++    "manualPlatform": "This host supports detection. Adjust its system settings manually.",
++    "configureTitle": "Review system changes",
++    "configureDescription": "Use the detected network location for these system settings. Your current values will be saved for restoration.",
++    "apply": "Apply listed changes",
++    "manual": "Manual system settings",
++    "manualHost": "Make these changes on {{host}}.",
++    "locationPath": "Location: System Settings > Privacy & Security > Location Services. Location services are never changed automatically.",
++    "preferencesPath": "Time zone: System Settings > General > Date & Time. Region and languages: System Settings > General > Language & Region.",
++    "manualOtherPlatform": "Use this host’s system settings to review location access, time zone, region, and preferred languages. Location services are never changed automatically.",
++    "privacy": "Checks anonymously contact ipapi.co for the network exit location and the agent’s official API. No account, key, or chat content is sent. An API response confirms connectivity only, not sign-in status or model availability.",
++    "detail": {
++      "anonymousOnly": "This anonymous request checks connectivity, not sign-in status or model access.",
++      "routeUnconfirmed": "The check could not confirm that it uses the same network route as this agent. Review the route before changing system settings.",
++      "routeUnavailable": "This agent’s network route is unavailable, so its network location could not be checked."
++    }
++  },
+   "projectContext": {
+     "evidence": {
+       "user": "Explicitly stated by the user; not a claim of implementation.",
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -1,4 +1,73 @@
+ {
++  "agentEnvironment": {
++    "open": "环境检测",
++    "title": "{{agent}} 环境检测",
++    "host": "检测宿主：{{host}}",
++    "unsupported": "请更新此宿主上的 Tavro，以使用环境检测。",
++    "hostUnavailable": "无法读取宿主能力，请重试。",
++    "statusRefreshFailed": "无法重新读取已保存的还原状态：{{error}}",
++    "check": {
++      "egress": "网络出口所在地",
++      "location": "系统定位服务",
++      "timezone": "时区与网络所在地一致性",
++      "region": "地区与网络所在地一致性",
++      "language": "语言与网络所在地一致性",
++      "connectivity": "官方接口连通性"
++    },
++    "preference": {
++      "timezone": "时区",
++      "locale": "地区",
++      "languages": "首选语言"
++    },
++    "loading": "正在读取已保存的检测结果…",
++    "checking": "正在检测环境…",
++    "applying": "正在配置系统设置；如出现管理员授权，请在 {{host}} 上确认…",
++    "restoring": "正在还原系统设置；如出现管理员授权，请在 {{host}} 上确认…",
++    "summaryOk": "各项检测结果均正常",
++    "summaryReview": "部分设置需要检查",
++    "summaryUnavailable": "环境检测结果尚不完整",
++    "checkedAt": "最近检测：{{time}}",
++    "noReport": "此宿主尚无已保存的检测结果。",
++    "recheck": "重新检测",
++    "reload": "重新读取已保存状态",
++    "routeProxy": "代理：{{endpoint}}",
++    "routeDirect": "网络路径：直接连接",
++    "routeUnresolved": "暂时无法确定网络路径",
++    "unavailableValue": "无法获取",
++    "locationEnabled": "已开启",
++    "locationDisabled": "已关闭",
++    "responded": "有响应",
++    "ok": "正常",
++    "review": "需检查",
++    "expected": "预期：{{value}}",
++    "unset": "未设置",
++    "configuredValue": "配置后的值",
++    "originalValue": "原来的值",
++    "before": "当前值",
++    "after": "将设置为",
++    "systemImpact": "这些是 {{host}} 上的系统设置，会影响所有应用。如出现管理员授权，请在该宿主上确认。",
++    "restoreTitle": "已保存的系统设置",
++    "restoreOtherAgent": "请先还原为 {{agent}} 保存的系统设置，再为其他 Agent 配置。",
++    "restoreAvailable": "原来的系统设置已保存在此宿主，切换 Agent 或重启 Tavro 后仍可还原。",
++    "incompleteChange": "已保存的系统变更尚未确认完成，可以还原原来的设置。",
++    "conflicts": "配置后被手工修改的字段：{{fields}}。这些值会保留。再次还原可恢复其他字段；将冲突字段手动改回原值后，再重试以清除还原记录。",
++    "restore": "还原 {{agent}} 系统设置",
++    "manualPlatform": "此宿主支持环境检测，系统设置需手动调整。",
++    "configureTitle": "确认系统设置变更",
++    "configureDescription": "根据检测到的网络所在地调整以下系统设置。当前值会先保存，供之后还原。",
++    "apply": "应用以上变更",
++    "manual": "手动设置说明",
++    "manualHost": "请在 {{host}} 上操作。",
++    "locationPath": "定位：系统设置 > 隐私与安全性 > 定位服务。定位服务始终由你手动调整。",
++    "preferencesPath": "时区：系统设置 > 通用 > 日期与时间。地区和语言：系统设置 > 通用 > 语言与地区。",
++    "manualOtherPlatform": "在此宿主的系统设置中检查定位权限、时区、地区和首选语言。定位服务始终由你手动调整。",
++    "privacy": "检测会匿名访问 ipapi.co 查询网络出口所在地，并访问对应 Agent 的官方 API，不发送账号、密钥或聊天内容。接口有响应仅表示网络可达，不代表账号已登录或模型可用。",
++    "detail": {
++      "anonymousOnly": "匿名请求仅检测接口连通性，不检查登录状态或模型权限。",
++      "routeUnconfirmed": "尚未确认检测请求与此 Agent 使用相同的网络路径，请先检查网络路径，再调整系统设置。",
++      "routeUnavailable": "无法获取此 Agent 的网络路径，因此未检测其网络所在地。"
++    }
++  },
+   "projectContext": {
+     "evidence": {
+       "user": "用户明确提出的要求，不代表已经实现。",
+--- /dev/null
++++ b/src/shared/agent-environment/agent-environment-types.ts
+@@ -0,0 +1,61 @@
++export const AGENT_ENVIRONMENT_AGENTS = ['claude', 'codex', 'gemini'] as const
++export type AgentEnvironmentAgent = (typeof AGENT_ENVIRONMENT_AGENTS)[number]
++
++export const AGENT_ENVIRONMENT_CAPABILITY = 'agent.environment.v1' as const
++
++export type SystemPreferenceKey = 'timezone' | 'locale' | 'languages'
++export type SystemPreferenceValue = string | string[] | null
++export type SystemEnvironmentPreferences = {
++  timezone: string | null
++  locale: string | null
++  languages: string[] | null
++}
++
++export type SystemEnvironmentSnapshot = {
++  platform: string
++  configurable: boolean
++  preferences: SystemEnvironmentPreferences
++  effectiveLocale: string | null
++  effectiveLanguages: string[]
++  locationServices: 'enabled' | 'disabled' | 'unavailable'
++}
++
++export type SystemEnvironmentChange = {
++  key: SystemPreferenceKey
++  before: SystemPreferenceValue
++  after: SystemPreferenceValue
++}
++
++export type SystemEnvironmentRestore = {
++  id: string
++  agent: AgentEnvironmentAgent
++  createdAt: number
++  phase: 'prepared' | 'applied' | 'restoring'
++  changes: SystemEnvironmentChange[]
++  conflicts: SystemPreferenceKey[]
++}
++
++export type AgentEnvironmentCheck = {
++  id: 'egress' | 'location' | 'timezone' | 'region' | 'language' | 'connectivity'
++  status: 'ok' | 'warning' | 'unavailable'
++  actual: string | null
++  expected?: string
++  detail?: string
++}
++
++export type AgentEnvironmentReport = {
++  id: string
++  agent: AgentEnvironmentAgent
++  checkedAt: number
++  platform: string
++  configurable: boolean
++  route: { kind: 'direct' | 'proxy' | 'unresolved'; endpoint?: string }
++  checks: AgentEnvironmentCheck[]
++  changes: SystemEnvironmentChange[]
++}
++
++export type AgentEnvironmentStatus = {
++  report: AgentEnvironmentReport | null
++  restore: SystemEnvironmentRestore | null
++  reportError?: string
++}
+--- a/src/shared/execution-host/host-operation-ownership.ts
++++ b/src/shared/execution-host/host-operation-ownership.ts
+@@ -14,6 +14,7 @@
+   accounts: 'host',
+   agent: 'host',
+   agentActivity: 'host',
++  agentEnvironment: 'host',
+   agentHooks: 'host',
+   agentSession: 'host',
+   agentSessionAttachment: 'host',
+--- a/src/shared/plugins/languages/protected-copy-keys.json
++++ b/src/shared/plugins/languages/protected-copy-keys.json
+@@ -12,6 +12,65 @@
+     "accounts.managedData.select",
+     "accounts.managedData.system",
+     "accounts.managedData.upgrade",
++    "agentEnvironment.after",
++    "agentEnvironment.apply",
++    "agentEnvironment.applying",
++    "agentEnvironment.before",
++    "agentEnvironment.check",
++    "agentEnvironment.check.connectivity",
++    "agentEnvironment.check.egress",
++    "agentEnvironment.check.language",
++    "agentEnvironment.check.location",
++    "agentEnvironment.check.region",
++    "agentEnvironment.check.timezone",
++    "agentEnvironment.checkedAt",
++    "agentEnvironment.checking",
++    "agentEnvironment.configureDescription",
++    "agentEnvironment.configureTitle",
++    "agentEnvironment.configuredValue",
++    "agentEnvironment.conflicts",
++    "agentEnvironment.detail.anonymousOnly",
++    "agentEnvironment.detail.routeUnavailable",
++    "agentEnvironment.detail.routeUnconfirmed",
++    "agentEnvironment.expected",
++    "agentEnvironment.hostUnavailable",
++    "agentEnvironment.incompleteChange",
++    "agentEnvironment.loading",
++    "agentEnvironment.locationDisabled",
++    "agentEnvironment.locationEnabled",
++    "agentEnvironment.locationPath",
++    "agentEnvironment.manual",
++    "agentEnvironment.manualHost",
++    "agentEnvironment.manualOtherPlatform",
++    "agentEnvironment.manualPlatform",
++    "agentEnvironment.noReport",
++    "agentEnvironment.ok",
++    "agentEnvironment.originalValue",
++    "agentEnvironment.preference.languages",
++    "agentEnvironment.preference.locale",
++    "agentEnvironment.preference.timezone",
++    "agentEnvironment.preferencesPath",
++    "agentEnvironment.privacy",
++    "agentEnvironment.recheck",
++    "agentEnvironment.reload",
++    "agentEnvironment.responded",
++    "agentEnvironment.restore",
++    "agentEnvironment.restoreAvailable",
++    "agentEnvironment.restoreOtherAgent",
++    "agentEnvironment.restoreTitle",
++    "agentEnvironment.restoring",
++    "agentEnvironment.review",
++    "agentEnvironment.routeDirect",
++    "agentEnvironment.routeProxy",
++    "agentEnvironment.routeUnresolved",
++    "agentEnvironment.statusRefreshFailed",
++    "agentEnvironment.summaryOk",
++    "agentEnvironment.summaryReview",
++    "agentEnvironment.summaryUnavailable",
++    "agentEnvironment.systemImpact",
++    "agentEnvironment.unavailableValue",
++    "agentEnvironment.unset",
++    "agentEnvironment.unsupported",
+     "auto.components.TaskPageJiraSavedFilters.0ab71bb840",
+     "auto.components.TaskPageJiraSavedFilters.19af906d12",
+     "auto.components.TaskPageJiraSavedFilters.42ce360813",
+--- a/src/shared/remote-runtime/protocol/host-runtime-capabilities.ts
++++ b/src/shared/remote-runtime/protocol/host-runtime-capabilities.ts
+@@ -6,6 +6,7 @@
+ import { REMOTE_SERVER_UPDATE_CAPABILITY } from '../host-catalog/remote-server-update'
+ import { SSH_TARGET_MANAGEMENT_RUNTIME_CAPABILITY } from '../ssh/ssh-target-management'
+ import { ENVIRONMENT_DOCTOR_RUNTIME_CAPABILITY } from '../../workspace-setup/environment-doctor/environment-doctor-runtime'
++import { AGENT_ENVIRONMENT_CAPABILITY } from '../../agent-environment/agent-environment-types'
+ 
+ export const REMOTE_RUNTIME_SHARED_CONTROL_CAPABILITY = 'remote-runtime.shared-control.v1' as const
+ // Why conditional: only a desktop runtime holds the SSH registry managed servers are run from.
+@@ -39,6 +40,7 @@
+   SETTINGS_CHANGED_EVENT_RUNTIME_CAPABILITY,
+   SSH_TARGET_MANAGEMENT_RUNTIME_CAPABILITY,
+   ENVIRONMENT_DOCTOR_RUNTIME_CAPABILITY,
++  AGENT_ENVIRONMENT_CAPABILITY,
+   USAGE_ANALYTICS_RUNTIME_CAPABILITY,
+   HOST_NOTIFICATION_SETTINGS_RUNTIME_CAPABILITY
+ ] as const
+--- /dev/null
++++ b/src/shared/rpc-contract/host-management/agent-environment-params.ts
+@@ -0,0 +1,15 @@
++import { z } from 'zod'
++import { AGENT_ENVIRONMENT_AGENTS } from '../../agent-environment/agent-environment-types'
++import { lazyZodSchema } from '../../schema/lazy-zod-schema'
++
++export const AgentEnvironmentParams = lazyZodSchema(() =>
++  z.strictObject({ agent: z.enum(AGENT_ENVIRONMENT_AGENTS) })
++)
++
++export const AgentEnvironmentApplyParams = lazyZodSchema(() =>
++  z.strictObject({ agent: z.enum(AGENT_ENVIRONMENT_AGENTS), reportId: z.uuid() })
++)
++
++export const AgentEnvironmentRestoreParams = lazyZodSchema(() =>
++  z.strictObject({ agent: z.enum(AGENT_ENVIRONMENT_AGENTS), id: z.uuid() })
++)
+--- a/src/shared/rpc-contract/rpc-params-catalog.generated.ts
++++ b/src/shared/rpc-contract/rpc-params-catalog.generated.ts
+@@ -47,8 +47,6 @@
+ } from '../browser/client-hosting/desktop-browser-bridge-protocol'
+ import { MobileWebBundleChunkParamsSchema } from '../mobile-web-bundle/bundle-rpc-contract'
+ import { MobileWebBundleLocaleCatalogParamsSchema } from '../mobile-web-bundle/locale-catalog-contract'
+-import { TavrodMigrationBlobChunkRequestSchema } from '../tavrod-migration/tavrod-migration-blob-transfer'
+-import { TavrodMigrationSnapshotChunkRequestSchema } from '../tavrod-migration/tavrod-migration-scrollback'
+ import {
+   WorkerDockAcknowledge,
+   WorkerDockRead,
+@@ -68,11 +66,6 @@
+   ProjectContextReviewParams,
+   ProjectContextTargetParams
+ } from '../project-context/project-context-contract'
+-import {
+-  TavrodDeclareClientParamsSchema,
+-  TavrodPeerDesktopsParamsSchema
+-} from '../remote-runtime/tavrod-lifecycle/tavrod-peer-desktops-contract'
+-import { TavrodTerminalCensusParamsSchema } from '../remote-runtime/tavrod-lifecycle/tavrod-terminal-census'
+ import { DelegatedMobileDeviceSyncParamsSchema } from '../remote-runtime/pairing/delegated-mobile-device-contract'
+ import { RegisterDeviceKeyParamsSchema } from '../remote-runtime/pairing/device-key-registration-contract'
+ import { DeclareTavroAccountParamsSchema } from '../remote-runtime/pairing/paired-desktop-account-contract'
+@@ -84,6 +77,11 @@
+   PairingProvisionRelayParamsSchema
+ } from '../remote-runtime/relay/mobile-relay-credential-contract'
+ import { MobileRelayHostWorktreesParamsSchema } from '../remote-runtime/relay/mobile-relay-hosts-contract'
++import {
++  TavrodDeclareClientParamsSchema,
++  TavrodPeerDesktopsParamsSchema
++} from '../remote-runtime/tavrod-lifecycle/tavrod-peer-desktops-contract'
++import { TavrodTerminalCensusParamsSchema } from '../remote-runtime/tavrod-lifecycle/tavrod-terminal-census'
+ import {
+   AccountsUnsubscribeParams,
+   AddClaudeFromConfigDirParams,
+@@ -583,6 +581,11 @@
+   AgentCliUpdateCheckParams,
+   AgentCliUpdateRunParams
+ } from './host-management/agent-cli-update-params'
++import {
++  AgentEnvironmentApplyParams,
++  AgentEnvironmentParams,
++  AgentEnvironmentRestoreParams
++} from './host-management/agent-environment-params'
+ import { EnvironmentDoctorParams } from './host-management/environment-doctor-params'
+ import {
+   ManagedRuntimeAgentParams,
+@@ -593,14 +596,14 @@
+   ManagedServerSelector,
+   ManagedServerUpdate
+ } from './host-management/managed-server-params'
++import { RecipeVmWakeParams } from './host-management/recipe-vm-wake-params'
++import { ClientCapabilitiesUpdate } from './host-management/runtime-client-capabilities-params'
++import { StatusGetParams } from './host-management/status-params'
+ import {
+   TavrodMigrationCatalogParams,
+   TavrodMigrationCatalogReferenceParams,
+   TavrodMigrationCommitCatalogParams
+ } from './host-management/tavrod-migration-params'
+-import { RecipeVmWakeParams } from './host-management/recipe-vm-wake-params'
+-import { ClientCapabilitiesUpdate } from './host-management/runtime-client-capabilities-params'
+-import { StatusGetParams } from './host-management/status-params'
+ import { JiraFavouriteFilterParams } from './jira/jira-favourite-filter-params'
+ import {
+   AssignableUsers,
+@@ -695,14 +698,6 @@
+   NotificationUnsubscribeParams,
+   NotificationsSubscribeParams
+ } from './notifications/notifications-params'
+-import {
+-  TavroAccountSelectOrgParams,
+-  TavroAccountSignInCompleteParams,
+-  TavroAccountSignInFlowParams,
+-  TavroAccountSignInStartParams,
+-  TavroAccountSignInWaitParams,
+-  TavroAccountUnsubscribeParams
+-} from './tavro-account-params'
+ import { ApprovalAnswerParams } from './orchestration/orchestration-approval-answer-params'
+ import {
+   FederationDispatchParams,
+@@ -999,6 +994,14 @@
+   SubscribeParams
+ } from './structured-agent-session/structured-agent-session-subscribe-params'
+ import { CancelUsageLimitContinueParams } from './structured-agent-session/usage-limit-continue-params'
++import {
++  TavroAccountSelectOrgParams,
++  TavroAccountSignInCompleteParams,
++  TavroAccountSignInFlowParams,
++  TavroAccountSignInStartParams,
++  TavroAccountSignInWaitParams,
++  TavroAccountUnsubscribeParams
++} from './tavro-account-params'
+ import { CreateAgentSessionParams, EnsureAgentSessionParams } from './terminal/agent-session-params'
+ import { TerminalInferCodexQuestionSkip } from './terminal/terminal-codex-question-params'
+ import { TerminalDaemonRestartSeveredParams } from './terminal/terminal-daemon-params'
+@@ -1131,6 +1134,8 @@
+   SkillUploadChunkRequestSchema,
+   SkillUploadCommitRequestSchema
+ } from '../skills/sharing/skill-upload-session-contract'
++import { TavrodMigrationBlobChunkRequestSchema } from '../tavrod-migration/tavrod-migration-blob-transfer'
++import { TavrodMigrationSnapshotChunkRequestSchema } from '../tavrod-migration/tavrod-migration-scrollback'
+ import { NetworkPortForwardAttachParams } from '../workspace/ports/port-forward-loopback-host'
+ 
+ // Why: the host parses params with these schemas, so a client that matches this map
+@@ -1195,6 +1200,10 @@
+   'agentCliUpdate.check': AgentCliUpdateCheckParams,
+   'agentCliUpdate.run': AgentCliUpdateRunParams,
+   'agentCliUpdate.subscribe': null,
++  'agentEnvironment.apply': AgentEnvironmentApplyParams,
++  'agentEnvironment.check': AgentEnvironmentParams,
++  'agentEnvironment.restore': AgentEnvironmentRestoreParams,
++  'agentEnvironment.status': AgentEnvironmentParams,
+   'agentHooks.prepareCodexForWslPane': PrepareCodexForWslPaneParams,
+   'agentSession.accountUsage': OptionsParams,
+   'agentSession.acknowledgeAttention': AcknowledgeAttentionParams,
+@@ -1978,23 +1987,6 @@
+   'notifications.testPush': null,
+   'notifications.unregisterPush': null,
+   'notifications.unsubscribe': NotificationUnsubscribeParams,
+-  'tavroAccount.selectOrg': TavroAccountSelectOrgParams,
+-  'tavroAccount.signIn.cancel': TavroAccountSignInFlowParams,
+-  'tavroAccount.signIn.complete': TavroAccountSignInCompleteParams,
+-  'tavroAccount.signIn.start': TavroAccountSignInStartParams,
+-  'tavroAccount.signIn.wait': TavroAccountSignInWaitParams,
+-  'tavroAccount.signOut': null,
+-  'tavroAccount.status': null,
+-  'tavroAccount.subscribe': null,
+-  'tavroAccount.unsubscribe': TavroAccountUnsubscribeParams,
+-  'tavrod.migration.abortCatalog': TavrodMigrationCatalogParams,
+-  'tavrod.migration.abortCatalogByReference': TavrodMigrationCatalogReferenceParams,
+-  'tavrod.migration.catalogState': TavrodMigrationCatalogParams,
+-  'tavrod.migration.commitCatalog': TavrodMigrationCommitCatalogParams,
+-  'tavrod.migration.stageBlobChunk': TavrodMigrationBlobChunkRequestSchema,
+-  'tavrod.migration.stageCatalog': TavrodMigrationCatalogParams,
+-  'tavrod.migration.stageSnapshotChunk': TavrodMigrationSnapshotChunkRequestSchema,
+-  'tavrod.terminalCensus': TavrodTerminalCensusParamsSchema,
+   'orchestration.approvalAnswer': ApprovalAnswerParams,
+   'orchestration.ask': AskParams,
+   'orchestration.callerShow': null,
+@@ -2234,6 +2226,23 @@
+   'ssh.updateTarget': SshTargetUpdate,
+   'stats.summary': null,
+   'status.get': StatusGetParams,
++  'tavroAccount.selectOrg': TavroAccountSelectOrgParams,
++  'tavroAccount.signIn.cancel': TavroAccountSignInFlowParams,
++  'tavroAccount.signIn.complete': TavroAccountSignInCompleteParams,
++  'tavroAccount.signIn.start': TavroAccountSignInStartParams,
++  'tavroAccount.signIn.wait': TavroAccountSignInWaitParams,
++  'tavroAccount.signOut': null,
++  'tavroAccount.status': null,
++  'tavroAccount.subscribe': null,
++  'tavroAccount.unsubscribe': TavroAccountUnsubscribeParams,
++  'tavrod.migration.abortCatalog': TavrodMigrationCatalogParams,
++  'tavrod.migration.abortCatalogByReference': TavrodMigrationCatalogReferenceParams,
++  'tavrod.migration.catalogState': TavrodMigrationCatalogParams,
++  'tavrod.migration.commitCatalog': TavrodMigrationCommitCatalogParams,
++  'tavrod.migration.stageBlobChunk': TavrodMigrationBlobChunkRequestSchema,
++  'tavrod.migration.stageCatalog': TavrodMigrationCatalogParams,
++  'tavrod.migration.stageSnapshotChunk': TavrodMigrationSnapshotChunkRequestSchema,
++  'tavrod.terminalCensus': TavrodTerminalCensusParamsSchema,
+   'terminal.ackOutput': TerminalAckOutput,
+   'terminal.adoptOrphans': TerminalAdoptOrphans,
+   'terminal.agentId': TerminalAgentId,

@@ -1,0 +1,156 @@
+{
+  "scope": "Bot work hours, background admission, durable automation retries, mail release, and group ownership",
+  "filesManifest": "/private/tmp/dravion-bots-employee-before/agent-manifest.json",
+  "diff": "/private/tmp/dravion-bots-employee-before/agent-changes.patch",
+  "node": "/Users/dragonfly/codeproject/Dravion/.dravion/orca-toolchain/node_modules/node/bin/node",
+  "testPrefix": "ORCA_BACKGROUND_LAUNCH=1 timeout 60 <node> node_modules/vitest/vitest.mjs run --config config/vitest.config.ts",
+  "testSuffix": "--maxWorkers=2",
+  "checks": [
+    {
+      "atLocal": "2026-11-28 04:33:41",
+      "files": [
+        "src/main/automations/bot-automation-native-admission.test.ts"
+      ],
+      "result": "1 file, 1 test passed",
+      "seconds": 4.68
+    },
+    {
+      "atLocal": "2026-11-28 04:39:55",
+      "files": [
+        "src/shared/bots/bot-work-hours.test.ts",
+        "src/main/automations/bot-automation-work-hours.test.ts",
+        "src/main/automations/bot-automation-native-admission.test.ts",
+        "src/main/bots/bot-group-automation-work-hours.test.ts",
+        "src/main/automations/automation-wake-settle.test.ts",
+        "src/main/automations/observation/run-completion-watcher-quit.test.ts",
+        "src/main/bots/bot-group-turn-body.test.ts"
+      ],
+      "result": "7 files, 20 tests passed",
+      "seconds": 9.76
+    },
+    {
+      "atLocal": "2026-11-28 04:46:28",
+      "files": [
+        "src/main/bots/bot-group-automation-work-hours.test.ts",
+        "src/main/bots/bot-group-turn-body.test.ts"
+      ],
+      "reason": "Retested after moving existing group active/admission/error logic to satisfy the 300-line lint limit",
+      "result": "2 files, 7 tests passed",
+      "seconds": 6.85
+    },
+    {
+      "atLocal": "2026-11-28 04:48:42",
+      "files": [
+        "src/main/automations/bot-automation-work-hours.test.ts"
+      ],
+      "reason": "Retested after preserving lastRunAt while dispatching later returns to pending",
+      "result": "1 file, 2 tests passed",
+      "seconds": 3.05
+    }
+  ],
+  "format": "oxfmt --write applied to all 22 manifest paths; subsequent edits also formatted",
+  "lint": "node node_modules/oxlint/bin/oxlint <all 22 manifest paths>: exit 0",
+  "diffCheck": "git diff --check -- <all 22 manifest paths>: exit 0",
+  "invariants": [
+    "Sunday=1; overnight tail belongs to start weekday; start inclusive/end exclusive; equal endpoints mean selected full day; empty windows unrestricted; omitted timezone uses system timezone; invalid timezone/window rejected",
+    "Only explicit pre-admission pending holds are replayed; retained event/run/operation IDs are reused",
+    "Native beforeRun deferral commits no command receipt, submission, or queued draft; identical operation succeeds after restart and later replays idempotently",
+    "Group background automation startup is owned by the original scheduler, not group startup replay; retry preserves one post and one operation",
+    "Waiting rows retain null startedAt/dispatchedAt and do not update automation lastRunAt",
+    "Manual automation bypasses work-hour restriction; original pause/disabled/other admission checks remain",
+    "Look/tidy/mail share existing scheduler tick; no new background timer"
+  ],
+  "lintRefactor": {
+    "files": [
+      "src/main/bots/bot-chat-session.ts",
+      "src/main/bots/bot-chat-turn-delivery.ts",
+      "src/main/runtime/agent-session/ownership/agent-session-reservation-admission.ts",
+      "src/main/runtime/agent-session/ownership/agent-session-reservation-input.ts"
+    ],
+    "behavior": "Moved existing delivery/admission and reservation input validation without changing behavior; preserved deliver/start assertBotConfiguration and original validation re-export; fixed both curly violations",
+    "manifestEntriesAfter": 26,
+    "diff": "/private/tmp/dravion-bots-employee-before/agent-lint-refactor.patch",
+    "checks": [
+      "node node_modules/oxfmt/bin/oxfmt --write <four scope files>: exit 0",
+      "node node_modules/oxlint/bin/oxlint <four scope files>: exit 0",
+      "ORCA_BACKGROUND_LAUNCH=1 timeout 900 <node> config/scripts/typecheck/project-execution/run-typecheck-projects-in-parallel.mjs --project=config/tsconfig.node.json: exit 0",
+      "2026-11-28 04:54:03: bot-chat-queued-carry.test.ts and bot-automation-native-admission.test.ts: 2 files, 8 tests passed in 7.72 seconds",
+      "2026-11-28 04:54:23: agent-session-record-store.test.ts: 1 file, 17 tests passed in 6.45 seconds",
+      "git diff --check -- <four scope files>: exit 0"
+    ]
+  },
+  "emptyChatLaunch": {
+    "files": [
+      "src/main/bots/bot-chat-tree-host.ts",
+      "src/main/bots/bot-empty-chat-launch.test.ts"
+    ],
+    "manifestEntriesAfter": 28,
+    "reusedCode": [
+      "botLaunchSeedOptions for the bot's explicit launch choices",
+      "structuralValuesEqualIgnoringUndefined for the complete CC Switch route",
+      "assertBotConfiguration for unreadable persisted settings",
+      "real record-store founding/commit and conversationRecordReader for the test"
+    ],
+    "invariants": [
+      "An open empty side chat must match provider, all explicit model/effort/options, and the selected CC Switch route",
+      "Native and API-bound conversations cannot reuse each other",
+      "A newer mismatched route cannot shadow an older matching empty chat",
+      "Model, effort, provider, and option mismatches return no reusable chat",
+      "Unspecified native defaults retain the existing reuse behavior",
+      "Configuration-problem markers throw before reuse"
+    ],
+    "checks": [
+      "2026-11-28 05:04:45: ORCA_BACKGROUND_LAUNCH=1 timeout 60 <node> node_modules/vitest/vitest.mjs run --config config/vitest.config.ts src/main/bots/bot-empty-chat-launch.test.ts --maxWorkers=2: 1 file, 1 persistence invariant test passed in 5.55 seconds",
+      "node node_modules/oxfmt/bin/oxfmt --write <both scope files>: exit 0",
+      "node node_modules/oxlint/bin/oxlint <both scope files>: exit 0",
+      "ORCA_BACKGROUND_LAUNCH=1 timeout 900 <node> config/scripts/typecheck/project-execution/run-typecheck-projects-in-parallel.mjs --project=config/tsconfig.node.json: exit 0 after adding explicit BotLaunch[] typing to the test table",
+      "git diff --check -- <both scope files>: exit 0"
+    ]
+  },
+  "remainingIntegration": [
+    "Parent owns Bot schema/params/UI/configurationProblems handling and launch guards",
+    "Parent owns final typecheck, full repository gate, visual validation, and report/assets",
+    "No full app smoke, browser session, or real provider request was launched by this subtask"
+  ],
+  "nativeAdmissionSynchronization": {
+    "file": "src/main/automations/bot-automation-native-admission.test.ts",
+    "sourceSha256": "29b6f117d7763b0797b51ee26edadef260a2f910cd55865f04fd280e7e83d598",
+    "beforeSynchronizationFixSha256": "7bee7ff0ad6cf25612baba8b93d7e2117e0c1928a59cb0da2071c731a0595bac",
+    "originalManifestEntry": {
+      "path": "src/main/automations/bot-automation-native-admission.test.ts",
+      "sha256": null
+    },
+    "manifestEntriesAfter": 28,
+    "originalBaselinePreserved": true,
+    "rootCauses": [
+      "send() resolves after durable command acceptance while provider startup and handover still change live authority; rig.submission() also calls history(), which can reject after three superseded frames.",
+      "The disk-restart test omitted the existing rig restartable option, so a restarted provider labeled the existing handle created; the new handover assertion exposed agent_session_provider_handle_invalid."
+    ],
+    "changes": [
+      "Use createQueuedMessageTestRig({ restartable: true }) so existing handles resume after the disk restart.",
+      "Await the existing conversationDelivery.loop.wake() completion before observing receipt replay and history; this promise resolves when startup/handover has parked.",
+      "Keep the real receipt, operation ID, draft absence and disk-restart invariants, and require persisted handedOverAt."
+    ],
+    "noRetriesOrAdditionalDelays": true,
+    "firstAttempt": {
+      "exitCode": 1,
+      "reason": "The delivery barrier removed the observation race, and the new handedOverAt assertion exposed the previously unobserved invalid handle restart.",
+      "evidence": "docs/reports/assets/2026-11-28-bots-workbuddy/verification/native-admission-delivery-sync.test.result.json"
+    },
+    "finalValidation": {
+      "exitCode": 0,
+      "files": 1,
+      "tests": 1,
+      "vitestDurationSeconds": 4.77,
+      "elapsedSeconds": 6.909,
+      "hardTimeoutSeconds": 60,
+      "evidence": "docs/reports/assets/2026-11-28-bots-workbuddy/verification/native-admission-delivery-sync-final.test.result.json",
+      "log": "docs/reports/assets/2026-11-28-bots-workbuddy/verification/native-admission-delivery-sync-final.test.txt",
+      "format": "oxfmt --check: exit 0",
+      "lint": "oxlint: exit 0",
+      "diffCheck": "git diff --check -- <test>: exit 0",
+      "sourcesUnchangedDuringRun": true
+    },
+    "diff": "docs/reports/assets/2026-11-28-bots-workbuddy/verification/native-admission-delivery-sync.patch"
+  }
+}

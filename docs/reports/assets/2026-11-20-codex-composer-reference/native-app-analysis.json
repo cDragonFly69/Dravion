@@ -1,0 +1,1296 @@
+{
+  "recordedDate": "2026-11-20",
+  "status": "static-native-reference-analysis-complete",
+  "artifactKind": "sanitized-self-contained-evidence-summary",
+  "scope": {
+    "purpose": "核对本机 Codex 与 Claude 的权限、队列与 steer、文件变化、原生子 Agent 触发和呈现，为 Dravion composer 改动提供有边界的事实依据。",
+    "method": "实际执行 REA inspect-artifact 建立三份容器清单；基于 ASAR 有界偏移读取 31 个已校验资源，手工阅读命中控制分支，并实际执行 8 次 Craft js_app_map。",
+    "exclusions": [
+      "没有运行应用包或真实模型请求，没有发送消息。",
+      "没有读取用户账号、配置、会话、数据库或凭据。",
+      "没有修改产品源码或启用新的 Agent 权限与调度能力。",
+      "没有打开浏览器、远程调试端口或调试应用会话。"
+    ],
+    "selectedResources": 31,
+    "factBearingManuallyInspectedSources": 11,
+    "craftInputs": 8,
+    "rawRecordPolicy": "本文件保存脱敏事实、完整性差异和证据指纹，可独立阅读。原始清单/工具输出仅在 .build 临时目录，文中这些路径用于出处追溯，不作为永久交付的唯一证据。"
+  },
+  "subjects": [
+    {
+      "name": "Codex",
+      "bundlePath": "/Applications/ChatGPT.app",
+      "bundleIdentifier": "com.openai.codex",
+      "bundleName": "ChatGPT",
+      "version": "26.1111.71025",
+      "build": "28661",
+      "artifact": "Contents/Resources/app.asar",
+      "sha256": "8e84a27e1cade4406a60854d2ae850e330d1de5c3dab5627b2a95c76fe685284",
+      "bytes": 783979102
+    },
+    {
+      "name": "Claude",
+      "bundlePath": "/Applications/Claude.app",
+      "bundleIdentifier": "com.anthropic.claudefordesktop",
+      "version": "6.6395.1",
+      "build": "6.6395.1",
+      "artifacts": [
+        {
+          "path": "Contents/Resources/app.asar",
+          "sha256": "a20c7f9fa75bcd01dd7e34751ad1e25181977f477f0e5e5df145e375f87ff656",
+          "bytes": 96328242
+        },
+        {
+          "path": "Contents/Resources/ion-dist.asar",
+          "sha256": "97fb4267a09f515dbe7e5fcfa7ac71d20e106f6df44f3aad18f0a60ad1f32b06",
+          "bytes": 216694784
+        }
+      ]
+    }
+  ],
+  "discovery": {
+    "method": "按 bundle id 使用 Spotlight 定位，再核对 Info.plist；ps 只读取 comm 并过滤有关执行文件名称以确认本机路径。",
+    "codexPathNote": "/Applications/Codex.app 不存在；本机 com.openai.codex 实际位于 ChatGPT.app。",
+    "processArgumentsRead": false,
+    "privateUserStateRead": false
+  },
+  "toolVersions": {
+    "rea": {
+      "binary": "/opt/homebrew/bin/rea",
+      "version": "6.8.0",
+      "record": "apps/desktop-client/.build/codex-composer-reference/rea-version.txt",
+      "sha256": "4c7d245d1e1c2c70e26c15a790671f5aacaacfffafbcbe8e86ce9df0bbd835bf",
+      "bytes": 6
+    },
+    "craft": {
+      "binary": "/Users/dragonfly/.local/bin/craft-anything-cli",
+      "version": "0.6.1",
+      "record": "apps/desktop-client/.build/codex-composer-reference/craft-version.txt",
+      "sha256": "01f6e8a86942b07c1cb671980dc08edfde9a1c9a86c3e7fbd626846de70d8855",
+      "bytes": 25
+    }
+  },
+  "toolDiscoveryErrors": [
+    {
+      "command": "craft-anything-cli --schema",
+      "exitCode": 2,
+      "result": "unsupported option",
+      "record": "apps/desktop-client/.build/codex-composer-reference/craft-schema.txt",
+      "sha256": "e4fe99de05c18416e77ca9c7a9f1ba0996e31bcbbd1d8a08fae736cffb220e93",
+      "bytes": 128
+    },
+    {
+      "command": "craft-anything-cli js-app-map --schema",
+      "exitCode": 2,
+      "result": "unsupported option",
+      "record": "apps/desktop-client/.build/codex-composer-reference/craft-map-schema.txt",
+      "sha256": "c4ad07fbb4a020bf893010606059253be907a598b7e294281f56abf2e36b4966",
+      "bytes": 211
+    }
+  ],
+  "reaInspections": [
+    {
+      "application": "codex",
+      "record": "apps/desktop-client/.build/codex-composer-reference/rea-codex-inspection-observed.json",
+      "sha256": "86e2e629ebdd79d13cba3314f649d8d9564d1982dea56bb99a826d79e92bd5d0",
+      "bytes": 25104625,
+      "evidenceId": "ev_7f43c7a2a46c50fa608808b5e19f551152eb9cbc6c57dab65419cf43b4ffa0dc",
+      "operation": "inspect_artifact",
+      "command": [
+        "/opt/homebrew/bin/rea",
+        "inspect-artifact",
+        "/Applications/ChatGPT.app/Contents/Resources/app.asar",
+        "--integrity-policy",
+        "record-and-continue",
+        "--format",
+        "json"
+      ],
+      "input": {
+        "name": "app.asar",
+        "digest": {
+          "sha256": "8e84a27e1cade4406a60854d2ae850e330d1de5c3dab5627b2a95c76fe685284"
+        },
+        "local_path": "/Applications/ChatGPT.app/Contents/Resources/app.asar",
+        "format": "asar",
+        "architecture": null
+      },
+      "provider": {
+        "id": "rea-artifact-graph",
+        "name": "REA safe artifact graph provider",
+        "version": "1"
+      },
+      "coverage": {
+        "status": "complete-within-substeps",
+        "substeps_completed": 1,
+        "observations_retained": 8,
+        "observations_omitted": 0,
+        "hypotheses_retained": 1,
+        "hypotheses_omitted": 0,
+        "unexplored_branches_retained": 1,
+        "unexplored_branches_omitted": 0,
+        "next_probes_retained": 1,
+        "next_probes_omitted": 0
+      },
+      "inventoryCoverage": {
+        "scope": "container-entries",
+        "status": "complete"
+      },
+      "manifest": {
+        "manifest_id": "agm_0da7b3140f5635117ead494f59c0f9a81aceb86356cbe69f0283260a35356bce",
+        "root_artifact_id": "art_ce2680d2e78f173d140828c5f317e56ae92074f1a650eee9e0f75b90db827c5d",
+        "root_sha256": "8e84a27e1cade4406a60854d2ae850e330d1de5c3dab5627b2a95c76fe685284",
+        "root_format": "asar",
+        "graph_sha256": "04e4d83896f084a4128871905d18d7a50a9fa62c84dab10759159005cdfb28ae",
+        "node_count": 16838,
+        "occurrence_count": 20561,
+        "edge_count": 20560
+      },
+      "integrityContradictionCount": 7,
+      "integrityContradictions": [
+        {
+          "contradiction_id": "aic_29b4e20e6c6dc15e91af03d1029d6ed6b4382d0795ebc6e41b669760050001ce",
+          "statement": "Declared integrity for node_modules/@worklouder/device-kit-oai/node_modules/@worklouder/wl-device-kit/dist/native/darwin/permissions.node contradicts observed bytes.",
+          "occurrence_id": "occ_cf68a842164071bebb48e4945717d062e693f68df87bb03e80d845402f33411c",
+          "evidence_id": "ev_b04b85f267e5433ccceb322dfb59351e4f8eddff4005b1ba617186aba7082c51",
+          "declared_sha256": "5f2f66c4fe19493bba7ca2e0c322ed256e39f66d4a58865875431c2ddd4d58a1",
+          "observed_sha256": "bf1d6b9e4aa0f674ccc0705a0b199a2384c4874c6b7132e6fd70badeaee4e2ea"
+        },
+        {
+          "contradiction_id": "aic_b375a539ec04fbcbea5ea498dd2d5ebb084575455baa23861a8cd454df42fb46",
+          "statement": "Declared integrity for node_modules/@worklouder/device-kit-oai/node_modules/@worklouder/wl-device-kit/node_modules/node-hid/prebuilds/HID-darwin-arm64/node-napi-v4.node contradicts observed bytes.",
+          "occurrence_id": "occ_03c8fd3f0f2ac20ed5e0c36a317c19e793141b3367c9484448d3b078b3feee06",
+          "evidence_id": "ev_b04b85f267e5433ccceb322dfb59351e4f8eddff4005b1ba617186aba7082c51",
+          "declared_sha256": "fe82d0604b43c4b315552b872fc8b1fffef707cbf1fc1872a2ec7771dd528aec",
+          "observed_sha256": "c0690c51e1b12e97c541cd23b889c23fa9942500142c974c68d41512a0daa7f4"
+        },
+        {
+          "contradiction_id": "aic_9e65e1075a66965d8f33fb85620a012a1f80456fabe5a9742714e342ce155043",
+          "statement": "Declared integrity for node_modules/@worklouder/device-kit-oai/node_modules/@worklouder/wl-device-kit/node_modules/serialport/node_modules/@serialport/bindings-cpp/prebuilds/darwin-x64+arm64/node.napi.node contradicts observed bytes.",
+          "occurrence_id": "occ_d7d5c2b0e8987556f7c960d06438bcf366c079c2e7074ff13b4082841b2f640a",
+          "evidence_id": "ev_b04b85f267e5433ccceb322dfb59351e4f8eddff4005b1ba617186aba7082c51",
+          "declared_sha256": "e8f5177df50677df2a91dfe14ace2bdf16fade5c4d7dfa3d5b14427715d581b5",
+          "observed_sha256": "3296ecca1d150169cee1a2f7882ed4ad8bde7576bea8a063f4c5073241b76bb0"
+        },
+        {
+          "contradiction_id": "aic_d1e3d6745d83aaf051989c3aaed5507cde4b1f2154c3d7391ceb252179f69335",
+          "statement": "Declared integrity for node_modules/better-sqlite3/build/Release/better_sqlite3.node contradicts observed bytes.",
+          "occurrence_id": "occ_620975fafc880fb82ecc8ac09a0a29992972a95b1d6f32c0f2c9db3d2739c1de",
+          "evidence_id": "ev_b04b85f267e5433ccceb322dfb59351e4f8eddff4005b1ba617186aba7082c51",
+          "declared_sha256": "6950997eb8bdf526b9adc03c399a1a25f6094853d08080fe434f548dd9264840",
+          "observed_sha256": "3e79b383ae8bf59a4d059d6a64fe7c26483addb7d7450beaa07a08c0b444df92"
+        },
+        {
+          "contradiction_id": "aic_3367112b4d19842cc17b12863b67af6a1a8fd2b9f157f75992e054262f66475b",
+          "statement": "Declared integrity for node_modules/node-pty/build/Release/pty.node contradicts observed bytes.",
+          "occurrence_id": "occ_824739fa2a00bfad6a7c8ec9b41386762b40882a607d386876f4d3e9ef6581e9",
+          "evidence_id": "ev_b04b85f267e5433ccceb322dfb59351e4f8eddff4005b1ba617186aba7082c51",
+          "declared_sha256": "b2a1f11eae293f57343fad57dd7cb083dd21133ebf7d1f80516454fc7ccef482",
+          "observed_sha256": "5939f99b4f10d6b999125cd7b48f0b4a65133c37f6f149758cfdecf36536abe0"
+        },
+        {
+          "contradiction_id": "aic_7e93d8fb1b352b3684c414331869f1acb4d1f62f57cb67b6eeda398c585e7916",
+          "statement": "Declared integrity for node_modules/node-pty/build/Release/spawn-helper contradicts observed bytes.",
+          "occurrence_id": "occ_56598c8bf40da27a0c053b88d6b0775e9846b752b23e861b280ee5eaccba6fcf",
+          "evidence_id": "ev_b04b85f267e5433ccceb322dfb59351e4f8eddff4005b1ba617186aba7082c51",
+          "declared_sha256": "ae14b33937b65b07cb77c4f336aba7d155661034494a53cf6aa64b5b6fdaa652",
+          "observed_sha256": "b7faf36aca4dac861f456272e566f806769680fcc2200c6f4e437c783d572adf"
+        },
+        {
+          "contradiction_id": "aic_d3f3ff27a964b733291050e1af4efbf49587c44fa22278d4eb15e6915533e4d8",
+          "statement": "Declared integrity for node_modules/objc-js/prebuilds/darwin-arm64/node.napi.armv8.node contradicts observed bytes.",
+          "occurrence_id": "occ_8041e7dd323723f2c8dc3357d9e7b64fd08a7906de04c6e76991fb6f0eb0e47a",
+          "evidence_id": "ev_b04b85f267e5433ccceb322dfb59351e4f8eddff4005b1ba617186aba7082c51",
+          "declared_sha256": "1399b5ce9d3a541befa6f0586058901f3573c492857a037cef222b42c96c8c12",
+          "observed_sha256": "48a70df3fb2538bd5ac855e0a0a5c737b9daa7fbf36705673499ddb8c279f632"
+        }
+      ],
+      "limitations": [
+        "7 integrity contradiction(s) were recorded; mismatched content is observed-untrusted.",
+        "Inspection derives bounded static hypotheses and next probes; it does not execute the artifact or claim format-specific semantics."
+      ],
+      "initialStrictFailure": {
+        "record": "apps/desktop-client/.build/codex-composer-reference/rea-codex-inspection.json",
+        "sha256": "dc41a73b30e4b2dbdd7d6097f941b681574610a9d13ebe372ab4b584c34bf454",
+        "bytes": 1430,
+        "exitCode": 1,
+        "code": "artifact_integrity_mismatch",
+        "reason": "Declared ASAR integrity for unpacked entry node_modules/@worklouder/device-kit-oai/node_modules/@worklouder/wl-device-kit/dist/native/darwin/permissions.node contradicts its companion file; packaging tools commonly sign or strip unpacked native binaries after writing the archive. If expected, rerun inspect_artifact with integrity_policy=record-and-continue (CLI: --integrity-policy record-and-continue) to retain observed bytes as untrusted; otherwise get a fresh copy."
+      }
+    },
+    {
+      "application": "claude",
+      "record": "apps/desktop-client/.build/codex-composer-reference/rea-claude-inspection-observed.json",
+      "sha256": "cd3b56588a8d7ccb3c0453fe17a2b8a98e860c9a233d40bb4c58ee90c409e3b2",
+      "bytes": 1782302,
+      "evidenceId": "ev_ff84c65c706cd307cdfa3afc3886470aab76a31fecb7042585e075aed86ab4d4",
+      "operation": "inspect_artifact",
+      "command": [
+        "/opt/homebrew/bin/rea",
+        "inspect-artifact",
+        "/Applications/Claude.app/Contents/Resources/app.asar",
+        "--integrity-policy",
+        "record-and-continue",
+        "--format",
+        "json"
+      ],
+      "input": {
+        "name": "app.asar",
+        "digest": {
+          "sha256": "a20c7f9fa75bcd01dd7e34751ad1e25181977f477f0e5e5df145e375f87ff656"
+        },
+        "local_path": "/Applications/Claude.app/Contents/Resources/app.asar",
+        "format": "asar",
+        "architecture": null
+      },
+      "provider": {
+        "id": "rea-artifact-graph",
+        "name": "REA safe artifact graph provider",
+        "version": "1"
+      },
+      "coverage": {
+        "status": "complete-within-substeps",
+        "substeps_completed": 1,
+        "observations_retained": 9,
+        "observations_omitted": 0,
+        "hypotheses_retained": 1,
+        "hypotheses_omitted": 0,
+        "unexplored_branches_retained": 1,
+        "unexplored_branches_omitted": 0,
+        "next_probes_retained": 1,
+        "next_probes_omitted": 0
+      },
+      "inventoryCoverage": {
+        "scope": "container-entries",
+        "status": "complete"
+      },
+      "manifest": {
+        "manifest_id": "agm_c64449040f4b2c611e4e07fd5b2319b1727621edc599b0a29919467767628716",
+        "root_artifact_id": "art_62a577f171d897319732f7af5fe3302f62d2d4df66f8ec24dccb9134c1b4fe33",
+        "root_sha256": "a20c7f9fa75bcd01dd7e34751ad1e25181977f477f0e5e5df145e375f87ff656",
+        "root_format": "asar",
+        "graph_sha256": "f16572cd27026bc8a6b15602c0869e863ac98f8716773a7a89c93ed193e821a8",
+        "node_count": 1363,
+        "occurrence_count": 1422,
+        "edge_count": 1421
+      },
+      "integrityContradictionCount": 8,
+      "integrityContradictions": [
+        {
+          "contradiction_id": "aic_00db7be2c1ca82f5394f9ae3eba750195a5efa698a62fd5b79ce640b07a08a1a",
+          "statement": "Declared integrity for node_modules/@ant/claude-native/claude-native-binding.node contradicts observed bytes.",
+          "occurrence_id": "occ_003013546f7d59b88ffb428282aba1c8b5e141398b7b21c1e31985ef990a17b1",
+          "evidence_id": "ev_72ec6b10f3400a2f0eec926bbe4ae1bc867f3d17b232557cb89786a5f6a120e4",
+          "declared_sha256": "eff3411e49a4a41a92e08b31a557e1d1adfed56ba1f6c75da221b59b95a45d71",
+          "observed_sha256": "06a1e6cc2f56bf8980681de1ccb71a06f064e9b954b23bcd3a76b387dc962a64"
+        },
+        {
+          "contradiction_id": "aic_d584b467944b834fd53faabcf1089a78eed7a5d213d992eac171efe845fe66da",
+          "statement": "Declared integrity for node_modules/@ant/claude-swift/build/Release/computer_use.node contradicts observed bytes.",
+          "occurrence_id": "occ_65071457a70d1d11b5ad604882f846b1b59129aae70092eeb492be7fb1a87ea0",
+          "evidence_id": "ev_72ec6b10f3400a2f0eec926bbe4ae1bc867f3d17b232557cb89786a5f6a120e4",
+          "declared_sha256": "46fe414060b008ff12d21cf03fbb15e90e6faf924f4708ac4c7f104c8348b0df",
+          "observed_sha256": "4e2262af577c8bdbb8c29bedcfe8c19fc2c1ac75b35c0a540df1a0dd20126d17"
+        },
+        {
+          "contradiction_id": "aic_ea9f3670e5e178834e61205e879659c5085fb124ce7f496a9b2f9bd4a6b1f050",
+          "statement": "Declared integrity for node_modules/@ant/claude-swift/build/Release/swift_addon.node contradicts observed bytes.",
+          "occurrence_id": "occ_59dfa4b8684dca2bbd29e3274cc190f5335dbc064bd8f7d55ce4915266d72c49",
+          "evidence_id": "ev_72ec6b10f3400a2f0eec926bbe4ae1bc867f3d17b232557cb89786a5f6a120e4",
+          "declared_sha256": "8e351deded54581326202f9276497f513ada14bc77a1ae59cb86544d9c09c77d",
+          "observed_sha256": "e587bb74fc042492f5fc30fe4a59175712e1342c8ea48d319b49f95aebe4a440"
+        },
+        {
+          "contradiction_id": "aic_175d8f65cdb4653eb1368b4f56de4f6786d94ca38ad35e6a07cf88c9ea680dac",
+          "statement": "Declared integrity for node_modules/node-pty/build/Release/pty.node contradicts observed bytes.",
+          "occurrence_id": "occ_0bcd986f3df3b2047c3b34ca08ae9951c87fb0e091a8e2e23ada837a539e2100",
+          "evidence_id": "ev_72ec6b10f3400a2f0eec926bbe4ae1bc867f3d17b232557cb89786a5f6a120e4",
+          "declared_sha256": "72ea0c3d8bdaa7fdb850ab28d09caa900b653f6b3a6db3db243624c671047e37",
+          "observed_sha256": "395884e5c0fdb0b102071884c58238aff1e43a33241b8b431b44ac51401b8a7c"
+        },
+        {
+          "contradiction_id": "aic_bc6316c516073a441edfba83f76a224890c1b3c86e0fcb6788b63c8a5c2d5125",
+          "statement": "Declared integrity for node_modules/node-pty/build/Release/spawn-helper contradicts observed bytes.",
+          "occurrence_id": "occ_f97e3ef647fab8ed5e580a462b394ae83675ed5b5c61f4c16488eb98a09af65e",
+          "evidence_id": "ev_72ec6b10f3400a2f0eec926bbe4ae1bc867f3d17b232557cb89786a5f6a120e4",
+          "declared_sha256": "926dfd78b6a4967a40f1e2fe85f6978237096ecfd55735c29de1ad38bba34deb",
+          "observed_sha256": "f2d51514a7fcecc0358834ba7b2c11fecb57ef2deafcb022f30a9a6a5e0ecbe2"
+        },
+        {
+          "contradiction_id": "aic_e3883a3c94db19d15bc0216121951a52646f4e36641ed90a94ec2541078e6ee7",
+          "statement": "Declared integrity for resources/github-mcp/github-mcp-server contradicts observed bytes.",
+          "occurrence_id": "occ_9c6474dc7d8bfdc9b23631bc79dc29eb8d1e1b3794fbe1df754deed8a279cb2b",
+          "evidence_id": "ev_72ec6b10f3400a2f0eec926bbe4ae1bc867f3d17b232557cb89786a5f6a120e4",
+          "declared_sha256": "1690314f057fcdf18ed6514cffb3afd6065c6748c8b98063359e562d5a5d9904",
+          "observed_sha256": "928dd72e575563d8eb5c7400633b599496d6b0573eb385289e4f03f2f93df184"
+        },
+        {
+          "contradiction_id": "aic_ee333443112602076cc27af3da6380bb27ff314e2bf1b62f865a38ba0da8e040",
+          "statement": "Declared integrity for resources/office365-mcp/libmsalruntime_arm64.dylib contradicts observed bytes.",
+          "occurrence_id": "occ_d737ed017e413036a94cffb4f60e22aa173a71b11ddf79ddabaa77ef4441247a",
+          "evidence_id": "ev_72ec6b10f3400a2f0eec926bbe4ae1bc867f3d17b232557cb89786a5f6a120e4",
+          "declared_sha256": "24e90a68a669f59430e982e9f628d4fb8878c134da25272468e51daa9f498c19",
+          "observed_sha256": "02ffe38de2ea15d5f897443ef3fe1615dda50ac4a9e41cd2745cf5e0b07abd65"
+        },
+        {
+          "contradiction_id": "aic_371bfc9cddfb55436caaf3c871babddd9e584f4b3a505495bcbeeb2ef13aa6e7",
+          "statement": "Declared integrity for resources/office365-mcp/msal-node-runtime.node contradicts observed bytes.",
+          "occurrence_id": "occ_0f44cf1b0674830eb287c2e38dc24162160c6247499f7c650daa5cf36a60285d",
+          "evidence_id": "ev_72ec6b10f3400a2f0eec926bbe4ae1bc867f3d17b232557cb89786a5f6a120e4",
+          "declared_sha256": "0139daad3da5282cb14ae3d78198f59b02cae124cbafd42d64f94ecb4b05fa05",
+          "observed_sha256": "aacbec58f74b9e3669ba614ebb90ef70ecd380221ce2357926d145f5d960b4a6"
+        }
+      ],
+      "limitations": [
+        "8 integrity contradiction(s) were recorded; mismatched content is observed-untrusted.",
+        "Inspection derives bounded static hypotheses and next probes; it does not execute the artifact or claim format-specific semantics."
+      ],
+      "initialStrictFailure": {
+        "record": "apps/desktop-client/.build/codex-composer-reference/rea-claude-inspection.json",
+        "sha256": "27f3a11e75ec5176ca7f9fe0d81981775b1c061ab436aba62c4f22e7f7e46026",
+        "bytes": 1262,
+        "exitCode": 1,
+        "code": "artifact_integrity_mismatch",
+        "reason": "Declared ASAR integrity for unpacked entry node_modules/@ant/claude-native/claude-native-binding.node contradicts its companion file; packaging tools commonly sign or strip unpacked native binaries after writing the archive. If expected, rerun inspect_artifact with integrity_policy=record-and-continue (CLI: --integrity-policy record-and-continue) to retain observed bytes as untrusted; otherwise get a fresh copy."
+      }
+    },
+    {
+      "application": "claude-ion",
+      "record": "apps/desktop-client/.build/codex-composer-reference/rea-claude-ion-inspection.json",
+      "sha256": "49a28101e9515e0b21cd9e84cb901db7788795a94a67a79a9f24bbad6b1413ef",
+      "bytes": 8007479,
+      "evidenceId": "ev_6275636f77ef1f83281b59a9f37e9ffd1842ad7b76b6a1ca69910921b13353c4",
+      "operation": "inspect_artifact",
+      "command": [
+        "/opt/homebrew/bin/rea",
+        "inspect-artifact",
+        "/Applications/Claude.app/Contents/Resources/ion-dist.asar",
+        "--integrity-policy",
+        "fail",
+        "--format",
+        "json"
+      ],
+      "input": {
+        "name": "ion-dist.asar",
+        "digest": {
+          "sha256": "97fb4267a09f515dbe7e5fcfa7ac71d20e106f6df44f3aad18f0a60ad1f32b06"
+        },
+        "local_path": "/Applications/Claude.app/Contents/Resources/ion-dist.asar",
+        "format": "asar",
+        "architecture": null
+      },
+      "provider": {
+        "id": "rea-artifact-graph",
+        "name": "REA safe artifact graph provider",
+        "version": "1"
+      },
+      "coverage": {
+        "status": "complete-within-substeps",
+        "substeps_completed": 1,
+        "observations_retained": 1,
+        "observations_omitted": 0,
+        "hypotheses_retained": 1,
+        "hypotheses_omitted": 0,
+        "unexplored_branches_retained": 1,
+        "unexplored_branches_omitted": 0,
+        "next_probes_retained": 1,
+        "next_probes_omitted": 0
+      },
+      "inventoryCoverage": {
+        "scope": "container-entries",
+        "status": "complete"
+      },
+      "manifest": {
+        "manifest_id": "agm_831b802ecc2fc736f219fa97b0301ceec0683fa5588a6fa2271d4f7487184f47",
+        "root_artifact_id": "art_e54ae4167581fe79e2357c58cc192799138c01a81ad84d488bbcdddb8cb6bb4e",
+        "root_sha256": "97fb4267a09f515dbe7e5fcfa7ac71d20e106f6df44f3aad18f0a60ad1f32b06",
+        "root_format": "asar",
+        "graph_sha256": "134db05dcbc7f046f2f449a319d8ba121e15a01c312bc737df5a5ad37b3fa2c2",
+        "node_count": 6337,
+        "occurrence_count": 6373,
+        "edge_count": 6372
+      },
+      "integrityContradictionCount": 0,
+      "integrityContradictions": [],
+      "limitations": [
+        "Inspection derives bounded static hypotheses and next probes; it does not execute the artifact or claim format-specific semantics."
+      ]
+    }
+  ],
+  "extraction": {
+    "tool": "bounded Python ASAR byte-offset reader",
+    "reaExtractionExecuted": false,
+    "note": "REA 实际完成 inventory；选定 JS 的提取由独立有界读取完成，不把它冒称为 REA extract-artifact。",
+    "selectedSourceIndex": {
+      "record": "apps/desktop-client/.build/codex-composer-reference/selected-sources.json",
+      "sha256": "4c3bd7b7e23cc3a15029898d3abd954acd8aa86e4cbbeec6e037ca80329acdde",
+      "bytes": 7210
+    },
+    "selectedCount": 31,
+    "selectedHashesRecheckedBeforeCleanup": true,
+    "allSelectedDeclaredIntegrityVerified": true,
+    "scope": "仅调查所需的选定资源；未全包提取。"
+  },
+  "craftCommandTemplate": "craft-anything-cli --project <temporary-project.cany> --deep js-app-map --input-path <one-selected-js> --max-files 1 --max-file-bytes 1000000 --max-nodes <6000-or-10000> --limit 1",
+  "craftAnalyses": [
+    {
+      "id": "codex-permissions",
+      "record": "apps/desktop-client/.build/codex-composer-reference/craft-codex-permissions.json",
+      "sha256": "bae0bc4bf7460a1525fdbb43ac35bb941c4c5ce4bc9a54b0bf83516bc639e905",
+      "bytes": 104322,
+      "evidenceId": "ev_e315b0eab9fa9a15b452ddf11426c4d5764473d97b0ff9535aa3dbc51abf3217",
+      "operation": "js_app_map",
+      "engine": {
+        "clean_room": false,
+        "engine": "builtin",
+        "engine_version": "0.6.1",
+        "host": "macos-aarch64"
+      },
+      "application": "codex",
+      "input": "webview/assets/async/143529.9093ac3f21.js",
+      "inputSha256": "36457226dd7d84034b42a269697b0d9ba21226a5b2f4f0e5cb4ad38f03adac45",
+      "coverage": {
+        "examined": 1,
+        "status": "complete",
+        "total": 1
+      },
+      "limits": {
+        "max_files": 1,
+        "max_file_bytes": 1000000,
+        "include_node_modules": false,
+        "limit": 1,
+        "max_nodes": 6000,
+        "offset": 0,
+        "source_paths": []
+      },
+      "stats": {
+        "api_operations": 0,
+        "bundle_modules": 14,
+        "edges": 291,
+        "endpoints": 2,
+        "files": 1,
+        "functions": 68,
+        "ipc_channels": 0,
+        "listed": 1,
+        "modules": 1,
+        "nodes": 85,
+        "paired_channels": 0
+      },
+      "limitations": [
+        {
+          "code": "static_only",
+          "message": "Static reading only: code built at run time (eval, computed requires, remote content) is invisible; IPC pairs need literal channel names."
+        }
+      ]
+    },
+    {
+      "id": "codex-subagents",
+      "record": "apps/desktop-client/.build/codex-composer-reference/craft-codex-subagents.json",
+      "sha256": "a1dc02bfa7a20d3bb9d9c8186033c23aaf4b67cd5e8642948ebdea0b479a9f82",
+      "bytes": 41678,
+      "evidenceId": "ev_89fa09b7c9374bd2472e47e151e80b28d9a422988bbe66f6ac06a5996c86dbad",
+      "operation": "js_app_map",
+      "engine": {
+        "clean_room": false,
+        "engine": "builtin",
+        "engine_version": "0.6.1",
+        "host": "macos-aarch64"
+      },
+      "application": "codex",
+      "input": "webview/assets/async/27319.6fc44706c1.js",
+      "inputSha256": "aedd11f60940ee720af3abed22917a2ee7e6210bb31156d2850838667f075deb",
+      "coverage": {
+        "examined": 1,
+        "status": "complete",
+        "total": 1
+      },
+      "limits": {
+        "max_files": 1,
+        "max_file_bytes": 1000000,
+        "include_node_modules": false,
+        "limit": 1,
+        "max_nodes": 6000,
+        "offset": 0,
+        "source_paths": []
+      },
+      "stats": {
+        "api_operations": 0,
+        "bundle_modules": 6,
+        "edges": 131,
+        "endpoints": 0,
+        "files": 1,
+        "functions": 32,
+        "ipc_channels": 0,
+        "listed": 1,
+        "modules": 1,
+        "nodes": 39,
+        "paired_channels": 0
+      },
+      "limitations": [
+        {
+          "code": "static_only",
+          "message": "Static reading only: code built at run time (eval, computed requires, remote content) is invisible; IPC pairs need literal channel names."
+        }
+      ]
+    },
+    {
+      "id": "claude-queue",
+      "record": "apps/desktop-client/.build/codex-composer-reference/craft-claude-queue.json",
+      "sha256": "59f4771faaa169980a3587047bbb9ddf62388d50a3cf941e996adc20a1df070d",
+      "bytes": 81651,
+      "evidenceId": "ev_df5879532cb3176eea342ba6de3dd5c76bc5a697c7fe19bdbef914975987b586",
+      "operation": "js_app_map",
+      "engine": {
+        "clean_room": false,
+        "engine": "builtin",
+        "engine_version": "0.6.1",
+        "host": "macos-aarch64"
+      },
+      "application": "claude-ion",
+      "input": "assets/v1/c4f93ff1d-qQwIcy97.js",
+      "inputSha256": "3b33496886042bdd95e1e33b3c6930357958ad53356467688329794a449aeb29",
+      "coverage": {
+        "examined": 1,
+        "status": "complete",
+        "total": 1
+      },
+      "limits": {
+        "max_files": 1,
+        "max_file_bytes": 1000000,
+        "include_node_modules": false,
+        "limit": 1,
+        "max_nodes": 6000,
+        "offset": 0,
+        "source_paths": []
+      },
+      "stats": {
+        "api_operations": 0,
+        "bundle_modules": 0,
+        "edges": 187,
+        "endpoints": 0,
+        "files": 1,
+        "functions": 124,
+        "ipc_channels": 0,
+        "listed": 1,
+        "modules": 1,
+        "nodes": 126,
+        "paired_channels": 0
+      },
+      "limitations": [
+        {
+          "code": "static_only",
+          "message": "Static reading only: code built at run time (eval, computed requires, remote content) is invisible; IPC pairs need literal channel names."
+        }
+      ]
+    },
+    {
+      "id": "claude-subagents",
+      "record": "apps/desktop-client/.build/codex-composer-reference/craft-claude-subagents.json",
+      "sha256": "f9a007c61ca545c4e54ded262724c3d537655266879323684b99c043442d284e",
+      "bytes": 115280,
+      "evidenceId": "ev_ffb4b5042ac4ab8ce6b9aa2e6de78d51acff7c47cd41bc5b0f27733af36d669f",
+      "operation": "js_app_map",
+      "engine": {
+        "clean_room": false,
+        "engine": "builtin",
+        "engine_version": "0.6.1",
+        "host": "macos-aarch64"
+      },
+      "application": "claude-ion",
+      "input": "assets/v1/c62da1b56-C4EZnh9X.js",
+      "inputSha256": "ac4920522cb8aee4176cd5f13c82b29d79cb49047435788dc6c8d34188e3c950",
+      "coverage": {
+        "examined": 1,
+        "status": "complete",
+        "total": 1
+      },
+      "limits": {
+        "max_files": 1,
+        "max_file_bytes": 1000000,
+        "include_node_modules": false,
+        "limit": 1,
+        "max_nodes": 6000,
+        "offset": 0,
+        "source_paths": []
+      },
+      "stats": {
+        "api_operations": 0,
+        "bundle_modules": 0,
+        "edges": 429,
+        "endpoints": 0,
+        "files": 1,
+        "functions": 193,
+        "ipc_channels": 0,
+        "listed": 1,
+        "modules": 1,
+        "nodes": 194,
+        "paired_channels": 0
+      },
+      "limitations": [
+        {
+          "code": "static_only",
+          "message": "Static reading only: code built at run time (eval, computed requires, remote content) is invisible; IPC pairs need literal channel names."
+        }
+      ]
+    },
+    {
+      "id": "codex-queue",
+      "record": "apps/desktop-client/.build/codex-composer-reference/craft-codex-queue.json",
+      "sha256": "3f0cdd2ab01618795b700802d73aade66765dabc7dd8aa56294b18f04928c1e1",
+      "bytes": 89185,
+      "evidenceId": "ev_15694a417dde6e5dbd05d0ca73cd83540b9244ffcba9d9566192c1533ace9528",
+      "operation": "js_app_map",
+      "engine": {
+        "clean_room": false,
+        "engine": "builtin",
+        "engine_version": "0.6.1",
+        "host": "macos-aarch64"
+      },
+      "application": "codex",
+      "input": "webview/assets/async/306174.75565ea890.js",
+      "inputSha256": "40158ce4f6202aa4ca6eac1e7901e98767c2c47d339e7e230956f717a627096f",
+      "coverage": {
+        "examined": 1,
+        "status": "complete",
+        "total": 1
+      },
+      "limits": {
+        "max_files": 1,
+        "max_file_bytes": 1000000,
+        "include_node_modules": false,
+        "limit": 1,
+        "max_nodes": 10000,
+        "offset": 0,
+        "source_paths": []
+      },
+      "stats": {
+        "api_operations": 0,
+        "bundle_modules": 16,
+        "edges": 345,
+        "endpoints": 0,
+        "files": 1,
+        "functions": 74,
+        "ipc_channels": 0,
+        "listed": 1,
+        "modules": 1,
+        "nodes": 92,
+        "paired_channels": 0
+      },
+      "limitations": [
+        {
+          "code": "static_only",
+          "message": "Static reading only: code built at run time (eval, computed requires, remote content) is invisible; IPC pairs need literal channel names."
+        }
+      ]
+    },
+    {
+      "id": "codex-queue-edit",
+      "record": "apps/desktop-client/.build/codex-composer-reference/craft-codex-queue-edit.json",
+      "sha256": "dc5534c2a23a1f7573c938e1051ac3ceb998f842a3654bc9d6be0fdadc55238b",
+      "bytes": 997688,
+      "evidenceId": "ev_b8f322f7231a2e3d654b8c681ef8a6fc76f6e691a27da16adc5f7f4bb84df54c",
+      "operation": "js_app_map",
+      "engine": {
+        "clean_room": false,
+        "engine": "builtin",
+        "engine_version": "0.6.1",
+        "host": "macos-aarch64"
+      },
+      "application": "codex",
+      "input": "webview/assets/async/486887.d08998ca6f.js",
+      "inputSha256": "a939b46ec40e397036e530fbb1dac0a73e90ca5e52fc92327f225aec9d80ce1b",
+      "coverage": {
+        "examined": 1,
+        "status": "complete",
+        "total": 1
+      },
+      "limits": {
+        "max_files": 1,
+        "max_file_bytes": 1000000,
+        "include_node_modules": false,
+        "limit": 1,
+        "max_nodes": 10000,
+        "offset": 0,
+        "source_paths": []
+      },
+      "stats": {
+        "api_operations": 0,
+        "bundle_modules": 102,
+        "edges": 4229,
+        "endpoints": 3,
+        "files": 1,
+        "functions": 908,
+        "ipc_channels": 0,
+        "listed": 1,
+        "modules": 1,
+        "nodes": 1043,
+        "paired_channels": 0
+      },
+      "limitations": [
+        {
+          "code": "static_only",
+          "message": "Static reading only: code built at run time (eval, computed requires, remote content) is invisible; IPC pairs need literal channel names."
+        }
+      ]
+    },
+    {
+      "id": "codex-file-changes",
+      "record": "apps/desktop-client/.build/codex-composer-reference/craft-codex-file-changes.json",
+      "sha256": "04fcb5e9cbe1334ff1cf6c9e30301bd558f6749e3f4dfb2108c4e59e8acc18a9",
+      "bytes": 186673,
+      "evidenceId": "ev_84dc053b89777492e4a248ee7f2dccd1bc624888e4682c3b0bdf13257f806c1f",
+      "operation": "js_app_map",
+      "engine": {
+        "clean_room": false,
+        "engine": "builtin",
+        "engine_version": "0.6.1",
+        "host": "macos-aarch64"
+      },
+      "application": "codex",
+      "input": "webview/assets/async/928466.3a388d335f.js",
+      "inputSha256": "85f38af2f354f5cb749f8f70023b5c3e5670d44e72feeacba64ede1b50988520",
+      "coverage": {
+        "examined": 1,
+        "status": "complete",
+        "total": 1
+      },
+      "limits": {
+        "max_files": 1,
+        "max_file_bytes": 1000000,
+        "include_node_modules": false,
+        "limit": 1,
+        "max_nodes": 10000,
+        "offset": 0,
+        "source_paths": []
+      },
+      "stats": {
+        "api_operations": 0,
+        "bundle_modules": 40,
+        "edges": 698,
+        "endpoints": 1,
+        "files": 1,
+        "functions": 138,
+        "ipc_channels": 0,
+        "listed": 1,
+        "modules": 1,
+        "nodes": 184,
+        "paired_channels": 0
+      },
+      "limitations": [
+        {
+          "code": "static_only",
+          "message": "Static reading only: code built at run time (eval, computed requires, remote content) is invisible; IPC pairs need literal channel names."
+        }
+      ]
+    },
+    {
+      "id": "claude-file-changes",
+      "record": "apps/desktop-client/.build/codex-composer-reference/craft-claude-file-changes.json",
+      "sha256": "e4a1b29c674b938c2f41f6625c9c6cbecb5722d41b2deeaf06cfdcb2c7f9c300",
+      "bytes": 63909,
+      "evidenceId": "ev_9ca67c8cf2faf9a529374774481441eede180d2b7a396c221c30e3a3544c9fc9",
+      "operation": "js_app_map",
+      "engine": {
+        "clean_room": false,
+        "engine": "builtin",
+        "engine_version": "0.6.1",
+        "host": "macos-aarch64"
+      },
+      "application": "claude-ion",
+      "input": "assets/v1/cd3027f79-DT-c8ssE.js",
+      "inputSha256": "10a1d4d93a123bab0ea7b5bcfba3c680a2a406d27d50adc10134c0ebe8f3f6f4",
+      "coverage": {
+        "examined": 1,
+        "status": "complete",
+        "total": 1
+      },
+      "limits": {
+        "max_files": 1,
+        "max_file_bytes": 1000000,
+        "include_node_modules": false,
+        "limit": 1,
+        "max_nodes": 10000,
+        "offset": 0,
+        "source_paths": []
+      },
+      "stats": {
+        "api_operations": 0,
+        "bundle_modules": 0,
+        "edges": 146,
+        "endpoints": 0,
+        "files": 1,
+        "functions": 98,
+        "ipc_channels": 0,
+        "listed": 1,
+        "modules": 1,
+        "nodes": 103,
+        "paired_channels": 0
+      },
+      "limitations": [
+        {
+          "code": "static_only",
+          "message": "Static reading only: code built at run time (eval, computed requires, remote content) is invisible; IPC pairs need literal channel names."
+        }
+      ]
+    }
+  ],
+  "inspectedSources": [
+    {
+      "application": "codex",
+      "path": ".vite/build/early-bootstrap-100-449e39ca9c7eadbd.js",
+      "bytes": 5518777,
+      "sha256": "5db6ac2615422abb1f6bbfd06c1d36b14e56c49098a2e5480ffc83ec1e348c22",
+      "declaredIntegrityVerified": true,
+      "analysis": "Focused manual static inspection only"
+    },
+    {
+      "application": "codex",
+      "path": "webview/assets/async/143529.9093ac3f21.js",
+      "bytes": 75151,
+      "sha256": "36457226dd7d84034b42a269697b0d9ba21226a5b2f4f0e5cb4ad38f03adac45",
+      "declaredIntegrityVerified": true,
+      "analysis": "Craft js_app_map plus focused manual static inspection"
+    },
+    {
+      "application": "codex",
+      "path": "webview/assets/async/333192.5fe018ecd3.js",
+      "bytes": 158755,
+      "sha256": "a6d2561260f424c5eede6cbd43dac7e28ceb05413c68ecc5bd84afb8712add64",
+      "declaredIntegrityVerified": true,
+      "analysis": "Focused manual static inspection only"
+    },
+    {
+      "application": "codex",
+      "path": "webview/assets/async/27319.6fc44706c1.js",
+      "bytes": 24006,
+      "sha256": "aedd11f60940ee720af3abed22917a2ee7e6210bb31156d2850838667f075deb",
+      "declaredIntegrityVerified": true,
+      "analysis": "Craft js_app_map plus focused manual static inspection"
+    },
+    {
+      "application": "claude-ion",
+      "path": "assets/v1/c4f93ff1d-qQwIcy97.js",
+      "bytes": 52680,
+      "sha256": "3b33496886042bdd95e1e33b3c6930357958ad53356467688329794a449aeb29",
+      "declaredIntegrityVerified": true,
+      "analysis": "Craft js_app_map plus focused manual static inspection"
+    },
+    {
+      "application": "claude-ion",
+      "path": "assets/v1/c62da1b56-C4EZnh9X.js",
+      "bytes": 55404,
+      "sha256": "ac4920522cb8aee4176cd5f13c82b29d79cb49047435788dc6c8d34188e3c950",
+      "declaredIntegrityVerified": true,
+      "analysis": "Craft js_app_map plus focused manual static inspection"
+    },
+    {
+      "application": "claude-ion",
+      "path": "assets/v1/c66efbed2-Dr5887Vh.js",
+      "bytes": 1445,
+      "sha256": "153982e526657432ce9814e31bc669611dd15ced360fa133a01c67db1c9d3982",
+      "declaredIntegrityVerified": true,
+      "analysis": "Focused manual static inspection only"
+    },
+    {
+      "application": "codex",
+      "path": "webview/assets/async/306174.75565ea890.js",
+      "bytes": 36277,
+      "sha256": "40158ce4f6202aa4ca6eac1e7901e98767c2c47d339e7e230956f717a627096f",
+      "declaredIntegrityVerified": true,
+      "analysis": "Craft js_app_map plus focused manual static inspection"
+    },
+    {
+      "application": "codex",
+      "path": "webview/assets/async/486887.d08998ca6f.js",
+      "bytes": 794108,
+      "sha256": "a939b46ec40e397036e530fbb1dac0a73e90ca5e52fc92327f225aec9d80ce1b",
+      "declaredIntegrityVerified": true,
+      "analysis": "Craft js_app_map plus focused manual static inspection"
+    },
+    {
+      "application": "codex",
+      "path": "webview/assets/async/928466.3a388d335f.js",
+      "bytes": 75773,
+      "sha256": "85f38af2f354f5cb749f8f70023b5c3e5670d44e72feeacba64ede1b50988520",
+      "declaredIntegrityVerified": true,
+      "analysis": "Craft js_app_map plus focused manual static inspection"
+    },
+    {
+      "application": "claude-ion",
+      "path": "assets/v1/cd3027f79-DT-c8ssE.js",
+      "bytes": 31530,
+      "sha256": "10a1d4d93a123bab0ea7b5bcfba3c680a2a406d27d50adc10134c0ebe8f3f6f4",
+      "declaredIntegrityVerified": true,
+      "analysis": "Craft js_app_map plus focused manual static inspection"
+    }
+  ],
+  "facts": [
+    {
+      "id": "codex-permission-choice",
+      "finding": "本机 Codex 的权限选择区分 Ask for approval 与 Full access；Full access 有确认回调和 requirements 禁用条件，说明文字涉及互联网及电脑任意文件的访问。",
+      "evidence": [
+        {
+          "application": "codex",
+          "path": "webview/assets/async/143529.9093ac3f21.js",
+          "approximateDecodedTextOffsets": [
+            32483,
+            50543,
+            66200,
+            69100
+          ]
+        }
+      ],
+      "boundary": "静态分支不能证明当前会话授予了这些权限；Dravion 的直接执行属于审批选项，不能仅因文案相似就宣称已获得无限制文件与网络能力。"
+    },
+    {
+      "id": "codex-native-steer",
+      "finding": "steer 分支核对线程拥有者和进行中的轮次，等待目标 turnId，建立带 clientUserMessageId 的乐观消息，再向 turn/steer 发送 threadId、input、expectedTurnId 和 clientUserMessageId。确认后标记接受，结果未知单独保留。",
+      "evidence": [
+        {
+          "application": "codex",
+          "path": ".vite/build/early-bootstrap-100-449e39ca9c7eadbd.js",
+          "approximateDecodedTextOffsets": [
+            1366848,
+            1444900,
+            1448600
+          ]
+        }
+      ],
+      "officialReferenceIds": [
+        "openai-app-server"
+      ],
+      "boundary": "这是向活动轮次追加输入的原生协议分支，不等于中断后启动新轮次；本轮没有调用该协议。"
+    },
+    {
+      "id": "codex-queue-snapshot-and-edit",
+      "finding": "排队重放保留执行主机、Agent 模式、权限配置、服务层级、上下文、目录、消息标识和附件等提交快照。编辑保留消息标识及前后位置，删除支持恢复；异步编辑期间草稿变化时恢复队列，避免覆盖新草稿，消息已不存在时明确报错。",
+      "evidence": [
+        {
+          "application": "codex",
+          "path": "webview/assets/async/306174.75565ea890.js",
+          "approximateDecodedTextOffsets": [
+            17400,
+            19000
+          ]
+        },
+        {
+          "application": "codex",
+          "path": "webview/assets/async/486887.d08998ca6f.js",
+          "approximateDecodedTextOffsets": [
+            437000,
+            443000
+          ]
+        },
+        {
+          "application": "codex",
+          "path": "webview/assets/async/333192.5fe018ecd3.js",
+          "approximateDecodedTextOffsets": [
+            63116
+          ]
+        }
+      ],
+      "boundary": "队列帮助文案说明排队输入等待当前轮次结束，但不以帮助文字替代运行验证；没有断言所有 composer_queue_run_now 入口最终使用同一种运输方式。"
+    },
+    {
+      "id": "codex-subagent-event-projection",
+      "finding": "前端从 collabAgentToolCall 的 spawnAgent、senderThreadId、receiverThreadIds，或 subAgentActivity 的 started 事件发现子线程，核对 parentThreadId 并追踪后代。另有 sendInput、resumeAgent、wait、closeAgent 及完成状态，原生事件触发拓扑刷新和预览刷新。",
+      "evidence": [
+        {
+          "application": "codex",
+          "path": "webview/assets/async/27319.6fc44706c1.js",
+          "approximateDecodedTextOffsets": [
+            327,
+            1151,
+            6269,
+            9451,
+            16608
+          ]
+        },
+        {
+          "application": "codex",
+          "path": ".vite/build/early-bootstrap-100-449e39ca9c7eadbd.js",
+          "approximateDecodedTextOffsets": [
+            1549966,
+            3573886
+          ]
+        }
+      ],
+      "officialReferenceIds": [
+        "openai-subagents",
+        "openai-app-server"
+      ],
+      "boundary": "这些分支消费原生运行时事件，显示 UI 或提示词里出现子 Agent 字样本身不会证明执行了 spawn。公开文档与本机包的事件名称存在差异，另见 protocolNamingDifference。"
+    },
+    {
+      "id": "codex-file-change-lifecycle",
+      "finding": "原生事件处理用 item/fileChange/patchUpdated 更新或新建进行中的文件修改项，并用 turn/diff/updated 更新轮次聚合差异。文件视图显示文件数、增删行数、旧新路径和逐文件差异，缺少差异时明确提示。",
+      "evidence": [
+        {
+          "application": "codex",
+          "path": ".vite/build/early-bootstrap-100-449e39ca9c7eadbd.js",
+          "approximateDecodedTextOffsets": [
+            995708,
+            1544406
+          ]
+        },
+        {
+          "application": "codex",
+          "path": "webview/assets/async/928466.3a388d335f.js",
+          "approximateDecodedTextOffsets": [
+            9024,
+            15016,
+            17902,
+            43509
+          ]
+        }
+      ],
+      "officialReferenceIds": [
+        "openai-app-server"
+      ],
+      "boundary": "item/fileChange/outputDelta 在该分支未处理，官方将其标为废弃；不能用某个工具成功回执替代完整轮次差异。未执行真实写文件任务。"
+    },
+    {
+      "id": "claude-queue-and-send-now",
+      "finding": "本机 Claude 队列区分 held 与 queued，提供立即发送、放回输入框编辑、取消、清空和重排；锁定条目禁用相应动作。Send now 提示和控制分支可表示开始新回复、停止当前回复，或在下一步读取，只有队首允许对应 steering。",
+      "evidence": [
+        {
+          "application": "claude-ion",
+          "path": "assets/v1/c4f93ff1d-qQwIcy97.js",
+          "approximateDecodedTextOffsets": [
+            7210,
+            13073,
+            13700,
+            14650,
+            14631,
+            16387,
+            20017
+          ]
+        }
+      ],
+      "boundary": "不能把所有立即发送都解释为不中断的原生 steer；未核对服务器实际接受时机、当前账号可见性或完整队列持久化。"
+    },
+    {
+      "id": "claude-full-access-network-scope",
+      "finding": "所选 Claude 小模块按 unrestricted、allowed_hosts、allow_package_managers 和 allow_mcp_servers 组合展示 Full、Custom、Trusted、No access。",
+      "evidence": [
+        {
+          "application": "claude-ion",
+          "path": "assets/v1/c66efbed2-Dr5887Vh.js",
+          "approximateDecodedTextOffsets": [
+            0,
+            1445
+          ]
+        }
+      ],
+      "boundary": "这里表达网络访问范围，不能外推为任意本机文件或操作系统完全访问，也不代表整个 Claude 产品所有 Full access 文案均采用同一语义。"
+    },
+    {
+      "id": "claude-subagent-lifecycle",
+      "finding": "子任务展示识别 system.task_started、task_progress、task_notification 与 task_id，用 parent_tool_use_id 关联子流，并处理 agent_id、tool_use_id、parent_task_id 等关系。Agent、旧名 Task、Workflow 和后台 Bash 有不同分类；请求先处于未确认状态，错误结果不确认，结果标识用于补足关联。",
+      "evidence": [
+        {
+          "application": "claude-ion",
+          "path": "assets/v1/c62da1b56-C4EZnh9X.js",
+          "approximateDecodedTextOffsets": [
+            28800,
+            35600
+          ]
+        }
+      ],
+      "officialReferenceIds": [
+        "anthropic-subagents"
+      ],
+      "boundary": "事件和结果比显示文字更能证明实际任务；不能把文字正则线索等同于可靠派生记录。后台 Bash、Workflow 与 Agent 不应混为一类。"
+    },
+    {
+      "id": "claude-file-change-navigation",
+      "finding": "所选 Claude 文件组件提供 Changed files、浏览全部改动文件以及按文件跳转差异的入口。",
+      "evidence": [
+        {
+          "application": "claude-ion",
+          "path": "assets/v1/cd3027f79-DT-c8ssE.js",
+          "approximateDecodedTextOffsets": [
+            5172
+          ]
+        }
+      ],
+      "boundary": "只证明该组件的展示和跳转分支，不宣称已核对全部 Git 状态、差异生成或持久化语义。"
+    }
+  ],
+  "rejectedKeywordLeads": [
+    {
+      "path": "webview/assets/async/347663.48c279558d.js",
+      "reason": "queuedMessages 对应 iframe 运输队列，未作为 composer 消息队列证据。"
+    },
+    {
+      "path": "webview/assets/async/655368.a8bfdc50a1.js",
+      "reason": "Changes made 属于任务分享描述，未作为文件改动面板证据。"
+    },
+    {
+      "path": "assets/v1/c48170498-DI8pswnO.js",
+      "reason": "full access 属于订阅席位营销文案，未作为执行权限证据。"
+    },
+    {
+      "path": ".vite/build/index.chunk-0RYD80mV.js",
+      "reason": "run_in_background 命中开发预览 Bash 帮助模块，未作为 Agent 派生证据。"
+    }
+  ],
+  "subagentTriggerFlow": {
+    "codex": [
+      "用户直接请求或项目/技能指令提出委派意图。",
+      "运行时必须提供并启用多 Agent 工具，模型决定调用原生 spawn 工具。",
+      "原生运行时创建子线程并处理跟进、等待、结束；本机界面按结构化事件展示拓扑和状态。"
+    ],
+    "claude": [
+      "主 Claude 接收任务；委派意图可以来自任务匹配、明确请求或指定 Agent。",
+      "工具能力与权限必须允许 Agent；旧 Task 名称在现行文档保留兼容。",
+      "原生 Agent 结果与 task 系统事件提供标识，界面据此关联子任务与父工具调用。"
+    ],
+    "gateBoundary": "自然语言请求、能看到子任务卡片、连接器转发工具 JSON 是三个不同事实。只有真实工具接受和运行时事件可证明派生发生。没有核对用户实际配置，也没有实测生成子 Agent。",
+    "officialReferenceIds": [
+      "openai-subagents",
+      "anthropic-subagents"
+    ]
+  },
+  "dravionNativeAdapterSnapshot": [
+    {
+      "path": "platforms/desktop/Sources/RelayCore/CodexConnector.swift",
+      "sha256": "a7a7c882ef06d633d732eb1596a0a7abbd27325aba67e053453410b0a4631a9d",
+      "bytes": 27956,
+      "lines": [
+        169,
+        238,
+        292,
+        352,
+        356,
+        407,
+        451
+      ],
+      "finding": "当前原生连接器启动或恢复线程，调用 turn/start；按线程和轮次过滤事件，传递 fileChange、collabAgentToolCall、subAgentActivity 等项目生命周期，reasoning 仅转为概括状态。包含 turn/interrupt；未实现原生 turn/steer、turn/diff/updated 或 item/fileChange/patchUpdated 投影。",
+      "boundary": "仅描述此原生适配器。主任务正在改动的 Dravion 队列 API、界面和停止后继续行为不等于原生 turn/steer。"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Workforce/ToolActivity.swift",
+      "sha256": "25b5b485bb966674f9461ba107dc38d9736353099ed112d8fdeebe8748b50075",
+      "bytes": 18067,
+      "lines": [
+        161,
+        178
+      ],
+      "finding": "已有 fileChange 与 collabAgentToolCall、collab_tool_call、subAgentActivity 到文件/Agent 活动的分类及详情字段。",
+      "boundary": "能显示已有事件不等于开放了创建子 Agent 的工具。"
+    },
+    {
+      "path": "platforms/desktop/Sources/RelayCore/Providers.swift",
+      "sha256": "072dcb4ae1db65d4e202dfb6aa64001d1de1ccfcb4f328e7776c98c5d10640c7",
+      "bytes": 89408,
+      "lines": [
+        1105,
+        1121,
+        1126,
+        1166,
+        1183
+      ],
+      "finding": "Claude 路径保留 tool_use/tool_result，Codex CLI 路径保留 item 生命周期；thinking/reasoning 转为通用过程状态。所查解析没有 parent_tool_use_id 或 system task_* 的专用父子关联。",
+      "boundary": "不输出原始隐藏思考；未执行任何真实模型请求。"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-native-agent.ts",
+      "sha256": "431a47826124683afea40cfc2692a4e12c66af9ace9668e6047fffadf7dfd2ac",
+      "bytes": 5165,
+      "lines": [
+        41
+      ],
+      "finding": "原生进程事件通过 native-progress 传递到工作区事件流。",
+      "boundary": "这是运输及脱敏适配，不是另建子 Agent 调度器。"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-claude-agent.ts",
+      "sha256": "008bec1ca803526c30189b9bf484a7201aa59f79ce9451a1af44904de721f3e0",
+      "bytes": 12184,
+      "lines": [
+        14,
+        16,
+        47,
+        80,
+        113,
+        119
+      ],
+      "finding": "该订阅路径的工具白名单仅 Read、Glob、Grep、Edit、Write、Bash，Agent/Task 未暴露；启动使用 safe-mode、no-chrome、strict-mcp-config 及显式工具表。tool_use/tool_result 映射为通用事件，未保留专用子任务关联字段。",
+      "boundary": "据此不能宣称此路径已开放原生 Agent 工具；不推断其他连接器、其他模式或用户配置的能力。"
+    },
+    {
+      "path": "apps/desktop-client/host/workspace-projection.ts",
+      "sha256": "9c995ad8e239457d83629f93f3aa421886b7103474fd05318fc224ba5712eb10",
+      "bytes": 14124,
+      "lines": [
+        42,
+        56,
+        84
+      ],
+      "finding": "通用工具事件按 callID 合并，接收 native-progress；文件改动来自 workspaceFileChanges(events)。",
+      "boundary": "展示投影不能代替原生工具授权和运行时派生。"
+    },
+    {
+      "path": "platforms/desktop-windows/electron/core/providers.ts",
+      "sha256": "e2f872e99fb4d5f7d1d249b303d4e4b419e8dd76e54a205e9cf6d485de30dadd",
+      "bytes": 15968,
+      "lines": [
+        162,
+        165,
+        175,
+        176
+      ],
+      "finding": "该适配保留 Claude 工具片段和 Codex exec 项目事件；所查路径没有原生 turn/steer 运输。",
+      "boundary": "仅静态源代码核对，没有启动 Windows 产品或验证运行时功能。"
+    }
+  ],
+  "protocolNamingDifference": {
+    "installedCodex": "collabAgentToolCall + senderThreadId/receiverThreadIds；另有 subAgentActivity。",
+    "currentOfficialAppServerDocs": "collabToolCall；文档列出 receiverThreadId/newThreadId 等字段。",
+    "dravionSource": "collabAgentToolCall、collab_tool_call、subAgentActivity。",
+    "consequence": "调查对象的本机协议和当前公开文档未必同版。保留原名，不把公开类型名直接当成本机已发送或 Dravion 已支持的事件。"
+  },
+  "officialReferences": [
+    {
+      "id": "openai-app-server",
+      "requestedUrl": "https://developers.openai.com/codex/app-server",
+      "resolvedUrl": "https://learn.chatgpt.com/docs/app-server",
+      "accessedDate": "2026-11-20",
+      "supportedFacts": "turn/steer 面向活动轮次，expectedTurnId 必须匹配；不会产生新 turn/started，且不支持借此覆盖 model/cwd/sandbox/outputSchema。turn/diff/updated 是轮次聚合差异，项目终态应以 item/completed 为准；fileChange outputDelta 已废弃。",
+      "boundary": "公开协议说明，不是对本机安装版执行过协议测试。"
+    },
+    {
+      "id": "openai-subagents",
+      "url": "https://learn.chatgpt.com/docs/agent-configuration/subagents",
+      "accessedDate": "2026-11-20",
+      "supportedFacts": "当前文档将直接委派请求或项目/技能指令作为本地 Codex 委派条件；运行时管理 spawn、跟进、等待、关闭；多 Agent 工具受配置控制，并继承父任务的权限和 sandbox 约束。",
+      "boundary": "未读取用户配置，因此不声称本机已启用。"
+    },
+    {
+      "id": "anthropic-subagents",
+      "url": "https://code.claude.com/docs/en/sub-agents",
+      "accessedDate": "2026-11-20",
+      "supportedFacts": "Agent 工具创建子 Agent，Task 从 2.1.63 起改名并保留兼容；工具未提供时不能通过它派生。主 Agent 接收完整请求后编写委派提示，能力受到工具表和权限约束。",
+      "boundary": "现行文档允许满足工具和深度限制的嵌套委派，不能套用旧版一律不可嵌套的结论。"
+    }
+  ],
+  "limitations": [
+    "REA 的 complete-within-substeps 仅指完成 inventory 子步骤，container-entries complete 不证明动态行为或内容语义完整。",
+    "两个主包的 7/8 项原生扩展完整性差异保留为 observed-untrusted；没有认定其原因，也没有把继续观察冒称为严格校验通过。Claude ion 包没有报告此类差异。",
+    "8 个 Craft complete 各只指一个输入文件，不是两个应用或全部依赖覆盖。",
+    "Craft 静态映射不能看见运行时构造代码、计算导入、远程内容或无字面名称的 IPC。",
+    "所有静态结论限定到所列安装版本与哈希；大 bundle 只读相关局部分支，并非所有字节均经人工理解。",
+    "本轮没有实际触发队列、steer、文件修改、权限切换或子 Agent；没有将静态线索写成真实操作成功。",
+    "只抽取行为事实与指纹，不复制第三方私有源码、素材、账号数据或新的运行时进仓库。"
+  ],
+  "cleanup": {
+    "status": "verified-complete",
+    "scope": "仅本轮 extracted/ 与 8 个 Craft .cany 项目；不碰主线程的验证/打包产物。",
+    "extractedFilesDeleted": 31,
+    "craftProjectsDeleted": 8,
+    "extractedDirectoryAbsent": true,
+    "allCraftProjectDirectoriesAbsent": true,
+    "verification": "JSON 可解析；3 份 REA 和 8 份 Craft 原始记录哈希、字节数一致；11 个事实来源在删除前逐个重算哈希一致；31 个选定资源哈希已复核。删除后确认 extracted/ 与全部本轮 .cany 均不存在。",
+    "browserOrDebugSessionsStarted": 0
+  }
+}

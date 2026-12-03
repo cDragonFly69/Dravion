@@ -1,0 +1,17 @@
+Review date: 2026-11-28 (Asia/Shanghai)
+Scope: asynchronous supervisor entry lookup and the extracted Dravion handler registration.
+
+Code IPC now awaits resolveForkedChildEntryPathAsync once before registering handlers, then reuses the resolved supervisor entry for each owned workspace session. The existing synchronous resolver and the new asynchronous resolver share one layout calculation. The asynchronous probe uses node:fs/promises access; only ENOENT and ENOTDIR select the existing nested build layout. EACCES, EIO and other failures propagate and prevent Code handler registration. No blocking-helper or synchronous-fs baseline was raised.
+
+The two-level main-blocking-helper collector was run by the audit agent using the isolated Git gate. Its exact result and matching source hashes are in blocking-helper.after-async.json. This is an after-fix snapshot; the original before-fix diagnostics remain in changed-check.final.txt.
+
+Before the async fix and registration extraction:
+- code-server-ipc.ts: 1 helper reference, reaching resolveForkedChildEntryPath and existsSync; allowance 0.
+- register-core-handlers.ts: 21 references, including the Code resolver and three pre-existing Dravion registration paths; allowance 17.
+
+After the async fix and registration extraction:
+- code-server-ipc.ts: 0 blocking helper references.
+- register-core-handlers.ts: 18 references; allowance remains 17. The additional registration wrapper still reaches pre-existing SQLite work.
+- dravion-handler-registration.ts: 3 references; allowance remains 0. They are registerCcSwitchHandlers, registerDravionToolHandlers and registerNativeChatTranslationHandlers, with the same SQLite destinations listed in the original core-handler diagnostics.
+
+The three Dravion references moved with the registration code; they were not removed, exempted or reclassified as startup-only. The collector also charges the newly introduced wrapper. These remaining counts do not mean the full main-blocking-helper gate passes. They remain visible for the separate existing-feature cleanup. This change removes only the new Code synchronous lookup.

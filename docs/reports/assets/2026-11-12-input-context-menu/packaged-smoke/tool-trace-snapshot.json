@@ -1,0 +1,1650 @@
+{
+  "protocolVersion": 1,
+  "platform": "darwin",
+  "fixture": true,
+  "dataRoot": "/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-universal-preview-ex6wRp/data",
+  "state": {
+    "version": 2,
+    "roles": [
+      {
+        "id": "pi-bot",
+        "name": "Pi · Bot",
+        "stage": "planner",
+        "connectionID": "pi",
+        "model": "deepseek-flash",
+        "prompt": "你是 Dravion Bot 和默认主 Agent。直接回答简单问题；需要其他员工时使用 dravion_capabilities.route 或 route_work 安排工作，不绕过宿主执行、不扩大用户本轮权限。收到协作回执后核对实际结果并汇总。",
+        "enabled": true,
+        "color": "mint",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      {
+        "id": "architect",
+        "name": "Claude · 总调度",
+        "stage": "planner",
+        "connectionID": "claude",
+        "model": "",
+        "prompt": "阅读用户目标、项目规则与现有代码，拆成最小且完整的可执行任务。为每项任务选择适合的可用执行角色，给出依赖和明确的验收标准。只读规划，不修改文件。",
+        "enabled": true,
+        "color": "clay",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      {
+        "id": "engineer",
+        "name": "Codex · 工程师",
+        "stage": "executor",
+        "connectionID": "codex",
+        "model": "",
+        "prompt": "按分配的任务实施最小完整修改，保留已有工作，遵循适用项目规则，验证改动并如实报告。禁止提交、切分支、推送和部署。",
+        "enabled": true,
+        "color": "blue",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      {
+        "id": "deepseek-engineer",
+        "name": "DeepSeek · 工程师",
+        "stage": "executor",
+        "connectionID": "dsh",
+        "model": "",
+        "prompt": "按任务验收标准完成编码，先读代码和规则，保留用户已有修改，报告实际验证结果。",
+        "enabled": true,
+        "color": "teal",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      {
+        "id": "buddy-engineer",
+        "name": "WorkBuddy · 工程师",
+        "stage": "executor",
+        "connectionID": "workbuddy",
+        "model": "",
+        "prompt": "根据任务描述完成实现与检查；仅使用明确选择的模型，保留项目既有工作。",
+        "enabled": true,
+        "color": "violet",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      {
+        "id": "tester",
+        "name": "Codex · 质量检查",
+        "stage": "tester",
+        "connectionID": "codex",
+        "model": "",
+        "prompt": "结合实际测试退出码、输出和代码，检查验收标准。只读，不修改文件；不能把未运行的测试声称通过。",
+        "enabled": true,
+        "color": "green",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      {
+        "id": "reviewer",
+        "name": "Claude · 复审",
+        "stage": "reviewer",
+        "connectionID": "claude",
+        "model": "",
+        "prompt": "只读审查最终实现、测试证据及验收覆盖。仅报告有证据的正确性、边界、安全和遗漏问题。",
+        "enabled": true,
+        "color": "amber",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      }
+    ],
+    "connections": [
+      {
+        "id": "pi",
+        "name": "Pi",
+        "kind": "pi-agent",
+        "models": [
+          "deepseek-flash"
+        ],
+        "apiKind": "openai-compatible",
+        "baseURL": "https://api.deepseek.com",
+        "keyEnvironment": "DEEPSEEK_API_KEY",
+        "binaryPath": "",
+        "requiresAuth": true,
+        "hasSecret": false,
+        "configurationSource": "cc-switch-current"
+      },
+      {
+        "id": "claude",
+        "name": "Claude Code",
+        "kind": "claude-cli",
+        "models": [],
+        "apiKind": "openai-compatible",
+        "baseURL": "",
+        "keyEnvironment": "",
+        "binaryPath": "",
+        "requiresAuth": true,
+        "hasSecret": false
+      },
+      {
+        "id": "codex",
+        "name": "Codex",
+        "kind": "codex-cli",
+        "models": [],
+        "apiKind": "openai-compatible",
+        "baseURL": "",
+        "keyEnvironment": "",
+        "binaryPath": "",
+        "requiresAuth": true,
+        "hasSecret": false
+      },
+      {
+        "id": "dsh",
+        "name": "DeepSeek Harness",
+        "kind": "deepseek-harness",
+        "models": [],
+        "apiKind": "openai-compatible",
+        "baseURL": "",
+        "keyEnvironment": "",
+        "binaryPath": "",
+        "requiresAuth": true,
+        "hasSecret": false
+      },
+      {
+        "id": "workbuddy",
+        "name": "WorkBuddy",
+        "kind": "workbuddy",
+        "models": [],
+        "apiKind": "openai-compatible",
+        "baseURL": "",
+        "keyEnvironment": "",
+        "binaryPath": "",
+        "requiresAuth": true,
+        "hasSecret": false
+      },
+      {
+        "id": "deepseek",
+        "name": "DeepSeek API",
+        "kind": "api",
+        "models": [],
+        "apiKind": "openai-compatible",
+        "baseURL": "https://api.deepseek.com",
+        "keyEnvironment": "DEEPSEEK_API_KEY",
+        "binaryPath": "",
+        "requiresAuth": true,
+        "hasSecret": false
+      }
+    ],
+    "projects": [
+      {
+        "id": "desktop-fixture",
+        "name": "Dravion 界面验收",
+        "path": "/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-universal-preview-ex6wRp/data",
+        "expectedBranch": "",
+        "testCommand": "",
+        "testTimeoutSeconds": 60
+      }
+    ],
+    "runs": [],
+    "modelPolicies": [],
+    "modelAvailability": [],
+    "routing": {
+      "continueAttempts": 3,
+      "continueDelaySeconds": 3,
+      "coordinatorID": "",
+      "executorIDs": [],
+      "handoffPrompt": "请接手并继续以下任务。先读取项目规则和当前文件，保留已有修改；已完成的工作只核对，不重复执行。\n以交接中的待办和验收标准为准。之前的会话不可用不代表项目失败，不重复提交、推送、部署或其他外部操作。\n先确认当前进度，再完成本次分配的步骤。如有无法确认的事实请显式报告，不编造成功。",
+      "newSessionAttempts": 1,
+      "reviewerID": "",
+      "testerID": ""
+    },
+    "workQuotaFailures": {}
+  },
+  "employees": [
+    {
+      "role": {
+        "id": "pi-bot",
+        "name": "Pi · Bot",
+        "stage": "planner",
+        "connectionID": "pi",
+        "model": "deepseek-flash",
+        "prompt": "你是 Dravion Bot 和默认主 Agent。直接回答简单问题；需要其他员工时使用 dravion_capabilities.route 或 route_work 安排工作，不绕过宿主执行、不扩大用户本轮权限。收到协作回执后核对实际结果并汇总。",
+        "enabled": true,
+        "color": "mint",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      "profile": {
+        "id": "pi-bot",
+        "memoryPolicy": "employee",
+        "notes": [],
+        "memoryImport": {
+          "checkedAt": "2026-11-12T05:22:56Z",
+          "fileCount": 0
+        },
+        "skills": []
+      },
+      "reasoning": {
+        "values": [
+          "default",
+          "off",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "note": "Pi 会按所选模型能力裁剪思考等级，超出部分不另行折算。"
+      },
+      "skills": []
+    },
+    {
+      "role": {
+        "id": "architect",
+        "name": "Claude · 总调度",
+        "stage": "planner",
+        "connectionID": "claude",
+        "model": "",
+        "prompt": "阅读用户目标、项目规则与现有代码，拆成最小且完整的可执行任务。为每项任务选择适合的可用执行角色，给出依赖和明确的验收标准。只读规划，不修改文件。",
+        "enabled": true,
+        "color": "clay",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      "profile": {
+        "id": "architect",
+        "memoryPolicy": "employee",
+        "notes": [],
+        "memoryImport": {
+          "checkedAt": "2026-11-12T05:22:56Z",
+          "fileCount": 0,
+          "source": "claudeCode"
+        },
+        "skills": []
+      },
+      "reasoning": {
+        "values": [
+          "default"
+        ],
+        "note": "请先选择支持 effort 的完整 Claude 模型 ID；默认模型、别名和未知模型不猜测等级。"
+      },
+      "skills": []
+    },
+    {
+      "role": {
+        "id": "engineer",
+        "name": "Codex · 工程师",
+        "stage": "executor",
+        "connectionID": "codex",
+        "model": "",
+        "prompt": "按分配的任务实施最小完整修改，保留已有工作，遵循适用项目规则，验证改动并如实报告。禁止提交、切分支、推送和部署。",
+        "enabled": true,
+        "color": "blue",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      "profile": {
+        "id": "engineer",
+        "projectID": "desktop-fixture",
+        "memoryPolicy": "employee",
+        "notes": [],
+        "memoryImport": {
+          "checkedAt": "2026-11-12T05:22:56Z",
+          "fileCount": 0,
+          "source": "codex"
+        },
+        "memoryVersion": 1,
+        "skills": []
+      },
+      "reasoning": {
+        "values": [
+          "default"
+        ],
+        "note": "尚未读取 Codex 的原生等级，请刷新模型目录。"
+      },
+      "skills": []
+    },
+    {
+      "role": {
+        "id": "deepseek-engineer",
+        "name": "DeepSeek · 工程师",
+        "stage": "executor",
+        "connectionID": "dsh",
+        "model": "",
+        "prompt": "按任务验收标准完成编码，先读代码和规则，保留用户已有修改，报告实际验证结果。",
+        "enabled": true,
+        "color": "teal",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      "profile": {
+        "id": "deepseek-engineer",
+        "memoryPolicy": "employee",
+        "notes": [],
+        "memoryImport": {
+          "checkedAt": "2026-11-12T05:22:56Z",
+          "fileCount": 0
+        },
+        "skills": []
+      },
+      "reasoning": {
+        "values": [
+          "default"
+        ],
+        "note": "当前接入方式尚未提供可验证的等级控制，沿用客户端设置。"
+      },
+      "skills": []
+    },
+    {
+      "role": {
+        "id": "buddy-engineer",
+        "name": "WorkBuddy · 工程师",
+        "stage": "executor",
+        "connectionID": "workbuddy",
+        "model": "",
+        "prompt": "根据任务描述完成实现与检查；仅使用明确选择的模型，保留项目既有工作。",
+        "enabled": true,
+        "color": "violet",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      "profile": {
+        "id": "buddy-engineer",
+        "memoryPolicy": "employee",
+        "notes": [],
+        "memoryImport": {
+          "checkedAt": "2026-11-12T05:22:56Z",
+          "fileCount": 0,
+          "source": "workBuddy"
+        },
+        "skills": []
+      },
+      "reasoning": {
+        "values": [
+          "default"
+        ],
+        "note": "当前接入方式尚未提供可验证的等级控制，沿用客户端设置。"
+      },
+      "skills": []
+    },
+    {
+      "role": {
+        "id": "tester",
+        "name": "Codex · 质量检查",
+        "stage": "tester",
+        "connectionID": "codex",
+        "model": "",
+        "prompt": "结合实际测试退出码、输出和代码，检查验收标准。只读，不修改文件；不能把未运行的测试声称通过。",
+        "enabled": true,
+        "color": "green",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      "profile": {
+        "id": "tester",
+        "memoryPolicy": "employee",
+        "notes": [],
+        "memoryImport": {
+          "checkedAt": "2026-11-12T05:22:56Z",
+          "fileCount": 0,
+          "source": "codex"
+        },
+        "skills": []
+      },
+      "reasoning": {
+        "values": [
+          "default"
+        ],
+        "note": "尚未读取 Codex 的原生等级，请刷新模型目录。"
+      },
+      "skills": []
+    },
+    {
+      "role": {
+        "id": "reviewer",
+        "name": "Claude · 复审",
+        "stage": "reviewer",
+        "connectionID": "claude",
+        "model": "",
+        "prompt": "只读审查最终实现、测试证据及验收覆盖。仅报告有证据的正确性、边界、安全和遗漏问题。",
+        "enabled": true,
+        "color": "amber",
+        "effort": "default",
+        "contextLimit": 128000,
+        "outputLimit": 8192
+      },
+      "profile": {
+        "id": "reviewer",
+        "memoryPolicy": "employee",
+        "notes": [],
+        "memoryImport": {
+          "checkedAt": "2026-11-12T05:22:56Z",
+          "fileCount": 0,
+          "source": "claudeCode"
+        },
+        "skills": []
+      },
+      "reasoning": {
+        "values": [
+          "default"
+        ],
+        "note": "请先选择支持 effort 的完整 Claude 模型 ID；默认模型、别名和未知模型不猜测等级。"
+      },
+      "skills": []
+    }
+  ],
+  "assistant": {
+    "name": "Bot",
+    "settings": {
+      "employeeID": "engineer",
+      "projectID": "desktop-fixture"
+    }
+  },
+  "channels": [
+    {
+      "id": "ch-f3330c06",
+      "name": "迁移工作组",
+      "purpose": "隔离验收数据",
+      "leadID": "engineer",
+      "memberIDs": [
+        "engineer"
+      ],
+      "projectID": "desktop-fixture",
+      "createdAt": "2026-11-12T05:22:56Z",
+      "limits": {
+        "maxActiveDispatches": 2,
+        "maxDispatchesPerRequest": 8
+      }
+    }
+  ],
+  "messages": {
+    "assistant:personal": [
+      {
+        "id": "msg-69D2F005-1490-4831-958D-BBA442970A13",
+        "channelID": "assistant:personal",
+        "seq": 1,
+        "authorKind": "user",
+        "authorID": "user",
+        "text": "打包验收第 1 轮",
+        "createdAt": "2026-11-12T05:22:57Z",
+        "previousMessage": null,
+        "assignmentIDs": [
+          "asg-98D7BE59-9812-4CCD-84A0-6900BF756A82"
+        ],
+        "receiptIDs": []
+      },
+      {
+        "id": "msg-5a497575-898",
+        "channelID": "assistant:personal",
+        "seq": 2,
+        "authorKind": "employee",
+        "authorID": "engineer",
+        "text": "这条回复来自隔离验收执行器。原版页面已连接 Dravion 的收件、调度和会话存储；此预览没有调用真实模型。",
+        "createdAt": "2026-11-12T05:22:59Z",
+        "primaryReplyID": "msg-5a497575-898",
+        "previousMessage": {
+          "id": "msg-69D2F005-1490-4831-958D-BBA442970A13",
+          "authorKind": "user",
+          "authorID": "user"
+        },
+        "assignmentIDs": [
+          "asg-98D7BE59-9812-4CCD-84A0-6900BF756A82"
+        ],
+        "receiptIDs": [],
+        "progress": {
+          "attemptID": "asg-98D7BE59-9812-4CCD-84A0-6900BF756A82.o1.a1",
+          "startedAt": "2026-11-12T05:22:57Z",
+          "updatedAt": "2026-11-12T05:22:59Z",
+          "endedAt": "2026-11-12T05:22:59Z",
+          "steps": [
+            {
+              "id": "E279FFDF-A7A6-40E0-BAF6-AA9D467C7C0A",
+              "date": "2026-11-12T05:22:57Z",
+              "kind": "status",
+              "text": "已开始处理这次请求",
+              "truncated": false
+            },
+            {
+              "id": "F5BC9470-DC71-4826-B40D-748C095F5D3F",
+              "date": "2026-11-12T05:22:57Z",
+              "kind": "status",
+              "text": "隔离验收：消息已由 Dravion 宿主接收",
+              "truncated": false
+            },
+            {
+              "id": "6C715C2D-5C9C-402C-B999-7414C4B26010",
+              "date": "2026-11-12T05:22:57Z",
+              "kind": "tool",
+              "text": "已修改 hello.txt",
+              "sourceID": "fixture-write",
+              "tool": {
+                "images": [],
+                "input": "hello.txt\n\nDravion tool trace\n",
+                "kind": "fileChange",
+                "links": [],
+                "operations": [
+                  {
+                    "kind": "fileChange",
+                    "label": "修改 hello.txt"
+                  }
+                ],
+                "output": "hello.txt 已写入并验证",
+                "status": "completed",
+                "title": "修改 hello.txt",
+                "truncated": false
+              }
+            },
+            {
+              "id": "5820F924-B484-4F27-BCF0-8530EDF26A4B",
+              "date": "2026-11-12T05:22:59Z",
+              "kind": "status",
+              "text": "本轮回复已完成",
+              "truncated": false
+            }
+          ],
+          "activity": {
+            "advancedAt": "2026-11-12T05:22:59Z",
+            "completedIDs": [
+              "ac01052a83dc9fabfb780039fbf3774d8acc519ee433c7f25fa9598a8aaa6b6b"
+            ],
+            "failures": 0,
+            "fingerprints": [
+              "d4b5659cf478646ca12201b0421a4303700bbb113eb3fe1a19ac6212f1b2ce16"
+            ],
+            "lastReplyInCall": "0bd3f45c02cd323c09ab84042cdd6b848333842ba0bb3ef7f6412dda699645a4",
+            "reconnects": 0,
+            "repeatedResults": 0,
+            "repetition": {
+              "notified": false,
+              "replies": 1,
+              "reply": "0bd3f45c02cd323c09ab84042cdd6b848333842ba0bb3ef7f6412dda699645a4",
+              "tools": 0
+            },
+            "scopeID": "313609e99838115962e11df9fa89c66887c70d0d5efae34028c0d825a9617691",
+            "stepID": "ebe37753e9208cc03dba11a931d462303982395493204380088c12f8662ba32d",
+            "toolCalls": []
+          },
+          "changes": {
+            "edits": [],
+            "omitted": 0,
+            "pending": {},
+            "seen": []
+          },
+          "correctionUsed": false,
+          "omitted": 0,
+          "root": "/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-universal-preview-ex6wRp/data"
+        },
+        "usage": {
+          "callID": "asg-98D7BE59-9812-4CCD-84A0-6900BF756A82.o1.a1",
+          "provider": "Codex",
+          "requestedModel": "",
+          "startedAt": "2026-11-12T05:22:57Z",
+          "endedAt": "2026-11-12T05:22:59Z",
+          "status": "succeeded",
+          "tokens": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          }
+        }
+      }
+    ],
+    "ch-f3330c06": [],
+    "dm:architect": [],
+    "dm:buddy-engineer": [],
+    "dm:deepseek-engineer": [],
+    "dm:engineer": [],
+    "dm:pi-bot": [],
+    "dm:reviewer": [],
+    "dm:tester": []
+  },
+  "messageSendIDs": {
+    "msg-69D2F005-1490-4831-958D-BBA442970A13": "671a4b98-93ab-43d5-8dc2-7029176f29da"
+  },
+  "assignments": [
+    {
+      "id": "asg-98D7BE59-9812-4CCD-84A0-6900BF756A82",
+      "ownerID": "engineer",
+      "channelID": "assistant:personal",
+      "requestMessageID": "msg-69D2F005-1490-4831-958D-BBA442970A13",
+      "threadID": "assistant|personal|engineer",
+      "instruction": "打包验收第 1 轮",
+      "attemptID": "asg-98D7BE59-9812-4CCD-84A0-6900BF756A82.o1.a1",
+      "attempts": 1,
+      "createdAt": "2026-11-12T05:22:57Z",
+      "updatedAt": "2026-11-12T05:22:59Z",
+      "state": "completed",
+      "callState": "idle",
+      "personalAssistant": true,
+      "result": {
+        "execution": "ended",
+        "completionPolicy": "turn",
+        "businessResult": {
+          "state": "not_reported",
+          "evidenceRefs": []
+        },
+        "receipt": "none",
+        "verification": "not_requested"
+      },
+      "assistantProjectID": "desktop-fixture",
+      "checkpointIDs": [],
+      "ownerRevision": 1,
+      "taskChatSequence": 1
+    }
+  ],
+  "running": [],
+  "waits": {},
+  "progress": {
+    "asg-98D7BE59-9812-4CCD-84A0-6900BF756A82": {
+      "attemptID": "asg-98D7BE59-9812-4CCD-84A0-6900BF756A82.o1.a1",
+      "startedAt": "2026-11-12T05:22:57Z",
+      "updatedAt": "2026-11-12T05:22:59Z",
+      "endedAt": "2026-11-12T05:22:59Z",
+      "steps": [
+        {
+          "id": "E279FFDF-A7A6-40E0-BAF6-AA9D467C7C0A",
+          "date": "2026-11-12T05:22:57Z",
+          "kind": "status",
+          "text": "已开始处理这次请求",
+          "truncated": false
+        },
+        {
+          "id": "F5BC9470-DC71-4826-B40D-748C095F5D3F",
+          "date": "2026-11-12T05:22:57Z",
+          "kind": "status",
+          "text": "隔离验收：消息已由 Dravion 宿主接收",
+          "truncated": false
+        },
+        {
+          "id": "6C715C2D-5C9C-402C-B999-7414C4B26010",
+          "date": "2026-11-12T05:22:57Z",
+          "kind": "tool",
+          "text": "已修改 hello.txt",
+          "sourceID": "fixture-write",
+          "tool": {
+            "images": [],
+            "input": "hello.txt\n\nDravion tool trace\n",
+            "kind": "fileChange",
+            "links": [],
+            "operations": [
+              {
+                "kind": "fileChange",
+                "label": "修改 hello.txt"
+              }
+            ],
+            "output": "hello.txt 已写入并验证",
+            "status": "completed",
+            "title": "修改 hello.txt",
+            "truncated": false
+          }
+        },
+        {
+          "id": "5820F924-B484-4F27-BCF0-8530EDF26A4B",
+          "date": "2026-11-12T05:22:59Z",
+          "kind": "status",
+          "text": "本轮回复已完成",
+          "truncated": false
+        }
+      ],
+      "activity": {
+        "advancedAt": "2026-11-12T05:22:59Z",
+        "completedIDs": [
+          "ac01052a83dc9fabfb780039fbf3774d8acc519ee433c7f25fa9598a8aaa6b6b"
+        ],
+        "failures": 0,
+        "fingerprints": [
+          "d4b5659cf478646ca12201b0421a4303700bbb113eb3fe1a19ac6212f1b2ce16"
+        ],
+        "lastReplyInCall": "0bd3f45c02cd323c09ab84042cdd6b848333842ba0bb3ef7f6412dda699645a4",
+        "reconnects": 0,
+        "repeatedResults": 0,
+        "repetition": {
+          "notified": false,
+          "replies": 1,
+          "reply": "0bd3f45c02cd323c09ab84042cdd6b848333842ba0bb3ef7f6412dda699645a4",
+          "tools": 0
+        },
+        "scopeID": "313609e99838115962e11df9fa89c66887c70d0d5efae34028c0d825a9617691",
+        "stepID": "ebe37753e9208cc03dba11a931d462303982395493204380088c12f8662ba32d",
+        "toolCalls": []
+      },
+      "changes": {
+        "edits": [],
+        "omitted": 0,
+        "pending": {},
+        "seen": []
+      },
+      "correctionUsed": false,
+      "omitted": 0,
+      "root": "/var/folders/0f/mjlt162d285c1mc1byhp2msh0000gn/T/dravion-universal-preview-ex6wRp/data"
+    }
+  },
+  "notes": {},
+  "ui": {
+    "read:assistant:personal": "1794460980034"
+  },
+  "workflows": [],
+  "workflowRuns": [],
+  "receipts": [],
+  "handoffs": [],
+  "initiatives": [],
+  "knowledge": [],
+  "knowledgeTotal": 0,
+  "automations": {
+    "catalog": [
+      {
+        "category": "Dravion",
+        "id": "dravion-bundle-restart",
+        "name": "打包并重启 Dravion",
+        "needsProject": false,
+        "parameters": [
+          {
+            "defaultValue": "/Users/dragonfly/codeproject/Dravion/platforms/desktop",
+            "key": "desktop",
+            "label": "Dravion 桌面端源码目录",
+            "required": true
+          }
+        ],
+        "steps": [
+          {
+            "command": "export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; python3 Scripts/bundle.py",
+            "continueOnError": false,
+            "directory": "desktop",
+            "timeoutSeconds": 1800,
+            "title": "构建并签名"
+          },
+          {
+            "command": "rm -rf release/previous",
+            "continueOnError": true,
+            "directory": "desktop",
+            "timeoutSeconds": 60,
+            "title": "清理旧备份"
+          },
+          {
+            "command": "nohup sh -c 'while kill -0 {{pid}} 2>/dev/null; do sleep 0.5; done; sleep 0.5; open \"{{desktop}}/release/Dravion.app\"' >/dev/null 2>&1 &",
+            "continueOnError": false,
+            "directory": "desktop",
+            "timeoutSeconds": 10,
+            "title": "退出后打开新版"
+          },
+          {
+            "action": "quit-app",
+            "continueOnError": false,
+            "directory": "desktop",
+            "timeoutSeconds": 10,
+            "title": "退出当前 Dravion"
+          }
+        ],
+        "summary": "构建、签名新版 Dravion，退出当前版本后自动打开新版，并清理旧备份。",
+        "touches": [
+          "{{desktop}}/release",
+          "{{desktop}}/.build"
+        ],
+        "triggers": [
+          "manual",
+          "employee"
+        ],
+        "version": 1
+      },
+      {
+        "category": "开发",
+        "id": "project-test",
+        "name": "跑项目测试",
+        "needsProject": true,
+        "parameters": [],
+        "steps": [
+          {
+            "command": "{{testCommand}}",
+            "continueOnError": false,
+            "directory": "project",
+            "timeoutSeconds": 1800,
+            "title": "运行测试命令"
+          }
+        ],
+        "summary": "在项目里运行它的测试命令，报告退出码和输出末尾。",
+        "touches": [
+          "{{project}}（只读运行测试；测试本身可能写缓存）"
+        ],
+        "triggers": [
+          "manual",
+          "schedule",
+          "employee",
+          "afterRun"
+        ],
+        "version": 1
+      },
+      {
+        "category": "开发",
+        "id": "git-sync-check",
+        "name": "拉代码并做提交前检查",
+        "needsProject": true,
+        "parameters": [],
+        "steps": [
+          {
+            "command": "git fetch --prune",
+            "continueOnError": false,
+            "directory": "project",
+            "timeoutSeconds": 300,
+            "title": "拉取远端"
+          },
+          {
+            "command": "git status -sb",
+            "continueOnError": false,
+            "directory": "project",
+            "timeoutSeconds": 30,
+            "title": "当前状态"
+          },
+          {
+            "command": "if [ -z \"$(git status --porcelain)\" ]; then git pull --ff-only; else echo '工作区有未提交改动，跳过 pull'; fi",
+            "continueOnError": false,
+            "directory": "project",
+            "timeoutSeconds": 300,
+            "title": "快进合并（仅工作区干净时）"
+          },
+          {
+            "command": "git diff --check && git diff --cached --check",
+            "continueOnError": false,
+            "directory": "project",
+            "timeoutSeconds": 60,
+            "title": "空白与冲突标记检查"
+          },
+          {
+            "command": "if git diff --cached --name-only | grep -E '(^|/)\\.env($|\\.)|\\.(pem|p12|key|sqlite|db)$|id_rsa'; then echo '暂存区里有密钥或数据库文件，不要提交'; exit 1; else echo '没有发现敏感文件'; fi",
+            "continueOnError": false,
+            "directory": "project",
+            "timeoutSeconds": 30,
+            "title": "暂存区敏感文件检查"
+          },
+          {
+            "command": "{{testCommand}}",
+            "continueOnError": false,
+            "directory": "project",
+            "timeoutSeconds": 1800,
+            "title": "运行测试命令"
+          }
+        ],
+        "summary": "拉取远端；工作区干净时快进合并；检查空白错误和暂存区敏感文件；再跑测试。",
+        "touches": [
+          "{{project}} 的 Git 状态（只做快进合并）"
+        ],
+        "triggers": [
+          "manual",
+          "employee"
+        ],
+        "version": 1
+      },
+      {
+        "category": "Dravion",
+        "id": "clean-builds",
+        "name": "清理旧构建",
+        "needsProject": false,
+        "parameters": [
+          {
+            "defaultValue": "/Users/dragonfly/codeproject/Dravion/platforms/desktop",
+            "key": "desktop",
+            "label": "Dravion 桌面端源码目录",
+            "required": true
+          }
+        ],
+        "steps": [
+          {
+            "command": "du -sh release/previous 2>/dev/null; rm -rf release/previous; echo 已清理 release/previous",
+            "continueOnError": false,
+            "directory": "desktop",
+            "timeoutSeconds": 120,
+            "title": "删除旧版本备份"
+          },
+          {
+            "command": "find \"${TMPDIR:-/tmp}\" -maxdepth 1 \\( -name 'relay-test-*' -o -name 'dravion-wf-*' -o -name 'DravionCodex-*' \\) -mtime +1 -exec rm -rf {} + ; echo 已清理超过一天的测试目录",
+            "continueOnError": true,
+            "directory": "home",
+            "timeoutSeconds": 120,
+            "title": "删除旧测试目录"
+          }
+        ],
+        "summary": "删除 Dravion 打包留下的旧备份和超过一天的测试临时目录。",
+        "touches": [
+          "{{desktop}}/release/previous",
+          "临时目录里的 Dravion 测试目录"
+        ],
+        "triggers": [
+          "manual",
+          "schedule"
+        ],
+        "version": 1
+      },
+      {
+        "category": "Dravion",
+        "id": "screenshot-check",
+        "name": "截图核对",
+        "needsProject": false,
+        "parameters": [
+          {
+            "defaultValue": "/Users/dragonfly/codeproject/Dravion/platforms/desktop",
+            "key": "desktop",
+            "label": "Dravion 桌面端源码目录",
+            "required": true
+          },
+          {
+            "defaultValue": "/Users/dragonfly/Pictures/Dravion 截图核对",
+            "key": "outDir",
+            "label": "截图输出目录",
+            "required": true
+          }
+        ],
+        "steps": [
+          {
+            "command": "export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; swift build --product RelaySmoke >/dev/null && rm -rf \"${TMPDIR:-/tmp}/dravion-shot-fixture\" && .build/debug/RelaySmoke ui-fixture \"${TMPDIR:-/tmp}/dravion-shot-fixture\" .sidecars claude-cli",
+            "continueOnError": false,
+            "directory": "desktop",
+            "timeoutSeconds": 900,
+            "title": "准备界面夹具"
+          },
+          {
+            "command": "mkdir -p \"{{outDir}}\" && RELAY_DATA_DIR=\"${TMPDIR:-/tmp}/dravion-shot-fixture/data\" RELAY_RENDER_DIR=\"{{outDir}}\" release/Dravion.app/Contents/MacOS/Relay --ui-test --render-fixture | tail -3",
+            "continueOnError": false,
+            "directory": "desktop",
+            "timeoutSeconds": 300,
+            "title": "离屏渲染"
+          },
+          {
+            "command": "open \"{{outDir}}\"; ls \"{{outDir}}\" | wc -l | xargs echo 张截图：",
+            "continueOnError": false,
+            "directory": "desktop",
+            "timeoutSeconds": 30,
+            "title": "打开输出目录"
+          }
+        ],
+        "summary": "用界面夹具离屏渲染 Dravion 各页面的浅色和深色截图，并打开输出目录。",
+        "touches": [
+          "{{outDir}}",
+          "临时目录 dravion-shot-fixture"
+        ],
+        "triggers": [
+          "manual",
+          "employee"
+        ],
+        "version": 1
+      },
+      {
+        "category": "资料",
+        "id": "video-download",
+        "name": "下载视频",
+        "needsProject": false,
+        "parameters": [
+          {
+            "defaultValue": "",
+            "key": "url",
+            "label": "视频链接",
+            "required": true
+          },
+          {
+            "defaultValue": "/Users/dragonfly/Movies/Dravion",
+            "key": "outDir",
+            "label": "保存目录",
+            "required": true
+          }
+        ],
+        "steps": [
+          {
+            "command": "command -v yt-dlp >/dev/null || { echo '未安装 yt-dlp，请先运行：brew install yt-dlp ffmpeg'; exit 127; }",
+            "continueOnError": false,
+            "directory": "home",
+            "timeoutSeconds": 10,
+            "title": "检查 yt-dlp"
+          },
+          {
+            "command": "mkdir -p \"{{outDir}}\" && yt-dlp --no-progress --restrict-filenames -o \"{{outDir}}/%(id)s.%(ext)s\" \"{{url}}\" && ls -t \"{{outDir}}\" | head -3",
+            "continueOnError": false,
+            "directory": "home",
+            "timeoutSeconds": 1800,
+            "title": "下载"
+          }
+        ],
+        "summary": "用 yt-dlp 下载你提供的视频链接到指定目录（不绕过登录与风控）。",
+        "touches": [
+          "{{outDir}}"
+        ],
+        "triggers": [
+          "manual",
+          "employee"
+        ],
+        "version": 1
+      },
+      {
+        "category": "运营",
+        "id": "daily-usage",
+        "name": "每日用量汇总",
+        "needsProject": false,
+        "parameters": [],
+        "steps": [
+          {
+            "action": "usage-report",
+            "continueOnError": false,
+            "directory": "home",
+            "timeoutSeconds": 30,
+            "title": "汇总今天的用量"
+          }
+        ],
+        "summary": "汇总当天的任务、调用、Token 和各员工用量，写成报告。",
+        "touches": [
+          "Dravion 数据目录 automations/reports"
+        ],
+        "triggers": [
+          "manual",
+          "schedule",
+          "employee"
+        ],
+        "version": 1
+      },
+      {
+        "category": "资料",
+        "id": "github-trending",
+        "name": "更新 GitHub 榜单",
+        "needsProject": false,
+        "parameters": [],
+        "steps": [
+          {
+            "action": "github-trending",
+            "continueOnError": false,
+            "directory": "home",
+            "timeoutSeconds": 120,
+            "title": "抓取 GitHub 榜单"
+          }
+        ],
+        "summary": "抓取 GitHub 今日最热（按今日新增 star）和总星榜，最多各 50 个，写进“GitHub 榜单”页。",
+        "touches": [
+          "Dravion 数据目录 github/ranking.json 与 github/history"
+        ],
+        "triggers": [
+          "manual",
+          "schedule",
+          "employee"
+        ],
+        "version": 1
+      }
+    ],
+    "installs": [],
+    "runs": []
+  },
+  "capabilities": {
+    "automations": true,
+    "browser": true,
+    "computer": false,
+    "dictation": false,
+    "employeeChat": true,
+    "groups": true,
+    "knowledge": true,
+    "memory": true,
+    "modelWindows": true,
+    "notch": true,
+    "personalAssistant": true,
+    "quotaRefresh": true,
+    "scheduler": true,
+    "terminal": true,
+    "widget": false,
+    "workflows": true
+  },
+  "desktop": {
+    "quota": {
+      "accounts": [
+        {
+          "id": "claudeCode",
+          "name": "Claude Code",
+          "provider": "claudeCode",
+          "enabled": true
+        },
+        {
+          "id": "codex",
+          "name": "Codex",
+          "provider": "codex",
+          "enabled": true
+        },
+        {
+          "id": "kiro",
+          "name": "Kiro",
+          "provider": "kiro",
+          "enabled": false
+        },
+        {
+          "id": "antigravity",
+          "name": "Antigravity",
+          "provider": "antigravity",
+          "enabled": false
+        },
+        {
+          "id": "cursor",
+          "name": "Cursor",
+          "provider": "cursor",
+          "enabled": false
+        },
+        {
+          "id": "openCodeGo",
+          "name": "OpenCode Go",
+          "provider": "openCodeGo",
+          "enabled": false
+        },
+        {
+          "id": "kimiCode",
+          "name": "Kimi Code",
+          "provider": "kimiCode",
+          "enabled": false
+        },
+        {
+          "id": "ollamaCloud",
+          "name": "Ollama Cloud",
+          "provider": "ollamaCloud",
+          "enabled": false
+        },
+        {
+          "id": "zai",
+          "name": "z.ai",
+          "provider": "zai",
+          "enabled": false
+        },
+        {
+          "id": "glmCoding",
+          "name": "Zhipu",
+          "provider": "glmCoding",
+          "enabled": false
+        },
+        {
+          "id": "minimax",
+          "name": "MiniMax",
+          "provider": "minimax",
+          "enabled": false
+        },
+        {
+          "id": "copilot",
+          "name": "GitHub Copilot",
+          "provider": "copilot",
+          "enabled": false
+        },
+        {
+          "id": "grok",
+          "name": "Grok",
+          "provider": "grok",
+          "enabled": false
+        },
+        {
+          "id": "grokBot",
+          "name": "Grok Bot",
+          "provider": "grokBot",
+          "enabled": false
+        },
+        {
+          "id": "volcengine",
+          "name": "Volcengine",
+          "provider": "volcengine",
+          "enabled": false
+        },
+        {
+          "id": "commandCode",
+          "name": "Command Code",
+          "provider": "commandCode",
+          "enabled": false
+        },
+        {
+          "id": "deepSeek",
+          "name": "DeepSeek",
+          "provider": "deepSeek",
+          "enabled": true
+        },
+        {
+          "id": "devin",
+          "name": "Devin",
+          "provider": "devin",
+          "enabled": false
+        },
+        {
+          "id": "xiaomiMiMo",
+          "name": "Xiaomi Coding Plan",
+          "provider": "xiaomiMiMo",
+          "enabled": false
+        },
+        {
+          "id": "sub2api",
+          "name": "sub2api",
+          "provider": "sub2api",
+          "enabled": false
+        },
+        {
+          "id": "newAPI",
+          "name": "New API",
+          "provider": "newAPI",
+          "enabled": false
+        },
+        {
+          "id": "v2ex",
+          "name": "V2EX",
+          "provider": "v2ex",
+          "enabled": false
+        },
+        {
+          "id": "qoder",
+          "name": "Qoder",
+          "provider": "qoder",
+          "enabled": false
+        },
+        {
+          "id": "stepFun",
+          "name": "StepFun",
+          "provider": "stepFun",
+          "enabled": false
+        },
+        {
+          "id": "ccSwitch",
+          "name": "CC Switch",
+          "provider": "ccSwitch",
+          "enabled": false
+        },
+        {
+          "id": "clinePass",
+          "name": "ClinePass",
+          "provider": "clinePass",
+          "enabled": false
+        },
+        {
+          "id": "alibabaCodingPlan",
+          "name": "Alibaba Coding Plan",
+          "provider": "alibabaCodingPlan",
+          "enabled": false
+        },
+        {
+          "id": "alibabaTokenPlan",
+          "name": "Alibaba Token Plan",
+          "provider": "alibabaTokenPlan",
+          "enabled": false
+        },
+        {
+          "id": "qwenCloud",
+          "name": "Qwen Cloud",
+          "provider": "qwenCloud",
+          "enabled": false
+        },
+        {
+          "id": "factory",
+          "name": "Factory",
+          "provider": "factory",
+          "enabled": false
+        },
+        {
+          "id": "gemini",
+          "name": "Gemini",
+          "provider": "gemini",
+          "enabled": false
+        },
+        {
+          "id": "kiloCode",
+          "name": "Kilo Code",
+          "provider": "kiloCode",
+          "enabled": false
+        },
+        {
+          "id": "augment",
+          "name": "Augment Code",
+          "provider": "augment",
+          "enabled": false
+        },
+        {
+          "id": "jetBrainsAI",
+          "name": "JetBrains AI",
+          "provider": "jetBrainsAI",
+          "enabled": false
+        },
+        {
+          "id": "t3Chat",
+          "name": "T3 Chat",
+          "provider": "t3Chat",
+          "enabled": false
+        },
+        {
+          "id": "synthetic",
+          "name": "Synthetic",
+          "provider": "synthetic",
+          "enabled": false
+        },
+        {
+          "id": "elevenLabs",
+          "name": "ElevenLabs",
+          "provider": "elevenLabs",
+          "enabled": false
+        },
+        {
+          "id": "warp",
+          "name": "Warp",
+          "provider": "warp",
+          "enabled": false
+        },
+        {
+          "id": "windsurf",
+          "name": "Windsurf",
+          "provider": "windsurf",
+          "enabled": false
+        },
+        {
+          "id": "bifrost",
+          "name": "Bifrost",
+          "provider": "bifrost",
+          "enabled": false
+        },
+        {
+          "id": "chutes",
+          "name": "Chutes",
+          "provider": "chutes",
+          "enabled": false
+        },
+        {
+          "id": "longCat",
+          "name": "LongCat",
+          "provider": "longCat",
+          "enabled": false
+        },
+        {
+          "id": "zoomMate",
+          "name": "ZoomMate",
+          "provider": "zoomMate",
+          "enabled": false
+        },
+        {
+          "id": "notionAI",
+          "name": "Notion AI",
+          "provider": "notionAI",
+          "enabled": false
+        },
+        {
+          "id": "ibmBob",
+          "name": "IBM Bob",
+          "provider": "ibmBob",
+          "enabled": false
+        },
+        {
+          "id": "nousPortal",
+          "name": "Nous Portal",
+          "provider": "nousPortal",
+          "enabled": false
+        },
+        {
+          "id": "raycastAI",
+          "name": "Raycast AI",
+          "provider": "raycastAI",
+          "enabled": false
+        },
+        {
+          "id": "gitKraken",
+          "name": "GitKraken AI",
+          "provider": "gitKraken",
+          "enabled": false
+        },
+        {
+          "id": "xKiro",
+          "name": "xKiro",
+          "provider": "xKiro",
+          "enabled": false
+        },
+        {
+          "id": "abacus",
+          "name": "Abacus AI",
+          "provider": "abacus",
+          "enabled": false
+        },
+        {
+          "id": "moonshot",
+          "name": "Moonshot",
+          "provider": "moonshot",
+          "enabled": false
+        },
+        {
+          "id": "hyper",
+          "name": "Hyper",
+          "provider": "hyper",
+          "enabled": false
+        },
+        {
+          "id": "atlasCloud",
+          "name": "Atlas Cloud",
+          "provider": "atlasCloud",
+          "enabled": false
+        },
+        {
+          "id": "poe",
+          "name": "Poe",
+          "provider": "poe",
+          "enabled": false
+        },
+        {
+          "id": "venice",
+          "name": "Venice",
+          "provider": "venice",
+          "enabled": false
+        },
+        {
+          "id": "openAIPlatform",
+          "name": "OpenAI API",
+          "provider": "openAIPlatform",
+          "enabled": false
+        },
+        {
+          "id": "amp",
+          "name": "Amp",
+          "provider": "amp",
+          "enabled": false
+        },
+        {
+          "id": "zed",
+          "name": "Zed",
+          "provider": "zed",
+          "enabled": false
+        },
+        {
+          "id": "sakana",
+          "name": "Sakana AI",
+          "provider": "sakana",
+          "enabled": false
+        },
+        {
+          "id": "mistral",
+          "name": "Mistral",
+          "provider": "mistral",
+          "enabled": false
+        },
+        {
+          "id": "codebuff",
+          "name": "Codebuff",
+          "provider": "codebuff",
+          "enabled": false
+        },
+        {
+          "id": "llmProxy",
+          "name": "LLM API Key Proxy",
+          "provider": "llmProxy",
+          "enabled": false
+        },
+        {
+          "id": "liteLLM",
+          "name": "LiteLLM",
+          "provider": "liteLLM",
+          "enabled": false
+        },
+        {
+          "id": "aixy",
+          "name": "Aixy",
+          "provider": "aixy",
+          "enabled": false
+        },
+        {
+          "id": "neuralwatt",
+          "name": "Neuralwatt",
+          "provider": "neuralwatt",
+          "enabled": false
+        },
+        {
+          "id": "clawRouter",
+          "name": "ClawRouter",
+          "provider": "clawRouter",
+          "enabled": false
+        },
+        {
+          "id": "zenMux",
+          "name": "ZenMux",
+          "provider": "zenMux",
+          "enabled": false
+        },
+        {
+          "id": "v0",
+          "name": "v0",
+          "provider": "v0",
+          "enabled": false
+        },
+        {
+          "id": "devPass",
+          "name": "DevPass",
+          "provider": "devPass",
+          "enabled": false
+        },
+        {
+          "id": "perplexity",
+          "name": "Perplexity",
+          "provider": "perplexity",
+          "enabled": false
+        },
+        {
+          "id": "manus",
+          "name": "Manus",
+          "provider": "manus",
+          "enabled": false
+        },
+        {
+          "id": "huggingFace",
+          "name": "Hugging Face",
+          "provider": "huggingFace",
+          "enabled": false
+        },
+        {
+          "id": "deepInfra",
+          "name": "DeepInfra",
+          "provider": "deepInfra",
+          "enabled": false
+        },
+        {
+          "id": "xaiAPI",
+          "name": "xAI API",
+          "provider": "xaiAPI",
+          "enabled": false
+        },
+        {
+          "id": "replicate",
+          "name": "Replicate",
+          "provider": "replicate",
+          "enabled": false
+        },
+        {
+          "id": "typeSafe",
+          "name": "TypeSafe",
+          "provider": "typeSafe",
+          "enabled": false
+        },
+        {
+          "id": "vercelAIGateway",
+          "name": "Vercel AI Gateway",
+          "provider": "vercelAIGateway",
+          "enabled": false
+        }
+      ],
+      "rows": [
+        {
+          "id": "claudeCode/five-hour",
+          "accountID": "claudeCode",
+          "account": "Claude Code",
+          "title": "5 小时限额",
+          "kind": "window",
+          "remainingFraction": 0.6599999999999999,
+          "resetsAt": "2026-11-12T07:22:56Z",
+          "stale": false,
+          "exhausted": false
+        },
+        {
+          "id": "claudeCode/weekly",
+          "accountID": "claudeCode",
+          "account": "Claude Code",
+          "title": "每周限额",
+          "kind": "window",
+          "remainingFraction": 0.8200000000000001,
+          "resetsAt": "2026-11-14T05:22:56Z",
+          "stale": false,
+          "exhausted": false
+        },
+        {
+          "id": "codex/five-hour",
+          "accountID": "codex",
+          "account": "Codex",
+          "title": "5 小时限额",
+          "kind": "window",
+          "remainingFraction": 0.38,
+          "resetsAt": "2026-11-12T07:22:56Z",
+          "stale": false,
+          "exhausted": false
+        },
+        {
+          "id": "codex/weekly",
+          "accountID": "codex",
+          "account": "Codex",
+          "title": "每周限额",
+          "kind": "window",
+          "remainingFraction": 0.8200000000000001,
+          "resetsAt": "2026-11-14T05:22:56Z",
+          "stale": false,
+          "exhausted": false
+        },
+        {
+          "id": "deepSeek/balance",
+          "accountID": "deepSeek",
+          "account": "DeepSeek",
+          "title": "余额",
+          "kind": "balance",
+          "value": "¥ 28.60",
+          "stale": false,
+          "exhausted": false
+        }
+      ],
+      "refreshing": false,
+      "fixture": true,
+      "spend": {
+        "enabled": true,
+        "loading": false,
+        "span": "week",
+        "sources": []
+      },
+      "taskUsage": {
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "calls": 0,
+        "failedCalls": 0,
+        "newSessions": 0,
+        "resumedCalls": 0,
+        "unreportedCalls": 0
+      }
+    },
+    "companion": {
+      "enabled": true,
+      "idleVisible": true,
+      "additionalDisplays": true,
+      "status": "已就绪",
+      "working": 0,
+      "attention": 0,
+      "widgetAvailable": false
+    }
+  }
+}

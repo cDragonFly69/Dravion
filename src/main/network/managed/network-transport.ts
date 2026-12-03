@@ -1,0 +1,88 @@
+import { connect, isIP, type Socket } from 'node:net'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import type { Duplex } from 'node:stream'
+import { loopbackHost, normalizeHost } from './network-policy'
+
+const CONNECT_TIMEOUT_MS = 10_000
+const KEEP_ALIVE_DELAY_MS = 30_000
+export function targetAuthority(host: string, port: number) {
+  return `${host.includes(':') ? `[${host}]` : host}:${port}`
+}
+
+/** HTTP CONNECT transports TLS bytes without decrypting them. No upstream failure retries direct. */
+export function connectNetworkTarget(
+  host: string,
+  port: number,
+  proxy: string | undefined,
+  signal: AbortSignal
+): Promise<Duplex> {
+  if (!proxy) {
+    return new Promise((resolve, reject) => {
+      const socket: Socket = connect({
+        host: loopbackHost(host) && !isIP(host) ? '127.0.0.1' : host,
+        port,
+        signal
+      })
+      socket.setKeepAlive(true, KEEP_ALIVE_DELAY_MS)
+      const timer = setTimeout(
+        () => socket.destroy(Object.assign(new Error('connect timeout'), { code: 'ETIMEDOUT' })),
+        CONNECT_TIMEOUT_MS
+      )
+      socket.once('error', (error) => {
+        clearTimeout(timer)
+        reject(error)
+      })
+      socket.once('connect', () => {
+        clearTimeout(timer)
+        resolve(socket)
+      })
+    })
+  }
+  const endpoint = new URL(proxy)
+  return new Promise((resolve, reject) => {
+    const headers: Record<string, string> = { host: targetAuthority(host, port) }
+    if (endpoint.username || endpoint.password) {
+      const credentials = Buffer.from(
+        `${decodeURIComponent(endpoint.username)}:${decodeURIComponent(endpoint.password)}`
+      ).toString('base64')
+      headers['proxy-authorization'] = `Basic ${credentials}`
+    }
+    const request = (endpoint.protocol === 'https:' ? httpsRequest : httpRequest)({
+      hostname: normalizeHost(endpoint.hostname),
+      port: Number(endpoint.port || (endpoint.protocol === 'https:' ? 443 : 80)),
+      method: 'CONNECT',
+      path: targetAuthority(host, port),
+      headers,
+      agent: false,
+      signal,
+      ...(endpoint.protocol === 'https:' ? { rejectUnauthorized: true } : {})
+    })
+    const timer = setTimeout(
+      () => request.destroy(Object.assign(new Error('proxy timeout'), { code: 'ETIMEDOUT' })),
+      CONNECT_TIMEOUT_MS
+    )
+    request.once('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    request.once('connect', (response, socket, head) => {
+      clearTimeout(timer)
+      if (response.statusCode !== 200) {
+        socket.destroy()
+        reject(
+          Object.assign(new Error('proxy rejected'), {
+            code: `PROXY_HTTP_${response.statusCode ?? 0}`
+          })
+        )
+        return
+      }
+      if (head.length) {
+        socket.unshift(head)
+      }
+      socket.setKeepAlive(true, KEEP_ALIVE_DELAY_MS)
+      resolve(socket)
+    })
+    request.end()
+  })
+}

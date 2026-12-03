@@ -1,0 +1,106 @@
+import { test } from './desktop/electron-fixtures/tavro-app'
+import { expect } from '@stablyai/playwright-test'
+
+test('network scopes distinguish addressed traffic from sockets without remote peers', async ({
+  electronApp,
+  tavroPage
+}) => {
+  await tavroPage.setViewportSize({ width: 1920, height: 974 })
+  await tavroPage.evaluate(() => window.__store!.getState().updateSettings({ uiLanguage: 'zh' }))
+  await electronApp.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('settings:managed-network:connections')
+    ipcMain.handle('settings:managed-network:connections', (_event, scope) => {
+      if (scope === 'managed') {
+        return { scope, totalEntries: 0, entries: [] }
+      }
+      const startedAt = Date.now()
+      return {
+        scope,
+        totalEntries: 2,
+        entries: [
+          {
+            id: 'addressed',
+            host: '203.0.113.9',
+            port: '443',
+            protocol: 'TCP / IPv4',
+            source: 'system',
+            state: 'open',
+            route: null,
+            startedAt,
+            bytesSent: 1024,
+            bytesReceived: 2048,
+            processName: 'api-client',
+            pid: 42
+          },
+          {
+            id: 'no-remote',
+            host: '*',
+            port: '*',
+            protocol: 'UDP / IPv4',
+            source: 'system',
+            state: 'open',
+            route: null,
+            startedAt,
+            bytesSent: null,
+            bytesReceived: null,
+            processName: 'airportd',
+            pid: 43,
+            networkInterface: 'en0'
+          }
+        ]
+      }
+    })
+  })
+  await tavroPage.evaluate(() => {
+    const state = window.__store?.getState()
+    state?.setRightSidebarTab('network')
+    state?.setRightSidebarOpen(true)
+    state?.setRightSidebarWidth(360)
+  })
+
+  const panel = tavroPage.getByRole('region', { name: '网络', exact: true })
+  const computer = panel.getByRole('tab', { name: '整台电脑' })
+  const managed = panel.getByRole('tab', { name: '受管连接' })
+  const addressed = panel.getByTitle('203.0.113.9:443', { exact: true })
+  const bounds = await panel.boundingBox()
+  if (!bounds) {
+    throw new Error('The network panel is missing.')
+  }
+  const capture = (path: string) =>
+    tavroPage.screenshot({ path, clip: { ...bounds, height: 262 }, animations: 'disabled' })
+  await expect(computer).toHaveAttribute('aria-selected', 'true')
+  await expect(addressed).toBeVisible()
+  const noRemote = panel.getByRole('button', { name: '无固定远端地址 (1)' })
+  await expect(noRemote).toHaveAttribute('aria-expanded', 'false')
+  await capture('/private/tmp/tavro-network-addressed.png')
+  const activeTabBackground = await computer.evaluate(
+    (tab) => getComputedStyle(tab).backgroundColor
+  )
+  await noRemote.click()
+  await expect(panel.getByText('airportd', { exact: true })).toBeVisible()
+  await noRemote.click()
+  await expect(panel.getByText('airportd', { exact: true })).toBeHidden()
+  const filter = panel.getByRole('textbox', { name: '按应用、PID 或地址筛选' })
+  await filter.fill('airportd')
+  await expect(noRemote).toHaveAttribute('aria-expanded', 'true')
+  await expect(panel.getByText('airportd', { exact: true })).toBeVisible()
+  await noRemote.click()
+  await expect(noRemote).toHaveAttribute('aria-expanded', 'false')
+  await filter.clear()
+  await expect(noRemote).toHaveAttribute('aria-expanded', 'false')
+
+  await managed.click()
+  await expect(managed).toHaveAttribute('aria-selected', 'true')
+  await expect(panel.getByRole('status')).toHaveText('尚无经过本机受管代理的连接记录。')
+  await expect(addressed).toBeHidden()
+  await expect(managed).toHaveCSS('background-color', activeTabBackground)
+  await capture('/private/tmp/tavro-network-managed-empty.png')
+  await managed.press('ArrowLeft')
+  await expect(computer).toHaveAttribute('aria-selected', 'true')
+  await expect(addressed).toBeVisible()
+  expect(
+    await electronApp.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().every((window) => !window.isVisible() && !window.isFocused())
+    )
+  ).toBe(true)
+})

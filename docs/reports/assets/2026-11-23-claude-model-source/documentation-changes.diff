@@ -1,0 +1,129 @@
+--- docs/reports/2026-11-23-claude-model-source.md (任务前)
++++ docs/reports/2026-11-23-claude-model-source.md
+@@ -0,0 +1,88 @@
++# Claude 官方登录自动同步与模型错误修复
++
++日期：2026-11-23。范围：R06／R19／R29／R67／R82／R88／R96。
++
++## 1. 一句话结论
++
++修复已安装到本机。你在官方 Claude Code 完成登录后，已接入的本机账号会在空闲时约每 30 秒自动同步；当前账号已启用，等待你完成登录。模型刷新和重复错误显示也已修复。
++
++## 2. 做完了什么
++
++**自动同步官方登录。** 原逻辑只在打开模型菜单时检查，还会跳过曾经登录的账号。现在沿用原官方 CLI 检测，在工作区后台更新登录、退出和重新登录的状态，界面随事件自动刷新。慢检测不会阻塞快照，关闭应用会取消并等待检测结束。
++
++**使用已选的官方来源。** 已通过现有界面恢复账号 04512。“Claude · 总调度”原本就绑定这个账号并使用 `opus`，员工配置保持原值。同步复用本机官方登录目录，手动暂停、身份变化、占用和独立账号隔离继续有效。
++
++**修正模型入口与重复错误。** Claude 菜单展开和手动刷新都会读取当前连接的模型设置。失败回执与相同的过程错误合并显示，兼容旧记录的错误前缀和截断；不同认证提示、原文和失败状态继续保留。
++
++## 3. 没做完什么
++
++真实账号授权由你稍后完成，本轮没有代你登录或发送真实模型请求。以官方 Claude Code 完成登录及其检测结果为准；单独登录网站不会写入 CLI 的登录状态。登录后保持 Dravion 运行即可等待同步。
++
++本轮不认定旧截图中的精确模型 ID 已获得使用权限，也不提高 CA4 的双真实账号验收等级。若你更换的是另一身份，原有身份变化暂停规则仍会要求明确恢复。
++
++## 4. 证据
++
++后台、界面和整仓检查均已通过。浏览器操作使用从最终签名包提取的界面、同一冻结源码宿主及离线 CLI；它证明自动更新链路，不代表真实账号已经登录。
++
++| 验证 | 结果 | 证据 |
++| --- | --- | --- |
++| 修复前回归 | 后台 3 项失败，界面 2 项失败 | [后台复现](assets/2026-11-23-claude-model-source/backend-before.json)、[界面复现](assets/2026-11-23-claude-model-source/ui-before.json) |
++| 后台专项 | 6 个文件、204 项通过，9.511 秒 | [测试回执](assets/2026-11-23-claude-model-source/backend-delivery.json) |
++| 模型界面 | 4 个文件、97 项通过，1.458 秒 | [界面回执](assets/2026-11-23-claude-model-source/ui-final.json) |
++| 整仓检查 | 1,663 项通过、10 项既有跳过，27.153 秒；边界、许可、架构和类型检查通过 | [整仓回执](assets/2026-11-23-claude-model-source/repository-delivery.json) |
++| 桌面类型检查 | 退出 0，2.258 秒 | [类型检查](assets/2026-11-23-claude-model-source/desktop-typecheck-delivery.json) |
++| 签名包界面 | 外部登录、退出、重新登录和浅深色均通过，13.165 秒 | [完整操作](assets/2026-11-23-claude-model-source/final-ui/ui-smoke.json)、[运行回执](assets/2026-11-23-claude-model-source/browser-delivery.json) |
++| 实际 Electron 包 | 聊天、排队保护和重载等 10 项检查通过，24.300 秒 | [打包操作](assets/2026-11-23-claude-model-source/packaged-delivery/result.json) |
++| 构建与安装 | 版本 20261123111209；构建 145.150 秒；4,116 个输入前后一致，严格签名通过，安装前后数据一致 | [构建](assets/2026-11-23-claude-model-source/package-final/build.json)、[安装](assets/2026-11-23-claude-model-source/installation-final.json)、[安装包核对](assets/2026-11-23-claude-model-source/installed-proof.json) |
++| 本机账号准备 | 当前官方账号已启用；原员工绑定和模型未改；零聊天发送 | [准备记录](assets/2026-11-23-claude-model-source/account-preparation.json) |
++
++测试进程组硬上限为 60 秒，均未超时；不同检查的数量独立统计。浏览器和登录子进程均已关闭，临时数据已清理。[界面输入指纹](assets/2026-11-23-claude-model-source/browser-final-inputs.json)将截图关联到最终签名包。
++
++用户原图展示了旧默认连接的模型失败和重复显示。只读取证确认该次请求没有独立账号或供应商绑定，见[失败元数据](assets/2026-11-23-claude-model-source/failure-metadata.json)。
++
++![用户提供的原问题](assets/2026-11-23-claude-model-source/before.png)
++
++以下截图是隔离测试账号的签名包界面。外部离线 CLI 登录后，无需点“检测登录”或重载，状态自动更新；测试时钟跨过了 30 秒检查间隔。
++
++![外部登录后自动同步，浅色](assets/2026-11-23-claude-model-source/final-ui/external-login-synced-light.png)
++
++![外部登录后自动同步，深色](assets/2026-11-23-claude-model-source/final-ui/external-login-synced-dark.png)
++
++退出后的对应状态见[退出同步截图](assets/2026-11-23-claude-model-source/final-ui/external-logout-synced.png)。这些截图中的演示身份不属于真实用户账号。
++
++## 6. 怎么自己复核
++
++实际使用时，在官方 Claude Code 完成登录，保持 Dravion 运行约 30 秒，再查看“模型与连接”中的账号状态。已经失败的旧消息保留，新消息使用当前官方账号。
++
++开发复核需要已安装本仓库依赖及 Chrome。以下命令检查本机包及后台回归，测试受完整进程组硬超时保护。
++
++```sh
++cd /Users/dragonfly/codeproject/Dravion
++node docs/reports/assets/2026-11-23-claude-model-source/bundle-proof.mjs \
++  /Applications/Dravion.app reviewed-installed-proof
++python3 docs/reports/assets/2026-11-23-claude-model-source/run-check.py \
++  --cwd apps/desktop-client --label auth-review -- \
++  node ../../node_modules/vitest/vitest.mjs run --config vitest.config.ts \
++  test/claude-login-adoption.test.ts test/projection.test.ts
++```
++
++复核完整浏览器操作时，先提取上述已安装签名包的界面，再运行既有隔离脚本。复核截图写入构建目录，脚本会关闭本次浏览器、服务和 CLI 子进程。
++
++```sh
++node docs/reports/assets/2026-11-23-claude-model-source/bundle-proof.mjs \
++  /Applications/Dravion.app reviewed-extraction --extract-renderer
++DRAVION_SMOKE_RENDERER="$PWD/.build/claude-model-source-20261123/archive-7a90ff14e256/dist/renderer" \
++DRAVION_SMOKE_OUTPUT="$PWD/.build/claude-model-source-20261123/review" \
++  node --import tsx docs/reports/assets/2026-11-23-claude-model-source/ui-smoke.ts
++```
++
++## 7. 参考
++
++本轮复用已有官方检测、工作区时钟、模型目录和隔离测试脚本，没有导入新的第三方模块。9 个源码文件的增量与指纹已归档，分支保持 desktop/scheduler-visuals，未提交或推送。
++
++- [需求记录](../requirements.md#machine-claude-login-sync-20261123)与[CA 完成记录](../milestones/CA-claude-accounts.md#machine-login-sync-20261123)
++- [任务增量](assets/2026-11-23-claude-model-source/changes.diff)与[源码指纹](assets/2026-11-23-claude-model-source/source-changes.json)
++- [账号同步](../../apps/desktop-client/host/workspace-claude-accounts.ts)、[后台入口](../../apps/desktop-client/host/workspace-runtime.ts)、[消息投影](../../apps/desktop-client/host/projection.ts)
++- [模型刷新](../../apps/desktop-client/renderer/model-source-refresh.ts)与[模型菜单](../../apps/desktop-client/renderer/SourceModelMenu.tsx)
++
++正式入口仍为 `/Applications/Dravion.app`。旧应用保留在废纸篓，本次候选副本已移除；提取的界面和其他中间产物留在 `.build/claude-model-source-20261123/`，随构建目录清理，不作为持久证据。
+--- docs/requirements.md (任务前)
++++ docs/requirements.md
+@@ -1,4 +1,12 @@
+ # 目标与需求追踪
++
++<a id="machine-claude-login-sync-20261123"></a>
++
++## 2026-11-23 官方 Claude 登录自动同步（细化 R06／R19／R29／R67／R82／R88／R96）
++
++用户在模型无权访问的截图后明确选择官方账号，要求自己完成官方登录后自动同步到 Dravion。已接入本机默认目录的启用账号，通过原官方 CLI 检测读取登录状态；空闲时每 30 秒检查，启动及工作区刷新复用同一入口。同步不复制凭据、不发起模型调用、不重发旧消息；手动暂停、账号占用、独立目录、本地 API 登录及身份变化的原有边界保留。
++
++Claude 模型菜单展开及手动刷新均读取当前连接的目录，展示与执行继续按账号／供应商区分。历史失败的终态错误与相同过程错误合并显示，兼容宿主附加前缀和截断；原记录及失败终态保留。验证与本机交付见[自动同步修复报告](reports/2026-11-23-claude-model-source.md)和 [CA 完成记录](milestones/CA-claude-accounts.md#machine-login-sync-20261123)。
+ 
+ <a id="manual-chat-response-20261122"></a>
+ 
+--- docs/milestones/CA-claude-accounts.md (任务前)
++++ docs/milestones/CA-claude-accounts.md
+@@ -1,4 +1,20 @@
+ # CA：Claude 账号管理与自动使用观察
++
++<a id="machine-login-sync-20261123"></a>
++
++## 2026-11-23 官方 CLI 登录自动同步与模型错误修复
++
++用户明确选择自行登录官方账号并要求自动同步。原 `adoptPending` 只在模型目录读取时工作，且跳过已观察到登录的账号；本轮复用 `WorkspaceClaudeAccounts.check`，在既有工作区时钟和快照入口启动后台检查，按 30 秒节流并合并并发请求。仅同步启用、空闲、指向本机默认目录的官方账号；手动暂停、独立目录、本地 API 登录和身份变更暂停规则保留。关闭时取消并等待检测进程，快照不等待慢检测。
++
++Claude 默认来源的菜单展开和刷新现在也发送 `connection.models`，供应商目录仍由原来源读取。错误投影只在失败回执已确认时归一化宿主的“这次调用失败：”前缀，合并与终态相同的过程错误；不同认证提示保留，不更改消息原文和失败状态。用户原图对应旧的未绑定账号调用，元数据见[失败取证](../reports/assets/2026-11-23-claude-model-source/failure-metadata.json)。
++
++修复前新增回归为后台三项失败、界面两项失败。最终后台六个文件 204 项通过，9.511 秒；界面四个文件 97 项通过，1.458 秒。整仓 `npm run verify` 为 127 个文件通过、3 个既有跳过，1,663 项通过、10 项既有跳过，27.153 秒；桌面类型检查 2.258 秒通过。测试进程组硬上限均为 60 秒，没有超时。[后台回执](../reports/assets/2026-11-23-claude-model-source/backend-delivery.json)、[界面回执](../reports/assets/2026-11-23-claude-model-source/ui-final.json)及[整仓回执](../reports/assets/2026-11-23-claude-model-source/repository-delivery.json)保留完整命令。
++
++最终签名包的界面在真实 Chrome、HTTP 事件流、SQLite 和离线 CLI 子进程中验证外部登录、退出和再次登录，13.165 秒通过，无需手动检测或重载；时钟每次推进 31 秒。实际 Electron 签名包的聊天、时段保护、排队原因及重载等十项检查 24.300 秒通过。两组均无页面异常，测试进程与临时数据已清理，离线夹具不证明真实账号授权或模型权限。[界面回执](../reports/assets/2026-11-23-claude-model-source/final-ui/ui-smoke.json)、[输入指纹](../reports/assets/2026-11-23-claude-model-source/browser-final-inputs.json)和[打包回执](../reports/assets/2026-11-23-claude-model-source/packaged-delivery/result.json)可复核。
++
++最终版本 20261123111209 已安装至 `/Applications/Dravion.app` 并正常重开，严格签名通过。4,116 个输入在构建前后保持一致，输入 SHA-256 为 `5f38442c6745f60479f18cef44671eaad9b012404aa51cec70cd46d5d401fe18`；app.asar SHA-256 为 `7a90ff14e2564ea71c5ea340017cee2e3d88f5dab17c7d19fb52e717f3e4e07c`。[安装回执](../reports/assets/2026-11-23-claude-model-source/installation-final.json)记录消息、配置、知识及附件全部保留，主进程和原生宿主正常，无调试参数；旧应用保留在废纸篓，候选副本已移除。
++
++按用户选定官方来源的要求，通过现有界面恢复当前账号 04512 的新增调用；原“Claude · 总调度”仍使用该账号的 `opus`，没有修改员工配置。自动检查已将旧的登录观察更新为等待重新登录，当前由用户自行完成官方 CLI 授权。恢复后的消息、工作、知识及附件指纹一致，仅该连接的探测说明和时间变化，见[本机准备记录](../reports/assets/2026-11-23-claude-model-source/account-preparation.json)。人可读报告、截图及复核步骤见[交付报告](../reports/2026-11-23-claude-model-source.md)。
+ 
+ <a id="oauth-callback-20261123"></a>
+ 

@@ -1,0 +1,891 @@
+diff --git a/config/direct-link-open-baseline.txt b/config/direct-link-open-baseline.txt
+index 4becd4f..1dd2fee 100644
+--- a/config/direct-link-open-baseline.txt
++++ b/config/direct-link-open-baseline.txt
+@@ -20,7 +20,6 @@
+ 1 src/renderer/src/components/maintenance/update-card/UpdateErrorCardContent.tsx
+ 1 src/renderer/src/components/native-chat/media/images/NativeChatMarkdownImage.tsx
+ 1 src/renderer/src/components/onboarding/ThemeLookCarousel.tsx
+-1 src/renderer/src/components/onboarding/landing/Landing.tsx
+ 1 src/renderer/src/components/settings/accounts/codex/CodexLoginLinkNotice.tsx
+ 1 src/renderer/src/components/settings/accounts/sign-in/HostAccountSignInPrompt.tsx
+ 1 src/renderer/src/components/settings/general/GeneralSupportSection.tsx
+diff --git a/src/renderer/src/components/onboarding/landing/Landing.fixture.tsx b/src/renderer/src/components/onboarding/landing/Landing.fixture.tsx
+new file mode 100644
+index 0000000..a50acdc
+--- /dev/null
++++ b/src/renderer/src/components/onboarding/landing/Landing.fixture.tsx
+@@ -0,0 +1,65 @@
++import { defineFixture } from '../../../component-fixtures/component-fixture'
++import { setRendererUiLanguage } from '@/i18n/i18n'
++import { useAppStore } from '@/store'
++import type { Repo } from '../../../../../shared/repository/repo-types'
++import Landing from './Landing'
++
++const githubRepo: Repo = {
++  id: 'landing-preview-project',
++  displayName: 'Example project',
++  path: '/home/fixture/project',
++  badgeColor: 'gray',
++  addedAt: 1,
++  kind: 'git',
++  gitRemoteIdentity: {
++    canonicalKey: 'github.com/example/project',
++    remoteName: 'origin',
++    remoteUrl: 'https://github.com/example/project.git'
++  }
++}
++
++function landingFixture({
++  width = 1200,
++  height = 720,
++  repos = [githubRepo],
++  gitInstalled = true,
++  language = 'zh'
++}: {
++  width?: number
++  height?: number
++  repos?: Repo[]
++  gitInstalled?: boolean
++  language?: 'zh' | 'en'
++} = {}) {
++  return defineFixture({
++    width,
++    store: {
++      repos,
++      preflightStatus: {
++        git: { installed: gitInstalled },
++        gh: { installed: false, authenticated: false }
++      },
++      refreshPreflightStatus: async () => {}
++    },
++    setup: () => {
++      for (const issue of ['gh', 'gh-auth']) {
++        localStorage.removeItem(`orca.preflightBanner.dismissed.${issue}`)
++      }
++      useAppStore.setState(({ settings }) =>
++        settings ? { settings: { ...settings, uiLanguage: language } } : {}
++      )
++    },
++    interact: () => setRendererUiLanguage(language),
++    render: () => (
++      <div className="relative" style={{ height }}>
++        <Landing />
++      </div>
++    )
++  })
++}
++
++export const projects = landingFixture()
++export const narrow = landingFixture({ width: 390, height: 760 })
++export const empty = landingFixture({ width: 1024, height: 620, repos: [] })
++export const gitMissing = landingFixture({ gitInstalled: false })
++export const english = landingFixture({ language: 'en' })
+diff --git a/src/renderer/src/components/onboarding/landing/Landing.tsx b/src/renderer/src/components/onboarding/landing/Landing.tsx
+index 2ce5179..6116c97 100644
+--- a/src/renderer/src/components/onboarding/landing/Landing.tsx
++++ b/src/renderer/src/components/onboarding/landing/Landing.tsx
+@@ -1,6 +1,5 @@
+-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+-import { AlertTriangle, ExternalLink, FolderPlus, GitBranchPlus, Star, X } from 'lucide-react'
+-import { cn } from '../../../lib/class-names'
++import { useEffect, useEffectEvent, useMemo, useState } from 'react'
++import { AlertTriangle, ExternalLink, FolderPlus, GitBranchPlus, Info, X } from 'lucide-react'
+ import { useAppStore } from '../../../store/index'
+ import { isGitRepoKind } from '../../../../../shared/repository/repo-kind'
+ import type { Repo } from '../../../../../shared/repository/repo-types'
+@@ -10,133 +9,13 @@ import {
+   isPreflightIssueDismissed
+ } from './landing-preflight-dismissal'
+ import { useShortcutKeyDetails } from '@/lib/keyboard/useShortcutLabel'
+-import { useMountedRef } from '@/hooks/useMountedRef'
+ import { useTranslate } from '@/i18n/use-translate'
+-import { hasGitHubBackedProject, type PreflightIssue } from './landing-preflight-issues'
++import type { PreflightIssue } from './landing-preflight-issues'
+ import { useLandingPreflightRuntime } from './landing-preflight-runtime'
+-import { useLandingOrcaStarState, type LandingStarState } from './landing-github-star-state'
+ import { openAppHttpLink } from '@/lib/browser/navigation/app-http-link-open'
+-import {
+-  LANDING_ACTION_BUTTON_CLASS,
+-  LandingBrand,
+-  LandingShortcutList,
+-  type LandingShortcutItem
+-} from './landing-layout'
+-
+-// Do not deep-link to /stargazers: GitHub 404s that page for users without repo write access.
+-const ORCA_GITHUB_URL = 'https://github.com/stablyai/orca'
+-
+-type StarButtonProps = {
+-  hasRepos: boolean
+-  state: LandingStarState
+-  setState: React.Dispatch<React.SetStateAction<LandingStarState>>
+-}
+-
+-function GitHubStarButton({
+-  hasRepos,
+-  state,
+-  setState
+-}: StarButtonProps): React.JSX.Element | null {
+-  const t = useTranslate()
+-  const [menuOpen, setMenuOpen] = useState(false)
+-  const wrapperRef = useRef<HTMLDivElement | null>(null)
+-  const mountedRef = useMountedRef()
+-
+-  useEffect(() => {
+-    if (!menuOpen) {
+-      return
+-    }
+-    const onDocClick = (e: MouseEvent): void => {
+-      if (!wrapperRef.current?.contains(e.target as Node)) {
+-        setMenuOpen(false)
+-      }
+-    }
+-    document.addEventListener('mousedown', onDocClick)
+-    return () => document.removeEventListener('mousedown', onDocClick)
+-  }, [menuOpen])
+-
+-  const handleClick = async (): Promise<void> => {
+-    if (state === 'starred') {
+-      setMenuOpen((v) => !v)
+-      return
+-    }
+-    if (state === 'web-fallback') {
+-      await window.api.shell.openUrl(ORCA_GITHUB_URL)
+-      return
+-    }
+-    if (state !== 'not-starred') {
+-      return
+-    }
+-    setState('starred')
+-    const ok = await window.api.gh.starOrca('landing')
+-    if (!ok) {
+-      if (mountedRef.current) {
+-        setState('web-fallback')
+-      }
+-      return
+-    }
+-    // Starring anywhere must complete the nag so later thresholds cannot prompt again.
+-    await window.api.starNag.complete()
+-  }
+-
+-  if (state === 'hidden' || (state === 'starred' && hasRepos)) {
+-    return null
+-  }
+-
+-  return (
+-    <div ref={wrapperRef} className="relative inline-block">
+-      <button
+-        className={cn(
+-          'inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-[13px] font-medium transition-all duration-300',
+-          state === 'loading' && 'pointer-events-none opacity-0',
+-          state !== 'starred' &&
+-            'cursor-pointer border-amber-500/60 text-amber-700 hover:border-amber-500/80 hover:bg-amber-400/10 dark:border-amber-400/30 dark:text-amber-300/90 dark:hover:border-amber-400/50 dark:hover:bg-amber-400/[0.08]',
+-          state === 'starred' &&
+-            'cursor-pointer border-amber-500/50 bg-amber-400/10 text-amber-700 dark:border-amber-400/25 dark:bg-amber-400/[0.06] dark:text-amber-400/60'
+-        )}
+-        onClick={handleClick}
+-        onContextMenu={(event) => {
+-          if (state === 'starred') {
+-            event.preventDefault()
+-            setMenuOpen(true)
+-          }
+-        }}
+-        disabled={state === 'loading'}
+-      >
+-        {state === 'web-fallback' ? (
+-          <ExternalLink className="size-3.5 text-amber-600 transition-all duration-300 dark:text-amber-400/80" />
+-        ) : (
+-          <Star
+-            className={cn(
+-              'size-3.5 transition-all duration-300',
+-              state === 'starred'
+-                ? 'fill-amber-500/70 text-amber-500/70 dark:fill-amber-400/60 dark:text-amber-400/60'
+-                : 'text-amber-600 dark:text-amber-400/80'
+-            )}
+-          />
+-        )}
+-        {state === 'starred'
+-          ? t('auto.components.Landing.ec43b38ba7', 'Starred on GitHub')
+-          : state === 'web-fallback'
+-            ? t('auto.components.Landing.157bb5ecbb', 'Open GitHub')
+-            : t('auto.components.Landing.0d0ace8861', 'Star on GitHub')}
+-      </button>
+-      {state === 'starred' && menuOpen && (
+-        <div className="absolute right-0 bottom-[calc(100%+4px)] z-10 min-w-[100px] rounded-md border border-border bg-popover py-1 shadow-floating">
+-          <button
+-            className="w-full px-3 py-1.5 text-left text-[13px] text-foreground hover:bg-muted"
+-            onClick={() => {
+-              setMenuOpen(false)
+-              setState('hidden')
+-            }}
+-          >
+-            {t('auto.components.Landing.c1cf168479', 'Hide')}
+-          </button>
+-        </div>
+-      )}
+-    </div>
+-  )
+-}
++import { Button } from '@/components/ui/button'
++import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
++import { LandingBrand, LandingShortcutList, type LandingShortcutItem } from './landing-layout'
+ 
+ function dismissedPreflightIssueIds(issues: PreflightIssue[], repos: readonly Repo[]): Set<string> {
+   return new Set(
+@@ -179,33 +58,47 @@ function PreflightBanner({
+   }
+ 
+   return (
+-    // Keep setup nudges narrow and muted; the styleguide reserves warning/error framing for actual problems.
+-    <div className="w-full max-w-sm space-y-1.5 rounded-lg border border-border bg-muted/40 p-3">
++    <div className="mt-8 space-y-4 border-t border-border pt-5">
+       {visibleIssues.map((issue) => (
+-        <div
+-          key={issue.id}
+-          className="flex items-start gap-3 rounded-md px-1 py-1.5 first:pt-0 last:pb-0"
+-        >
+-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500/70" />
+-          <div className="min-w-0 flex-1 space-y-0.5">
+-            <p className="text-[13px] font-medium leading-snug text-foreground">{issue.title}</p>
+-            <p className="text-xs leading-snug text-muted-foreground">{issue.description}</p>
+-            <button
+-              className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline cursor-pointer"
++        <div key={issue.id} className="flex items-start gap-3">
++          {issue.dismissible ? (
++            <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
++          ) : (
++            <AlertTriangle
++              aria-hidden
++              className="mt-0.5 size-4 shrink-0 text-status-warning-text"
++            />
++          )}
++          <div className="min-w-0 flex-1 space-y-1">
++            <p className="text-xs font-medium text-foreground">{issue.title}</p>
++            <p className="text-xs leading-relaxed text-muted-foreground">{issue.description}</p>
++            <Button
++              type="button"
++              variant="link"
++              size="inlineText"
+               onClick={(event) => openAppHttpLink(issue.fixUrl, { event })}
+             >
+               {issue.fixLabel}
+-              <ExternalLink className="size-3" />
+-            </button>
++              <ExternalLink aria-hidden />
++            </Button>
+           </div>
+           {issue.dismissible && (
+-            <button
+-              className="-mr-1 -mt-0.5 shrink-0 rounded p-1 text-muted-foreground/70 transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+-              onClick={() => dismiss(issue)}
+-              aria-label={t('auto.components.Landing.preflightDismiss', 'Dismiss')}
+-            >
+-              <X className="size-3.5" />
+-            </button>
++            <Tooltip>
++              <TooltipTrigger asChild>
++                <Button
++                  type="button"
++                  variant="ghost-muted"
++                  size="icon-xs"
++                  onClick={() => dismiss(issue)}
++                  aria-label={t('auto.components.Landing.preflightDismiss', 'Dismiss')}
++                >
++                  <X aria-hidden />
++                </Button>
++              </TooltipTrigger>
++              <TooltipContent>
++                {t('auto.components.Landing.preflightDismiss', 'Dismiss')}
++              </TooltipContent>
++            </Tooltip>
+           )}
+         </div>
+       ))}
+@@ -225,12 +118,9 @@ export default function Landing(): React.JSX.Element {
+   const moveUpLabel = t('auto.components.Landing.moveUpWorkspace', 'Move up workspace')
+   const moveDownLabel = t('auto.components.Landing.moveDownWorkspace', 'Move down workspace')
+   const hasProjects = repos.length > 0
+-  const hasGitHubProject = useMemo(() => hasGitHubBackedProject(repos), [repos])
+-  const showGitHubSupportFooter = repos.length === 0 || hasGitHubProject
+ 
+   // Probe the active execution host, including remote runtimes.
+   const { preflightIssues } = useLandingPreflightRuntime()
+-  const [starState, setStarState] = useLandingOrcaStarState()
+ 
+   const createWorktreeShortcut = useShortcutKeyDetails('workspace.create')
+   const previousWorktreeShortcut = useShortcutKeyDetails('worktree.navigateUp')
+@@ -251,46 +141,63 @@ export default function Landing(): React.JSX.Element {
+   ])
+ 
+   return (
+-    <div className="absolute inset-0 flex items-center justify-center bg-background">
+-      <div className="w-full max-w-lg px-6">
+-        <div className="flex flex-col items-center gap-4 py-8">
+-          <LandingBrand />
+-
+-          {preflightIssues.length > 0 && <PreflightBanner issues={preflightIssues} repos={repos} />}
+-
+-          <p className="text-sm text-muted-foreground text-center">
+-            {hasProjects
+-              ? t(
+-                  'auto.components.Landing.9c00bd4adf',
+-                  'Select a workspace from the sidebar to begin.'
+-                )
+-              : t('auto.components.Landing.cd21242762', 'Add a project to get started.')}
+-          </p>
+-
+-          <div className="flex items-center justify-center gap-2.5 flex-wrap">
+-            <button className={LANDING_ACTION_BUTTON_CLASS} onClick={() => openModal('add-repo')}>
+-              <FolderPlus className="size-3.5" />
+-              {t('auto.components.Landing.f9eaa9e12d', 'Add project')}
+-            </button>
+-
+-            <button
+-              className={LANDING_ACTION_BUTTON_CLASS}
+-              onClick={() => openModal('new-workspace-composer', { telemetrySource: 'unknown' })}
+-            >
+-              <GitBranchPlus className="size-3.5" />
+-              {createActionLabel}
+-            </button>
++    <div className="absolute inset-0 @container overflow-y-auto bg-background scrollbar-sleek">
++      <div className="flex min-h-full items-center justify-center px-6 py-12 @3xl:px-12">
++        <div className="w-full max-w-3xl">
++          <LandingBrand hasProjects={hasProjects} />
++
++          <div className="mt-10 grid gap-8 @2xl:grid-cols-2 @2xl:gap-12">
++            <section aria-labelledby="landing-start-heading" className="min-w-0">
++              <h2 id="landing-start-heading" className="mb-4 text-sm font-medium text-foreground">
++                {t('auto.components.Landing.start', 'Start working')}
++              </h2>
++              <div className="space-y-5">
++                <div className="space-y-2">
++                  <Button
++                    type="button"
++                    size="lg"
++                    className="w-full justify-start"
++                    onClick={() => openModal('add-repo')}
++                  >
++                    <FolderPlus aria-hidden />
++                    {t('auto.components.Landing.f9eaa9e12d', 'Add project')}
++                  </Button>
++                  <p className="text-xs text-muted-foreground">
++                    {t(
++                      'auto.components.Landing.projectHint',
++                      'Open an existing folder or Git repository.'
++                    )}
++                  </p>
++                </div>
++                <div className="space-y-2">
++                  <Button
++                    type="button"
++                    variant="secondary"
++                    size="lg"
++                    className="w-full justify-start"
++                    onClick={() =>
++                      openModal('new-workspace-composer', { telemetrySource: 'unknown' })
++                    }
++                  >
++                    <GitBranchPlus aria-hidden />
++                    {createActionLabel}
++                  </Button>
++                  <p className="text-xs text-muted-foreground">
++                    {t(
++                      'auto.components.Landing.workspaceHint',
++                      'Prepare a workspace for a new task.'
++                    )}
++                  </p>
++                </div>
++              </div>
++            </section>
++
++            <LandingShortcutList shortcuts={shortcuts} />
+           </div>
+ 
+-          <LandingShortcutList shortcuts={shortcuts} />
++          {preflightIssues.length > 0 && <PreflightBanner issues={preflightIssues} repos={repos} />}
+         </div>
+       </div>
+-
+-      {showGitHubSupportFooter && (
+-        <div className="absolute bottom-6 left-0 right-0 flex justify-center">
+-          <GitHubStarButton hasRepos={repos.length > 0} state={starState} setState={setStarState} />
+-        </div>
+-      )}
+     </div>
+   )
+ }
+diff --git a/src/renderer/src/components/onboarding/landing/landing-github-star-state.ts b/src/renderer/src/components/onboarding/landing/landing-github-star-state.ts
+deleted file mode 100644
+index 5d45e49..0000000
+--- a/src/renderer/src/components/onboarding/landing/landing-github-star-state.ts
++++ /dev/null
+@@ -1,30 +0,0 @@
+-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
+-
+-export type LandingStarState = 'loading' | 'starred' | 'not-starred' | 'web-fallback' | 'hidden'
+-
+-/** Own star lookup at Landing lifetime so repo-catalog flicker cannot remount the footer button and repeat gh calls. */
+-export function useLandingOrcaStarState(): [
+-  LandingStarState,
+-  Dispatch<SetStateAction<LandingStarState>>
+-] {
+-  const [state, setState] = useState<LandingStarState>('loading')
+-
+-  useEffect(() => {
+-    let cancelled = false
+-    void window.api.gh.checkOrcaStarred().then((result) => {
+-      if (cancelled) {
+-        return
+-      }
+-      if (result === null) {
+-        setState('web-fallback')
+-      } else {
+-        setState(result ? 'starred' : 'not-starred')
+-      }
+-    })
+-    return () => {
+-      cancelled = true
+-    }
+-  }, [])
+-
+-  return [state, setState]
+-}
+diff --git a/src/renderer/src/components/onboarding/landing/landing-layout.tsx b/src/renderer/src/components/onboarding/landing/landing-layout.tsx
+index a01e8f7..3efdbd3 100644
+--- a/src/renderer/src/components/onboarding/landing/landing-layout.tsx
++++ b/src/renderer/src/components/onboarding/landing/landing-layout.tsx
+@@ -1,6 +1,7 @@
+ import { ShortcutKeyCombo } from '../../ui/ShortcutKeyCombo'
+ import type { ShortcutKeyComboDetails } from '@/lib/keyboard/useShortcutLabel'
+-import logo from '../../../../../../resources/logo.svg'
++import icon from '../../../../../../resources/icon.png'
++import productIdentity from '../../../../../shared/product/product-identity.json'
+ import { useTranslate } from '@/i18n/use-translate'
+ 
+ export type LandingShortcutItem = {
+@@ -9,27 +10,25 @@ export type LandingShortcutItem = {
+   action: string
+ }
+ 
+-export const LANDING_ACTION_BUTTON_CLASS =
+-  'inline-flex items-center gap-1.5 bg-secondary/70 border border-border/80 text-foreground font-medium text-sm px-4 py-2 rounded-md cursor-pointer hover:bg-accent transition-colors'
+-
+-export function LandingBrand(): React.JSX.Element {
++export function LandingBrand({ hasProjects }: { hasProjects: boolean }): React.JSX.Element {
+   const t = useTranslate()
+   return (
+-    <>
+-      <div
+-        className="flex items-center justify-center size-20 rounded-2xl border border-border/80 shadow-lg shadow-black/40"
+-        style={{ backgroundColor: '#12181e' }}
+-      >
+-        <img
+-          src={logo}
+-          alt={t('auto.components.Landing.520304a067', 'Orca logo')}
+-          className="size-12"
+-        />
++    <header className="flex items-center gap-4">
++      <img src={icon} alt="" aria-hidden className="size-20 shrink-0" />
++      <div className="min-w-0 space-y-2">
++        <h1 className="text-3xl font-semibold tracking-tight text-foreground">
++          {productIdentity.name}
++        </h1>
++        <p className="text-sm leading-relaxed text-muted-foreground">
++          {hasProjects
++            ? t(
++                'auto.components.Landing.resumeHint',
++                'Continue from the sidebar, or start a new workspace.'
++              )
++            : t('auto.components.Landing.cd21242762', 'Add a project to get started.')}
++        </p>
+       </div>
+-      <h1 className="text-4xl font-bold text-foreground tracking-tight">
+-        {t('auto.components.Landing.6ca6ff404e', 'ORCA')}
+-      </h1>
+-    </>
++    </header>
+   )
+ }
+ 
+@@ -38,18 +37,28 @@ export function LandingShortcutList({
+ }: {
+   shortcuts: readonly LandingShortcutItem[]
+ }): React.JSX.Element {
++  const t = useTranslate()
+   return (
+-    <div className="mt-6 w-full max-w-xs space-y-2">
+-      {shortcuts.map((shortcut) => (
+-        <div key={shortcut.id} className="grid grid-cols-[1fr_auto] items-center gap-3">
+-          <span className="text-sm text-muted-foreground">{shortcut.action}</span>
+-          <ShortcutKeyCombo
+-            keys={shortcut.shortcut.keys}
+-            doubleTap={shortcut.shortcut.doubleTap}
+-            separatorClassName="mx-0.5 text-[10px] text-muted-foreground"
+-          />
+-        </div>
+-      ))}
+-    </div>
++    <section
++      aria-labelledby="landing-shortcuts-heading"
++      className="min-w-0 border-t border-border pt-6 @2xl:border-t-0 @2xl:border-l @2xl:pt-0 @2xl:pl-10"
++    >
++      <h2 id="landing-shortcuts-heading" className="mb-4 text-sm font-medium text-foreground">
++        {t('auto.components.Landing.shortcuts', 'Keyboard shortcuts')}
++      </h2>
++      <dl className="space-y-4">
++        {shortcuts.map((shortcut) => (
++          <div key={shortcut.id} className="grid grid-cols-[1fr_auto] items-center gap-3">
++            <dt className="text-sm text-muted-foreground">{shortcut.action}</dt>
++            <dd>
++              <ShortcutKeyCombo
++                keys={shortcut.shortcut.keys}
++                doubleTap={shortcut.shortcut.doubleTap}
++              />
++            </dd>
++          </div>
++        ))}
++      </dl>
++    </section>
+   )
+ }
+diff --git a/src/renderer/src/components/onboarding/landing/landing-preflight-issues.ts b/src/renderer/src/components/onboarding/landing/landing-preflight-issues.ts
+index 49c38ed..2aae253 100644
+--- a/src/renderer/src/components/onboarding/landing/landing-preflight-issues.ts
++++ b/src/renderer/src/components/onboarding/landing/landing-preflight-issues.ts
+@@ -57,8 +57,8 @@ export function getLandingPreflightIssues(
+       id: 'gh',
+       title: t('auto.components.Landing.5beaef5f9e', 'GitHub CLI is not installed'),
+       description: t(
+-        'auto.components.Landing.73e1ad4282',
+-        'Orca uses the GitHub CLI (gh) to show pull requests, issues, and checks.'
++        'auto.components.Landing.githubCliHint',
++        'Install it to view GitHub pull requests, issues, and checks.'
+       ),
+       fixLabel: t('auto.components.Landing.installGitHubCli', 'Install GitHub CLI'),
+       fixUrl: 'https://cli.github.com',
+diff --git a/src/renderer/src/components/onboarding/landing/landing-preflight-runtime.ts b/src/renderer/src/components/onboarding/landing/landing-preflight-runtime.ts
+index c9f8171..8cce283 100644
+--- a/src/renderer/src/components/onboarding/landing/landing-preflight-runtime.ts
++++ b/src/renderer/src/components/onboarding/landing/landing-preflight-runtime.ts
+@@ -1,5 +1,6 @@
+ import { useEffect, useMemo } from 'react'
+ import { useAppStore } from '../../../store/index'
++import { useTranslate } from '@/i18n/use-translate'
+ import { useAppStoreWithHostStatuses } from '@/store/slices/runtime-status/views/use-runtime-status-view'
+ import { installWindowVisibilityInterval } from '@/lib/window-activity/window-visibility-interval'
+ import { runtimeHostConnectionStateForEntry } from '@/runtime/hosts/connections/runtime-host-connection-state'
+@@ -11,6 +12,7 @@ import {
+ } from './landing-preflight-issues'
+ 
+ export function useLandingPreflightRuntime(): { preflightIssues: PreflightIssue[] } {
++  const t = useTranslate()
+   const repos = useAppStore((s) => s.repos)
+   const preflightStatus = useAppStore((s) => s.preflightStatus)
+   const refreshPreflightStatus = useAppStore((s) => s.refreshPreflightStatus)
+@@ -34,11 +36,13 @@ export function useLandingPreflightRuntime(): { preflightIssues: PreflightIssue[
+   const preflightIssues = useMemo(
+     () =>
+       preflightStatus
+-        ? getLandingPreflightIssues(preflightStatus, {
+-            hasGitHubBackedProject: hasGitHubProject
+-          })
++        ? getLandingPreflightIssues(
++            preflightStatus,
++            { hasGitHubBackedProject: hasGitHubProject },
++            t
++          )
+         : [],
+-    [preflightStatus, hasGitHubProject]
++    [preflightStatus, hasGitHubProject, t]
+   )
+ 
+   useEffect(() => {
+diff --git a/src/renderer/src/i18n/locales/de.json b/src/renderer/src/i18n/locales/de.json
+index 9138db1..84382d6 100644
+--- a/src/renderer/src/i18n/locales/de.json
++++ b/src/renderer/src/i18n/locales/de.json
+@@ -3522,20 +3522,12 @@
+       },
+       "Landing": {
+         "f9eaa9e12d": "Projekt hinzufügen",
+-        "6ca6ff404e": "ORCA",
+-        "520304a067": "Orca-Logo",
+-        "c1cf168479": "Ausblenden",
+         "00cee697c1": "\"gh auth login\" in einem Terminal ausführen, um das GitHub-Konto zu verbinden.",
+         "9f96d018b7": "GitHub CLI ist nicht authentifiziert",
+-        "73e1ad4282": "Orca verwendet die GitHub CLI (gh), um Pull Requests, Issues und Checks anzuzeigen.",
+         "5beaef5f9e": "GitHub CLI ist nicht installiert",
+         "b673e7cf1b": "Git ist für Git-Projekte, die Quellcodeverwaltung und die Verwaltung von Arbeitsbereichen erforderlich.",
+         "e5b7296d9d": "Git ist nicht installiert",
+         "cd21242762": "Zum Einstieg ein Projekt hinzufügen.",
+-        "9c00bd4adf": "Zum Einstieg einen Arbeitsbereich in der Seitenleiste auswählen.",
+-        "0d0ace8861": "Stern auf GitHub vergeben",
+-        "ec43b38ba7": "Auf GitHub mit einem Stern markiert",
+-        "157bb5ecbb": "GitHub öffnen",
+         "preflightDismiss": "Ausblenden",
+         "moveUpWorkspace": "Vorherigen Arbeitsbereich auswählen",
+         "moveDownWorkspace": "Nächsten Arbeitsbereich auswählen",
+diff --git a/src/renderer/src/i18n/locales/en.json b/src/renderer/src/i18n/locales/en.json
+index 79567b0..33f3cea 100644
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -4072,21 +4072,19 @@
+         "commentTooLarge": "Comment is too large to submit safely."
+       },
+       "Landing": {
++        "start": "Start working",
++        "shortcuts": "Keyboard shortcuts",
++        "projectHint": "Open an existing folder or Git repository.",
++        "workspaceHint": "Prepare a workspace for a new task.",
++        "resumeHint": "Continue from the sidebar, or start a new workspace.",
++        "githubCliHint": "Install it to view GitHub pull requests, issues, and checks.",
+         "f9eaa9e12d": "Add project",
+-        "6ca6ff404e": "ORCA",
+-        "520304a067": "Orca logo",
+-        "c1cf168479": "Hide",
+         "00cee697c1": "Run \"gh auth login\" in a terminal to connect your GitHub account.",
+         "9f96d018b7": "GitHub CLI is not authenticated",
+-        "73e1ad4282": "Orca uses the GitHub CLI (gh) to show pull requests, issues, and checks.",
+         "5beaef5f9e": "GitHub CLI is not installed",
+         "b673e7cf1b": "Git is required for Git projects, source control, and workspace management.",
+         "e5b7296d9d": "Git is not installed",
+         "cd21242762": "Add a project to get started.",
+-        "9c00bd4adf": "Select a workspace from the sidebar to begin.",
+-        "0d0ace8861": "Star on GitHub",
+-        "ec43b38ba7": "Starred on GitHub",
+-        "157bb5ecbb": "Open GitHub",
+         "preflightDismiss": "Dismiss",
+         "moveUpWorkspace": "Move up workspace",
+         "moveDownWorkspace": "Move down workspace",
+diff --git a/src/renderer/src/i18n/locales/es.json b/src/renderer/src/i18n/locales/es.json
+index 1d017ae..75d6e25 100644
+--- a/src/renderer/src/i18n/locales/es.json
++++ b/src/renderer/src/i18n/locales/es.json
+@@ -2891,20 +2891,12 @@
+       },
+       "Landing": {
+         "f9eaa9e12d": "Agregar proyecto",
+-        "6ca6ff404e": "ORCA",
+-        "520304a067": "logotipo de Orca",
+-        "c1cf168479": "Ocultar",
+         "00cee697c1": "Ejecuta \"gh auth login\" en una terminal para conectar tu cuenta de GitHub.",
+         "9f96d018b7": "La CLI de GitHub no está autenticada",
+-        "73e1ad4282": "Orca usa GitHub CLI (gh) para mostrar pull requests, issues y checks.",
+         "5beaef5f9e": "La CLI de GitHub no está instalada",
+         "b673e7cf1b": "Se requiere Git para proyectos Git, control de código fuente y gestión del espacio de trabajo.",
+         "e5b7296d9d": "Git no está instalado",
+         "cd21242762": "Agrega un proyecto para comenzar.",
+-        "9c00bd4adf": "Selecciona un espacio de trabajo en la barra lateral para comenzar.",
+-        "0d0ace8861": "Dar estrella en GitHub",
+-        "ec43b38ba7": "Con estrella en GitHub",
+-        "157bb5ecbb": "Abrir GitHub",
+         "preflightDismiss": "Descartar",
+         "moveUpWorkspace": "Seleccionar espacio de trabajo anterior",
+         "moveDownWorkspace": "Seleccionar espacio de trabajo siguiente",
+diff --git a/src/renderer/src/i18n/locales/fr.json b/src/renderer/src/i18n/locales/fr.json
+index 36b99a9..b10f060 100644
+--- a/src/renderer/src/i18n/locales/fr.json
++++ b/src/renderer/src/i18n/locales/fr.json
+@@ -2593,20 +2593,12 @@
+       },
+       "Landing": {
+         "f9eaa9e12d": "Ajouter un projet",
+-        "6ca6ff404e": "ORCA",
+-        "520304a067": "Logo Orca",
+-        "c1cf168479": "Masquer",
+         "00cee697c1": "Exécutez \"gh auth login\" dans un terminal pour connecter votre compte GitHub.",
+         "9f96d018b7": "GitHub CLI n'est pas authentifiée",
+-        "73e1ad4282": "Orca utilise la GitHub CLI (gh) pour afficher les pull requests, les tickets et les vérifications.",
+         "5beaef5f9e": "GitHub CLI n'est pas installée",
+         "b673e7cf1b": "Git est requis pour les projets Git, le contrôle de version et la gestion des espaces de travail.",
+         "e5b7296d9d": "Git n'est pas installé",
+         "cd21242762": "Ajoutez un projet pour commencer.",
+-        "9c00bd4adf": "Sélectionnez un espace de travail dans la barre latérale pour commencer.",
+-        "0d0ace8861": "Mettre une étoile sur GitHub",
+-        "ec43b38ba7": "Étoile ajoutée sur GitHub",
+-        "157bb5ecbb": "Ouvrir GitHub",
+         "preflightDismiss": "Ignorer",
+         "moveUpWorkspace": "Sélectionner l’espace de travail précédent",
+         "moveDownWorkspace": "Sélectionner l’espace de travail suivant",
+diff --git a/src/renderer/src/i18n/locales/ja.json b/src/renderer/src/i18n/locales/ja.json
+index 51b78c1..ff58b36 100644
+--- a/src/renderer/src/i18n/locales/ja.json
++++ b/src/renderer/src/i18n/locales/ja.json
+@@ -2839,20 +2839,12 @@
+       },
+       "Landing": {
+         "f9eaa9e12d": "プロジェクトを追加",
+-        "6ca6ff404e": "ORCA",
+-        "520304a067": "Orca のロゴ",
+-        "c1cf168479": "非表示",
+         "00cee697c1": "ターミナルで「gh auth login」を実行して、GitHub アカウントに接続します。",
+         "9f96d018b7": "GitHub CLI が認証されていません",
+-        "73e1ad4282": "Orca は、GitHub CLI (gh) を使用して、PR、Issue、チェックを表示します。",
+         "5beaef5f9e": "GitHub CLIがインストールされていません",
+         "b673e7cf1b": "Git は、Git プロジェクト、ソース管理、およびワークスペース管理に必要です。",
+         "e5b7296d9d": "Git がインストールされていません",
+         "cd21242762": "プロジェクトを追加して開始します。",
+-        "9c00bd4adf": "開始するには、サイドバーからワークスペースを選択します。",
+-        "0d0ace8861": "GitHub でスターを付ける",
+-        "ec43b38ba7": "GitHub でスター済み",
+-        "157bb5ecbb": "GitHub を開く",
+         "preflightDismiss": "閉じる",
+         "moveUpWorkspace": "前のワークスペースを選択",
+         "moveDownWorkspace": "次のワークスペースを選択",
+diff --git a/src/renderer/src/i18n/locales/ko.json b/src/renderer/src/i18n/locales/ko.json
+index e8ff552..c6df4c5 100644
+--- a/src/renderer/src/i18n/locales/ko.json
++++ b/src/renderer/src/i18n/locales/ko.json
+@@ -2853,20 +2853,12 @@
+       },
+       "Landing": {
+         "f9eaa9e12d": "프로젝트 추가",
+-        "6ca6ff404e": "Orca",
+-        "520304a067": "Orca 로고",
+-        "c1cf168479": "숨기기",
+         "00cee697c1": "GitHub 계정을 연결하려면 터미널에서 \"gh auth login\"을 실행하세요.",
+         "9f96d018b7": "GitHub CLI가 인증되지 않았습니다.",
+-        "73e1ad4282": "Orca는 GitHub CLI(gh)를 사용하여 PR, 이슈 및 검사를 표시합니다.",
+         "5beaef5f9e": "GitHub CLI가 설치되지 않았습니다.",
+         "b673e7cf1b": "Git 프로젝트, 소스 제어 및 워크스페이스 관리에는 Git이 필요합니다.",
+         "e5b7296d9d": "Git이 설치되지 않았습니다.",
+         "cd21242762": "시작하려면 프로젝트를 추가하세요.",
+-        "9c00bd4adf": "시작하려면 사이드바에서 워크스페이스를 선택하세요.",
+-        "0d0ace8861": "GitHub에서 별표 주기",
+-        "ec43b38ba7": "GitHub에 별표 표시됨",
+-        "157bb5ecbb": "GitHub 열기",
+         "preflightDismiss": "닫기",
+         "moveUpWorkspace": "이전 워크스페이스 선택",
+         "moveDownWorkspace": "다음 워크스페이스 선택",
+diff --git a/src/renderer/src/i18n/locales/pt.json b/src/renderer/src/i18n/locales/pt.json
+index 3ce4773..c183952 100644
+--- a/src/renderer/src/i18n/locales/pt.json
++++ b/src/renderer/src/i18n/locales/pt.json
+@@ -20658,20 +20658,12 @@
+       },
+       "Landing": {
+         "f9eaa9e12d": "Adicionar projeto",
+-        "6ca6ff404e": "ORCA",
+-        "520304a067": "Logo do Orca",
+-        "c1cf168479": "Ocultar",
+         "00cee697c1": "Execute \"gh auth login\" em um terminal para conectar sua conta do GitHub.",
+         "9f96d018b7": "A CLI do GitHub não está autenticada",
+-        "73e1ad4282": "O Orca usa a CLI do GitHub (gh) para mostrar pull requests, issues e verificações.",
+         "5beaef5f9e": "A CLI do GitHub não está instalada",
+         "b673e7cf1b": "O Git é necessário para projetos Git, controle de código-fonte e gerenciamento de espaços de trabalho.",
+         "e5b7296d9d": "O Git não está instalado",
+         "cd21242762": "Adicione um projeto para começar.",
+-        "9c00bd4adf": "Selecione um espaço de trabalho na barra lateral para começar.",
+-        "0d0ace8861": "Dar estrela no GitHub",
+-        "ec43b38ba7": "Com estrela no GitHub",
+-        "157bb5ecbb": "Abrir GitHub",
+         "preflightDismiss": "Descartar",
+         "moveUpWorkspace": "Selecionar espaço de trabalho anterior",
+         "moveDownWorkspace": "Selecionar próximo espaço de trabalho",
+diff --git a/src/renderer/src/i18n/locales/ru.json b/src/renderer/src/i18n/locales/ru.json
+index 893f88d..30ebf61 100644
+--- a/src/renderer/src/i18n/locales/ru.json
++++ b/src/renderer/src/i18n/locales/ru.json
+@@ -3029,20 +3029,12 @@
+       },
+       "Landing": {
+         "f9eaa9e12d": "Добавить проект",
+-        "6ca6ff404e": "ORCA",
+-        "520304a067": "Логотип Orca",
+-        "c1cf168479": "Скрыть",
+         "00cee697c1": "Выполните \"gh auth login\" в терминале, чтобы подключить учётную запись GitHub.",
+         "9f96d018b7": "Вход в GitHub CLI не выполнен",
+-        "73e1ad4282": "Orca использует GitHub CLI (gh) для отображения запросов на слияние, задач и проверок.",
+         "5beaef5f9e": "GitHub CLI не установлен",
+         "b673e7cf1b": "Git нужен для Git-проектов, управления исходным кодом и рабочими пространствами.",
+         "e5b7296d9d": "Git не установлен",
+         "cd21242762": "Добавьте проект, чтобы начать.",
+-        "9c00bd4adf": "Выберите рабочее пространство в боковой панели.",
+-        "0d0ace8861": "Поставить звезду на GitHub",
+-        "ec43b38ba7": "Звезда на GitHub поставлена",
+-        "157bb5ecbb": "Открыть GitHub",
+         "preflightDismiss": "Скрыть",
+         "moveUpWorkspace": "Выбрать предыдущее рабочее пространство",
+         "moveDownWorkspace": "Выбрать следующее рабочее пространство",
+diff --git a/src/renderer/src/i18n/locales/tr.json b/src/renderer/src/i18n/locales/tr.json
+index e90e9e9..0c99dc3 100644
+--- a/src/renderer/src/i18n/locales/tr.json
++++ b/src/renderer/src/i18n/locales/tr.json
+@@ -3789,20 +3789,12 @@
+       },
+       "Landing": {
+         "f9eaa9e12d": "Proje ekle",
+-        "6ca6ff404e": "ORCA",
+-        "520304a067": "Orca logosu",
+-        "c1cf168479": "Gizle",
+         "00cee697c1": "GitHub hesabınızı bağlamak için bir terminalde \"gh auth login\" komutunu çalıştırın.",
+         "9f96d018b7": "GitHub CLI kimlik doğrulaması yapılmamış",
+-        "73e1ad4282": "Orca, pull request'leri, sorunları ve kontrolleri göstermek için GitHub CLI'yi (gh) kullanır.",
+         "5beaef5f9e": "GitHub CLI kurulu değil",
+         "b673e7cf1b": "Git, Git projeleri, kaynak kontrolü ve çalışma alanı yönetimi için gereklidir.",
+         "e5b7296d9d": "Git kurulu değil",
+         "cd21242762": "Başlamak için bir proje ekleyin.",
+-        "9c00bd4adf": "Başlamak için kenar çubuğundan bir çalışma alanı seçin.",
+-        "0d0ace8861": "GitHub'da yıldızla",
+-        "ec43b38ba7": "GitHub'da yıldızlandı",
+-        "157bb5ecbb": "GitHub'ı aç",
+         "preflightDismiss": "Kapat",
+         "moveUpWorkspace": "Önceki çalışma alanını seç",
+         "moveDownWorkspace": "Sonraki çalışma alanını seç",
+diff --git a/src/renderer/src/i18n/locales/zh-Hant.json b/src/renderer/src/i18n/locales/zh-Hant.json
+index 43931ce..c4f5ddf 100644
+--- a/src/renderer/src/i18n/locales/zh-Hant.json
++++ b/src/renderer/src/i18n/locales/zh-Hant.json
+@@ -3483,20 +3483,12 @@
+       },
+       "Landing": {
+         "f9eaa9e12d": "新增專案",
+-        "6ca6ff404e": "ORCA",
+-        "520304a067": "Orca 標誌",
+-        "c1cf168479": "隱藏",
+         "00cee697c1": "在終端機中執行「gh auth login」以連結你的 GitHub 帳戶。",
+         "9f96d018b7": "GitHub CLI 未經過身分驗證",
+-        "73e1ad4282": "Orca 使用 GitHub CLI (gh) 來顯示 PR、議題和檢查。",
+         "5beaef5f9e": "GitHub CLI 未安裝",
+         "b673e7cf1b": "Git 專案、原始碼控制和工作區管理需要 Git。",
+         "e5b7296d9d": "未安裝 Git",
+         "cd21242762": "新增一個專案即可開始。",
+-        "9c00bd4adf": "從側邊欄中選擇一個工作區開始。",
+-        "0d0ace8861": "在 GitHub 上加星標",
+-        "ec43b38ba7": "已在 GitHub 上加星標",
+-        "157bb5ecbb": "開啟 GitHub",
+         "preflightDismiss": "關閉",
+         "moveUpWorkspace": "選取上一個工作區",
+         "moveDownWorkspace": "選取下一個工作區",
+diff --git a/src/renderer/src/i18n/locales/zh.json b/src/renderer/src/i18n/locales/zh.json
+index bb96aee..58fb922 100644
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -3333,21 +3333,19 @@
+         "commentTooLarge": "评论过长，无法安全提交"
+       },
+       "Landing": {
++        "start": "开始工作",
++        "shortcuts": "快捷键",
++        "projectHint": "打开已有文件夹或 Git 仓库",
++        "workspaceHint": "为新任务准备工作区",
++        "resumeHint": "从侧边栏继续工作，或新建一个工作区",
++        "githubCliHint": "安装后可查看 GitHub 的 PR、议题和检查结果",
+         "f9eaa9e12d": "添加项目",
+-        "6ca6ff404e": "ORCA",
+-        "520304a067": "Orca 标志",
+-        "c1cf168479": "隐藏",
+         "00cee697c1": "在终端中运行\"gh auth login\"以连接您的 GitHub 账户",
+         "9f96d018b7": "GitHub CLI 未经过身份验证",
+-        "73e1ad4282": "Orca 使用 GitHub CLI (gh) 来显示 PR、议题和检查",
+         "5beaef5f9e": "GitHub CLI 未安装",
+         "b673e7cf1b": "Git 项目、源代码控制和工作区管理需要 Git",
+         "e5b7296d9d": "未安装 Git",
+         "cd21242762": "添加一个项目即可开始",
+-        "9c00bd4adf": "从侧边栏中选择一个工作区开始",
+-        "0d0ace8861": "在 GitHub 上 Star",
+-        "ec43b38ba7": "感谢您的 Star",
+-        "157bb5ecbb": "打开 GitHub",
+         "preflightDismiss": "关闭",
+         "moveUpWorkspace": "上移工作区",
+         "moveDownWorkspace": "下移工作区",

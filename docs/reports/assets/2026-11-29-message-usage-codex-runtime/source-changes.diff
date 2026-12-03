@@ -1,0 +1,2424 @@
+diff --git a/docs/milestones/OT-desktop.md b/docs/milestones/OT-desktop.md
+index f50d027..8371464 100644
+--- a/docs/milestones/OT-desktop.md
++++ b/docs/milestones/OT-desktop.md
+@@ -1,9 +1,38 @@
+ # OT　Orca 原生桌面与指定能力迁入
+ 
++<a id="code-shared-session-20261129"></a>
++
++## 2026-11-29 Code 共享现有会话
++
++按 [R97 共享会话](../requirements.md#r97-code-shared-session-20261129)纠正先前的独立扩展默认安装。删除固定清单、自动下载、成功记录、重试协议和安装提示，继续复用原生持久化聊天与现有停靠能力；Code 编辑器和手动扩展管理保留。已装的第三方扩展不擅自卸载，账号凭据不迁移。
++
++完成记录使用本轮纠正后的构建。开发版与独立 App 均在隐藏 Electron 中验证相同 sessionId、历史、草稿、Tiptap 实例、React owner/fiber 和 portal，覆盖缩放停靠区、收起/展开、协作/Code 切换、右侧第二轮回复、新标签页不丢原草稿、外部文件更新及主题保存。
++
++测试 profile 的账号来源前后同为本机客户端配置，模型同为 `lane-model`，只有 2 次本地 scripted CLI 回合，真实模型请求为 0。原生扩展列表精确为 `dravion.dravion-workbench@1.0.0` 与离线合成主题 `dravion-test.code-theme-verification@1.0.0`，没有 Claude/Codex 扩展、`code-extension-downloads` 缓存或 `default-extensions.json` 记录。该证据不证明真实账号授权或 Claude 在线调用。
++
++验证命令均由 `docs/reports/assets/2026-11-29-code-shared-session/run-check.py` 留存参数、时间和退出码。完整命令与逐批结果见[验收报告](../reports/2026-11-29-code-shared-session.md)及其资产目录；主要结果如下。
++
++| 检查命令 / 场景 | 原始结果 |
++| --- | --- |
++| `npm run verify -- --evidence-dir docs/reports/assets/2026-11-29-code-shared-session/verification/migration-final` | 桌面类型、导入边界、249 文件／1,420 项通过，13 个测试批次，每个进程最多 60 秒；总用时 175.397 秒 |
++| 命令校验、会话管理、会话所有权 | 3 文件／17 项通过；旧 `retryDefaultExtensions` 命令明确拒绝 |
++| `code-server-extension-cli.test.ts` | 1 项通过，超时即使进程返回 0 也不能视为成功 |
++| `pnpm run build:electron-vite` | 通过，22.306 秒；Web 资源投影通过，1,672 个文件 |
++| `verify-code-themes-electron.ts out …/app-current-ui` | 完整通过，21.258 秒；10 条场景断言，窗口保持隐藏，测试进程退出、profile 删除 |
++| `verify-code-themes-electron.ts .dravion/code-shared-session/package/mac-arm64/Dravion.app …/packaged-app` | 完整通过，26.332 秒；同一场景与扩展独立性检查通过 |
++| `verify-package.py .dravion/code-shared-session/package/mac-arm64/Dravion.app` | 名称 Dravion、版本 `1.4.214-local.20261129.code-shared-session`、图标、ARM64、深度签名通过；1,339 renderer、468 main、1 preload 资源匹配 |
++| `pnpm run check:changed --base=HEAD --timeout=1 --maxWorkers=2` | 27／54 项失败，原因含迁移静态规则、未跟踪资源、本地化、E2BIG 和 60 秒关联测试超时；未声称整仓全绿 |
++
++包 `app.asar` SHA256 为 `70f6d4bb714cf30131d3ebbc8b567fdf50adc078224c26e1a4a483ea3e8b743e`，图标 SHA256 为 `80b0e4c3af2983f47f3a82b2beb90b3aa96bb3f53c19e39f5127c4e537b25166`。仅本机签名，未公证或发布，也未重启用户前台 App。
++
++首次类型检查失败来自其他会话正在修改的消息用量组件，复查已通过，本轮未修改该文件。两轮隐藏验收初次失败由旧测试契约造成：`sourceRestriction` 已移除、模型来源组名已更新；修正断言以完整比较账号选择和模型，再执行开发版及独立包通过。原失败截图、日志与成功回执均保留。
++
+ <a id="code-default-extensions-20261128"></a>
+ 
+ ## 2026-11-28 Code 默认扩展安装
+ 
++本节为历史完成记录。2026-11-29 用户澄清后已移除默认安装流程，当前交付以 [Code 共享会话](#code-shared-session-20261129)为准。
++
+ 按 [R97 默认扩展](../requirements.md#r97-code-default-extensions-20261128)接入 Claude Code 2.1.332 的首次后台自动安装，复用官方安装器、runtime 分段下载和已有项目 profile。编辑器先打开，归档校验后缓存供后续项目复用。成功记录、已有版本保留、用户卸载保留和失败重试均由主进程负责，renderer 只显示实际状态；超时不得凭退出码 0 判为成功。固定清单不读取任意项目推荐，不打包第三方扩展、不迁移账号凭据。
+ 
+ 完成记录：用户当前项目已实际安装 2.1.332；官方归档冷下载与 SHA256 通过，开发版和独立 App 均通过安装、失败重试及退出重开后卸载保留验收。`npm run verify` 的 248 文件／1,415 项通过，定向 25 项及归档 5 项通过。新本机包名称、图标、签名和资源一致性通过；整仓迁移门禁仍有 27／54 项失败，未宣称全绿。可复核命令、原始失败与成功截图见[报告](../reports/2026-11-28-code-default-extensions.md)。
+@@ -553,6 +582,22 @@ One Dark Pro 的扩展 ID 为 `zhuangtongfa.material-theme`，MIT，来源为 Op
+ 
+ 包内 ASAR SHA256 为 `d2baa0d91b6a0f375256003726ebe1c1aa1e0a578c1022179a3a7555c60b36f6`，图标 SHA256 为 `80b0e4c3af2983f47f3a82b2beb90b3aa96bb3f53c19e39f5127c4e537b25166`。源码与文档的本轮前后指纹及补丁独立记录，未混入仓库已有迁移改动。[修改清单](../reports/assets/2026-11-28-tabbar-spacing/source-changes.json) · [本轮补丁](../reports/assets/2026-11-28-tabbar-spacing/task-changes.diff)
+ 
++<a id="message-usage-codex-runtime-20261129"></a>
++
++## 2026-11-29 消息用量、操作菜单与 Codex 传输修复
++
++对应 [R97 增量](../requirements.md#r97-message-usage-codex-runtime-20261129)。复用原消息操作栏、Popover、DropdownMenu、引用输入与 journal 回合修订；新增完整回合／最近请求的用量记录，按 turnScope 关联历史回复，显示真实消息 ID，点击区至少 32px。未知统计显示未记录，不借用后续回合或当前模型的值。[报告](../reports/2026-11-29-message-usage-codex-runtime.md) · [界面证据](../reports/assets/2026-11-29-message-usage-codex-runtime/rendered.json)
++
++标准 OpenAI 来源使用保留同认证、同端点的 HTTPS 传输别名，避免 CLI 0.172.0 拒绝覆盖内置 provider 的问题。旧会话复用原 provider continuation 与持久化 lineage，模型不替换。自定义目录缺失所选模型时，从缓存取完全相同的 slug，生成内容寻址目录；原配置和目录保持不变。可设 ORCA_CODEX_TRANSPORT=websocket 关闭优化，自定义 Command 不参与覆盖。
++
++最终定向五文件／19 项测试通过，覆盖用量拆分、累计去重、回合归属、恢复、默认来源与 provider 不匹配拒绝。隐藏组件明暗主题共 12 组检查通过，含未知／零值、缓存写入、窄屏、键盘操作、回复回调和准确复制 ID。真实本机 CLI 的隔离对照禁止外网，仅使用临时 HOME、合成凭据和本机 SSE；新会话及旧会话续接均跳过 WebSocket，保留模型与历史，合成 OAuth 账号头保留。真实线上延迟未在此对照中测量。[测试](../reports/assets/2026-11-29-message-usage-codex-runtime/target-tests.txt) · [CLI 证据](../reports/assets/2026-11-29-message-usage-codex-runtime/runtime-probe.json)
++
++隔离对照中原路径 7 次 WebSocket 尝试，首 HTTP 7,322ms；修复后新会话 0 次、37ms，旧会话续接 0 次、21ms。基线主动返回 426，不模拟真实 116 秒超时。元数据缺失时窗口 258,400、修复后 475,000，四组模型均为 gpt-6.1-sol。OAuth 接收端起初未解压 zstd，明确失败后修正测试接收端，产品未为此增加回退。[原始回执](../reports/assets/2026-11-29-message-usage-codex-runtime/runtime-probe.json) · [失败修正](../reports/assets/2026-11-29-message-usage-codex-runtime/validation-attempts.json)
++
++最终 gate 限定本轮 41 文件，64.199 秒完成；42 类中 34 类通过，含格式、lint、四工程类型、代码质量、关联测试与导入边界。8 类失败来自其他既有迁移文件，本轮修改文件与失败文件交集为空，真实 Git 索引 SHA256 保持 a4481fa8527a5433a54ad68da75f946ffefe77f57ffb30c92cc34f13ece64bc0。[完整检查](../reports/assets/2026-11-29-message-usage-codex-runtime/gate-output.txt) · [失败归属](../reports/assets/2026-11-29-message-usage-codex-runtime/gate-analysis.json)
++
++独立应用 `.dravion/message-usage-codex-runtime/package/mac-arm64/Dravion.app`，版本 1.4.214-local.20261129.message-usage，66.048 秒打包完成，隐藏 daemon／PTY 自检通过。macOS ARM64、ad-hoc 签名通过系统校验；1,339 个 renderer 资源、468 个 main 文件、1 个 preload 和 3 个许可文件与当前构建一致。ASAR SHA256 为 2c0161e4d4bd0c270095fa908431dd9c1c3fc332b432a0238907d404e2b7fb08；未替换系统安装版。[包内校验](../reports/assets/2026-11-29-message-usage-codex-runtime/package-result.json) · [打包回执](../reports/assets/2026-11-29-message-usage-codex-runtime/package-build.json)
++
+ ## 当日早期研究记录
+ 
+ 下列记录属于范围收敛前的研究，保留原证据与时间，不再构成当前 OT 的实施任务。旧界面截图和独立预览不能代替当前 Orca 原生窗口验收。
+diff --git a/docs/requirements.md b/docs/requirements.md
+index 06842bf..d8b3c75 100644
+--- a/docs/requirements.md
++++ b/docs/requirements.md
+@@ -4,6 +4,12 @@
+ 
+ ## R97　保留 Orca 原生桌面，迁入指定工具能力
+ 
++<a id="r97-message-usage-codex-runtime-20261129"></a>
++
++2026-11-29 用户要求在回复底部增加用量浮层和“回复／复制消息 ID”菜单，并实施此前定位的 Codex WebSocket 重试与模型目录冲突修复。统计绑定具体回合，区别完整回合、最近请求与未记录数据；保持原模型、认证来源和已有会话历史。
++
++标准托管 OpenAI 会话默认走 HTTPS，保留显式 WebSocket 开关；缺失模型元数据仅按相同模型 ID 从本机缓存补入会话目录，不修改用户原配置。实现、隔离 CLI 对照、界面截图与验证边界见[报告](reports/2026-11-29-message-usage-codex-runtime.md)和[完成记录](milestones/OT-desktop.md#message-usage-codex-runtime-20261129)。
++
+ <a id="r97-context-window-display-20261128"></a>
+ 
+ 2026-11-28 用户要求将上下文用量提示改成 Codex 截图中的标题、已用／剩余比例和已用／总 token 三行，并排查 Dravion 上下文容易填满的原因。继续使用 CLI 最近一次真实测量，保留估算与按需工具口径，不用累计账单或硬写更大窗口改变读数。
+@@ -78,11 +84,15 @@
+ 
+ <a id="r97-code-default-extensions-20261128"></a>
+ 
+-2026-11-28 用户要求将 Code 扩展默认安装好。首次打开本机 Code 项目时，按产品固定清单自动准备已核对的 Claude Code；已有版本和禁用状态保留，成功记录持久化，用户之后卸载的扩展不在该项目重开时装回。安装过程可见，失败显示原因及重试入口，不阻止编辑器继续使用。不自动安装任意项目推荐或把 Dravion 账号凭据转交扩展。实现和真实下载、安装、重试及独立包验收见[本轮报告](reports/2026-11-28-code-default-extensions.md)。
++2026-11-28 曾将“默认安装好”实施为 Claude Code 官方编辑器扩展自动安装，历史证据见[当轮报告](reports/2026-11-28-code-default-extensions.md)。2026-11-29 用户澄清需要共享 Dravion 会话，此自动安装方案已由下面的最新要求替代。
+ 
+ <a id="r97-code-default-codex-20261129"></a>
+ 
+-2026-11-29 用户追问“codex 呢”，要求 Codex 同样默认安装。将官方稳定版 `openai.chatgpt` 26.1120.50957 加入既有固定清单；新项目自动安装两项，已有 Claude 成功记录的项目增量补装 Codex，保留原扩展版本与卸载选择。自动安装只处理已核对的清单项，不自动拉取 Codex 的可选 Audio 扩展；不自动登录或复制订阅凭据。真实下载、当前项目及新 App 的验证状态见[增量报告](reports/2026-11-29-code-default-codex.md)。
++2026-11-29 用户追问“codex 呢”后，曾临时安装并核验 Codex 官方编辑器扩展；随后用户明确其理解是 Code 模式中的 Codex／Claude 应与当前聊天会话一致，不需要额外下载。前半段操作如实保存在[历史记录](reports/2026-11-29-code-default-codex.md)，该扩展默认安装构建不作为最终交付。
++
++<a id="r97-code-shared-session-20261129"></a>
++
++Code 模式直接复用 Dravion 当前会话的 Agent、账号来源、模型、历史和草稿；切换仅改变布局，能在右侧继续同一会话。移除自动下载 Claude／Codex 官方编辑器扩展的主进程流程、重试协议和安装状态栏；手动扩展市场仍可使用。共享会话不要求安装官方编辑器扩展，不复制登录凭据，也不声称官方扩展面板自动共享 Dravion 聊天。验收以会话身份、编辑器实例、历史和草稿保持一致、原生继续回复、无额外 Agent 扩展为准，见[交付报告](reports/2026-11-29-code-shared-session.md)。
+ 
+ 2026-11-28 Code 工作台继续补齐真实编辑器能力，采用固定版本 code-server 独立本机回环进程承载 Code OSS 工作台、Node 扩展宿主和原生 PTY。Orca 原有会话、账号、Agent runtime、项目身份与协作流程继续保持权威；当前验收范围为 macOS ARM64 本机普通文件夹、Git 项目和工作树。切换目录与关闭前必须由扩展宿主重新确认无未保存内容，拒绝时保留可操作的旧工作台；认证信息不得进入工作台 URL。
+ 
+diff --git a/docs/source-provenance.md b/docs/source-provenance.md
+index e313793..5e39dd4 100644
+--- a/docs/source-provenance.md
++++ b/docs/source-provenance.md
+@@ -1,19 +1,33 @@
+ # 源码来源登记
+ 
++## 2026-11-29 消息用量与 Codex 传输
++
++复用 Orca 既有消息操作栏、Popover readout、DropdownMenu、引用输入、CLI 累计用量和 provider continuation；未复制新第三方源码。按 OpenAI Codex 官方配置与 Apache-2.0 开源实现核对 supports_websockets、requires_openai_auth 和模型目录契约；当前 CLI 0.172.0 的真实隔离探针用于确认内置 provider 不可覆盖、HTTPS 别名和历史续接行为。[产品报告](reports/2026-11-29-message-usage-codex-runtime.md)
++
++参考文件为 OpenAI Codex 的 `codex-rs/model-provider-info/src/lib.rs`、`codex-rs/core/src/client.rs` 与 `codex-rs/protocol/src/protocol.rs`；缓存 token 拆分复用本仓库 `src/main/usage/reporting/token-usage/agent-token-usage.ts` 的口径。没有引入新运行依赖、凭据或用户日志。
++
+ <a id="code-default-codex-20261129"></a>
+ 
+-## 2026-11-29 默认安装 Codex
++## 2026-11-29 Codex 官方扩展试装（已由共享会话方案替代）
++
++本轮前半段复用默认扩展机制试装 `openai.chatgpt` 26.1120.50957，来自 OpenAI 已验证 namespace 的 Open VSX 发布，2026-11-29 核对 `preRelease=false`、VS Code API `^1.96.2`、无必需扩展依赖。可选扩展包 `openai.codex-audio` 未安装。随后用户澄清要复用当前聊天，产品默认安装机制已移除；本段保留来源审计，不代表仍默认分发该扩展。
+ 
+-复用既有默认扩展清单、成功记录、归档下载校验、原生 code-server 安装器和隐藏验收脚本；没有引入第二套安装或账号系统。增加 `openai.chatgpt` 26.1120.50957，来自 OpenAI 已验证 namespace 的 Open VSX 发布，2026-11-29 核对 `preRelease=false`、VS Code API `^1.96.2`、无必需扩展依赖。可选扩展包 `openai.codex-audio` 不自动安装。
++macOS ARM64 包为 351,721,692 字节，SHA256 为 `77aea6f6928536d59f7e4c89c4f4027a74831cacffa7d510905bc10a0b2e9afc`。官方 README 指向 OpenAI Codex IDE 文档，许可证文件指向 OpenAI Terms of Use，按 D 类记录；第三方 VSIX 未打进 App 或仓库。来源清单、官方原始元数据、许可和真实校验回执见[报告资产](reports/assets/2026-11-29-code-default-codex/)。
+ 
+-macOS ARM64 包为 351,721,692 字节，SHA256 为 `77aea6f6928536d59f7e4c89c4f4027a74831cacffa7d510905bc10a0b2e9afc`。官方 README 指向 OpenAI Codex IDE 文档，许可证文件指向 OpenAI Terms of Use，按 D 类记录；应用只存来源和校验元数据，在用户本机从官方源下载，不把第三方 VSIX 或源码打进 App 或仓库。来源清单、官方原始元数据、许可和真实校验回执见[报告资产](reports/assets/2026-11-29-code-default-codex/)。
++试装验收复用 `2026-11-28-code-default-extensions` 资产，旧回执保持原样；其自动安装脚本对应已退役方案，不能再用于当前源码。测试目录信任只在隔离 HOME/profile 内确认，不改变用户项目信任或账号数据。[历史记录](reports/2026-11-29-code-default-codex.md)
+ 
+-验收复用 `2026-11-28-code-default-extensions` 资产并参数化扩展 ID、多个缓存与旧清单升级场景；旧回执保持原样。测试目录的信任只在隔离 HOME/profile 内通过原生界面确认，不改变用户项目信任或账号数据。[交付报告](reports/2026-11-29-code-default-codex.md)
++<a id="code-shared-session-20261129"></a>
++
++## 2026-11-29 Code 复用现有 Agent 会话
++
++继续使用仓内已登记 Orca MIT 的持久化聊天、原生账号来源、模型选择和 journal，以及 CodeConversationPanel 的既有停靠方案；没有引入外部实现或额外模型执行器。移除第三方 Agent 编辑器扩展的自动安装流程，保留手动安装能力。验收复用 `2026-11-28-code-themes-conversations` 脚本，使用合成账号和本机 scripted CLI 验证切换及续聊，无真实模型请求。[当前报告](reports/2026-11-29-code-shared-session.md)
+ 
+ <a id="code-default-extensions-20261128"></a>
+ 
+ ## 2026-11-28 Code 默认扩展
+ 
++本节保留历史来源；该自动安装流程已由 2026-11-29 的共享会话要求替代，不再作为默认行为。
++
+ 复用仓内 MIT 的 Code bridge VSIX 安装流程、`runProcess`、`runKeyedSerializedOperation`、`withFileTransactionLock` 和 `writeFileAtomically`。原 `scripts/code-workbench/download-runtime-archive.mjs` 分段下载逻辑移入 `src/main/network/verified-archive-download.mjs`，构建脚本和产品共享实现，增加大小约束、取消、成功块续传与可注入 fetch。没有新增依赖、复制其他编辑器实现或另建扩展管理系统。隐藏 Electron 脚本改编自本仓 Code 主题与模型选择验收脚本，使用独立 HOME 与项目。
+ 
+ 固定首装项为 Anthropic 官方 `anthropic.claude-code` 2.1.332，来源为 `https://open-vsx.org/extension/Anthropic/claude-code`。2026-11-28 读取官方 Open VSX 元数据：namespace Anthropic、verified=true、trusted publishing=true、VS Code API ^1.94.0，darwin-arm64 下载为 178,959,772 字节，SHA256 为 `645e165b192893f507215cb9a5bfbd628162f28bbdfcc94e483f2a0c5535e9a5`。许可证为 Anthropic 保留所有权利及其 Legal Agreements（D 类），本项目只存 ID、版本、来源和归档校验元数据；用户 App 从官方目录下载到个人缓存，校验后交给原生安装器，不在 App 或仓库中重新分发第三方 VSIX／源码。
+diff --git a/src/main/claude/context-usage/claude-context-facts.ts b/src/main/claude/context-usage/claude-context-facts.ts
+index 7004d22..af43cec 100644
+--- a/src/main/claude/context-usage/claude-context-facts.ts
++++ b/src/main/claude/context-usage/claude-context-facts.ts
+@@ -157,6 +157,26 @@ export class ClaudeContextFacts {
+     end: ClaudeTurnEnd,
+     stopped?: ClaudeStoppedTurnEnd
+   ): void {
++    const resultUsage = claudeRecord(message.usage)
++    const tokensUsed =
++      typeof resultUsage?.input_tokens === 'number' && typeof resultUsage.output_tokens === 'number'
++        ? claudeTokenUsage(resultUsage)
++        : null
++    if (this.turn.identity && tokensUsed) {
++      const model = this.mainModel.responseModel ?? this.mainModel.initModel
++      writeAgentJournalTurnRow(
++        this.sink,
++        { identity: this.turn.identity },
++        {
++          tokenUsage: {
++            scope: 'turn',
++            tokens: tokensUsed,
++            ...(model && model.length <= MAX_CONTEXT_MODEL_ID_CHARS ? { model } : {})
++          }
++        },
++        { publish: true }
++      )
++    }
+     const tokens = this.windowReported
+       ? null
+       : claudeContextWindowFromResult(message, this.mainModel)
+diff --git a/src/main/codex/structured/acquisition/codex-structured-session-acquire.ts b/src/main/codex/structured/acquisition/codex-structured-session-acquire.ts
+index 67a32ed..9b30356 100644
+--- a/src/main/codex/structured/acquisition/codex-structured-session-acquire.ts
++++ b/src/main/codex/structured/acquisition/codex-structured-session-acquire.ts
+@@ -17,6 +17,7 @@ import { CodexSubagentExecutions } from '../background-work/codex-subagent-execu
+ import { createCodexDispatchEchoes } from '../turns/codex-structured-dispatch-echo'
+ import { createCodexSessionJournalTranslator } from '../session-lifecycle/codex-structured-session-journal'
+ import { codexConnectionOpener, opensSharedCodexServer } from './codex-structured-connection-opener'
++import { prepareCodexAcquiredLaunch } from '../launch/codex-acquired-launch'
+ import { codexSpawnedProcessIdentity } from './codex-structured-owner-identity'
+ import {
+   closeCodexPublishedSession,
+@@ -84,6 +85,7 @@ export async function acquireCodexStructuredSession(input: {
+   // Codex ending on its own before acquire returns; acquire fails with it, not a generic error.
+   let exitedOnItsOwn: Error | undefined
+   const translator = createCodexSessionJournalTranslator({
++    requestMetadata: () => acquisition.appliedSettings.requestMetadata(),
+     sink: acquireInput.events,
+     account: () => account,
+     authentication: () => authentication,
+@@ -128,14 +130,7 @@ export async function acquireCodexStructuredSession(input: {
+       .catch((error: unknown) => {
+         throw launchPreparationFailure(error)
+       })
+-    const { model: _savedNextModel, ...launchSettings } = resolvedLaunch
+-    const launch =
+-      resolvedLaunch.modelProvider || acquireInput.options === undefined
+-        ? resolvedLaunch
+-        : {
+-            ...launchSettings,
+-            ...(acquireInput.options.model ? { model: acquireInput.options.model } : {})
+-          }
++    const launch = await prepareCodexAcquiredLaunch(resolvedLaunch, acquireInput.options)
+     acquisitions.assertCurrent(sessionId, attempt)
+     account = launch.codexHome ? deps.resolveAccountKind?.(launch.codexHome) : undefined
+     authentication = launch.authentication
+diff --git a/src/main/codex/structured/catalog/codex-structured-applied-settings.ts b/src/main/codex/structured/catalog/codex-structured-applied-settings.ts
+index 2b0e9e9..769e846 100644
+--- a/src/main/codex/structured/catalog/codex-structured-applied-settings.ts
++++ b/src/main/codex/structured/catalog/codex-structured-applied-settings.ts
+@@ -7,6 +7,8 @@ import { isCodexAppServerUnsupportedError } from '../../app-server/codex-app-ser
+ import { readRecord } from '../../app-server/codex-item-field-readers'
+ import { isCodexAppServerRequestError } from '../../app-server/codex-app-server-request-error'
+ import type { CodexAppServerConnection } from '../../app-server/codex-app-server-connection-types'
++import { MAX_CONTEXT_MODEL_ID_CHARS } from '../../../../shared/agent-session/conversation-context/agent-session-context-usage'
++import { CODEX_OPENAI_HTTP_PROVIDER } from '../launch/codex-runtime-model-config'
+ 
+ type Settings = { model?: string; effort?: string | null }
+ 
+@@ -26,6 +28,16 @@ export function codexMethodUnavailable(error: unknown, method: string): boolean
+ 
+ /** Receipt-level evidence must not wait behind the host mutation that needs it. */
+ export class CodexAppliedSettings {
++  private provider: string | undefined
++
++  requestMetadata(): { model?: string; provider?: string } {
++    const { model } = this.snapshot
++    const provider = this.provider === CODEX_OPENAI_HTTP_PROVIDER ? 'openai' : this.provider
++    return {
++      ...(model && model.length <= MAX_CONTEXT_MODEL_ID_CHARS ? { model } : {}),
++      ...(provider && provider.length <= MAX_CONTEXT_MODEL_ID_CHARS ? { provider } : {})
++    }
++  }
+   private snapshot: Settings = {}
+   private readonly pending = new Set<Settings>()
+   private readonly listeners = new Set<() => void>()
+@@ -34,6 +46,9 @@ export class CodexAppliedSettings {
+ 
+   observe(value: unknown): void {
+     const row = readRecord(value)
++    if (typeof row.modelProvider === 'string') {
++      this.provider = row.modelProvider
++    }
+     const previous = this.snapshot
+     this.snapshot = {
+       ...(typeof row.model === 'string' ? { model: row.model } : {}),
+@@ -72,6 +87,7 @@ export class CodexAppliedSettings {
+   }
+ 
+   end(): void {
++    this.provider = undefined
+     this.ended = true
+     this.snapshot = {}
+     this.pending.clear()
+diff --git a/src/main/codex/structured/journal/codex-context-usage.ts b/src/main/codex/structured/journal/codex-context-usage.ts
+index 6c95d5a..922f041 100644
+--- a/src/main/codex/structured/journal/codex-context-usage.ts
++++ b/src/main/codex/structured/journal/codex-context-usage.ts
+@@ -6,6 +6,7 @@ import { readRecord } from '../../app-server/codex-item-field-readers'
+ import type { CodexJournalActiveTurns } from './codex-structured-journal-translation-turn-state'
+ import { readCodexTurnId } from '../../app-server/codex-structured-thread-facts'
+ import type { CodexRowAttribution } from '../background-work/codex-subagent-linkage'
++import type { AgentSessionTurnUsage } from '../../../../shared/agent-session/conversation-context/agent-session-turn-usage'
+ 
+ function positiveCount(value: unknown): number | null {
+   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+@@ -49,9 +50,10 @@ export function recordCodexContextUsage(input: {
+   threadId: string
+   params: unknown
+   capturedAt: number
++  tokenUsage?: AgentSessionTurnUsage | null
+ }): void {
+   const contextUsage = readCodexContextUsage(input.params, input.capturedAt)
+-  if (!contextUsage) {
++  if (!contextUsage && !input.tokenUsage) {
+     return
+   }
+   const turnId = readCodexTurnId(input.params) ?? input.activeTurns.current(input.threadId)
+@@ -61,7 +63,20 @@ export function recordCodexContextUsage(input: {
+   writeAgentJournalTurnRow(
+     input.sink,
+     identity ? { identity } : { newest: true },
+-    { contextUsage },
++    contextUsage ? { contextUsage } : {},
+     { publish: true }
+   )
++  // Spending must name its turn; a delayed frame must never become a newer turn's bill.
++  const namedTurn = readCodexTurnId(input.params)
++  const spendingScope = namedTurn ? input.attributionFor(input.threadId, namedTurn).turnScope : null
++  const spendingIdentity =
++    spendingScope?.kind === 'turn' ? parseAgentJournalItemKey(spendingScope.turnItemId) : null
++  if (input.tokenUsage && spendingIdentity) {
++    writeAgentJournalTurnRow(
++      input.sink,
++      { identity: spendingIdentity },
++      { tokenUsage: input.tokenUsage },
++      { publish: true }
++    )
++  }
+ }
+diff --git a/src/main/codex/structured/journal/codex-structured-journal-contracts.ts b/src/main/codex/structured/journal/codex-structured-journal-contracts.ts
+index 5337e6b..4d2a9df 100644
+--- a/src/main/codex/structured/journal/codex-structured-journal-contracts.ts
++++ b/src/main/codex/structured/journal/codex-structured-journal-contracts.ts
+@@ -25,6 +25,7 @@ export type CodexActiveJournalItem = {
+ }
+ 
+ export type CodexJournalTranslatorDeps = {
++  requestMetadata?: () => { model?: string; provider?: string }
+   account?: () => AgentSessionAccountKind | undefined
+   authentication?: () => AgentSessionAuthenticationSource | undefined
+   /** Codex runs on this machine (not WSL or another host), so a local time its text names is ours. */
+diff --git a/src/main/codex/structured/journal/codex-structured-journal-translation.ts b/src/main/codex/structured/journal/codex-structured-journal-translation.ts
+index a5cfa72..e942317 100644
+--- a/src/main/codex/structured/journal/codex-structured-journal-translation.ts
++++ b/src/main/codex/structured/journal/codex-structured-journal-translation.ts
+@@ -1,5 +1,6 @@
+ import { createCodexProviderActivityReader } from '../../../native-chat/agent-session-wire/providers/provider-frame-activity'
+ import { recordCodexContextUsage } from './codex-context-usage'
++import { CodexTurnTokenUsage } from './codex-turn-token-usage'
+ import { CODEX_TOKEN_USAGE_METHOD } from '../background-work/codex-subagent-activity'
+ import {
+   CODEX_JOURNAL_ADMITTED,
+@@ -42,6 +43,7 @@ export function createCodexHistoryTranslator(
+ function createCodexTranslation(
+   deps: CodexJournalTranslatorDeps
+ ): CodexJournalTranslator & CodexHistoryTranslator {
++  const tokenUsage = new CodexTurnTokenUsage()
+   const {
+     activeTurns,
+     commands,
+@@ -211,7 +213,12 @@ function createCodexTranslation(
+       }
+       if (event.method === 'turn/started' || event.method === 'turn/completed') {
+         if (event.method === 'turn/started') {
+-          return turnBoundaries.start(event)
++          const admission = turnBoundaries.start(event)
++          const turnId = readCodexTurnId(event.params)
++          if (admission.accepted && turnId && event.threadId === deps.primaryThreadId?.()) {
++            tokenUsage.start(turnId, deps.requestMetadata?.() ?? {})
++          }
++          return admission
+         }
+         const turnId = readCodexTurnId(event.params) ?? activeTurns.current(event.threadId)
+         const failure = genericFrames.appendCompletionFailure(event.params, event.threadId, (id) =>
+@@ -245,6 +252,7 @@ function createCodexTranslation(
+           attributionFor,
+           threadId: event.threadId,
+           params: event.params,
++          tokenUsage: tokenUsage.read(event.params),
+           capturedAt: deps.now?.() ?? Date.now()
+         })
+       }
+diff --git a/src/main/codex/structured/journal/codex-turn-token-usage.test.ts b/src/main/codex/structured/journal/codex-turn-token-usage.test.ts
+new file mode 100644
+index 0000000..88b2378
+--- /dev/null
++++ b/src/main/codex/structured/journal/codex-turn-token-usage.test.ts
+@@ -0,0 +1,93 @@
++import { expect, test } from 'vitest'
++import { CodexTurnTokenUsage, readCodexTokenCounts } from './codex-turn-token-usage'
++
++const first = {
++  turnId: 'first',
++  tokenUsage: {
++    total: { inputTokens: 1000, cachedInputTokens: 800, outputTokens: 100 },
++    last: { inputTokens: 1000, cachedInputTokens: 800, outputTokens: 100 }
++  }
++}
++const second = {
++  turnId: 'second',
++  tokenUsage: {
++    total: { inputTokens: 4000, cachedInputTokens: 3000, outputTokens: 400 },
++    last: { inputTokens: 3000, cachedInputTokens: 2200, outputTokens: 300 }
++  }
++}
++
++test('counts each request once, subtracts cached input, and excludes prior turns after resume', () => {
++  const reader = new CodexTurnTokenUsage()
++  expect(reader.read(first)?.scope).toBe('last-request')
++  reader.start('second', { model: 'new-model', provider: 'selected-provider' })
++  expect(reader.read(second)).toEqual({
++    scope: 'turn',
++    model: 'new-model',
++    provider: 'selected-provider',
++    tokens: {
++      inputTokens: 800,
++      cacheReadInputTokens: 2200,
++      cacheCreationInputTokens: 0,
++      outputTokens: 300
++    }
++  })
++  expect(reader.read(second)?.tokens.inputTokens).toBe(800)
++  expect(reader.read(first)).toBeNull()
++  const next = {
++    turnId: 'second',
++    tokenUsage: {
++      total: { inputTokens: 9000, cachedInputTokens: 7000, outputTokens: 900 },
++      last: { inputTokens: 5000, cachedInputTokens: 4000, outputTokens: 500 }
++    }
++  }
++  expect(reader.read(next)?.tokens).toEqual({
++    inputTokens: 1800,
++    cacheReadInputTokens: 6200,
++    cacheCreationInputTokens: 0,
++    outputTokens: 800
++  })
++  expect(reader.read({ ...first, turnId: 'second' })?.scope).toBe('last-request')
++})
++
++test('first live turn removes historical cumulative spend and missing fields remain unknown', () => {
++  const reader = new CodexTurnTokenUsage()
++  reader.start('second', { model: 'selected' })
++  expect(reader.read(second)?.tokens).toEqual({
++    inputTokens: 800,
++    cacheReadInputTokens: 2200,
++    cacheCreationInputTokens: 0,
++    outputTokens: 300
++  })
++  expect(readCodexTokenCounts({ inputTokens: 100 })).toBeNull()
++  expect(readCodexTokenCounts({ inputTokens: 5, cachedInputTokens: 6, outputTokens: 1 })).toBeNull()
++  expect(readCodexTokenCounts({ inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 })).toEqual({
++    inputTokens: 0,
++    cacheCreationInputTokens: 0,
++    cacheReadInputTokens: 0,
++    outputTokens: 0
++  })
++})
++
++test('cache writes partition cached input without double-counting or accepting impossible counts', () => {
++  expect(
++    readCodexTokenCounts({
++      inputTokens: 100,
++      cachedInputTokens: 80,
++      cacheWriteInputTokens: 20,
++      outputTokens: 5
++    })
++  ).toEqual({
++    inputTokens: 20,
++    cacheReadInputTokens: 60,
++    cacheCreationInputTokens: 20,
++    outputTokens: 5
++  })
++  expect(
++    readCodexTokenCounts({
++      inputTokens: 100,
++      cachedInputTokens: 10,
++      cacheWriteInputTokens: 20,
++      outputTokens: 5
++    })
++  ).toBeNull()
++})
+diff --git a/src/main/codex/structured/journal/codex-turn-token-usage.ts b/src/main/codex/structured/journal/codex-turn-token-usage.ts
+new file mode 100644
+index 0000000..d762864
+--- /dev/null
++++ b/src/main/codex/structured/journal/codex-turn-token-usage.ts
+@@ -0,0 +1,101 @@
++import type { AgentSessionTokenUsage } from '../../../../shared/agent-session/conversation-context/agent-session-context-usage'
++import type { AgentSessionTurnUsage } from '../../../../shared/agent-session/conversation-context/agent-session-turn-usage'
++import { readRecord } from '../../app-server/codex-item-field-readers'
++
++const KEYS = [
++  'inputTokens',
++  'cacheCreationInputTokens',
++  'cacheReadInputTokens',
++  'outputTokens'
++] as const
++type Metadata = Pick<AgentSessionTurnUsage, 'model' | 'provider'>
++
++function isTokenCount(value: unknown): value is number {
++  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
++}
++
++export function readCodexTokenCounts(value: unknown): AgentSessionTokenUsage | null {
++  const row = readRecord(value)
++  const { inputTokens, cachedInputTokens, outputTokens } = row
++  const cacheWriteInputTokens = row.cacheWriteInputTokens ?? 0
++  if (
++    !isTokenCount(inputTokens) ||
++    !isTokenCount(cachedInputTokens) ||
++    !isTokenCount(outputTokens) ||
++    !isTokenCount(cacheWriteInputTokens)
++  ) {
++    return null
++  }
++  if (cachedInputTokens > inputTokens || cacheWriteInputTokens > cachedInputTokens) {
++    return null
++  }
++  return {
++    inputTokens: inputTokens - cachedInputTokens,
++    cacheCreationInputTokens: cacheWriteInputTokens,
++    cacheReadInputTokens: cachedInputTokens - cacheWriteInputTokens,
++    outputTokens
++  }
++}
++
++function subtract(
++  total: AgentSessionTokenUsage,
++  baseline: AgentSessionTokenUsage
++): AgentSessionTokenUsage | null {
++  if (KEYS.some((key) => total[key] < baseline[key])) {
++    return null
++  }
++  return {
++    inputTokens: total.inputTokens - baseline.inputTokens,
++    cacheCreationInputTokens: total.cacheCreationInputTokens - baseline.cacheCreationInputTokens,
++    cacheReadInputTokens: total.cacheReadInputTokens - baseline.cacheReadInputTokens,
++    outputTokens: total.outputTokens - baseline.outputTokens
++  }
++}
++
++/** Only an observed start proves a full turn. Duplicate cumulative frames cannot inflate its spend. */
++export class CodexTurnTokenUsage {
++  private latest: AgentSessionTokenUsage | null = null
++  private turn: { id: string; baseline: AgentSessionTokenUsage | null; metadata: Metadata } | null =
++    null
++
++  start(id: string, metadata: Metadata): void {
++    if (this.turn?.id !== id) {
++      this.turn = { id, baseline: this.latest, metadata }
++    }
++  }
++
++  read(params: unknown): AgentSessionTurnUsage | null {
++    const root = readRecord(params)
++    // A late frame from a previous turn must not change the current cumulative baseline.
++    if (this.turn && this.turn.id !== root.turnId) {
++      return null
++    }
++    const usage = readRecord(root.tokenUsage)
++    const total = readCodexTokenCounts(usage.total)
++    const last = readCodexTokenCounts(usage.last)
++    if (!total || !last) {
++      return null
++    }
++    if (this.latest && !subtract(total, this.latest)) {
++      const metadata = this.turn?.metadata
++      this.turn = null
++      return { scope: 'last-request', tokens: last, ...metadata }
++    }
++    this.latest = total
++    const turn = this.turn?.id === root.turnId ? this.turn : null
++    if (!turn) {
++      return { scope: 'last-request', tokens: last }
++    }
++    const baseline = turn.baseline ?? subtract(total, last)
++    if (!baseline) {
++      return { scope: 'last-request', tokens: last, ...turn.metadata }
++    }
++    const tokens = subtract(total, baseline)
++    if (!tokens) {
++      this.turn = null
++      return { scope: 'last-request', tokens: last, ...turn.metadata }
++    }
++    this.turn = { ...turn, baseline }
++    return { scope: 'turn', tokens, ...turn.metadata }
++  }
++}
+diff --git a/src/main/codex/structured/launch/codex-acquired-launch.ts b/src/main/codex/structured/launch/codex-acquired-launch.ts
+new file mode 100644
+index 0000000..d41e15a
+--- /dev/null
++++ b/src/main/codex/structured/launch/codex-acquired-launch.ts
+@@ -0,0 +1,21 @@
++import type { CodexStructuredLaunch } from '../session-lifecycle/codex-structured-session-state'
++import { launchPreparationFailure } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
++
++/** Runtime metadata follows the admitted selection, after acquisition applies pending model changes. */
++export async function prepareCodexAcquiredLaunch(
++  resolved: CodexStructuredLaunch,
++  options: Readonly<Record<string, string>> | undefined
++): Promise<CodexStructuredLaunch> {
++  const { model: _savedNextModel, ...settings } = resolved
++  const selected =
++    resolved.modelProvider || options === undefined
++      ? resolved
++      : { ...settings, ...(options.model ? { model: options.model } : {}) }
++  if (!selected.prepareRuntimeArgs) {
++    return selected
++  }
++  const args = await selected.prepareRuntimeArgs(selected.model).catch((error: unknown) => {
++    throw launchPreparationFailure(error)
++  })
++  return { ...selected, args }
++}
+diff --git a/src/main/codex/structured/launch/codex-runtime-model-config.test.ts b/src/main/codex/structured/launch/codex-runtime-model-config.test.ts
+new file mode 100644
+index 0000000..9dcb6f5
+--- /dev/null
++++ b/src/main/codex/structured/launch/codex-runtime-model-config.test.ts
+@@ -0,0 +1,107 @@
++import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { afterEach, expect, test } from 'vitest'
++import { prepareCodexRuntimeModelArgs } from './codex-runtime-model-config'
++
++const homes: string[] = []
++afterEach(async () => {
++  await Promise.all(homes.splice(0).map((home) => rm(home, { recursive: true, force: true })))
++})
++
++async function setup() {
++  const home = await mkdtemp(join(tmpdir(), 'codex-runtime-metadata-'))
++  homes.push(home)
++  const config = 'model = "selected"\nmodel_catalog_json = "catalog.json"\n'
++  await writeFile(join(home, 'config.toml'), config)
++  await writeFile(
++    join(home, 'catalog.json'),
++    JSON.stringify({ models: [{ slug: 'other', context_window: 123 }] })
++  )
++  await writeFile(
++    join(home, 'models_cache.json'),
++    JSON.stringify({
++      models: [{ slug: 'selected', context_window: 500000, tool_mode: 'code_mode_only' }]
++    })
++  )
++  return {
++    home,
++    config,
++    input: {
++      codexHome: home,
++      metadataHomes: [home],
++      catalogDirectory: join(home, 'generated'),
++      args: []
++    }
++  }
++}
++
++test('supplements only the missing selected model without rewriting its catalog, configuration or selection', async () => {
++  const { home, config, input } = await setup()
++  const args = await prepareCodexRuntimeModelArgs(input)
++  expect(args[1]).toBe(
++    'model_providers.dravion_openai_https={name="OpenAI",requires_openai_auth=true,wire_api="responses",supports_websockets=false,supports_standalone_web_search=true,env_http_headers={"OpenAI-Organization"="OPENAI_ORGANIZATION","OpenAI-Project"="OPENAI_PROJECT"}}'
++  )
++  const generated: string = JSON.parse(args[3]!.slice('model_catalog_json='.length))
++  expect(JSON.parse(await readFile(generated, 'utf8'))).toEqual({
++    models: [
++      { slug: 'other', context_window: 123 },
++      { slug: 'selected', context_window: 500000, tool_mode: 'code_mode_only' }
++    ]
++  })
++  expect(await readFile(join(home, 'config.toml'), 'utf8')).toBe(config)
++  expect(JSON.parse(await readFile(join(home, 'catalog.json'), 'utf8'))).toEqual({
++    models: [{ slug: 'other', context_window: 123 }]
++  })
++  expect(args.some((arg) => arg.startsWith('model=') || arg.startsWith('model_provider='))).toBe(
++    false
++  )
++})
++
++test('preserves explicit transport opt-out and selected metadata', async () => {
++  const { home, config, input } = await setup()
++  await writeFile(
++    join(home, 'config.toml'),
++    `${config}[model_providers.openai]\nsupports_websockets = true\n`
++  )
++  expect(
++    await prepareCodexRuntimeModelArgs({ ...input, preferHttp: false, model: 'other' })
++  ).toEqual([])
++  expect(
++    await prepareCodexRuntimeModelArgs({
++      ...input,
++      preferHttp: false,
++      model: 'other',
++      args: ['--config=model_providers={openai={supports_websockets=false}}']
++    })
++  ).toEqual([])
++})
++
++test('does not substitute metadata for an unknown alias or accept malformed catalogs', async () => {
++  const { home, input } = await setup()
++  expect(
++    await prepareCodexRuntimeModelArgs({ ...input, preferHttp: false, model: 'my-model-alias' })
++  ).toEqual([])
++  await writeFile(join(home, 'catalog.json'), '{"models":[{}]}')
++  await expect(prepareCodexRuntimeModelArgs(input)).rejects.toThrow('string slugs')
++})
++
++test('selects metadata using profile, CLI model and explicit launch precedence', async () => {
++  const { home, input } = await setup()
++  await writeFile(
++    join(home, 'config.toml'),
++    'profile="work"\nmodel="other"\n[profiles.work]\nmodel="selected"\nmodel_catalog_json="catalog.json"\n'
++  )
++  expect(await prepareCodexRuntimeModelArgs({ ...input, preferHttp: false })).toHaveLength(2)
++  expect(
++    await prepareCodexRuntimeModelArgs({ ...input, preferHttp: false, args: ['--model=other'] })
++  ).toEqual([])
++  expect(
++    await prepareCodexRuntimeModelArgs({
++      ...input,
++      preferHttp: false,
++      args: ['-mother'],
++      model: 'selected'
++    })
++  ).toHaveLength(2)
++})
+diff --git a/src/main/codex/structured/launch/codex-runtime-model-config.ts b/src/main/codex/structured/launch/codex-runtime-model-config.ts
+new file mode 100644
+index 0000000..76b0955
+--- /dev/null
++++ b/src/main/codex/structured/launch/codex-runtime-model-config.ts
+@@ -0,0 +1,160 @@
++import { createHash, randomUUID } from 'node:crypto'
++import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
++import { join, resolve } from 'node:path'
++import { parse as parseToml } from 'smol-toml'
++import { readNodeFileWithinLimit } from '../../../../shared/file-content/node-bounded-file-reader'
++import { assertJsonTextStructureWithinLimits } from '../../../../shared/json-stream/json-text-structure-limit'
++import { readRecord } from '../../app-server/codex-item-field-readers'
++import {
++  MAX_AGENT_STATE_FILE_BYTES,
++  MAX_AGENT_STATE_JSON_NESTING_DEPTH,
++  MAX_AGENT_STATE_JSON_STRUCTURAL_TOKENS
++} from '../../configuration/agent-state-file-reader'
++import { codexConfigAssignments, codexLaunchModel } from './codex-structured-launch-args'
++
++export const CODEX_OPENAI_HTTP_PROVIDER = 'dravion_openai_https'
++
++async function optionalText(file: string): Promise<string | null> {
++  try {
++    return (
++      await readNodeFileWithinLimit(file, MAX_AGENT_STATE_FILE_BYTES, { regularFileOnly: true })
++    ).buffer.toString('utf8')
++  } catch (error) {
++    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
++      return null
++    }
++    throw error
++  }
++}
++
++function modelsFromJson(text: string): {
++  catalog: Record<string, unknown>
++  models: Record<string, unknown>[]
++} {
++  assertJsonTextStructureWithinLimits(text, {
++    structuralTokens: MAX_AGENT_STATE_JSON_STRUCTURAL_TOKENS,
++    nestingDepth: MAX_AGENT_STATE_JSON_NESTING_DEPTH
++  })
++  const catalog = readRecord(JSON.parse(text))
++  if (!Array.isArray(catalog.models)) {
++    throw new Error('Codex model catalog must contain models with string slugs.')
++  }
++  const models = catalog.models.map(readRecord)
++  if (models.some((model) => typeof model.slug !== 'string')) {
++    throw new Error('Codex model catalog must contain models with string slugs.')
++  }
++  return { catalog, models }
++}
++
++/** CLI dotted assignments replace their target, including whole tables; never merge a replaced provider. */
++function configuredValue(
++  config: Record<string, unknown>,
++  args: readonly string[],
++  path: string[]
++): unknown {
++  let value: unknown = path.reduce<unknown>((row, key) => readRecord(row)[key], config)
++  for (const assignment of codexConfigAssignments(args)) {
++    const equals = assignment.indexOf('=')
++    if (equals === -1) {
++      continue
++    }
++    const keys = assignment.slice(0, equals).trim().split('.')
++    if (keys.length > path.length || keys.some((key, index) => key !== path[index])) {
++      continue
++    }
++    const literal = assignment.slice(equals + 1).trim()
++    let parsed: unknown
++    try {
++      parsed = parseToml(`value = ${literal}`).value
++    } catch {
++      // Codex accepts a non-TOML override as a literal string.
++      parsed = literal
++    }
++    value = path.slice(keys.length).reduce<unknown>((row, key) => readRecord(row)[key], parsed)
++  }
++  return value
++}
++
++export async function prepareCodexRuntimeModelArgs(input: {
++  codexHome: string
++  model?: string
++  args: readonly string[]
++  catalogDirectory: string
++  metadataHomes: readonly string[]
++  preferHttp?: boolean
++}): Promise<string[]> {
++  const text = await optionalText(join(input.codexHome, 'config.toml'))
++  const rootConfig = text === null ? {} : parseToml(text)
++  const profile = configuredValue(rootConfig, input.args, ['profile'])
++  const config =
++    typeof profile === 'string'
++      ? {
++          ...rootConfig,
++          ...readRecord(configuredValue(rootConfig, input.args, ['profiles', profile]))
++        }
++      : rootConfig
++  const defaults: string[] = []
++  // Built-in IDs are immutable in Codex; the alias retains OpenAI's auth and endpoint.
++  if (input.preferHttp !== false) {
++    if (
++      configuredValue(config, input.args, ['model_providers', CODEX_OPENAI_HTTP_PROVIDER]) !==
++      undefined
++    ) {
++      throw new Error(
++        `The Codex provider ${CODEX_OPENAI_HTTP_PROVIDER} is reserved for Dravion's HTTPS transport.`
++      )
++    }
++    const baseUrl = configuredValue(config, input.args, ['openai_base_url'])
++    const fields = [
++      'name="OpenAI"',
++      'requires_openai_auth=true',
++      'wire_api="responses"',
++      'supports_websockets=false',
++      'supports_standalone_web_search=true',
++      'env_http_headers={"OpenAI-Organization"="OPENAI_ORGANIZATION","OpenAI-Project"="OPENAI_PROJECT"}'
++    ]
++    if (typeof baseUrl === 'string' && baseUrl) {
++      fields.push(`base_url=${JSON.stringify(baseUrl)}`)
++    }
++    defaults.push('-c', `model_providers.${CODEX_OPENAI_HTTP_PROVIDER}={${fields.join(',')}}`)
++  }
++  const configuredPath = configuredValue(config, input.args, ['model_catalog_json'])
++  const model =
++    input.model ?? codexLaunchModel(input.args) ?? configuredValue(config, input.args, ['model'])
++  if (typeof configuredPath !== 'string' || typeof model !== 'string' || !model) {
++    return defaults
++  }
++  const catalogPath = resolve(input.codexHome, configuredPath)
++  const catalogText = await optionalText(catalogPath)
++  if (catalogText === null) {
++    throw new Error('The configured Codex model catalog does not exist.')
++  }
++  const { catalog, models } = modelsFromJson(catalogText)
++  if (models.some((entry) => entry.slug === model)) {
++    return defaults
++  }
++  for (const home of new Set(input.metadataHomes)) {
++    const cached = await optionalText(join(home, 'models_cache.json'))
++    if (cached === null) {
++      continue
++    }
++    const metadata = modelsFromJson(cached).models.find((entry) => entry.slug === model)
++    if (!metadata) {
++      continue
++    }
++    const contents = JSON.stringify({ ...catalog, models: [...models, metadata] })
++    const digest = createHash('sha256').update(contents).digest('hex')
++    const destination = join(input.catalogDirectory, `${digest}.json`)
++    await mkdir(input.catalogDirectory, { recursive: true })
++    const temporary = `${destination}.${randomUUID()}.tmp`
++    try {
++      await writeFile(temporary, contents, { mode: 0o600, flag: 'wx' })
++      await rename(temporary, destination)
++    } finally {
++      await rm(temporary, { force: true })
++    }
++    return [...defaults, '-c', `model_catalog_json=${JSON.stringify(destination)}`]
++  }
++  console.warn('[codex] Selected model has no local metadata; keeping the configured catalog.')
++  return defaults
++}
+diff --git a/src/main/codex/structured/launch/codex-structured-launch-args.ts b/src/main/codex/structured/launch/codex-structured-launch-args.ts
+index ba76acc..4cc4f7e 100644
+--- a/src/main/codex/structured/launch/codex-structured-launch-args.ts
++++ b/src/main/codex/structured/launch/codex-structured-launch-args.ts
+@@ -117,6 +117,20 @@ export function codexStructuredLaunchArgs(tokens: readonly string[]): string[] {
+  */
+ export function codexArgsMcpServerNames(tokens: readonly string[]): string[] {
+   let names = new Set<string>()
++  for (const value of codexConfigAssignments(tokens)) {
++    const set = configMcpServerNames(value)
++    if (set.table) {
++      names = new Set()
++    }
++    for (const name of set.names) {
++      names.add(name)
++    }
++  }
++  return [...names]
++}
++
++export function codexConfigAssignments(tokens: readonly string[]): string[] {
++  const assignments: string[] = []
+   for (let index = 0; index < tokens.length; index += 1) {
+     const token = tokens[index]!
+     if (token === '--') {
+@@ -128,15 +142,27 @@ export function codexArgsMcpServerNames(tokens: readonly string[]): string[] {
+     }
+     // Codex also takes `-c=key=value`.
+     const value = (inlineValue(token, option) ?? tokens[++index] ?? '').replace(/^=(?=.*=)/, '')
+-    const set = configMcpServerNames(value)
+-    if (set.table) {
+-      names = new Set()
++    assignments.push(value)
++  }
++  return assignments
++}
++
++export function codexLaunchModel(tokens: readonly string[]): string | undefined {
++  let model: string | undefined
++  for (let index = 0; index < tokens.length; index += 1) {
++    const token = tokens[index]!
++    if (token === '--') {
++      break
+     }
+-    for (const name of set.names) {
+-      names.add(name)
++    const option = optionName(token)
++    const value = VALUE_OPTIONS.has(option)
++      ? (inlineValue(token, option) ?? tokens[++index])
++      : undefined
++    if (option === '-m' || option === '--model') {
++      model = value
+     }
+   }
+-  return [...names]
++  return model
+ }
+ 
+ function configMcpServerNames(override: string): { names: string[]; table: boolean } {
+diff --git a/src/main/codex/structured/launch/codex-structured-launch-resolution.ts b/src/main/codex/structured/launch/codex-structured-launch-resolution.ts
+index 1cd62bc..cc9ef27 100644
+--- a/src/main/codex/structured/launch/codex-structured-launch-resolution.ts
++++ b/src/main/codex/structured/launch/codex-structured-launch-resolution.ts
+@@ -39,7 +39,15 @@ import { codexStructuredPermissionPolicy } from '../../../../shared/agent-launch
+ import { codexArgsMcpServerNames, codexStructuredLaunchArgs } from './codex-structured-launch-args'
+ import { codexReadOnlyThreadConfig } from '../prompts/codex-structured-read-only'
+ import { codexOrcaHooksOffArgs } from './codex-structured-orca-hooks-off'
+-import { getSystemCodexHomePath } from '../../configuration/homes/codex-home-paths'
++import {
++  getOrcaUserDataPath,
++  getSystemCodexHomePath
++} from '../../configuration/homes/codex-home-paths'
++import { join } from 'node:path'
++import {
++  CODEX_OPENAI_HTTP_PROVIDER,
++  prepareCodexRuntimeModelArgs
++} from './codex-runtime-model-config'
+ import {
+   LEGACY_NATIVE_CHAT_VISUALS_DIR_ENV,
+   NATIVE_CHAT_SCRATCH_DIR_ENV,
+@@ -188,6 +196,25 @@ export function codexStructuredLaunchPart(
+       linkedSkillsSection(linkedSkills.projects, [])
+     )
+     const codexHome = accountHome.path || environment?.CODEX_HOME || getSystemCodexHomePath()
++    const preferHttp = !configuredProgram && environment?.ORCA_CODEX_TRANSPORT !== 'websocket'
++    const baseArgs = [
++      ...prefixArgs,
++      ...codexOrcaHooksOffArgs(codexHome),
++      ...args,
++      ...(ccSwitch?.args ?? [])
++    ]
++    const prepareRuntimeArgs = async (selectedModel: string | undefined): Promise<string[]> => [
++      ...baseArgs,
++      ...(await prepareCodexRuntimeModelArgs({
++        codexHome,
++        preferHttp,
++        model: selectedModel,
++        args: [...args, ...(ccSwitch?.args ?? [])],
++        catalogDirectory: join(getOrcaUserDataPath(), 'codex-model-catalogs'),
++        metadataHomes: [codexHome, getSystemCodexHomePath()]
++      })),
++      'app-server'
++    ]
+     // Codex merges a same-named server from Orca into one of its own, so that one runs alone.
+     const tools = await deliverHostMcpServers(
+       record.sessionId,
+@@ -217,6 +244,7 @@ export function codexStructuredLaunchPart(
+       ))
+     return {
+       launch: {
++        ...(preferHttp ? { httpProvider: CODEX_OPENAI_HTTP_PROVIDER } : {}),
+         command,
+         prefixArgs,
+         // A custom command may be a wrapper that depends on its folder; it never shares a server.
+@@ -226,13 +254,8 @@ export function codexStructuredLaunchPart(
+         ...(record.ccSwitchReset ? { restoreClientProvider: true } : {}),
+         ...(record.ccSwitch?.route.effort ? { effort: record.ccSwitch.route.effort } : {}),
+         // Before the user's args: a later -c table replaces this one, so their hooks.state wins.
+-        args: [
+-          ...prefixArgs,
+-          ...codexOrcaHooksOffArgs(codexHome),
+-          ...args,
+-          ...(ccSwitch?.args ?? []),
+-          'app-server'
+-        ],
++        args: [...baseArgs, 'app-server'],
++        ...(!configuredProgram ? { prepareRuntimeArgs } : {}),
+         codexHome: accountHome.path,
+         resumeThreadId,
+         historyThreadIds: codexRouteHistoryLineage(record.providerHandleChain),
+diff --git a/src/main/codex/structured/session-lifecycle/codex-structured-session-journal.ts b/src/main/codex/structured/session-lifecycle/codex-structured-session-journal.ts
+index 94cd7d5..45efacd 100644
+--- a/src/main/codex/structured/session-lifecycle/codex-structured-session-journal.ts
++++ b/src/main/codex/structured/session-lifecycle/codex-structured-session-journal.ts
+@@ -15,6 +15,7 @@ import {
+ } from '../journal/codex-structured-journal-translation-turns'
+ 
+ export function createCodexSessionJournalTranslator(input: {
++  requestMetadata: () => { model?: string; provider?: string }
+   sink: StructuredAgentSessionEventSink | undefined
+   account: () => AgentSessionAccountKind | undefined
+   authentication: () => AgentSessionAuthenticationSource | undefined
+@@ -31,6 +32,7 @@ export function createCodexSessionJournalTranslator(input: {
+   return sink
+     ? createCodexJournalTranslator({
+         sink,
++        requestMetadata: input.requestMetadata,
+         account,
+         authentication: input.authentication,
+         localClock: input.localClock,
+diff --git a/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts b/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts
+index f8a42ad..954eb9c 100644
+--- a/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts
++++ b/src/main/codex/structured/session-lifecycle/codex-structured-session-state.ts
+@@ -38,6 +38,7 @@ export type CodexStructuredLaunch = CodexBotLaunchOptions & {
+   prefixArgs?: readonly string[]
+   command: string
+   args: string[]
++  prepareRuntimeArgs?: (model: string | undefined) => Promise<string[]>
+   cwd: string
+   codexHome: string | null
+   resumeThreadId: string | null
+@@ -48,6 +49,7 @@ export type CodexStructuredLaunch = CodexBotLaunchOptions & {
+   /** Open on the chosen model to avoid a first-turn switch. */
+   model?: string
+   modelProvider?: string
++  httpProvider?: string
+   authentication?: AgentSessionAuthenticationSource
+   restoreClientProvider?: boolean
+   effort?: string
+diff --git a/src/main/codex/structured/threads/codex-configured-thread-provider.ts b/src/main/codex/structured/threads/codex-configured-thread-provider.ts
+new file mode 100644
+index 0000000..86664ef
+--- /dev/null
++++ b/src/main/codex/structured/threads/codex-configured-thread-provider.ts
+@@ -0,0 +1,23 @@
++import type { CodexAppServerConnection } from '../../app-server/codex-app-server-connection-types'
++import { readRecord } from '../../app-server/codex-item-field-readers'
++
++export async function codexConfiguredThreadProvider(
++  connection: Pick<CodexAppServerConnection, 'request'>,
++  cwd: string,
++  httpProvider: string,
++  timeoutMs: number | null | undefined
++): Promise<string> {
++  const configured = readRecord(await connection.request('config/read', { cwd }, { timeoutMs }))
++  if (
++    !configured.config ||
++    typeof configured.config !== 'object' ||
++    Array.isArray(configured.config)
++  ) {
++    throw new Error('Codex did not return its effective configuration. No message was sent.')
++  }
++  const provider = readRecord(configured.config).model_provider ?? 'openai'
++  if (typeof provider !== 'string' || !provider) {
++    throw new Error('Codex returned an invalid API provider. No message was sent.')
++  }
++  return provider === 'openai' ? httpProvider : provider
++}
+diff --git a/src/main/codex/structured/threads/codex-reported-permission-mode.ts b/src/main/codex/structured/threads/codex-reported-permission-mode.ts
+new file mode 100644
+index 0000000..8e06c3f
+--- /dev/null
++++ b/src/main/codex/structured/threads/codex-reported-permission-mode.ts
+@@ -0,0 +1,28 @@
++/** Unrecognized policies remain the agent's settings rather than a guessed Orca mode. */
++export function reportedCodexPermissionMode(reply: Record<string, unknown>): string | null {
++  const approval = reply.approvalPolicy ?? reply.approval_policy
++  const reviewer = reply.approvalsReviewer ?? reply.approvals_reviewer
++  const sandbox = reply.sandbox
++  const sandboxType =
++    typeof sandbox === 'object' && sandbox !== null && 'type' in sandbox ? sandbox.type : sandbox
++  const readOnly = sandboxType === 'readOnly' || sandboxType === 'read-only'
++  const workspace = sandboxType === 'workspaceWrite' || sandboxType === 'workspace-write'
++  const full = sandboxType === 'dangerFullAccess' || sandboxType === 'danger-full-access'
++  if (approval === 'on-request' && reviewer === 'user' && readOnly) {
++    return 'ask'
++  }
++  if (approval === 'on-request' && reviewer === 'auto_review' && workspace) {
++    return 'auto'
++  }
++  if (approval === 'never' && reviewer === 'user' && full) {
++    return 'full-access'
++  }
++  if (readOnly) {
++    return 'read-only'
++  }
++  if (full && approval === 'never') {
++    return 'full-access'
++  }
++  // Orca's Ask is read-only, so a writable workspace is never named Ask: it edits without asking.
++  return null
++}
+diff --git a/src/main/codex/structured/threads/codex-route-thread-open.test.ts b/src/main/codex/structured/threads/codex-route-thread-open.test.ts
+index 1b3feda..8410536 100644
+--- a/src/main/codex/structured/threads/codex-route-thread-open.test.ts
++++ b/src/main/codex/structured/threads/codex-route-thread-open.test.ts
+@@ -53,6 +53,79 @@ test.each(['refused', 'ignored'])(
+   }
+ )
+ 
++test('continues an existing OpenAI thread on HTTPS without changing a custom provider', async () => {
++  const request = vi.fn(async (method: string) => {
++    if (method === 'thread/resume') {
++      return { thread: { id: 'original', turns: [] }, modelProvider: 'openai' }
++    }
++    if (method === 'thread/fork') {
++      return { thread: { id: 'continued', turns: [] }, modelProvider: 'dravion_openai_https' }
++    }
++    return {}
++  })
++  const result = await openCodexThread(
++    { request },
++    {
++      cwd: '/synthetic',
++      resumeThreadId: 'original',
++      httpProvider: 'dravion_openai_https',
++      model: 'selected-model'
++    },
++    1000
++  )
++  expect(result).toMatchObject({
++    threadId: 'continued',
++    forkedFromThreadId: 'original',
++    modelProvider: 'dravion_openai_https'
++  })
++  expect(request.mock.calls.map(([method]) => method)).toEqual([
++    'thread/resume',
++    'thread/unsubscribe',
++    'thread/fork'
++  ])
++  request.mockClear()
++  request.mockImplementation(async () => ({
++    thread: { id: 'original', turns: [] },
++    modelProvider: 'custom'
++  }))
++  expect(
++    await openCodexThread(
++      { request },
++      { cwd: '/synthetic', resumeThreadId: 'original', httpProvider: 'dravion_openai_https' },
++      1000
++    )
++  ).toMatchObject({ threadId: 'original', modelProvider: 'custom' })
++  expect(request.mock.calls.map(([method]) => method)).toEqual(['thread/resume'])
++})
++
++test('uses configured custom providers for new threads and refuses an unreadable configuration', async () => {
++  const request = vi.fn(async (method: string) =>
++    method === 'config/read'
++      ? { config: { model_provider: 'custom' } }
++      : { thread: { id: 'new', turns: [] }, modelProvider: 'custom' }
++  )
++  expect(
++    await openCodexThread(
++      { request },
++      { cwd: '/synthetic', resumeThreadId: null, httpProvider: 'dravion_openai_https' },
++      1000
++    )
++  ).toMatchObject({ modelProvider: 'custom' })
++  expect(request).toHaveBeenLastCalledWith(
++    'thread/start',
++    expect.objectContaining({ modelProvider: 'custom' }),
++    { timeoutMs: 1000 }
++  )
++  request.mockRejectedValue(new Error('config unavailable'))
++  await expect(
++    openCodexThread(
++      { request },
++      { cwd: '/synthetic', resumeThreadId: null, httpProvider: 'dravion_openai_https' },
++      1000
++    )
++  ).rejects.toThrow('config unavailable')
++})
++
+ test('a continuation with the wrong provider fails once without retrying or sending', async () => {
+   const request = vi.fn(async (method: string) => {
+     if (method === 'thread/resume') {
+@@ -64,6 +137,20 @@ test('a continuation with the wrong provider fails once without retrying or send
+   expect(request.mock.calls.map(([method]) => method)).toEqual(['thread/resume', 'thread/fork'])
+ })
+ 
++test.each([null, undefined])('unset provider %s keeps the OpenAI default', async (provider) => {
++  const request = async (method: string) =>
++    method === 'config/read'
++      ? { config: { model_provider: provider } }
++      : { thread: { id: 'new', turns: [] }, modelProvider: 'dravion_openai_https' }
++  expect(
++    await openCodexThread(
++      { request },
++      { cwd: '/synthetic', resumeThreadId: null, httpProvider: 'dravion_openai_https' },
++      1000
++    )
++  ).toMatchObject({ threadId: 'new', modelProvider: 'dravion_openai_https' })
++})
++
+ test('unrelated provider failures are preserved without creating a new conversation', async () => {
+   const error = new CodexAppServerRequestError('thread/resume', -32600, 'Not authenticated')
+   const request = vi.fn().mockRejectedValue(error)
+diff --git a/src/main/codex/structured/threads/codex-structured-thread-open.ts b/src/main/codex/structured/threads/codex-structured-thread-open.ts
+index 924208f..0a7114e 100644
+--- a/src/main/codex/structured/threads/codex-structured-thread-open.ts
++++ b/src/main/codex/structured/threads/codex-structured-thread-open.ts
+@@ -12,12 +12,17 @@ import {
+ import type { CodexAppServerConnection } from '../../app-server/codex-app-server-connection-types'
+ import type { CodexStructuredPermissionPolicy } from '../../../../shared/agent-launch/permissions/codex-permission-policy'
+ import { readCodexThreadId } from '../../app-server/codex-structured-thread-facts'
++import { readRecord } from '../../app-server/codex-item-field-readers'
++import { codexConfiguredThreadProvider } from './codex-configured-thread-provider'
++import { reportedCodexPermissionMode } from './codex-reported-permission-mode'
++export { reportedCodexPermissionMode } from './codex-reported-permission-mode'
+ import {
+   readCodexSandboxPolicy,
+   type CodexSandboxPolicy
+ } from '../launch/codex-structured-sandbox-policy'
+ 
+ export type CodexOpenedThread = {
++  modelProvider?: string
+   threadId: string
+   reportedPermissionMode?: string | null
+   supersededThreadId?: string
+@@ -80,6 +85,7 @@ export async function openCodexThread(
+     /** Avoid a duplicate base prompt caused by switching models on the first turn. */
+     model?: string
+     modelProvider?: string
++    httpProvider?: string
+     effort?: string
+     threadConfig?: Record<string, unknown>
+     commandEnv?: Record<string, string>
+@@ -90,6 +96,10 @@ export async function openCodexThread(
+   signal?: AbortSignal
+ ): Promise<CodexOpenedThread> {
+   const resumeThreadId = launch.resumeThreadId
++  let modelProvider = launch.modelProvider
++  if (launch.httpProvider && modelProvider === 'openai') {
++    modelProvider = launch.httpProvider
++  }
+   const config = {
+     ...launch.threadConfig,
+     ...shellEnvironmentSetConfig(launch.commandEnv),
+@@ -100,7 +110,16 @@ export async function openCodexThread(
+     ...launch.permissionPolicy,
+     ...(Object.keys(config).length > 0 ? { config } : {})
+   }
+-  const startThread = (): Promise<unknown> => {
++  const startThread = async (): Promise<unknown> => {
++    throwIfSignalAborted(signal)
++    if (launch.httpProvider && !modelProvider) {
++      modelProvider = await codexConfiguredThreadProvider(
++        connection,
++        launch.cwd,
++        launch.httpProvider,
++        timeoutMs
++      )
++    }
+     throwIfSignalAborted(signal)
+     return connection.request(
+       'thread/start',
+@@ -109,7 +128,7 @@ export async function openCodexThread(
+         // Codex shows a server's form in Full Access only on a user thread.
+         threadSource: 'user',
+         ...(launch.model ? { model: launch.model } : {}),
+-        ...(launch.modelProvider ? { modelProvider: launch.modelProvider } : {}),
++        ...(modelProvider ? { modelProvider } : {}),
+         // A resumed thread keeps the instructions it started with; Codex ignores new ones.
+         ...(launch.developerInstructions
+           ? { developerInstructions: launch.developerInstructions }
+@@ -130,7 +149,7 @@ export async function openCodexThread(
+         ...threadSettings,
+         threadSource: 'user',
+         excludeTurns: true,
+-        modelProvider: launch.modelProvider,
++        modelProvider,
+         ...(launch.model ? { model: launch.model } : {})
+       },
+       { timeoutMs }
+@@ -145,9 +164,9 @@ export async function openCodexThread(
+     const resumeParams = {
+       threadId: resumeThreadId,
+       ...threadSettings,
+-      ...(launch.modelProvider
++      ...(modelProvider
+         ? {
+-            modelProvider: launch.modelProvider,
++            modelProvider,
+             ...(launch.model ? { model: launch.model } : {})
+           }
+         : {})
+@@ -158,12 +177,12 @@ export async function openCodexThread(
+         .request('thread/resume', { ...resumeParams, excludeTurns: true }, { timeoutMs })
+         .catch((error: unknown) => {
+           if (
+-            launch.modelProvider &&
++            modelProvider &&
+             isCodexAppServerRequestError(error) &&
+             error.code === -32600 &&
+             /Cannot change this thread's model provider from `[^`]+` to `([^`]+)` on resume\./.exec(
+               error.message
+-            )?.[1] === launch.modelProvider
++            )?.[1] === modelProvider
+           ) {
+             return forkThread()
+           }
+@@ -225,12 +244,16 @@ export async function openCodexThread(
+       opened = await startThread()
+     }
+   }
++  // A saved OpenAI thread keeps its history through the existing provider continuation.
++  if (launch.httpProvider && !modelProvider && readRecord(opened).modelProvider === 'openai') {
++    modelProvider = launch.httpProvider
++  }
+   if (
+     resumeThreadId &&
+     !supersededThreadId &&
+     !forkedFromThreadId &&
+-    launch.modelProvider &&
+-    (opened as Record<string, unknown>).modelProvider !== launch.modelProvider
++    modelProvider &&
++    readRecord(opened).modelProvider !== modelProvider
+   ) {
+     throwIfSignalAborted(signal)
+     await connection.request('thread/unsubscribe', { threadId: resumeThreadId }, { timeoutMs })
+@@ -251,14 +274,12 @@ export async function openCodexThread(
+   if (forkedFromThreadId === threadId) {
+     throw new Error('Codex did not create a continuation for the selected provider.')
+   }
+-  const result = opened as Record<string, unknown>
+-  if (launch.modelProvider && result.modelProvider !== launch.modelProvider) {
++  const result = readRecord(opened)
++  if (modelProvider && result.modelProvider !== modelProvider) {
+     throw new Error('Codex did not apply the selected API provider. No message was sent.')
+   }
+-  const thread =
+-    typeof result.thread === 'object' && result.thread !== null
+-      ? (result.thread as Record<string, unknown>)
+-      : {}
++  const thread = readRecord(result.thread)
++  const appliedProvider = nonEmptyString(result.modelProvider)
+   const model = nonEmptyString(result.model)
+   const effort = nonEmptyString(result.reasoningEffort)
+   const serviceTierKnown = Object.hasOwn(result, 'serviceTier')
+@@ -266,6 +287,7 @@ export async function openCodexThread(
+   const sandbox = readCodexSandboxPolicy(result.sandbox)
+   return {
+     threadId,
++    ...(appliedProvider ? { modelProvider: appliedProvider } : {}),
+     reportedPermissionMode: reportedCodexPermissionMode(result),
+     ...(supersededThreadId === undefined ? {} : { supersededThreadId }),
+     ...(forkedFromThreadId === undefined ? {} : { forkedFromThreadId }),
+@@ -279,32 +301,3 @@ export async function openCodexThread(
+     ...(serviceTierKnown ? { serviceTier } : {})
+   }
+ }
+-
+-/** Unrecognized policies remain the agent's settings rather than a guessed Orca mode. */
+-export function reportedCodexPermissionMode(reply: Record<string, unknown>): string | null {
+-  const approval = reply.approvalPolicy ?? reply.approval_policy
+-  const reviewer = reply.approvalsReviewer ?? reply.approvals_reviewer
+-  const sandbox = reply.sandbox
+-  const sandboxType =
+-    typeof sandbox === 'object' && sandbox !== null && 'type' in sandbox ? sandbox.type : sandbox
+-  const readOnly = sandboxType === 'readOnly' || sandboxType === 'read-only'
+-  const workspace = sandboxType === 'workspaceWrite' || sandboxType === 'workspace-write'
+-  const full = sandboxType === 'dangerFullAccess' || sandboxType === 'danger-full-access'
+-  if (approval === 'on-request' && reviewer === 'user' && readOnly) {
+-    return 'ask'
+-  }
+-  if (approval === 'on-request' && reviewer === 'auto_review' && workspace) {
+-    return 'auto'
+-  }
+-  if (approval === 'never' && reviewer === 'user' && full) {
+-    return 'full-access'
+-  }
+-  if (readOnly) {
+-    return 'read-only'
+-  }
+-  if (full && approval === 'never') {
+-    return 'full-access'
+-  }
+-  // Orca's Ask is read-only, so a writable workspace is never named Ask: it edits without asking.
+-  return null
+-}
+diff --git a/src/main/native-chat/agent-session-timeline/agent-journal-turn-row-revision.ts b/src/main/native-chat/agent-session-timeline/agent-journal-turn-row-revision.ts
+index 4796ced..6ddaf2e 100644
+--- a/src/main/native-chat/agent-session-timeline/agent-journal-turn-row-revision.ts
++++ b/src/main/native-chat/agent-session-timeline/agent-journal-turn-row-revision.ts
+@@ -32,6 +32,7 @@ export type AgentJournalTurnRowWrite = {
+   lifecycle?: AgentJournalTurnItem
+   /** Replace only the supplied context parts. */
+   contextUsage?: AgentSessionContextUsage
++  tokenUsage?: AgentJournalTurnItem['tokenUsage']
+   /** Supply a window only when no journal row holds one. */
+   windowIfNoneHeld?: AgentSessionContextWindow
+   /** Never overwrite ended turns. */
+@@ -78,18 +79,23 @@ function contextBytesBound(write: AgentSessionContextUsage | undefined): number
+ 
+ /** Reserve lifecycle space even for rows created by other writers. */
+ const TURN_ROW_BYTES_WITHOUT_CONTEXT = 8 * 1024
++const TURN_TOKEN_USAGE_BYTES = 8 * 1024
+ 
+ function reviseTurnBody(
+   current: AgentJournalTurnItem | null,
+   write: AgentJournalTurnRowWrite
+ ): AgentJournalTurnItem | null {
+-  const { lifecycle, contextUsage } = write
++  const { lifecycle, contextUsage, tokenUsage } = write
+   const base =
+     lifecycle && current ? { ...withoutLifecycle(current), ...lifecycle } : (lifecycle ?? current)
+-  if (!base || !contextUsage) {
++  if (!base) {
+     return base
+   }
+-  return { ...base, contextUsage: { ...current?.contextUsage, ...contextUsage } }
++  return {
++    ...base,
++    ...(contextUsage ? { contextUsage: { ...current?.contextUsage, ...contextUsage } } : {}),
++    ...(tokenUsage ? { tokenUsage } : {})
++  }
+ }
+ 
+ function withoutLifecycle(turn: AgentJournalTurnItem) {
+@@ -146,7 +152,9 @@ export function agentJournalTurnRowReservedBytes(
+   return (
+     (known && write.lifecycle
+       ? estimateStructuredAgentSessionItemBytes(known, write.lifecycle)
+-      : TURN_ROW_BYTES_WITHOUT_CONTEXT) + contextBytesBound(write.contextUsage)
++      : TURN_ROW_BYTES_WITHOUT_CONTEXT) +
++    contextBytesBound(write.contextUsage) +
++    TURN_TOKEN_USAGE_BYTES
+   )
+ }
+ 
+diff --git a/src/renderer/src/components/native-chat/NativeChatStructuredSession.tsx b/src/renderer/src/components/native-chat/NativeChatStructuredSession.tsx
+index 2064148..05fefa7 100644
+--- a/src/renderer/src/components/native-chat/NativeChatStructuredSession.tsx
++++ b/src/renderer/src/components/native-chat/NativeChatStructuredSession.tsx
+@@ -76,6 +76,7 @@ import { useStructuredAgentSessionStartFailureFacts } from '@/components/native-
+ import { pendingPromptsAllUnanswerableHere } from '../../../../shared/agent-session/requests/prompts/agent-session-approval-subject'
+ import { NativeChatHostSetupContext } from '@/components/native-chat/host-access/native-chat-host-setup'
+ import type { NativeChatComposerHandle } from './composer/native-chat-composer-types'
++import { NativeChatMessageDetailsProvider } from './messages/actions/NativeChatMessageDetailsProvider'
+ import {
+   NativeChatWorkerApprovalTimeline,
+   nativeChatWorkerApprovalParty
+@@ -86,24 +87,19 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
+   const slackMirror = useNativeChatSlackMirror(chatBot, props.sessionId)
+   const fileLinkContext = useNativeChatFileLinkContext(props.tabId)
+   const provisionalLaunch = useNativeChatProvisionalLaunch(ownerWorktreeId, props.sessionId)
+-  // The host's own word on whether the provider child has answered startup yet.
+   const hostExecution = useStructuredAgentSessionHostExecution(props.sessionId, props.target)
+   const paneKey = structuredAgentSessionPaneKey(props.tabId, props.sessionId)
+-  // Chat-wide preference; an alternate send flips it for one message.
+   const queueFollowUps = useAppStore((store) => nativeChatQueueFollowUps(store.settings))
+   const composerRef = useRef<NativeChatComposerHandle>(null)
+-  // Paste target while a question card replaces the composer.
+   const questionAnswerInputRef = useRef<HTMLTextAreaElement>(null)
+   const { rewindHost, focusComposer } = useNativeChatRewindHost(props, composerRef)
+   const controller = useStructuredAgentSession({
+     ...props,
+-    // Why: Stop and a queued card's Edit give text back to the conversation's draft, as the composer keeps it.
+     composerScopeKey: structuredAgentSessionDraftScopeKey(props.sessionId),
+     queueFollowUps,
+     hostStopping: hostExecution.stopping,
+     hostOptionStamp: hostExecution.optionStamp,
+     providerStarting: hostExecution.phase === 'starting',
+-    // A start's own verdict (a signed-out agent) exists only once that start is proven.
+     providerRunning: hostExecution.phase === 'ready',
+     rewind: rewindHost,
+     transportEnabled: provisionalLaunch.transportEnabled,
+@@ -152,7 +148,6 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
+     controller.status === 'error' && !(hostOutage && !controller.readRefusal)
+       ? structuredAgentSessionReadFailureNotice(controller.readRefusal)
+       : null
+-  // Final read refusal replaces the pane because no existing action can succeed.
+   const viewState = selectNativeChatViewState(session, { readRetries: readFailure?.final !== true })
+   const imageRuntimeContext = useNativeChatImageRuntimeContext(props.tabId)
+   const handOff = useNativeChatHandOff({
+@@ -287,52 +282,56 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
+                       tabId={props.tabId}
+                     />
+                   ) : (
+-                    <NativeChatRowActionsProvider pane={props} chat={submits.rows} forks={forks}>
+-                      <NativeChatUsageLimitActionsProvider
+-                        recovery={controller}
+-                        pane={props}
+-                        directory={fileLinkContext}
+-                        messages={controller.messages}
+-                        view={continuation.view}
+-                      >
+-                        <NativeChatHostSetupContext.Provider value={setup}>
+-                          <NativeChatWorkerApprovalTimeline
+-                            party={workerApprovalParty}
+-                            target={props.target}
+-                          >
+-                            {(timedRows) => (
+-                              <NativeChatSubagentTranscripts
+-                                find={surface.find}
+-                                // A rewind or a /clear replaces the conversation; nothing the old one held carries over.
+-                                key={`${controller.epoch}:${controller.contextClear.clears}`}
+-                                paneKey={paneKey}
+-                                ref={submits.messageListRef}
+-                                session={session}
+-                                journalItems={controller.journalItems}
+-                                journalSubmissions={controller.submissions}
+-                                journalLatestTurn={controller.latestTurn}
+-                                journalHostWork={controller.hostWork}
+-                                subagentRoster={controller.subagentRoster}
+-                                railOutline={controller.railOutline}
+-                                isVisible={props.isVisible}
+-                                isWorking={controller.isWorking}
+-                                expandSignal={false}
+-                                workingStartedAt={controller.workingStartedAt}
+-                                settledTurns={controller.settledTurns}
+-                                awaitingInput={prompt === null ? null : 'shown'}
+-                                turnActivity={controller.turnActivity}
+-                                stopping={bot.stopControls.stopping}
+-                                structuredAttachments
+-                                runtimeContext={imageRuntimeContext}
+-                                deliveryNotices={deliveryNotices}
+-                                {...{ turnBot, botHome: bot.kickoff }}
+-                                timedRows={timedRows}
+-                              />
+-                            )}
+-                          </NativeChatWorkerApprovalTimeline>
+-                        </NativeChatHostSetupContext.Provider>
+-                      </NativeChatUsageLimitActionsProvider>
+-                    </NativeChatRowActionsProvider>
++                    <NativeChatMessageDetailsProvider
++                      items={controller.journalItems}
++                      composerRef={composerRef}
++                    >
++                      <NativeChatRowActionsProvider pane={props} chat={submits.rows} forks={forks}>
++                        <NativeChatUsageLimitActionsProvider
++                          recovery={controller}
++                          pane={props}
++                          directory={fileLinkContext}
++                          messages={controller.messages}
++                          view={continuation.view}
++                        >
++                          <NativeChatHostSetupContext.Provider value={setup}>
++                            <NativeChatWorkerApprovalTimeline
++                              party={workerApprovalParty}
++                              target={props.target}
++                            >
++                              {(timedRows) => (
++                                <NativeChatSubagentTranscripts
++                                  find={surface.find}
++                                  // A rewind or a /clear replaces the conversation; nothing the old one held carries over.
++                                  key={`${controller.epoch}:${controller.contextClear.clears}`}
++                                  {...{ paneKey, session }}
++                                  ref={submits.messageListRef}
++                                  journalItems={controller.journalItems}
++                                  journalSubmissions={controller.submissions}
++                                  journalLatestTurn={controller.latestTurn}
++                                  journalHostWork={controller.hostWork}
++                                  subagentRoster={controller.subagentRoster}
++                                  railOutline={controller.railOutline}
++                                  isVisible={props.isVisible}
++                                  isWorking={controller.isWorking}
++                                  expandSignal={false}
++                                  workingStartedAt={controller.workingStartedAt}
++                                  settledTurns={controller.settledTurns}
++                                  awaitingInput={prompt === null ? null : 'shown'}
++                                  turnActivity={controller.turnActivity}
++                                  stopping={bot.stopControls.stopping}
++                                  structuredAttachments
++                                  runtimeContext={imageRuntimeContext}
++                                  deliveryNotices={deliveryNotices}
++                                  {...{ turnBot, botHome: bot.kickoff }}
++                                  timedRows={timedRows}
++                                />
++                              )}
++                            </NativeChatWorkerApprovalTimeline>
++                          </NativeChatHostSetupContext.Provider>
++                        </NativeChatUsageLimitActionsProvider>
++                      </NativeChatRowActionsProvider>
++                    </NativeChatMessageDetailsProvider>
+                   )}
+                 </NativeChatContextClearFade>
+               </NativeChatDockTranscript>
+@@ -346,22 +345,19 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
+                   <NativeChatStructuredComposerTabStrips
+                     runtimeContext={imageRuntimeContext}
+                     threadGoal={controller.threadGoal}
+-                    transport={transport}
++                    {...{ transport, focusComposer }}
+                     isWorking={controller.isWorking}
+                     isVisible={props.isVisible}
+                     turnId={controller.turnId}
+                     workingStartedAt={controller.workingStartedAt}
+                     target={props.target}
+-                    focusComposer={focusComposer}
+                   />
+                 )}
+                 {composerShown ? null : <NativeChatPromptSlotNotices notices={notices} />}
+                 {subagents.promptSlot(
+                   <NativeChatStructuredPromptCard
+                     key={prompt ? `${prompt.itemId}:${prompt.revision}` : undefined}
+-                    prompt={prompt}
+-                    promptResponse={promptResponse}
+-                    onCancel={cancelPrompt}
++                    {...{ prompt, promptResponse, onCancel: cancelPrompt }}
+                     shouldFocus={!promptsUnanswerable && props.isVisible && props.isFocusedGroup}
+                     answerInputRef={questionAnswerInputRef}
+                   />
+@@ -390,17 +386,15 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
+                   <NativeChatComposer
+                     ref={composerRef}
+                     terminalTabId={props.tabId}
+-                    paneKey={paneKey}
++                    {...{ paneKey, notices, agent: props.agent }}
+                     draftScopeKey={structuredAgentSessionDraftScopeKey(props.sessionId)}
+                     targetPtyId={null}
+-                    agent={props.agent}
+                     {...bot.stopControls.composer}
+                     unavailableHint={install.unavailableHint}
+                     steerHead={
+                       bot.stopControls.stopping ? undefined : submits.queuedMessages.steerHead
+                     }
+                     structuredTransport={transport}
+-                    notices={notices}
+                     recallSource={{ messages: session.messages, withoutImageMarkers: true }}
+                   />
+                 ) : null}
+diff --git a/src/renderer/src/components/native-chat/messages/actions/NativeChatAgentControls.tsx b/src/renderer/src/components/native-chat/messages/actions/NativeChatAgentControls.tsx
+index d3e4aa4..13d4e2b 100644
+--- a/src/renderer/src/components/native-chat/messages/actions/NativeChatAgentControls.tsx
++++ b/src/renderer/src/components/native-chat/messages/actions/NativeChatAgentControls.tsx
+@@ -1,4 +1,9 @@
+ import { ArrowUp } from 'lucide-react'
++import { useContext } from 'react'
++import type { NativeChatMessage } from '../../../../../../shared/native-chat/native-chat-types'
++import { NativeChatMessageDetailsContext } from './native-chat-message-details-context'
++import { NativeChatMessageMenu } from './NativeChatMessageMenu'
++import { NativeChatMessageUsage } from '../../usage/NativeChatMessageUsage'
+ import { cn } from '../../../../lib/class-names'
+ import { useTranslate } from '../../../../i18n/use-translate'
+ import { NativeChatCopyButton } from './NativeChatCopyButton'
+@@ -6,12 +11,14 @@ import { NativeChatMessageTimestamp } from '../rows/NativeChatMessageTimestamp'
+ import { withoutNativeChatVisualDirectiveLines } from '../../../../../../shared/native-chat/visuals/native-chat-visual-directive'
+ 
+ export function NativeChatAgentControls({
++  message,
+   markdown,
+   timestamp,
+   onScrollToTop,
+   action,
+   className
+ }: {
++  message?: Pick<NativeChatMessage, 'id' | 'model' | 'provider' | 'usage'>
+   markdown: string
+   timestamp: number | null
+   onScrollToTop: () => void
+@@ -20,6 +27,18 @@ export function NativeChatAgentControls({
+   className?: string
+ }): React.JSX.Element {
+   const t = useTranslate()
++  const details = useContext(NativeChatMessageDetailsContext)
++  const usage = message
++    ? (details?.usage.get(message.id) ??
++      (message.usage
++        ? {
++            scope: 'last-request' as const,
++            tokens: message.usage,
++            ...(message.model ? { model: message.model } : {}),
++            ...(message.provider ? { provider: message.provider } : {})
++          }
++        : undefined))
++    : undefined
+   return (
+     // Row chrome, not transcript: find skips it. The row owns a minimum gap above it, so every answer
+     // gets at least this much: it collapses with the last block's bottom margin, and a larger one wins.
+@@ -27,7 +46,10 @@ export function NativeChatAgentControls({
+       {/* A visual line means nothing pasted outside Orca, so the copy leaves it out. An image-only
+           response has nothing to copy, so it has no Copy. */}
+       {markdown.length > 0 ? (
+-        <NativeChatCopyButton text={withoutNativeChatVisualDirectiveLines(markdown)} />
++        <NativeChatCopyButton
++          text={withoutNativeChatVisualDirectiveLines(markdown)}
++          className="size-8 [&>svg]:size-4"
++        />
+       ) : null}
+       {action}
+       <button
+@@ -35,10 +57,23 @@ export function NativeChatAgentControls({
+         onClick={onScrollToTop}
+         aria-label={t('components.native-chat.scrollMessageToTop', 'Scroll this message to top')}
+         title={t('components.native-chat.scrollMessageToTop', 'Scroll this message to top')}
+-        className="icon-control flex size-6 shrink-0 items-center justify-center rounded-md text-chat-foreground-faint transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
++        className="icon-control flex size-8 shrink-0 items-center justify-center rounded-md text-chat-foreground-faint transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+       >
+-        <ArrowUp className="size-3.5" />
++        <ArrowUp className="size-4" />
+       </button>
++      {message ? (
++        <>
++          <NativeChatMessageUsage usage={usage} model={message.model} provider={message.provider} />
++          <NativeChatMessageMenu
++            messageId={message.id}
++            onReply={
++              details && markdown
++                ? () => details.reply(withoutNativeChatVisualDirectiveLines(markdown))
++                : undefined
++            }
++          />
++        </>
++      ) : null}
+       <NativeChatMessageTimestamp timestamp={timestamp} />
+     </div>
+   )
+diff --git a/src/renderer/src/components/native-chat/messages/actions/NativeChatMessageDetailsProvider.tsx b/src/renderer/src/components/native-chat/messages/actions/NativeChatMessageDetailsProvider.tsx
+new file mode 100644
+index 0000000..5e64534
+--- /dev/null
++++ b/src/renderer/src/components/native-chat/messages/actions/NativeChatMessageDetailsProvider.tsx
+@@ -0,0 +1,29 @@
++import { useMemo } from 'react'
++import type { AgentJournalRenderItem } from '../../../../../../shared/agent-session/journal/agent-session-journal-types'
++import { agentJournalMessageUsage } from '../../../../../../shared/agent-session/conversation-context/agent-session-turn-usage'
++import { NativeChatMessageDetailsContext } from './native-chat-message-details-context'
++import type { NativeChatComposerHandle } from '../../composer/native-chat-composer-types'
++import { formatNativeChatQuote } from '../../../../../../shared/native-chat/input/quotes/native-chat-quote-selection'
++
++export function NativeChatMessageDetailsProvider({
++  items,
++  composerRef,
++  children
++}: {
++  items: readonly AgentJournalRenderItem[]
++  composerRef: React.RefObject<NativeChatComposerHandle | null>
++  children: React.ReactNode
++}): React.JSX.Element {
++  const value = useMemo(
++    () => ({
++      usage: agentJournalMessageUsage(items),
++      reply: (text: string) => composerRef.current?.appendText(formatNativeChatQuote(text))
++    }),
++    [items, composerRef]
++  )
++  return (
++    <NativeChatMessageDetailsContext.Provider value={value}>
++      {children}
++    </NativeChatMessageDetailsContext.Provider>
++  )
++}
+diff --git a/src/renderer/src/components/native-chat/messages/actions/NativeChatMessageMenu.fixture.tsx b/src/renderer/src/components/native-chat/messages/actions/NativeChatMessageMenu.fixture.tsx
+new file mode 100644
+index 0000000..145ea2c
+--- /dev/null
++++ b/src/renderer/src/components/native-chat/messages/actions/NativeChatMessageMenu.fixture.tsx
+@@ -0,0 +1,30 @@
++import { useState } from 'react'
++import { defineFixture } from '../../../../component-fixtures/component-fixture'
++import { getDefaultSettings } from '../../../../../../shared/orca-profiles/constants'
++import { NativeChatMessageMenu } from './NativeChatMessageMenu'
++
++function MessageMenuFixture(): React.JSX.Element {
++  const [reply, setReply] = useState('')
++  return (
++    <div className="flex h-72 flex-col justify-end bg-background p-4">
++      <p data-reply-result>{reply}</p>
++      <NativeChatMessageMenu
++        messageId="codex:synthetic:turn:7"
++        onReply={() => setReply('Quoted reply added to draft')}
++      />
++    </div>
++  )
++}
++
++export const menu = defineFixture({
++  width: 360,
++  store: { settings: { ...getDefaultSettings('/fixture'), uiLanguage: 'zh' } },
++  render: () => <MessageMenuFixture />,
++  interact: (frame) => {
++    frame
++      .querySelector<HTMLButtonElement>('[data-native-chat-message-menu]')
++      ?.dispatchEvent(
++        new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })
++      )
++  }
++})
+diff --git a/src/renderer/src/components/native-chat/messages/actions/NativeChatMessageMenu.tsx b/src/renderer/src/components/native-chat/messages/actions/NativeChatMessageMenu.tsx
+new file mode 100644
+index 0000000..a333203
+--- /dev/null
++++ b/src/renderer/src/components/native-chat/messages/actions/NativeChatMessageMenu.tsx
+@@ -0,0 +1,84 @@
++import { useRef } from 'react'
++import { Copy, MoreHorizontal, Reply } from 'lucide-react'
++import { toast } from 'sonner'
++import {
++  DropdownMenu,
++  DropdownMenuContent,
++  DropdownMenuItem,
++  DropdownMenuTrigger
++} from '@/components/ui/dropdown-menu'
++import { useTranslate } from '@/i18n/use-translate'
++
++async function copyMessageId(id: string, copied: string, failed: string): Promise<void> {
++  try {
++    await window.api.ui.writeClipboardText(id)
++    toast.success(copied)
++  } catch {
++    toast.error(failed)
++  }
++}
++
++export function NativeChatMessageMenu({
++  messageId,
++  onReply
++}: {
++  messageId: string
++  onReply?: () => void
++}): React.JSX.Element {
++  const t = useTranslate()
++  const replying = useRef(false)
++  const label = t('components.native-chat.messageMenu.label', 'Message actions')
++  return (
++    <DropdownMenu
++      onOpenChange={(open) => {
++        if (open) {
++          replying.current = false
++        }
++      }}
++    >
++      <DropdownMenuTrigger asChild>
++        <button
++          type="button"
++          data-native-chat-message-menu
++          aria-label={label}
++          title={label}
++          className="icon-control flex size-8 shrink-0 items-center justify-center rounded-md text-chat-foreground-faint transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
++        >
++          <MoreHorizontal className="size-4" />
++        </button>
++      </DropdownMenuTrigger>
++      <DropdownMenuContent
++        align="end"
++        side="top"
++        onCloseAutoFocus={(event) => {
++          if (replying.current) {
++            event.preventDefault()
++          }
++        }}
++      >
++        <DropdownMenuItem
++          disabled={!onReply}
++          onSelect={() => {
++            replying.current = true
++            onReply?.()
++          }}
++        >
++          <Reply />
++          {t('components.native-chat.messageMenu.reply', 'Reply')}
++        </DropdownMenuItem>
++        <DropdownMenuItem
++          onSelect={() =>
++            void copyMessageId(
++              messageId,
++              t('components.native-chat.messageMenu.copied', 'Message ID copied'),
++              t('components.native-chat.messageMenu.failed', 'Unable to copy message ID')
++            )
++          }
++        >
++          <Copy />
++          {t('components.native-chat.messageMenu.copyId', 'Copy message ID')}
++        </DropdownMenuItem>
++      </DropdownMenuContent>
++    </DropdownMenu>
++  )
++}
+diff --git a/src/renderer/src/components/native-chat/messages/actions/native-chat-message-details-context.ts b/src/renderer/src/components/native-chat/messages/actions/native-chat-message-details-context.ts
+new file mode 100644
+index 0000000..1e39129
+--- /dev/null
++++ b/src/renderer/src/components/native-chat/messages/actions/native-chat-message-details-context.ts
+@@ -0,0 +1,7 @@
++import { createContext } from 'react'
++import type { AgentSessionTurnUsage } from '../../../../../../shared/agent-session/conversation-context/agent-session-turn-usage'
++
++export const NativeChatMessageDetailsContext = createContext<{
++  usage: ReadonlyMap<string, AgentSessionTurnUsage>
++  reply: (text: string) => void
++} | null>(null)
+diff --git a/src/renderer/src/components/native-chat/messages/rows/NativeChatAssistantMessageRow.tsx b/src/renderer/src/components/native-chat/messages/rows/NativeChatAssistantMessageRow.tsx
+index 26a529d..6805119 100644
+--- a/src/renderer/src/components/native-chat/messages/rows/NativeChatAssistantMessageRow.tsx
++++ b/src/renderer/src/components/native-chat/messages/rows/NativeChatAssistantMessageRow.tsx
+@@ -147,6 +147,7 @@ export function NativeChatAssistantMessageRow({
+       ) : null}
+       {showControls ? (
+         <NativeChatAgentControls
++          message={message}
+           markdown={words}
+           timestamp={message.timestamp}
+           onScrollToTop={scrollToTop}
+@@ -155,7 +156,7 @@ export function NativeChatAssistantMessageRow({
+             'w-fit select-none',
+             !latestResponse &&
+               fork?.pendingItemId !== message.id &&
+-              'transition-opacity can-hover:pointer-events-none can-hover:opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100',
++              'transition-opacity can-hover:pointer-events-none can-hover:opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100',
+             // They hang into the gap below only above the next turn's opening row. Never in a
+             // section, which keeps them inside its border.
+             actionsHang && '-mb-1'
+diff --git a/src/renderer/src/components/native-chat/usage/NativeChatMessageUsage.fixture.tsx b/src/renderer/src/components/native-chat/usage/NativeChatMessageUsage.fixture.tsx
+new file mode 100644
+index 0000000..c49131b
+--- /dev/null
++++ b/src/renderer/src/components/native-chat/usage/NativeChatMessageUsage.fixture.tsx
+@@ -0,0 +1,60 @@
++import { defineFixture } from '../../../component-fixtures/component-fixture'
++import { getDefaultSettings } from '../../../../../shared/orca-profiles/constants'
++import { NativeChatMessageUsage } from './NativeChatMessageUsage'
++import type { AgentSessionTurnUsage } from '../../../../../shared/agent-session/conversation-context/agent-session-turn-usage'
++
++function readout(usage?: AgentSessionTurnUsage, width = 360) {
++  return defineFixture({
++    width,
++    store: { settings: { ...getDefaultSettings('/fixture'), uiLanguage: 'zh' } },
++    render: () => (
++      <div className="flex h-80 items-end justify-end bg-background p-4">
++        <NativeChatMessageUsage usage={usage} />
++      </div>
++    ),
++    interact: (frame) => {
++      frame.querySelector<HTMLButtonElement>('[data-native-chat-message-usage]')?.click()
++    }
++  })
++}
++
++export const turn = readout({
++  scope: 'turn',
++  model: 'gpt-6.2-astra',
++  provider: 'openai',
++  tokens: {
++    inputTokens: 66768,
++    cacheReadInputTokens: 467946,
++    cacheCreationInputTokens: 0,
++    outputTokens: 3240
++  }
++})
++export const missing = readout()
++export const zero = readout({
++  scope: 'turn',
++  tokens: { inputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, outputTokens: 0 }
++})
++export const resumed = readout(
++  {
++    scope: 'last-request',
++    model: 'gpt-6.1-sol',
++    provider: 'openai',
++    tokens: {
++      inputTokens: 1000,
++      cacheReadInputTokens: 9000,
++      cacheCreationInputTokens: 0,
++      outputTokens: 300
++    }
++  },
++  280
++)
++export const cacheWrite = readout({
++  scope: 'turn',
++  model: 'claude-opus',
++  tokens: {
++    inputTokens: 100,
++    cacheReadInputTokens: 900,
++    cacheCreationInputTokens: 1000,
++    outputTokens: 200
++  }
++})
+diff --git a/src/renderer/src/components/native-chat/usage/NativeChatMessageUsage.tsx b/src/renderer/src/components/native-chat/usage/NativeChatMessageUsage.tsx
+new file mode 100644
+index 0000000..5946110
+--- /dev/null
++++ b/src/renderer/src/components/native-chat/usage/NativeChatMessageUsage.tsx
+@@ -0,0 +1,124 @@
++import { Database } from 'lucide-react'
++import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
++import { useTranslate } from '@/i18n/use-translate'
++import {
++  totalUsageTokens,
++  type AgentSessionTurnUsage
++} from '../../../../../shared/agent-session/conversation-context/agent-session-turn-usage'
++import { contextTokensFromUsage } from '../../../../../shared/agent-session/conversation-context/agent-session-context-usage'
++import { formatContextTokenCount } from '../../../../../shared/native-chat/native-chat-context-usage-summary'
++
++const tokenFormat = new Intl.NumberFormat('en-US')
++
++export function NativeChatMessageUsage({
++  usage,
++  model,
++  provider
++}: {
++  usage?: AgentSessionTurnUsage
++  model?: string
++  provider?: string
++}): React.JSX.Element {
++  const t = useTranslate()
++  const tokens = usage?.tokens
++  const total = tokens ? totalUsageTokens(tokens) : null
++  const input = tokens ? contextTokensFromUsage(tokens) : 0
++  const unknown = t('components.native-chat.messageUsage.unknown', 'Not recorded')
++  const label = t('components.native-chat.messageUsage.label', 'Usage')
++  const tokenLabel = (value: string) =>
++    t('components.native-chat.messageUsage.tokens', '{{value0}} tok', { value0: value })
++  const compactTotal = total === null ? '' : tokenLabel(formatContextTokenCount(total))
++  const rows = [
++    [
++      t('components.native-chat.messageUsage.provider', 'Provider / requested model'),
++      `${usage?.provider ?? provider ?? unknown} / ${usage?.model ?? model ?? unknown}`
++    ],
++    [
++      t('components.native-chat.messageUsage.cacheHit', 'Cache hit'),
++      tokens && input > 0 ? `${((tokens.cacheReadInputTokens / input) * 100).toFixed(1)}%` : '—'
++    ],
++    [
++      t('components.native-chat.messageUsage.input', 'Uncached input'),
++      tokens ? tokenLabel(tokenFormat.format(tokens.inputTokens)) : '—'
++    ],
++    [
++      t('components.native-chat.messageUsage.cacheRead', 'Cache read'),
++      tokens ? tokenLabel(tokenFormat.format(tokens.cacheReadInputTokens)) : '—'
++    ],
++    ...(tokens && tokens.cacheCreationInputTokens > 0
++      ? [
++          [
++            t('components.native-chat.messageUsage.cacheWrite', 'Cache write'),
++            tokenLabel(tokenFormat.format(tokens.cacheCreationInputTokens))
++          ]
++        ]
++      : []),
++    [
++      t('components.native-chat.messageUsage.output', 'Output'),
++      tokens ? tokenLabel(tokenFormat.format(tokens.outputTokens)) : '—'
++    ]
++  ]
++  return (
++    <Popover>
++      <PopoverTrigger asChild>
++        <button
++          type="button"
++          data-native-chat-message-usage
++          aria-label={label}
++          title={label}
++          className="icon-control flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-xs text-chat-foreground-faint transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
++        >
++          <Database className="size-4" />
++          <span>
++            {label}
++            {total === null ? '' : ` ${compactTotal}`}
++          </span>
++        </button>
++      </PopoverTrigger>
++      <PopoverContent
++        tone="readout"
++        side="top"
++        align="end"
++        className="w-80 max-w-[calc(100vw-2rem)]"
++      >
++        <div className="p-3 text-xs">
++          <div className="mb-3 flex items-center justify-between gap-3 border-b border-border pb-2">
++            <span className="flex items-center gap-1.5 font-medium">
++              <Database className="size-4" />
++              {usage?.scope === 'last-request'
++                ? t('components.native-chat.messageUsage.lastRequest', 'Latest request usage')
++                : t('components.native-chat.messageUsage.turn', 'Turn usage')}
++            </span>
++            <span className="shrink-0 tabular-nums">
++              {total === null ? '—' : tokenLabel(tokenFormat.format(total))}
++            </span>
++          </div>
++          <dl className="space-y-1.5">
++            {rows.map(([name, value]) => (
++              <div key={name} className="grid grid-cols-2 gap-3">
++                <dt className="text-muted-foreground">{name}</dt>
++                <dd className="min-w-0 text-right break-words tabular-nums">{value}</dd>
++              </div>
++            ))}
++          </dl>
++          {!usage ? (
++            <p className="mt-3 text-muted-foreground">
++              {t(
++                'components.native-chat.messageUsage.missing',
++                'No usage was recorded for this reply.'
++              )}
++            </p>
++          ) : null}
++          {usage?.scope === 'last-request' ? (
++            <p className="mt-3 text-muted-foreground">
++              {t(
++                'components.native-chat.messageUsage.partial',
++                'Only the latest request was recorded; this is not the whole turn.'
++              )}
++            </p>
++          ) : null}
++        </div>
++      </PopoverContent>
++    </Popover>
++  )
++}
+diff --git a/src/renderer/src/i18n/locales/en.json b/src/renderer/src/i18n/locales/en.json
+index 0226f56..e2cf6d8 100644
+--- a/src/renderer/src/i18n/locales/en.json
++++ b/src/renderer/src/i18n/locales/en.json
+@@ -1,9 +1,5 @@
+ {
+   "codeMode": {
+-    "extensionsChecking": "Preparing default extensions…",
+-    "extensionsInstalling": "Installing {{name}}…",
+-    "extensionsFailed": "Default extensions could not be installed. You can keep editing.",
+-    "extensionsRetry": "Retry installation",
+     "theme": "Theme",
+     "chooseTheme": "Choose color theme…",
+     "browseThemeExtensions": "Browse theme extensions…",
+@@ -22169,6 +22165,28 @@
+         "copied": "Copied",
+         "copy": "Copy message"
+       },
++      "messageUsage": {
++        "tokens": "{{value0}} tok",
++        "label": "Usage",
++        "turn": "Turn usage",
++        "lastRequest": "Latest request usage",
++        "provider": "Provider / requested model",
++        "cacheHit": "Cache hit",
++        "input": "Uncached input",
++        "cacheRead": "Cache read",
++        "cacheWrite": "Cache write",
++        "output": "Output",
++        "unknown": "Not recorded",
++        "missing": "No usage was recorded for this reply.",
++        "partial": "Only the latest request was recorded; this is not the whole turn."
++      },
++      "messageMenu": {
++        "label": "Message actions",
++        "reply": "Reply",
++        "copyId": "Copy message ID",
++        "copied": "Message ID copied",
++        "failed": "Unable to copy message ID"
++      },
+       "scrollMessageToTop": "Scroll this message to top",
+       "loadingEarlier": "Loading…",
+       "loadEarlier": "Load earlier messages",
+diff --git a/src/renderer/src/i18n/locales/zh-Hant.json b/src/renderer/src/i18n/locales/zh-Hant.json
+index 2781db7..9bcdd3b 100644
+--- a/src/renderer/src/i18n/locales/zh-Hant.json
++++ b/src/renderer/src/i18n/locales/zh-Hant.json
+@@ -21249,6 +21249,28 @@
+         "copied": "已複製",
+         "copy": "複製訊息"
+       },
++      "messageUsage": {
++        "tokens": "{{value0}} tok",
++        "label": "用量",
++        "turn": "本輪用量",
++        "lastRequest": "最近一次請求用量",
++        "provider": "提供方 / 請求模型",
++        "cacheHit": "快取命中",
++        "input": "未快取輸入",
++        "cacheRead": "快取讀取",
++        "cacheWrite": "快取寫入",
++        "output": "輸出",
++        "unknown": "未記錄",
++        "missing": "這則回覆沒有記錄用量資料。",
++        "partial": "僅記錄了最近一次請求，不代表整輪總用量。"
++      },
++      "messageMenu": {
++        "label": "訊息操作",
++        "reply": "回覆",
++        "copyId": "複製訊息 ID",
++        "copied": "已複製訊息 ID",
++        "failed": "無法複製訊息 ID"
++      },
+       "scrollMessageToTop": "將此訊息捲動到頂端",
+       "loadingEarlier": "正在載入…",
+       "loadEarlier": "載入更早的訊息",
+diff --git a/src/renderer/src/i18n/locales/zh.json b/src/renderer/src/i18n/locales/zh.json
+index 57a97d4..a32f60f 100644
+--- a/src/renderer/src/i18n/locales/zh.json
++++ b/src/renderer/src/i18n/locales/zh.json
+@@ -1,9 +1,5 @@
+ {
+   "codeMode": {
+-    "extensionsChecking": "正在准备默认扩展…",
+-    "extensionsInstalling": "正在安装 {{name}}…",
+-    "extensionsFailed": "默认扩展安装失败，仍可继续编辑代码。",
+-    "extensionsRetry": "重试安装",
+     "theme": "主题",
+     "chooseTheme": "选择颜色主题…",
+     "browseThemeExtensions": "浏览并安装主题…",
+@@ -20918,6 +20914,28 @@
+         "copied": "已复制",
+         "copy": "复制消息"
+       },
++      "messageUsage": {
++        "tokens": "{{value0}} tok",
++        "label": "用量",
++        "turn": "本轮用量",
++        "lastRequest": "最近一次请求用量",
++        "provider": "提供方 / 请求模型",
++        "cacheHit": "缓存命中",
++        "input": "未缓存输入",
++        "cacheRead": "缓存读取",
++        "cacheWrite": "缓存写入",
++        "output": "输出",
++        "unknown": "未记录",
++        "missing": "这条回复没有记录用量数据。",
++        "partial": "仅记录了最近一次请求，不代表整轮总用量。"
++      },
++      "messageMenu": {
++        "label": "消息操作",
++        "reply": "回复",
++        "copyId": "复制消息 ID",
++        "copied": "已复制消息 ID",
++        "failed": "无法复制消息 ID"
++      },
+       "scrollMessageToTop": "将此消息滚动到顶部",
+       "loadingEarlier": "正在加载…",
+       "loadEarlier": "加载更早的消息",
+diff --git a/src/shared/agent-session/conversation-context/agent-session-context-usage-schema.ts b/src/shared/agent-session/conversation-context/agent-session-context-usage-schema.ts
+index 75648c4..a05df92 100644
+--- a/src/shared/agent-session/conversation-context/agent-session-context-usage-schema.ts
++++ b/src/shared/agent-session/conversation-context/agent-session-context-usage-schema.ts
+@@ -13,7 +13,7 @@ const WindowTokens = z.number().finite().positive()
+ const CapturedAt = z.number().finite()
+ const ModelId = z.string().min(1).max(MAX_CONTEXT_MODEL_ID_CHARS)
+ 
+-const TokenUsage = z.object({
++export const AgentSessionTokenUsageSchema = z.object({
+   inputTokens: TokenCount,
+   cacheCreationInputTokens: TokenCount,
+   cacheReadInputTokens: TokenCount,
+@@ -39,7 +39,11 @@ const Used = z.discriminatedUnion('kind', [
+       .max(MAX_CONTEXT_CATEGORIES),
+     capturedAt: CapturedAt
+   }),
+-  z.object({ kind: z.literal('estimate'), usage: TokenUsage, capturedAt: CapturedAt }),
++  z.object({
++    kind: z.literal('estimate'),
++    usage: AgentSessionTokenUsageSchema,
++    capturedAt: CapturedAt
++  }),
+   z.object({ kind: z.literal('unknown'), capturedAt: CapturedAt })
+ ])
+ 
+diff --git a/src/shared/agent-session/conversation-context/agent-session-turn-usage-schema.ts b/src/shared/agent-session/conversation-context/agent-session-turn-usage-schema.ts
+new file mode 100644
+index 0000000..855b455
+--- /dev/null
++++ b/src/shared/agent-session/conversation-context/agent-session-turn-usage-schema.ts
+@@ -0,0 +1,13 @@
++import * as z from 'zod'
++import { AgentSessionTokenUsageSchema } from './agent-session-context-usage-schema'
++import { MAX_CONTEXT_MODEL_ID_CHARS } from './agent-session-context-usage'
++import { lazyZodSchema } from '../../schema/lazy-zod-schema'
++
++export const AgentSessionTurnUsageSchema = lazyZodSchema(() =>
++  z.object({
++    scope: z.enum(['turn', 'last-request']),
++    tokens: AgentSessionTokenUsageSchema,
++    model: z.string().min(1).max(MAX_CONTEXT_MODEL_ID_CHARS).optional(),
++    provider: z.string().min(1).max(MAX_CONTEXT_MODEL_ID_CHARS).optional()
++  })
++)
+diff --git a/src/shared/agent-session/conversation-context/agent-session-turn-usage.test.ts b/src/shared/agent-session/conversation-context/agent-session-turn-usage.test.ts
+new file mode 100644
+index 0000000..80e81f0
+--- /dev/null
++++ b/src/shared/agent-session/conversation-context/agent-session-turn-usage.test.ts
+@@ -0,0 +1,52 @@
++import { expect, test } from 'vitest'
++import { agentJournalMessageUsage, totalUsageTokens } from './agent-session-turn-usage'
++import { AgentJournalItemBodySchema } from '../journal/agent-session-journal-schemas'
++import type { AgentJournalRenderItem } from '../journal/agent-session-journal-types'
++
++test('persisted usage follows exact turn ownership across later turns and excludes subagents', () => {
++  const tokenUsage = {
++    scope: 'turn' as const,
++    model: 'original-model',
++    provider: 'original-provider',
++    tokens: {
++      inputTokens: 20,
++      cacheReadInputTokens: 80,
++      cacheCreationInputTokens: 0,
++      outputTokens: 5
++    }
++  }
++  const turn: AgentJournalRenderItem = {
++    itemId: 'turn-a',
++    revision: 2,
++    sequence: 1,
++    observedAt: 1,
++    body: { kind: 'turn', turnId: 'a', state: 'completed', tokenUsage }
++  }
++  const message: AgentJournalRenderItem = {
++    itemId: 'reply-a',
++    revision: 1,
++    sequence: 2,
++    observedAt: 2,
++    body: { kind: 'message', role: 'assistant', blocks: [{ type: 'text', text: 'answer' }] },
++    turnScope: { kind: 'turn', turnItemId: 'turn-a' }
++  }
++  const saved: AgentJournalRenderItem[] = JSON.parse(JSON.stringify([turn, message]))
++  expect(AgentJournalItemBodySchema.validate(saved[0]!.body)).toBe(true)
++  const usage = agentJournalMessageUsage([
++    ...saved,
++    {
++      ...turn,
++      itemId: 'turn-b',
++      body: {
++        kind: 'turn',
++        turnId: 'b',
++        state: 'completed',
++        tokenUsage: { ...tokenUsage, model: 'later-model' }
++      }
++    },
++    { ...message, itemId: 'child', agentId: 'child' },
++    { ...message, itemId: 'unknown', turnScope: { kind: 'unknown' } }
++  ])
++  expect([...usage]).toEqual([['reply-a', tokenUsage]])
++  expect(totalUsageTokens(tokenUsage.tokens)).toBe(105)
++})
+diff --git a/src/shared/agent-session/conversation-context/agent-session-turn-usage.ts b/src/shared/agent-session/conversation-context/agent-session-turn-usage.ts
+new file mode 100644
+index 0000000..f140961
+--- /dev/null
++++ b/src/shared/agent-session/conversation-context/agent-session-turn-usage.ts
+@@ -0,0 +1,47 @@
++import type { AgentSessionTokenUsage } from './agent-session-context-usage'
++import type { AgentJournalRenderItem } from '../journal/agent-session-journal-types'
++import { isRootAgentJournalItem } from '../journal/agent-session-journal-producer'
++
++export type AgentSessionTurnUsage = {
++  /** A resumed stream may only report its latest request, not the whole turn. */
++  scope: 'turn' | 'last-request'
++  tokens: AgentSessionTokenUsage
++  model?: string
++  provider?: string
++}
++
++export function totalUsageTokens(usage: AgentSessionTokenUsage): number {
++  return (
++    usage.inputTokens +
++    usage.cacheCreationInputTokens +
++    usage.cacheReadInputTokens +
++    usage.outputTokens
++  )
++}
++
++/** Exact journal ownership, never the currently selected model or the newest session reading. */
++export function agentJournalMessageUsage(
++  items: readonly AgentJournalRenderItem[]
++): ReadonlyMap<string, AgentSessionTurnUsage> {
++  const turns = new Map<string, AgentSessionTurnUsage>()
++  for (const item of items) {
++    if (item.body.kind === 'turn' && item.body.tokenUsage && isRootAgentJournalItem(item)) {
++      turns.set(item.itemId, item.body.tokenUsage)
++    }
++  }
++  const messages = new Map<string, AgentSessionTurnUsage>()
++  for (const item of items) {
++    if (
++      item.body.kind !== 'message' ||
++      item.body.role !== 'assistant' ||
++      !isRootAgentJournalItem(item)
++    ) {
++      continue
++    }
++    const usage = item.turnScope?.kind === 'turn' ? turns.get(item.turnScope.turnItemId) : undefined
++    if (usage) {
++      messages.set(item.itemId, usage)
++    }
++  }
++  return messages
++}
+diff --git a/src/shared/agent-session/journal/agent-session-journal-schemas.ts b/src/shared/agent-session/journal/agent-session-journal-schemas.ts
+index 209d363..4431e53 100644
+--- a/src/shared/agent-session/journal/agent-session-journal-schemas.ts
++++ b/src/shared/agent-session/journal/agent-session-journal-schemas.ts
+@@ -9,6 +9,7 @@ import { BOT_JOURNAL_ITEM_BODIES } from './agent-session-journal-bot-item-schema
+ import { BoundedPayload, ProviderFrame } from './agent-session-journal-bounded-payload-schema'
+ import * as z from 'zod'
+ import { AgentSessionContextUsageSchema } from '../conversation-context/agent-session-context-usage-schema'
++import { AgentSessionTurnUsageSchema } from '../conversation-context/agent-session-turn-usage-schema'
+ import { AgentJournalThreadGoalStateSchema } from './agent-session-journal-thread-goal-schema'
+ import { AgentSessionFailureFactSchema } from '../failures/agent-session-failure-fact-schema'
+ import { knownTags, openDiscriminatedUnion } from './agent-session-journal-open-union'
+@@ -264,6 +265,7 @@ const KnownItemBody = z.discriminatedUnion('kind', [
+     kind: z.literal('turn'),
+     ...TurnLifecycleFields,
+     contextUsage: AgentSessionContextUsageSchema.optional(),
++    tokenUsage: AgentSessionTurnUsageSchema.optional(),
+     providerTurnId: z.string().min(1).optional()
+   }),
+   ...BOT_JOURNAL_ITEM_BODIES
+diff --git a/src/shared/agent-session/journal/agent-session-journal-types.ts b/src/shared/agent-session/journal/agent-session-journal-types.ts
+index 1344bd9..203e1be 100644
+--- a/src/shared/agent-session/journal/agent-session-journal-types.ts
++++ b/src/shared/agent-session/journal/agent-session-journal-types.ts
+@@ -17,6 +17,7 @@ import type { AgentSessionQuestionAnswer } from '../requests/prompts/agent-sessi
+ import type { AgentJournalTurnOutcome } from '../../agent-status/lifecycle/agent-turn-outcome'
+ import type { NativeChatToolMetadata } from '../../native-chat/tools/native-chat-tool-identity'
+ import type { AgentSessionContextUsage } from '../conversation-context/agent-session-context-usage'
++import type { AgentSessionTurnUsage } from '../conversation-context/agent-session-turn-usage'
+ import type { NativeChatBlock, NativeChatRole } from '../../native-chat/native-chat-types'
+ import type { AgentMessageSource } from './agent-session-message-source'
+ import type { AgentSessionExecutionOptions } from '../options/protocol/agent-session-execution-options'
+@@ -244,6 +245,7 @@ export type AgentJournalTurnLifecycle = {
+   /** What the provider said about its context window during or after this turn.
+    *  Usually written by a later revision, since the provider answers after the end. */
+   contextUsage?: AgentSessionContextUsage
++  tokenUsage?: AgentSessionTurnUsage
+   /** On a turn a conversation command opened: the provider turn that carried out the command,
+    *  once the provider opened one. Nothing else re-derives it after the command settles. */
+   providerTurnId?: string

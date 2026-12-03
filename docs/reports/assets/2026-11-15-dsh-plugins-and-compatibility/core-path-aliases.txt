@@ -1,0 +1,230 @@
+Building for debugging...
+[Computing dependencies]
+[7 / 49] RelayWidgetShared
+[13 / 54] RelayWidgetShared
+[15 / 54] SwiftTerm
+[29 / 70] RelayCore
+[30 / 84] RelayCore
+[31 / 84] SwiftTerm
+[35 / 84] RelayCore
+[36 / 84] RelayCore
+[40 / 84] RelayCore
+[41 / 84] SwiftTerm
+[43 / 86] SwiftTerm
+/Users/dragonfly/codeproject/Dravion/third_party/swiftterm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift:1908:22: warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+1906 |                 return nil
+1907 |             }
+1908 |             vertices.withUnsafeBytes { raw in
+     |                      `- warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+1909 |                 memcpy(buffer.contents(), raw.baseAddress!, byteCount)
+1910 |             }
+
+/Users/dragonfly/codeproject/Dravion/third_party/swiftterm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift:2132:18: warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+2130 |             return (nil, 0)
+2131 |         }
+2132 |         vertices.withUnsafeBytes { raw in
+     |                  `- warning: result of call to 'withUnsafeBytes' is unused [#NoUsage]
+2133 |             memcpy(buffer.contents(), raw.baseAddress!, byteCount)
+2134 |         }
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[45 / 86] SwiftTerm
+[47 / 86] RelayCore
+[49 / 86]
+[50 / 86] RelayCore
+[57 / 97] DravionKit
+[64 / 101] RelayCore
+[65 / 101] DravionKit
+[69 / 107] DravionKit
+[70 / 107] DravionKit
+[70 / 107] RelayCore
+[70 / 107] Relay
+[82 / 129] Relay
+[84 / 129] Relay
+[85 / 129] Relay
+[87 / 129] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceDatabase.swift:271:17: warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+269 |         try run("UPDATE receipt_batches SET body = ?, wake = ?, delivered_at = ? WHERE batch_id = ?",
+270 |                 String(decoding: try RelayJSON.encoder().encode(record), as: UTF8.self), wake.rawValue,
+271 |                 record.deliveredAt?.timeIntervalSince1970, id)
+    |                 |                   |- note: provide a default value to avoid this warning
+    |                 |                   |- note: force-unwrap the value to avoid this warning
+    |                 |                   `- note: explicitly cast to 'Any' with 'as Any' to silence this warning
+    |                 `- warning: expression implicitly coerced from 'TimeInterval?' (aka 'Optional<Double>') to 'Any'
+272 |     }
+273 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:342:17: warning: result of 'try?' is unused [#NoUsage]
+ 340 |             let last = try? database.get(Date.self, "heartbeat", role.id)
+ 341 |             guard let previous = last else {
+ 342 |                 try? database.put("heartbeat", role.id, now)
+     |                 `- warning: result of 'try?' is unused [#NoUsage]
+ 343 |                 continue
+ 344 |             }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:349:13: warning: result of 'try?' is unused [#NoUsage]
+ 347 |             guard scheduled <= now else { continue }
+ 348 |             // Record the attempt even when skipped: the user asked for no catch-up queue.
+ 349 |             try? database.put("heartbeat", role.id, now)
+     |             `- warning: result of 'try?' is unused [#NoUsage]
+ 350 |             // QR6：周期身份由员工、日程版本与规范化后的计划时间决定，重启或重复 tick 都算同一个周期。
+ 351 |             // 先过不在岗、当日预算、模型时段这些便宜判断，再认领周期：被挡下的心跳不该白白消耗一个槽位。
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:545:9: warning: result of 'try?' is unused [#NoUsage]
+ 543 |             .flatMap { try? RelayInitiative.transition($0, to: .failed) } ?? .failed
+ 544 |         current.reason = reason; current.decidedAt = Date()
+ 545 |         try? database.put("initiative", current.id, current)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+ 546 |         revision += 1
+ 547 |     }
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/RelayCore/Workforce/WorkforceHost.swift:1989:9: warning: result of 'try?' is unused [#NoUsage]
+1987 |         if result.usageReported { budget.tokens = budget.tokens.adding(result.usage) } else { budget.usageUnreported = true }
+1988 |         budget.updatedAt = now
+1989 |         try? database.put("duty-budget", key, budget)
+     |         `- warning: result of 'try?' is unused [#NoUsage]
+1990 |     }
+1991 | 
+
+[#NoUsage]: <https://docs.swift.org/compiler/documentation/diagnostics/no-usage>
+[88 / 129] Relay
+[91 / 129] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[92 / 129] Relay
+[93 / 129]
+[94 / 129] RelayCore
+[96 / 131] RelayCrashProbe-product
+[101 / 131] RelayCrashProbe-product
+[104 / 131] WorkBuddyBridgeTests-product
+[107 / 130] Relay
+[108 / 131] WorkBuddyBridgeTests-product
+[111 / 133] Relay
+[111 / 133] RelayCoreTests-product
+[111 / 133] Relay
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/Status/ServiceStatus+IncidentIO.swift:25:35: warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 23 | 
+ 24 |         async let summary = fetch(url)
+ 25 |         async let impacts = fetch(history?.url)
+    |                                   `- warning: reference to captured var 'history' in concurrently-executing code; this is an error in the Swift 6 language mode [#SendableClosureCaptures]
+ 26 |         guard let feed = await summary.flatMap(incidentIOSummary) else { return nil }
+ 27 |         var components = feed.components.filter(rule.matches)
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:224:96: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+222 | 
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+    |                                                                                                `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+226 | 
+
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Providers/VolcengineUsageService.swift:225:94: warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+223 |     private func signed(_ credentials: VolcengineSigner.Credentials) async -> ProviderUsage {
+224 |         async let coding = Self.ask(Self.codingPlanURL, credentials: credentials, decode: Self.codingWindows)
+225 |         async let agent = Self.ask(Self.agentPlanURL, credentials: credentials, decode: Self.agentWindows)
+    |                                                                                              `- warning: converting non-Sendable function value to '@Sendable (Data) -> [UsageWindow]?' may introduce data races
+226 | 
+227 |         let (codingResult, agentResult) = await (coding, agent)
+
+[#SendableClosureCaptures]: <https://docs.swift.org/compiler/documentation/diagnostics/sendable-closure-captures>
+[111 / 133] RelayCoreTests-product
+[117 / 138] RelayCoreTests-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/APIUse/Panel/BotMark/BotMarkData.swift:30:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 28 |     /// Loaded once and never written to afterwards; the drawing code that
+ 29 |     /// reads it all runs on the main actor.
+ 30 |     nonisolated(unsafe) static let shared: BotMarkLibrary = {
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'BotMarkLibrary', consider removing it
+ 31 |         guard let url = Bundle.module.url(forResource: "bot-data", withExtension: "json"),
+ 32 |               let data = try? Data(contentsOf: url) else {
+[119 / 136] Relay
+[123 / 143] Relay-product
+/Users/dragonfly/codeproject/Dravion/platforms/desktop/Sources/Relay/Browser/RelayBrowserWorkspace.swift:46:67: warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+ 44 |         let identity = page.id
+ 45 |         if starting == nil {
+ 46 |             starting = Task { try await self.server.start { [weak self] token, rpc in
+    |                             |                                     |- warning: 'weak' ownership of capture 'self' differs from implicitly-captured strong reference in outer scope [#ImplicitStrongCapture]
+    |                             |                                     `- note: explicitly assign the capture list item to silence
+    |                             |- note: 'self' implicitly strongly captured here
+    |                             `- note: add 'self' as a capture list item to silence
+ 47 |                 guard let self else { return ["unauthorized": true] }
+ 48 |                 return await self.handle(token: token, rpc: rpc)
+
+[#ImplicitStrongCapture]: <https://docs.swift.org/compiler/documentation/diagnostics/implicit-strong-capture>
+[125 / 143] Relay
+[126 / 143]
+[127 / 143] Relay
+[131 / 142] RelayDesktop-product
+[131 / 142] RelayBrowserTests-product
+[134 / 143] RelaySessionTests-product
+[139 / 144] Relay-product
+[140 / 144] Relay-product
+[141 / 145] RelayBrowserTests-product
+[143 / 146] RelaySessionTests-product
+[147 / 147] RelayBrowserTests-product
+[147 / 147] RelaySessionTests-product
+Build complete! (29.75秒)
+◇ Test run started.
+↳ Testing Library Version: 2403
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite TurnChangesTests started.
+◇ Suite "Executor capability snapshot and gate" started.
+◇ Test dshWritesRequireTheirOwnExplicitSuccessfulReceipt() started.
+◇ Test boundedEvidenceSurvivesRestartAndKeepsExactCounts() started.
+◇ Test resolvedWritePathIsFrozenBeforeALaterSymlinkChange() started.
+◇ Test onlySuccessfulReceiptsCountAndDuplicatesAreIdempotent() started.
+◇ Test publicCommentaryIsCoalescedAndFinalAnswerLeavesTheProcess() started.
+◇ Test fixtureKeySetMatchesTheContract() started.
+◇ Test piWritesAndEditsRequireMatchingSuccessfulReceipts() started.
+◇ Test workspaceAliasesKeepAbsoluteToolPathsRelativeWithoutResolvingLeafSymlinks() started.
+◇ Test malformedAndBinaryDiffsDoNotInventCountsOrPaths() started.
+◇ Test commentaryAndPrivateReasoningNeverBecomeTheAnswer() started.
+◇ Test claudeRequestsRequireTheirOwnSuccessfulResult() started.
+✔ Test onlySuccessfulReceiptsCountAndDuplicatesAreIdempotent() passed after 0.001 seconds.
+✔ Test dshWritesRequireTheirOwnExplicitSuccessfulReceipt() passed after 0.001 seconds.
+✔ Test piWritesAndEditsRequireMatchingSuccessfulReceipts() passed after 0.001 seconds.
+✔ Test resolvedWritePathIsFrozenBeforeALaterSymlinkChange() passed after 0.001 seconds.
+✔ Test malformedAndBinaryDiffsDoNotInventCountsOrPaths() passed after 0.001 seconds.
+✔ Test fixtureKeySetMatchesTheContract() passed after 0.002 seconds.
+◇ Test snapshotNormalizationMatchesTheSharedFixture() started.
+✔ Test claudeRequestsRequireTheirOwnSuccessfulResult() passed after 0.002 seconds.
+✔ Test workspaceAliasesKeepAbsoluteToolPathsRelativeWithoutResolvingLeafSymlinks() passed after 0.003 seconds.
+✔ Test commentaryAndPrivateReasoningNeverBecomeTheAnswer() passed after 0.003 seconds.
+✔ Test publicCommentaryIsCoalescedAndFinalAnswerLeavesTheProcess() passed after 0.004 seconds.
+✔ Test snapshotNormalizationMatchesTheSharedFixture() passed after 0.005 seconds.
+◇ Test verifiedWithoutAReferenceIsUnknown() started.
+✔ Test verifiedWithoutAReferenceIsUnknown() passed after 0.001 seconds.
+◇ Test sameVendorDifferentTransportGetsDifferentCapabilities() started.
+✔ Test sameVendorDifferentTransportGetsDifferentCapabilities() passed after 0.001 seconds.
+◇ Test expiredSnapshotNoLongerSatisfiesHardRequirements() started.
+✔ Test expiredSnapshotNoLongerSatisfiesHardRequirements() passed after 0.001 seconds.
+◇ Test readOnlyRequirementIsRefusedWhenItCannotBeEnforced() started.
+✔ Test readOnlyRequirementIsRefusedWhenItCannotBeEnforced() passed after 0.001 seconds.
+◇ Test exactAllowlistOnACoarseClientDegrades() started.
+✔ Test exactAllowlistOnACoarseClientDegrades() passed after 0.001 seconds.
+◇ Test exactAllowlistOnAnExactClientIsSupported() started.
+✔ Test exactAllowlistOnAnExactClientIsSupported() passed after 0.001 seconds.
+◇ Test extraWritableDirectoriesAreDroppedWhenUnsupported() started.
+✔ Test extraWritableDirectoriesAreDroppedWhenUnsupported() passed after 0.001 seconds.
+◇ Test unknownUsageIsReportedAsUnknownNotZero() started.
+✔ Test unknownUsageIsReportedAsUnknownNotZero() passed after 0.001 seconds.
+◇ Test liveOnlyApprovalsDoNotSurviveTheProcess() started.
+✔ Test liveOnlyApprovalsDoNotSurviveTheProcess() passed after 0.001 seconds.
+◇ Test enforcementIsAProjectionOfTheSnapshot() started.
+✔ Test enforcementIsAProjectionOfTheSnapshot() passed after 0.001 seconds.
+◇ Test snapshotCarriesTheRealExecutorVersionWhenKnown() started.
+✔ Test snapshotCarriesTheRealExecutorVersionWhenKnown() passed after 0.001 seconds.
+◇ Test everyTransportDeclaresEvidenceForTheWholeTable() started.
+✔ Test everyTransportDeclaresEvidenceForTheWholeTable() passed after 0.001 seconds.
+◇ Test deviceWireSampleIsAPinnedCrossLanguageFixture() started.
+✔ Test deviceWireSampleIsAPinnedCrossLanguageFixture() passed after 0.001 seconds.
+◇ Test deviceProjectionUsesTheV2WireShape() started.
+✔ Test deviceProjectionUsesTheV2WireShape() passed after 0.001 seconds.
+✔ Suite "Executor capability snapshot and gate" passed after 0.011 seconds.
+✔ Test boundedEvidenceSurvivesRestartAndKeepsExactCounts() passed after 6.079 seconds.
+✔ Suite TurnChangesTests passed after 6.080 seconds.
+✔ Test run with 26 tests in 2 suites passed after 6.080 seconds.

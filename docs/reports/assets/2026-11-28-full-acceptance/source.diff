@@ -1,0 +1,433 @@
+--- before/src/main/dravion-tools/translation/translation-stream.ts
++++ after/src/main/dravion-tools/translation/translation-stream.ts
+@@ -19,7 +19,8 @@
+     stopped = false,
+     done = false,
+     text = ''
+-  const blocks = new Set<number>()
++  const blocks = new Map<number, 'text' | 'thinking' | 'redacted_thinking'>()
++  const seenBlocks = new Set<number>()
+   return {
+     consume(raw: unknown): { text: string; done: boolean } {
+       const event = eventSchema.parse(raw)
+@@ -44,23 +45,46 @@
+         } else if (event.type === 'content_block_start') {
+           const index = z.number().int().nonnegative().parse(event.index)
+           const block = z
+-            .object({ type: z.literal('text'), text: z.string() })
+-            .passthrough()
++            .discriminatedUnion('type', [
++              z.object({ type: z.literal('text'), text: z.string() }).passthrough(),
++              z
++                .object({
++                  type: z.literal('thinking'),
++                  thinking: z.string(),
++                  signature: z.string().optional()
++                })
++                .passthrough(),
++              z.object({ type: z.literal('redacted_thinking'), data: z.string() }).passthrough()
++            ])
+             .parse(event.content_block)
+-          if (!started || stopped || blocks.size || blocks.has(index)) {
++          if (!started || stopped || blocks.size || seenBlocks.has(index)) {
+             throw fail()
+           }
+-          blocks.add(index)
+-          text += block.text
++          blocks.set(index, block.type)
++          seenBlocks.add(index)
++          if (block.type === 'text') {
++            text += block.text
++          }
+         } else if (event.type === 'content_block_delta') {
++          const block = blocks.get(z.number().int().nonnegative().parse(event.index))
+           const delta = z
+-            .object({ type: z.literal('text_delta'), text: z.string() })
+-            .passthrough()
++            .discriminatedUnion('type', [
++              z.object({ type: z.literal('text_delta'), text: z.string() }).passthrough(),
++              z.object({ type: z.literal('thinking_delta'), thinking: z.string() }).passthrough(),
++              z.object({ type: z.literal('signature_delta'), signature: z.string() }).passthrough()
++            ])
+             .parse(event.delta)
+-          if (stopped || !blocks.has(z.number().int().parse(event.index))) {
++          if (
++            stopped ||
++            !block ||
++            (delta.type === 'text_delta' ? block !== 'text' : block !== 'thinking')
++          ) {
+             throw fail()
+           }
+-          text += delta.text
++          // Reasoning and signatures belong to the provider stream, never to the translation.
++          if (delta.type === 'text_delta') {
++            text += delta.text
++          }
+         } else if (event.type === 'content_block_stop') {
+           if (!blocks.delete(z.number().int().parse(event.index))) {
+             throw fail()
+--- before/src/main/native-chat/agent-session-wire/options/structured-agent-session-catalog-reads.ts
++++ after/src/main/native-chat/agent-session-wire/options/structured-agent-session-catalog-reads.ts
+@@ -37,6 +37,15 @@
+ ) {
+   return async (params: AgentModelCatalogReadParams): Promise<AgentSessionModelCatalogResult> => {
+     const { deps, serialize, scopeOwned } = context()
++    const record = params.sessionId ? deps.store.getRecord(params.sessionId) : undefined
++    // API chats use CC Switch's catalog; the CLI login probe describes a different account.
++    if (
++      record?.provider === params.agent &&
++      record.ccSwitch &&
++      record.ccSwitch.source !== 'official'
++    ) {
++      return { origin: 'unknown' }
++    }
+     const catalog = deps.modelCatalog
+     if (!catalog) {
+       return { origin: 'unknown' }
+--- before/config/scripts/preflight/migration/verify-dravion-migration.mjs
++++ after/config/scripts/preflight/migration/verify-dravion-migration.mjs
+@@ -1,14 +1,29 @@
+ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+ import path from 'node:path'
++import { parseArgs } from 'node:util'
+ import { runProcess, runProcessSync } from '@orca/process-host'
+ import { discoverUnitFiles } from '../../ci/unit-selection/dependency-graph/ci-unit-files.mjs'
+ import { selectImportingTests } from '../changed-checks/check-changed-direct-tests.mjs'
+ import { resolvePinnedBunExecutable } from '../../tool-invocation/pinned-bun-executable.mjs'
+ 
+ const root = path.resolve(import.meta.dirname, '../../../..')
++const { values: options } = parseArgs({
++  options: {
++    'all-tests': { type: 'boolean', default: false },
++    'keep-going': { type: 'boolean', default: false },
++    'tests-file': { type: 'string' },
++    'batch-size': { type: 'string', default: '20' },
++    'unit-only': { type: 'boolean', default: false },
++    'test-name-pattern': { type: 'string' },
++    'evidence-dir': { type: 'string' }
++  }
++})
+ const timeoutMs = 60_000
+-const batchSize = 20
+-const evidence = path.join(root, '.cache/migration-verification')
++const batchSize = Number(options['batch-size'])
++if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 100) {
++  throw new Error('--batch-size must be an integer between 1 and 100')
++}
++const evidence = path.resolve(root, options['evidence-dir'] ?? '.cache/migration-verification')
+ const manifest = JSON.parse(
+   readFileSync(path.join(root, 'config/dravion-migration-sources.json'), 'utf8')
+ )
+@@ -22,9 +37,22 @@
+   manifest.files,
+   unitFiles.map((file) => [file, readFileSync(path.join(root, file), 'utf8')])
+ )
+-const selected = [
+-  ...new Set([...importing, ...unitFiles.filter((file) => manifest.files.includes(file))])
+-].sort()
++const requested = options['tests-file']
++  ? JSON.parse(readFileSync(path.resolve(root, options['tests-file']), 'utf8'))
++  : undefined
++if (
++  requested &&
++  (!Array.isArray(requested) || requested.some((file) => !unitFiles.includes(file)))
++) {
++  throw new Error('--tests-file must contain an array of known unit test paths')
++}
++const selected =
++  requested ??
++  (options['all-tests']
++    ? unitFiles
++    : [
++        ...new Set([...importing, ...unitFiles.filter((file) => manifest.files.includes(file))])
++      ].sort())
+ if (selected.length === 0) {
+   throw new Error('No migration tests were selected')
+ }
+@@ -39,7 +67,7 @@
+ process.once('SIGINT', () => controller.abort())
+ process.once('SIGTERM', () => controller.abort())
+ 
+-async function step(name, program, args) {
++async function step(name, program, args, testFiles) {
+   const started = performance.now()
+   console.log(`[verify] ${name}`)
+   const result = await runProcess(
+@@ -58,6 +86,9 @@
+   writeFileSync(path.join(evidence, `${name}.txt`), output)
+   records.push({
+     name,
++    program,
++    args,
++    ...(testFiles ? { testFiles } : {}),
+     exitCode: result.code,
+     timedOut: result.timedOut,
+     elapsedMs: Math.round(performance.now() - started),
+@@ -70,6 +101,11 @@
+     `${JSON.stringify(
+       {
+         selectedFiles: selected,
++        scope: requested
++          ? 'selected-unit-tests'
++          : options['all-tests']
++            ? 'all-unit-tests'
++            : 'migration-tests',
+         timeoutMs,
+         batchSize,
+         records
+@@ -79,35 +115,58 @@
+     )}\n`
+   )
+   if (result.code !== 0 || result.timedOut || controller.signal.aborted) {
++    if (testFiles && options['keep-going'] && !controller.signal.aborted) {
++      console.error(`[verify] ${name} failed; see ${path.join(evidence, `${name}.txt`)}`)
++      return
++    }
+     throw new Error(`${name} failed${result.timedOut ? ' (60 second timeout)' : ''}\n${output}`)
+   }
+ }
+ 
+-await step('typecheck', process.execPath, [
+-  'config/scripts/typecheck/project-execution/run-typecheck-projects-in-parallel.mjs',
+-  '--project=config/tsconfig.node.json',
+-  '--project=config/tsconfig.tc.web.json',
+-  '--project=config/tsconfig.tc.cli.json',
+-  '--project=config/tsconfig.tc.bot-evals.json',
+-  '--checkers=4'
+-])
+-await step('import-boundaries', bun, [
+-  'config/scripts/static-analysis/process-boundaries/check-import-boundaries.mjs'
+-])
+-await step('native-runtime', process.execPath, [
+-  'config/scripts/native-build/node-addons/ensure-native-runtime.mjs',
+-  '--runtime=node'
+-])
+-for (let offset = 0; offset < selected.length; offset += batchSize) {
+-  await step(`unit-${Math.floor(offset / batchSize) + 1}`, process.execPath, [
+-    'config/scripts/test-runtime/execution-policy/run-vitest.mjs',
+-    'run',
+-    ...selected.slice(offset, offset + batchSize),
+-    '--config',
+-    'config/vitest.config.ts',
+-    '--maxWorkers=2'
++if (!options['unit-only']) {
++  await step('typecheck', process.execPath, [
++    'config/scripts/typecheck/project-execution/run-typecheck-projects-in-parallel.mjs',
++    '--project=config/tsconfig.node.json',
++    '--project=config/tsconfig.tc.web.json',
++    '--project=config/tsconfig.tc.cli.json',
++    '--project=config/tsconfig.tc.bot-evals.json',
++    '--checkers=4'
++  ])
++  await step('import-boundaries', bun, [
++    'config/scripts/static-analysis/process-boundaries/check-import-boundaries.mjs'
++  ])
++  await step('native-runtime', process.execPath, [
++    'config/scripts/native-build/node-addons/ensure-native-runtime.mjs',
++    '--runtime=node'
+   ])
+ }
++for (let offset = 0; offset < selected.length; offset += batchSize) {
++  const name = `unit-${Math.floor(offset / batchSize) + 1}`
++  const files = selected.slice(offset, offset + batchSize)
++  await step(
++    name,
++    process.execPath,
++    [
++      'config/scripts/test-runtime/execution-policy/run-vitest.mjs',
++      'run',
++      ...files,
++      '--config',
++      'config/vitest.config.ts',
++      '--maxWorkers=2',
++      ...(options['test-name-pattern'] ? ['--testNamePattern', options['test-name-pattern']] : []),
++      '--reporter=default',
++      '--reporter=json',
++      `--outputFile.json=${path.join(evidence, `${name}.json`)}`
++    ],
++    files
++  )
++}
++const failures = records.filter((record) => record.exitCode !== 0 || record.timedOut)
++process.exitCode = failures.length > 0 ? 1 : 0
+ console.log(
+-  `[verify] Passed: desktop typechecks, import boundaries and ${selected.length} test files`
++  failures.length > 0
++    ? `[verify] ${failures.length} failed batches; ${selected.length} test files selected (see ${evidence})`
++    : options['unit-only']
++      ? `[verify] Passed: ${selected.length} selected test files (typechecks not requested)`
++      : `[verify] Passed: desktop typechecks, import boundaries and ${selected.length} test files`
+ )
+--- before/tests/e2e/desktop/electron-fixtures/e2e-completed-onboarding-profile.ts
++++ after/tests/e2e/desktop/electron-fixtures/e2e-completed-onboarding-profile.ts
+@@ -18,6 +18,7 @@
+ export function getE2ECompletedOnboardingProfile() {
+   return {
+     settings: {
++      uiLanguage: 'en',
+       telemetry: {
+         optedIn: true,
+         installId: '00000000-0000-4000-8000-000000000000',
+--- before/tests/e2e/desktop/electron-fixtures/orca-app.ts
++++ after/tests/e2e/desktop/electron-fixtures/orca-app.ts
+@@ -157,6 +157,11 @@
+         path.join(userDataDir, 'orca-data.json'),
+         `${JSON.stringify(getE2ECompletedOnboardingProfile(), null, 2)}\n`
+       )
++    } else {
++      writeFileSync(
++        path.join(userDataDir, 'orca-data.json'),
++        `${JSON.stringify({ settings: { uiLanguage: 'en' } })}\n`
++      )
+     }
+     const headful = shouldLaunchHeadful(testInfo)
+     // Strip ELECTRON_RUN_AS_NODE or Node rejects Playwright’s remote-debugging switch before launch.
+--- before/tests/e2e/golden-journeys/golden-fresh-profile-terminal.spec.ts
++++ after/tests/e2e/golden-journeys/golden-fresh-profile-terminal.spec.ts
+@@ -1,7 +1,5 @@
+-import type { Page } from '@stablyai/playwright-test'
+ import { test } from '../desktop/electron-fixtures/orca-app'
+ import { expect } from '@stablyai/playwright-test'
+-import { chooseOnboardingAgentSurface } from '../desktop/renderer-probes/onboarding-navigation'
+ import {
+   ensureTerminalVisible,
+   waitForActiveWorktree,
+@@ -13,28 +11,23 @@
+ 
+ test.use({ dismissOnboarding: false, seedTestRepo: false })
+ 
+-async function completeOnboarding(page: Page): Promise<void> {
+-  const footer = page.locator('[data-onboarding-modal] footer')
+-  const heading = page.locator('[data-onboarding-modal]').getByRole('heading').first()
+-  for (let step = 0; step < 5; step += 1) {
+-    const title = await heading.innerText()
+-    await footer.getByRole('button', { name: /^Continue\b/ }).click()
+-    if (/Set up notifications/i.test(title)) {
+-      break
+-    }
+-    await expect(heading).not.toHaveText(title)
+-  }
+-  await expect(page.locator('[data-onboarding-overlay]')).toHaveCount(0)
+-  await expect(page.getByRole('dialog', { name: /Add a project/i })).toHaveCount(0)
+-}
+-
+-test('fresh profile opens a live Home terminal @golden', async ({ electronApp, orcaPage }) => {
++test('fresh profile opens a folder project and runs a live terminal @golden', async ({
++  electronApp,
++  orcaPage
++}) => {
+   await waitForSessionReady(orcaPage)
+   await expect(orcaPage.locator('#root')).toBeVisible()
+-  await chooseOnboardingAgentSurface(orcaPage)
+-
+-  await completeOnboarding(orcaPage)
+   const homePath = await electronApp.evaluate(({ app }) => app.getPath('home'))
++  await electronApp.evaluate(({ dialog }, folder) => {
++    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })
++  }, homePath)
++  await orcaPage
++    .getByRole('region', { name: 'Start working' })
++    .getByRole('button', { name: 'Add project', exact: true })
++    .click()
++  await orcaPage.getByRole('button', { name: /Browse folder/ }).click()
++  await orcaPage.getByRole('button', { name: 'Open as Folder', exact: true }).click()
++  await expect(orcaPage.getByRole('dialog', { name: /Add a project/i })).toHaveCount(0)
+   await waitForActiveWorktree(orcaPage)
+   await ensureTerminalVisible(orcaPage, 30_000)
+   await waitForActiveTerminalManager(orcaPage, 30_000)
+--- before/tests/e2e/layout/window-tabs/pane-actions-quick-command-focus.spec.ts
++++ after/tests/e2e/layout/window-tabs/pane-actions-quick-command-focus.spec.ts
+@@ -88,7 +88,7 @@
+ 
+ /** Narrow until the strip hides its inline quick commands and ⋯ offers them instead. */
+ async function narrowOwnerPane(page: Page, groupId: string): Promise<void> {
+-  for (let px = 440; px >= 150; px -= 10) {
++  for (let px = 900; px >= 150; px -= 10) {
+     await setOwnerPaneWidth(page, groupId, px)
+     const state = await ownerStripState(page, groupId)
+     if (state.paneActions && !state.inlineQuickCommands) {
+--- before/src/main/runtime/workspaces/startup/runtime-worktree-terminal-provisioning.test.ts
++++ after/src/main/runtime/workspaces/startup/runtime-worktree-terminal-provisioning.test.ts
+@@ -55,7 +55,7 @@
+       expect(recorded.get('pty_term_setup')).toBe('token-wrapped')
+       const setup = created.find((options) => options.command === sequenced.setupCommand)!
+       const output = execFileSync('bash', ['-c', `${setup.command} || true`], {
+-        env: { ...process.env, ...setup.env },
++        env: { ...process.env, HOME: directory, ...setup.env },
+         encoding: 'utf8'
+       })
+       let exitCode: number | null = null
+--- before/src/main/agent-cli-update/agent-cli-update-timeout.test.ts
++++ after/src/main/agent-cli-update/agent-cli-update-timeout.test.ts
+@@ -1,11 +1,15 @@
+ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+ import { tmpdir } from 'node:os'
+ import { join } from 'node:path'
++import { setTimeout as waitForProcess } from 'node:timers/promises'
+ import { afterEach, describe, expect, it, vi } from 'vitest'
+ 
+ const { findOwnAgentCli } = vi.hoisted(() => ({ findOwnAgentCli: vi.fn() }))
+ 
+ vi.mock('./agent-cli-own-install', () => ({ findOwnAgentCli }))
++vi.mock('../agent-launch/preflight/agent-cli-version-probe', () => ({
++  readAgentCliVersion: async () => ({ version: '1.0.0' })
++}))
+ vi.mock('../native-chat/agent-model-catalog/agent-model-catalog-input-stamp', () => ({
+   agentModelCatalogInputStamp: async () => 'launcher'
+ }))
+@@ -72,6 +76,7 @@
+   // Steps the fake clock while the real processes answer in between.
+   await vi.waitFor(
+     async () => {
++      await waitForProcess(25)
+       await vi.advanceTimersByTimeAsync(1_000)
+       seconds += 1
+       expect(settled).toBe(true)
+--- before/tests/tools/code-workbench/full-code-fixture.ts
++++ after/tests/tools/code-workbench/full-code-fixture.ts
+@@ -73,6 +73,27 @@
+       "  context.subscriptions.push(vscode.commands.registerCommand('dravionTest.verify', async () => {",
+       '    const root = vscode.workspace.workspaceFolders[0].uri.fsPath;',
+       "    await fs.writeFile(path.join(root, 'extension-activated.txt'), 'Real Node extension host executed.\\n');",
++      '    try {',
++      "      const file = path.join(root, 'completion.ts');",
++      "      await fs.writeFile(file, 'const acceptancePerson = { expectedProperty: 42 };\\nacceptancePerson.\\n');",
++      '      const document = await vscode.workspace.openTextDocument(file);',
++      '      await vscode.window.showTextDocument(document);',
++      "      const extension = vscode.extensions.getExtension('vscode.typescript-language-features');",
++      '      if (extension) await extension.activate();',
++      '      let labels = [];',
++      '      const deadline = Date.now() + 10000;',
++      '      do {',
++      "        const completion = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', document.uri, document.lineAt(1).range.end);",
++      "        labels = (completion?.items ?? []).map(item => typeof item.label === 'string' ? item.label : item.label.label);",
++      "        if (labels.includes('expectedProperty')) break;",
++      '        await new Promise(resolve => setTimeout(resolve, 200));',
++      '      } while (Date.now() < deadline);',
++      "      if (!labels.includes('expectedProperty')) throw new Error('TypeScript completion did not return the declared property');",
++      "      await fs.writeFile(path.join(root, 'language-service-proof.json'), JSON.stringify({ passed: true, completion: 'expectedProperty', extensionVisibleToNodeHost: Boolean(extension) }));",
++      '    } catch (error) {',
++      "      await fs.writeFile(path.join(root, 'language-service-proof.json'), JSON.stringify({ passed: false, error: String(error), extensions: vscode.extensions.all.map(extension => extension.id), remoteName: vscode.env.remoteName }));",
++      '      throw error;',
++      '    }',
+       "    vscode.window.showInformationMessage('Dravion extension host verified');",
+       '  }));',
+       '};',
+--- before/tests/tools/code-workbench/full-code-workbench-actions.ts
++++ after/tests/tools/code-workbench/full-code-workbench-actions.ts
+@@ -99,6 +99,15 @@
+     .poll(() => readWhenPresent(path.join(project, 'extension-activated.txt')))
+     .toContain('Real Node extension host')
+   checks.push('VSIX installed by official CLI and activated through command palette')
++  const languageProof = path.join(project, 'language-service-proof.json')
++  await expect.poll(() => readWhenPresent(languageProof), { timeout: 20000 }).not.toBeNull()
++  const languageService = JSON.parse(readFileSync(languageProof, 'utf8'))
++  writeFileSync(
++    path.join(evidence, 'verification/language-service.json'),
++    JSON.stringify(languageService, null, 2)
++  )
++  assert.equal(languageService.passed, true, languageService.error)
++  checks.push('TypeScript language service completes a declared property across extension hosts')
+   await palette('View: Show Extensions', /View: Show Extensions/)
+   await expect(frame.locator('.extensions-viewlet')).toContainText('Dravion Workbench Verification')
+   await page.screenshot({ path: path.join(evidence, 'extensions.png') })

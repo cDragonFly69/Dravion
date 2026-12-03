@@ -1,0 +1,46 @@
+Dependency incident and offline recovery — 2026-11-28
+
+The formatting invocation omitted the verification environment used elsewhere in
+this task. pnpm exec therefore started its automatic dependency installation,
+removed the root node_modules links/local virtual store, and attempted registry
+downloads. DNS was unavailable; timeout stopped that invocation after 60 seconds.
+This was an execution mistake. No approval rejection caused the incident.
+
+The old content-addressable store remained available. Recovery used pnpm 12.18.0
+with the existing lockfile and the following environment and command:
+
+ORCA_PNPM_GLOBAL_VIRTUAL_STORE=0
+PNPM_CONFIG_STORE_DIR=/private/tmp/dravion-orca-pnpm-store
+PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false
+PNPM_CONFIG_REGISTRY=https://registry.npmjs.org
+ORCA_BACKGROUND_LAUNCH=1
+timeout 180 pnpm install --offline --frozen-lockfile --ignore-scripts
+
+The command exited 0 in 2.7 seconds: 1220 packages reused, 0 downloaded.
+Postinstall artifacts required additional recovery; ignore-scripts alone did not
+restore a usable development environment.
+
+Electron 45.4.1 was restored by cloning the existing local electron-dist from
+/private/tmp/dravion-code-mode-refinement-20261127 and recreating path.txt after
+checking the cached version. The patched node-pty binary was rebuilt using the
+existing ensure-native-runtime.mjs --runtime=node entry, Node 24.22.3, and cached
+headers at /private/tmp/dravion-orca-node-gyp/24.22.3. No headers were downloaded.
+The installed Bun 1.4.4 platform binary was verified, and its existing install.js
+restored the executable links without a download.
+
+Final checks passed: esbuild 0.28.2, oxfmt 0.79.0, Bun 1.4.4, workspace process-host
+resolution, TypeScript/Vitest resolution, and native-module check-only under both
+Node and Electron running as Node. node-pty resolved the patched
+build/orca-napi-darwin-arm64 artifact. No application window was opened.
+
+During recovery, dependency links were observed to change from the local virtual
+store to the existing /private/tmp global store. The initiator of that later link
+change was not established. A process inspection found no remaining pnpm install
+process. The final checks apply to the resulting global-store links.
+
+pnpm-lock.yaml remained byte-for-byte equal to the initial gate baseline. Real
+Git HEAD and index SHA256 values remained unchanged. Complete command output,
+load-check output, hashes and the intermediate Bun failure are retained in
+dependency-recovery.json, dependency-offline-restore.txt and
+dependency-native-restore.txt. Build and end-to-end results remain separate
+verification evidence; module loading alone does not prove those flows.

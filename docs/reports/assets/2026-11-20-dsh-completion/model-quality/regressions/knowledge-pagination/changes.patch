@@ -1,0 +1,413 @@
+--- before/renderer/knowledge.tsx
++++ after/renderer/knowledge.tsx
+@@ -9,6 +9,7 @@
+ import type { NativeSnapshot } from "../shared/native-snapshot";
+ import { command, label } from "./api";
+ import { Action, DateText, Empty, Field, Form, button, value } from "./controls";
++import { KNOWLEDGE_PAGE_SIZE, parseQueriedKnowledgeCard, useKnowledgeQuery } from "./use-knowledge-query";
+ import {
+   knowledgeBodyForReading, knowledgeExcerpt, knowledgeMatches, knowledgeTypeLabel, knowledgeTypeTotals,
+   type KnowledgeRecord,
+@@ -48,7 +49,7 @@
+   return <span className="dv-knowledge-type-mark" data-knowledge-type={type ?? "note"} aria-hidden="true"><Icon size={size} strokeWidth={1.8} /></span>;
+ }
+ 
+-function KnowledgeOverview({ cards, loaded, total, select, filter, clear, add }: {
++function KnowledgeOverview({ cards, loaded, total, select, filter, clear, add, paged = false }: {
+   cards: KnowledgeCard[];
+   loaded: number;
+   total: number;
+@@ -56,6 +57,7 @@
+   filter: (type: string) => void;
+   clear: () => void;
+   add: () => void;
++  paged?: boolean;
+ }) {
+   const types = knowledgeTypeTotals(cards);
+   return <article className="dv-knowledge-overview">
+@@ -64,7 +66,7 @@
+       <h3>知识概览</h3><p>选择一条知识，继续阅读与整理。</p>
+     </div>
+     {cards.length > 0 ? <>
+-      <div className="dv-knowledge-section-heading"><h4>按类型浏览</h4><span>当前结果 {cards.length} 条</span></div>
++      <div className="dv-knowledge-section-heading"><h4>按类型浏览</h4><span>{paged ? "本页" : "当前结果"} {cards.length} 条</span></div>
+       <div className="dv-knowledge-types">{types.map(entry => <button type="button" key={entry.type} onClick={() => filter(entry.type)}>
+         <TypeMark type={entry.type} size={15} /><span>{knowledgeTypeLabel(entry.type)}</span><small>{entry.count}</small>
+       </button>)}</div>
+@@ -82,11 +84,13 @@
+   </article>;
+ }
+ 
+-function KnowledgeReader({ card, close, edit, setEdit }: {
++function KnowledgeReader({ card, close, edit, setEdit, save, removed }: {
+   card: KnowledgeCard;
+   close: () => void;
+   edit: boolean;
+   setEdit: (edit: boolean) => void;
++  save: (title: string, body: string) => Promise<void>;
++  removed: () => void;
+ }) {
+   const heading = useRef<HTMLHeadingElement>(null);
+   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [card.id]);
+@@ -112,7 +116,7 @@
+       {card.updatedAt && <span><Clock3 size={13} />更新于 <DateText value={card.updatedAt} /></span>}
+       {card.tags.map(tag => <span className="is-tag" key={tag}><Tag size={12} />{tag}</span>)}
+     </div>
+-    {edit ? <Form key={card.id} label="保存修改" submit={data => command("knowledge.update", { id: card.id, title: value(data, "title"), body: value(data, "body") })}>
++    {edit ? <Form key={card.id} label="保存修改" submit={data => save(value(data, "title"), value(data, "body"))}>
+       <Field title="标题"><input name="title" required defaultValue={card.title} /></Field>
+       <Field title="内容"><textarea name="body" required rows={20} defaultValue={card.body} /></Field>
+     </Form> : <div className="dv-knowledge-read-body">
+@@ -120,7 +124,7 @@
+     </div>}
+     {!edit && <details className="dv-knowledge-danger"><summary>删除这张卡片</summary>
+       <p>删除后将不再供员工回忆，也不能从当前知识列表恢复。</p>
+-      <Action method="knowledge.delete" params={{ id: card.id }} done={close}>删除知识卡片</Action>
++      <Action method="knowledge.delete" params={{ id: card.id }} done={removed}>删除知识卡片</Action>
+     </details>}
+     </div>
+   </article>;
+@@ -129,7 +133,8 @@
+ export function KnowledgePage({ snapshot }: { snapshot: NativeSnapshot }) {
+   const [query, setQuery] = useState("");
+   const [type, setType] = useState("all");
+-  const [selected, select] = useState("");
++  const [selectedCard, select] = useState<KnowledgeCard>();
++  const selected = selectedCard?.id ?? "";
+   const [composer, setComposer] = useState(false);
+   const [edit, setEdit] = useState(false);
+   const index = useRef<HTMLDivElement>(null);
+@@ -138,15 +143,17 @@
+   const total = snapshot.knowledgeTotal ?? snapshot.knowledge.length;
+   const allCards = snapshot.knowledge.map(knowledgeCard);
+   const loaded = allCards.length;
+-  const cards = allCards.filter(card => knowledgeMatches(card, query, type));
++  const workspace = snapshot.authority === "workspace";
++  const listing = useKnowledgeQuery(workspace, snapshot.dataRoot, query, type);
++  const cards = workspace ? listing.cards : allCards.filter(card => knowledgeMatches(card, query, type));
+   // Filtering the index must not unmount a reader with an unsaved edit.
+-  const card = allCards.find(item => item.id === selected);
++  const card = workspace || edit ? selectedCard : allCards.find(item => item.id === selected) ?? selectedCard;
+   const types = knowledgeTypeTotals(allCards);
+   useEffect(() => { reading.current?.scrollTo({ top: 0 }); }, [selected, composer]);
+   const openComposer = () => setComposer(true);
+   const clear = () => { setQuery(""); setType("all"); };
+   const closeReader = () => {
+-    select(""); setEdit(false);
++    select(undefined); setEdit(false);
+     requestAnimationFrame(() => {
+       const previous = Array.from(index.current?.querySelectorAll<HTMLButtonElement>("[data-knowledge-card]") ?? [])
+         .find(element => element.dataset.knowledgeCard === selected);
+@@ -154,6 +161,14 @@
+     });
+   };
+   const closeComposer = () => { setComposer(false); addButton.current?.focus(); };
++  const openCard = (item: KnowledgeCard) => { select(item); setComposer(false); setEdit(false); };
++  const save = async (title: string, body: string) => {
++    if (!card) return;
++    const raw = await command("knowledge.update", { id: card.id, title, body });
++    const saved = workspace ? parseQueriedKnowledgeCard(raw) : { ...card, title, body };
++    select(current => current?.id === saved.id ? saved : current);
++    listing.refresh();
++  };
+ 
+   return <div className="dv-page dv-knowledge-page" data-detail={!!card || composer}>
+     <header className="dv-knowledge-header">
+@@ -164,26 +179,29 @@
+     <section className="dv-knowledge-toolbar" aria-label="知识库筛选">
+       <label className="dv-knowledge-search"><Search size={16} aria-hidden="true" />
+         <input value={query} onChange={event => setQuery(event.target.value)} aria-describedby="knowledge-scope"
+-          placeholder={loaded < total ? `搜索最近 ${loaded} 条知识` : "搜索标题、正文、标签或项目"} aria-label="搜索知识" />
++          maxLength={8000} placeholder={!workspace && loaded < total ? `搜索最近 ${loaded} 条知识` : "搜索标题、正文、标签或项目"} aria-label="搜索知识" />
+         {query && <button type="button" aria-label="清除搜索" onClick={() => setQuery("")}><X size={14} /></button>}
+       </label>
+       <label className="dv-knowledge-filter"><ListFilter size={15} aria-hidden="true" />
+         <select aria-label="知识类型" value={type} onChange={event => setType(event.target.value)}>
+           <option value="all">全部类型</option>
+-          {types.map(entry => <option key={entry.type} value={entry.type}>{knowledgeTypeLabel(entry.type)} · {entry.count}</option>)}
+-          {type !== "all" && !types.some(entry => entry.type === type) && <option value={type}>{knowledgeTypeLabel(type)} · 0</option>}
++          {workspace ? Object.keys(TYPE_ICONS).filter(type => type !== "memory").map(type => <option key={type} value={type}>{knowledgeTypeLabel(type)}</option>)
++            : types.map(entry => <option key={entry.type} value={entry.type}>{knowledgeTypeLabel(entry.type)} · {entry.count}</option>)}
++          {!workspace && type !== "all" && !types.some(entry => entry.type === type) && <option value={type}>{knowledgeTypeLabel(type)} · 0</option>}
+         </select>
+       </label>
+-      <span id="knowledge-scope" className="dv-knowledge-scope">{loaded < total ? `搜索与筛选仅限最近 ${loaded} 条` : `已载入全部 ${loaded} 条`}</span>
++      <span id="knowledge-scope" className="dv-knowledge-scope">{workspace ? `全库搜索与类型筛选 · 每页 ${KNOWLEDGE_PAGE_SIZE} 条` : `${loaded < total ? `搜索与筛选仅限最近 ${loaded} 条` : `已载入全部 ${loaded} 条`}（当前模式不支持全库分页）`}</span>
+     </section>
+ 
+     <div className="dv-knowledge-workbench">
+       <aside className="dv-knowledge-index" aria-label="知识条目">
+-        <div className="dv-knowledge-index-heading"><span>{query || type !== "all" ? "筛选结果" : "最近更新"} <small aria-live="polite">{cards.length}</small></span>
++        <div className="dv-knowledge-index-heading"><span>{query || type !== "all" ? "筛选结果" : "最近更新"} <small aria-live="polite">{workspace ? `本页 ${cards.length}` : cards.length}</small></span>
+           {(query || type !== "all") ? <button type="button" onClick={clear}>清除筛选</button> : <Clock3 size={13} aria-label="按更新时间排序" />}</div>
+-        <div ref={index} className="dv-knowledge-index-list" tabIndex={-1}>
++        <div ref={index} className="dv-knowledge-index-list" tabIndex={-1} aria-busy={workspace && listing.loading}>
++          {workspace && listing.loading && <p role="status">正在查询知识库…</p>}
++          {workspace && listing.error && <div role="alert"><p>知识查询失败：{listing.error}</p><button type="button" className={button} onClick={() => listing.refresh()}>重试查询</button></div>}
+           {cards.map(item => <button type="button" key={item.id} data-knowledge-card={item.id} aria-current={item.id === selected ? "page" : undefined}
+-            onClick={() => { select(item.id); setComposer(false); setEdit(false); }}>
++            onClick={() => openCard(item)}>
+             <TypeMark type={item.type} size={16} />
+             <span className="dv-knowledge-index-copy"><strong>{item.title}</strong>
+               <span className="dv-knowledge-excerpt">{knowledgeExcerpt(knowledgeBodyForReading(item.body, item.title), 112) || "还没有正文"}</span>
+@@ -192,23 +210,29 @@
+               </span>
+             </span>
+           </button>)}
+-          {!cards.length && <div className="dv-knowledge-index-empty"><Search size={22} aria-hidden="true" /><strong>{loaded ? "没有匹配的知识" : total ? "暂无可浏览的知识" : "还没有知识卡片"}</strong>
+-            <p>{loaded ? "调整关键词或知识类型。" : total ? "当前尚未载入知识条目。" : "记下第一条值得保留的内容。"}</p>
+-            <button type="button" className={button} onClick={loaded ? clear : openComposer}>{loaded ? "清除筛选" : "记入知识"}</button></div>}
++          {!cards.length && !(workspace && (listing.loading || listing.error)) && <div className="dv-knowledge-index-empty"><Search size={22} aria-hidden="true" /><strong>{workspace || loaded ? "没有匹配的知识" : total ? "暂无可浏览的知识" : "还没有知识卡片"}</strong>
++            <p>{workspace || loaded ? "调整关键词或知识类型。" : total ? "当前尚未载入知识条目。" : "记下第一条值得保留的内容。"}</p>
++            <button type="button" className={button} onClick={workspace || loaded ? clear : openComposer}>{workspace || loaded ? "清除筛选" : "记入知识"}</button></div>}
+         </div>
++        {workspace && <nav className="dv-knowledge-index-heading" aria-label="知识分页">
++          <button type="button" disabled={listing.page === 0 || listing.loading} onClick={listing.previous}>上一页</button>
++          <span aria-live="polite">第 {listing.page + 1} 页</span>
++          <button type="button" disabled={!listing.hasNext || listing.loading} onClick={listing.next}>下一页</button>
++        </nav>}
+       </aside>
+       <section ref={reading} className="dv-knowledge-main" aria-label="知识阅读区">
+         {composer && <section className="dv-knowledge-composer" aria-label="记入新知识">
+           <div className="dv-knowledge-reader-toolbar"><button type="button" className="dv-knowledge-back" onClick={closeComposer}><ArrowLeft size={15} />返回</button></div>
+           <div className="dv-knowledge-document"><h3>记入新知识</h3>
+             <Form label="保存到知识库" submit={async data => {
+-              await command("knowledge.remember", { text: value(data, "text") }); closeComposer();
++              await command("knowledge.remember", { text: value(data, "text") }); listing.refresh(true); closeComposer();
+             }}><Field title="内容"><textarea name="text" required rows={14} placeholder="第一行写标题，接着记录正文…" autoFocus /></Field></Form>
+           </div>
+         </section>}
+         <div hidden={composer}>
+-          {card ? <KnowledgeReader key={card.id} card={card} close={closeReader} edit={edit} setEdit={setEdit} />
+-            : <KnowledgeOverview cards={cards} loaded={loaded} total={total} select={id => { select(id); setEdit(false); }} filter={setType} clear={clear} add={openComposer} />}
++          {card ? <KnowledgeReader key={card.id} card={card} close={closeReader} edit={edit} setEdit={setEdit} save={save} removed={() => { closeReader(); listing.refresh(true); }} />
++            : workspace && (listing.loading || listing.error) ? <Empty>{listing.loading ? "正在查询知识库…" : "查询失败，请在列表中重试。"}</Empty>
++            : <KnowledgeOverview cards={cards} loaded={workspace ? total : loaded} total={total} paged={workspace} select={id => { const item = cards.find(item => item.id === id); if (item) openCard(item); }} filter={setType} clear={clear} add={openComposer} />}
+         </div>
+       </section>
+     </div>
+--- /dev/null
++++ apps/desktop-client/renderer/use-knowledge-query.ts
+@@ -0,0 +1,55 @@
++import { useEffect, useState } from "react";
++import { z } from "zod";
++import { command } from "./api";
++
++export const KNOWLEDGE_PAGE_SIZE = 60;
++const cardSchema = z.object({
++  id: z.string().min(1), title: z.string(), body: z.string(), type: z.string(), tags: z.array(z.string()),
++  project: z.string().optional(), updatedAt: z.string().optional(), createdAt: z.string().optional(),
++});
++export type QueriedKnowledgeCard = z.infer<typeof cardSchema>;
++export const parseQueriedKnowledgeCard = (value: unknown) => cardSchema.parse(value);
++const cardsSchema = z.array(cardSchema).max(KNOWLEDGE_PAGE_SIZE + 1);
++const searchSchema = z.array(z.object({ card: cardSchema, snippet: z.string() })).max(KNOWLEDGE_PAGE_SIZE + 1);
++
++/** Page identity prevents old responses (including failures) from replacing a newer query. */
++export function useKnowledgeQuery(enabled: boolean, scope: string, query: string, type: string) {
++  const filterKey = JSON.stringify([enabled, scope, query.trim(), type]);
++  const [position, setPosition] = useState({ key: filterKey, page: 0 });
++  const [revision, setRevision] = useState(0);
++  const page = position.key === filterKey ? position.page : 0;
++  const key = JSON.stringify([filterKey, page, revision]);
++  const [result, setResult] = useState({ key: "", cards: [] as QueriedKnowledgeCard[], hasNext: false, error: "" });
++
++  useEffect(() => {
++    setPosition(current => current.key === filterKey ? current : { key: filterKey, page: 0 });
++  }, [filterKey]);
++
++  useEffect(() => {
++    if (!enabled) return;
++    let current = true;
++    const search = query.trim();
++    const params = { offset: page * KNOWLEDGE_PAGE_SIZE, limit: KNOWLEDGE_PAGE_SIZE + 1, ...(type === "all" ? {} : { type }) };
++    void command(search ? "knowledge.search" : "knowledge.cards", search ? { ...params, query: search } : params)
++      .then(raw => {
++        const cards = search ? searchSchema.parse(raw).map(row => row.card) : cardsSchema.parse(raw);
++        if (current) setResult({ key, cards: cards.slice(0, KNOWLEDGE_PAGE_SIZE), hasNext: cards.length > KNOWLEDGE_PAGE_SIZE, error: "" });
++      }).catch(cause => {
++        if (current) setResult({ key, cards: [], hasNext: false, error: cause instanceof z.ZodError
++          ? "知识查询返回了无效数据，请重试。" : cause instanceof Error ? cause.message : String(cause) });
++      });
++    return () => { current = false; };
++  }, [enabled, scope, query, type, page, key]);
++
++  const ready = enabled && result.key === key;
++  return {
++    cards: ready ? result.cards : [], error: ready ? result.error : "", loading: enabled && !ready,
++    page, hasNext: ready && result.hasNext,
++    previous: () => setPosition({ key: filterKey, page: Math.max(0, page - 1) }),
++    next: () => { if (ready && result.hasNext) setPosition({ key: filterKey, page: page + 1 }); },
++    refresh: (resetPage = false) => {
++      if (resetPage) setPosition({ key: filterKey, page: 0 });
++      setRevision(value => value + 1);
++    },
++  };
++}
+--- /dev/null
++++ apps/desktop-client/renderer/knowledge.test.tsx
+@@ -0,0 +1,152 @@
++import { act } from "react";
++import { createRoot, type Root } from "react-dom/client";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { KnowledgeCard } from "@dravion/workspace-core";
++import { WorkspaceKnowledgeIndex, knowledgeTerms } from "../host/workspace-knowledge-query";
++import { workbenchFixture } from "../test/employee-workbench.fixture";
++import { KnowledgePage } from "./knowledge";
++
++const api = vi.hoisted(() => ({ command: vi.fn() }));
++vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), command: api.command }));
++let root: Root, container: HTMLDivElement, snapshot: ReturnType<typeof workbenchFixture>, rows: KnowledgeCard[];
++const makeCard = (i: number) => KnowledgeCard.parse({ id: `card-${i}`, title: `知识 ${i}`, body: `正文 ${i}`, type: "note", tags: [],
++  importance: 0.5, createdBy: "fixture", revision: 1, createdAt: "2026-11-01T00:00:00Z", updatedAt: new Date(Date.UTC(2026, 10, 20) - i * 1000).toISOString() });
++const draw = async () => { await act(async () => root.render(<KnowledgePage snapshot={snapshot} />)); };
++const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === text)!;
++const click = async (element: HTMLElement) => { expect(element).toBeTruthy(); await act(async () => element.click()); };
++const change = async (selector: string, value: string) => {
++  const element = container.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(selector)!;
++  await act(async () => {
++    const prototype = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
++    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(element, value);
++    element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
++  });
++};
++const search = (text: string) => change('[aria-label="搜索知识"]', text);
++const submit = async () => { await act(async () => container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); };
++const ids = () => [...container.querySelectorAll<HTMLElement>("[data-knowledge-card]")].map(item => item.dataset.knowledgeCard);
++function deferred() {
++  let resolve!: (value: unknown) => void, reject!: (error: Error) => void;
++  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
++  return { promise, resolve, reject };
++}
++
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  snapshot = workbenchFixture(); snapshot.authority = "workspace";
++  rows = Array.from({ length: 3011 }, (_, i) => makeCard(i));
++  rows[3007] = { ...rows[3007]!, title: "全库标题针" };
++  rows[3008] = { ...rows[3008]!, body: "全库正文针" };
++  rows[3009] = { ...rows[3009]!, tags: ["全库标签针"] };
++  rows[3010] = { ...rows[3010]!, project: "全库项目针", type: "project" };
++  snapshot.knowledge = rows.slice(0, 60); snapshot.knowledgeTotal = rows.length;
++  const index = new WorkspaceKnowledgeIndex();
++  api.command.mockReset().mockImplementation(async (method: string, params: Record<string, unknown>) => {
++    if (method === "knowledge.cards" || method === "knowledge.search") {
++      index.rebuild(rows);
++      const result = index.select(knowledgeTerms(String(params.query ?? "")), params);
++      return method === "knowledge.cards" ? result : result.map(card => ({ card, snippet: card.body }));
++    }
++    if (method === "knowledge.update") {
++      const i = rows.findIndex(card => card.id === params.id);
++      rows[i] = { ...rows[i]!, title: String(params.title), body: String(params.body), revision: rows[i]!.revision + 1 };
++      return rows[i];
++    }
++    if (method === "knowledge.delete") { rows = rows.filter(card => card.id !== params.id); return { ok: true }; }
++    if (method === "knowledge.remember") { const card = { ...makeCard(-1), title: String(params.text), body: String(params.text) }; rows.unshift(card); return card; }
++    throw new Error(`Unexpected command: ${method}`);
++  });
++  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
++});
++afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
++
++describe("workspace full-library knowledge", () => {
++  it("browses beyond snapshot with bounded pages and returns to the previous page", async () => {
++    await draw(); expect(ids()).toHaveLength(60); expect(api.command).toHaveBeenCalledWith("knowledge.cards", { offset: 0, limit: 61 });
++    expect(button("上一页").disabled).toBe(true);
++    await click(button("下一页")); expect(ids()[0]).toBe("card-60"); expect(ids()).toHaveLength(60);
++    expect(api.command).toHaveBeenLastCalledWith("knowledge.cards", { offset: 60, limit: 61 });
++    await click(button("上一页")); expect(ids()[0]).toBe("card-0");
++    expect(container.querySelector("#knowledge-scope")?.textContent).toContain("全库搜索与类型筛选");
++  });
++  it.each([["全库标题针", "card-3007"], ["全库正文针", "card-3008"], ["全库标签针", "card-3009"], ["全库项目针", "card-3010"]])("finds %s outside the latest 60 using the real workspace index", async (query, id) => {
++    await draw(); await search(query); expect(ids()).toEqual([id]); expect(button("下一页").disabled).toBe(true);
++    expect(api.command).toHaveBeenLastCalledWith("knowledge.search", { query, offset: 0, limit: 61 });
++  });
++  it("offers types absent from snapshot and resets pagination when query or type changes", async () => {
++    await draw(); await click(button("下一页")); await change('[aria-label="知识类型"]', "project");
++    expect(ids()).toEqual(["card-3010"]); expect(container.querySelector('[aria-label="知识分页"]')?.textContent).toContain("第 1 页");
++    expect(api.command).toHaveBeenLastCalledWith("knowledge.cards", { type: "project", offset: 0, limit: 61 });
++    await search("全库项目针"); expect(api.command).toHaveBeenLastCalledWith("knowledge.search", { query: "全库项目针", type: "project", offset: 0, limit: 61 });
++    await search("不存在"); expect(ids()).toEqual([]); expect(container.textContent).toContain("没有匹配的知识");
++  });
++  it("stops exactly at the last page without issuing an unbounded request", async () => {
++    rows = rows.slice(0, 61); await draw(); await click(button("下一页"));
++    expect(ids()).toEqual(["card-60"]); expect(button("下一页").disabled).toBe(true);
++  });
++  it("does not restore an obsolete page after returning to an earlier filter", async () => {
++    await draw(); await click(button("下一页")); await search("全库标签针"); await search("");
++    expect(ids()[0]).toBe("card-0"); expect(button("上一页").disabled).toBe(true);
++    await click(button("下一页")); await change('[aria-label="知识类型"]', "project"); await change('[aria-label="知识类型"]', "all");
++    expect(ids()[0]).toBe("card-0"); expect(button("上一页").disabled).toBe(true);
++  });
++  it.each(["success", "failure"])("ignores stale %s and preserves explicit loading", async outcome => {
++    const old = deferred(); api.command.mockImplementationOnce(() => old.promise);
++    await draw(); expect(container.querySelector('[aria-busy="true"]')).not.toBeNull(); expect(container.textContent).not.toContain("没有匹配的知识");
++    await search("全库正文针"); expect(ids()).toEqual(["card-3008"]);
++    await act(async () => { if (outcome === "success") old.resolve([makeCard(0)]); else old.reject(new Error("过期错误")); });
++    expect(ids()).toEqual(["card-3008"]); expect(container.textContent).not.toContain("过期错误");
++  });
++  it.each([new Error("读取失败"), { malformed: true }])("reports failure or malformed data without snapshot fallback and allows retry", async failure => {
++    if (failure instanceof Error) api.command.mockRejectedValueOnce(failure); else api.command.mockResolvedValueOnce(failure);
++    await draw(); expect(ids()).toEqual([]); expect(container.querySelector('[role="alert"]')).not.toBeNull();
++    await click(button("重试查询")); expect(ids()).toHaveLength(60);
++  });
++  it("keeps the same unsaved editor across filtering, paging, errors and snapshot updates", async () => {
++    await draw(); await click(container.querySelector('[data-knowledge-card="card-0"]')!); await click(button("编辑"));
++    await change('textarea[name="body"]', "尚未保存的草稿"); const editor = container.querySelector("textarea[name=body]");
++    await click(button("下一页")); await search("全库标签针");
++    api.command.mockRejectedValueOnce(new Error("临时失败")); await search("另一个词");
++    snapshot = { ...snapshot, knowledge: [] }; await draw();
++    expect(container.querySelector("textarea[name=body]")).toBe(editor); expect((editor as HTMLTextAreaElement).value).toBe("尚未保存的草稿");
++    expect(container.querySelector(".dv-knowledge-reader h3")?.textContent).toBe("知识 0");
++  });
++  it("refreshes after update, create and delete while retaining the selected reader", async () => {
++    await draw(); await click(container.querySelector('[data-knowledge-card="card-0"]')!); await click(button("编辑"));
++    await change('input[name="title"]', "已保存的新标题"); await submit(); await click(button("取消编辑"));
++    expect(container.querySelector(".dv-knowledge-reader h3")?.textContent).toBe("已保存的新标题");
++    expect(container.querySelector('[data-knowledge-card="card-0"]')?.textContent).toContain("已保存的新标题");
++    await click(button("删除知识卡片")); expect(ids()).not.toContain("card-0"); expect(container.querySelector(".dv-knowledge-reader")).toBeNull();
++    await click(button("记入知识")); await change('textarea[name="text"]', "新建知识"); await submit();
++    expect(ids()[0]).toBe("card--1"); expect(api.command.mock.calls.filter(([method]) => method === "knowledge.cards")).toHaveLength(4);
++  });
++  it("retains the draft and reader after failed update or delete", async () => {
++    await draw(); await click(container.querySelector('[data-knowledge-card="card-0"]')!); await click(button("编辑"));
++    await change('textarea[name="body"]', "保存失败的草稿"); api.command.mockRejectedValueOnce(new Error("保存失败")); await submit();
++    expect(container.querySelector<HTMLTextAreaElement>('textarea[name="body"]')!.value).toBe("保存失败的草稿");
++    expect(container.textContent).toContain("保存失败"); await click(button("取消编辑"));
++    api.command.mockRejectedValueOnce(new Error("删除失败")); await click(button("删除知识卡片"));
++    expect(container.querySelector(".dv-knowledge-reader")).not.toBeNull(); expect(container.textContent).toContain("删除失败");
++  });
++  it("keeps a failed new note without refreshing or dropping the hidden editor", async () => {
++    await draw(); await click(container.querySelector('[data-knowledge-card="card-0"]')!); await click(button("编辑"));
++    await change('textarea[name="body"]', "原卡片草稿"); const editor = container.querySelector('textarea[name="body"]');
++    await click(button("记入知识")); await change('textarea[name="text"]', "新笔记草稿");
++    api.command.mockRejectedValueOnce(new Error("新增失败")); await submit();
++    expect(container.querySelector<HTMLTextAreaElement>('textarea[name="text"]')!.value).toBe("新笔记草稿");
++    expect(container.textContent).toContain("新增失败"); await click(button("返回"));
++    expect(container.querySelector('textarea[name="body"]')).toBe(editor);
++    expect((editor as HTMLTextAreaElement).value).toBe("原卡片草稿");
++    expect(api.command.mock.calls.filter(([method]) => method === "knowledge.cards")).toHaveLength(1);
++  });
++  it("invalidates a pending workspace response when authority changes", async () => {
++    const pending = deferred(); api.command.mockImplementationOnce(() => pending.promise); await draw();
++    snapshot.authority = "legacy"; await draw(); await act(async () => pending.resolve([rows[3010]]));
++    expect(ids()).toHaveLength(60); expect(ids()).not.toContain("card-3010"); expect(container.querySelector('[aria-label="知识分页"]')).toBeNull();
++  });
++  it.each(["legacy", "portable", undefined])("preserves local filtering and discloses capability for %s", async authority => {
++    snapshot.authority = authority; await draw(); await search("知识 0"); expect(ids()).toEqual(["card-0"]);
++    expect(api.command).not.toHaveBeenCalled(); expect(container.querySelector("#knowledge-scope")?.textContent).toContain("仅限最近 60 条");
++    expect(container.textContent).toContain("当前模式不支持全库分页");
++  });
++});
+--- /dev/null
++++ apps/desktop-client/renderer/knowledge.vitest.config.ts
+@@ -0,0 +1,9 @@
++import { fileURLToPath } from "node:url";
++import { defineConfig } from "vitest/config";
++import desktopConfig from "../vite.config";
++
++export default defineConfig({
++  root: fileURLToPath(new URL("../../../", import.meta.url)), resolve: desktopConfig.resolve, define: desktopConfig.define,
++  esbuild: { jsx: "automatic" },
++  test: { include: ["apps/desktop-client/renderer/knowledge.test.tsx"], environment: "happy-dom", testTimeout: 10_000, hookTimeout: 10_000 },
++});

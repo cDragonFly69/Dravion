@@ -1,0 +1,58 @@
+Real app: WorkBuddy 5.9.3. Isolated smoke, no model message sent in these two attempts.
+
+WorkBuddy 的“打开本地文件夹”面板没有出现，没能把这个项目加入 WorkBuddy。请在 WorkBuddy 里手动打开一次这个文件夹。
+· WorkBuddy 不上报本次用量：用量保持未上报，不计为 0。
+· WorkBuddy 的轮次结束信号为弱（按内容推断），完成状态按推断记录，不标为已验证。
+· 自动打开 WorkBuddy，恢复窗口并等待任务页面就绪
+SESSION wbapp-b15b1a43-2f3a-4d59-86cb-45d87449dd59
+· 在 WorkBuddy 的项目 DravionWorkBuddyAutomation-20261106 里新建任务
+
+WorkBuddy 的对话正文或界面结构超出安全读取上限（E_UI_TOO_LARGE）。请收起非任务面板后重试。
+· WorkBuddy 不上报本次用量：用量保持未上报，不计为 0。
+· WorkBuddy 的轮次结束信号为弱（按内容推断），完成状态按推断记录，不标为已验证。
+· 自动打开 WorkBuddy，恢复窗口并等待任务页面就绪
+SESSION wbapp-b15b1a43-2f3a-4d59-86cb-45d87449dd59
+· 在 WorkBuddy 的项目 DravionWorkBuddyAutomation-20261106 里新建任务
+
+First full native run: 47-test UI suite had closingAHoveredPanelAllowsTheNextHoverToOpenItAgain timing failure. 388-test core suite had process timeouts in WorkBuddy interrupted acknowledgement and Codex readOnlyStages tester. Unchanged fixture timeout limits; rerun passed.
+
+After unlock: system panel key events posted to PID were ignored; gated system-session events fixed folder navigation. No model message sent on pre-send failures.
+
+Continuation pre-send failure (clipboard advertised missing UTF-16; existing UTF-8 and RTF were readable). Both attempts left no pending and did not add a user turn:
+剪贴板里有无法完整暂存的内容（E_CLIPBOARD_UNREADABLE）。消息没有发出，剪贴板未改动；请先保存该内容并复制一段普通文字，再继续。
+· WorkBuddy 不上报本次用量：用量保持未上报，不计为 0。
+· WorkBuddy 的轮次结束信号为弱（按内容推断），完成状态按推断记录，不标为已验证。
+· 自动打开 WorkBuddy，恢复窗口并等待任务页面就绪
+SESSION wbapp-b15b1a43-2f3a-4d59-86cb-45d87449dd59
+· 在 WorkBuddy 原任务里继续
+
+Final parallel regression before process-isolation fix:
+✔ Test run with 22 tests in 1 suite passed after 0.010 seconds.
+✔ Test run with 47 tests in 8 suites passed after 0.293 seconds.
+✘ Test interruptedObservationResumesWithoutAnotherSend(stage:) recorded an issue with 1 argument stage → "acknowledgement" at WorkBuddyAppTests.swift:40:13: Expectation failed: error.localizedDescription.contains(stage == "read" ? "E_UI_TOO_LARGE" : "E_UI_CHANGED")
+✘ Test readOnlyStagesNeverGainExtraWriteAccess(stage:) recorded an issue with 1 argument stage → .tester at CodexCLITests.swift:23:6: Caught error: RelayExecutionFailure(cause: RelayCore.RelayError.timedOut, result: RelayCore.RelayAgentResult(text: "", inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0, usageReported: false, sessionID: nil, reportedModel: nil, reportedEffort: nil, question: nil, contextTokens: nil))
+✘ Test interruptedObservationResumesWithoutAnotherSend(stage:) recorded an issue with 1 argument stage → "acknowledgement" at WorkBuddyAppTests.swift:52:9: Expectation failed: try fixture.actions().filter { $0 == "newTask" || $0 == "send" }.count == 1
+✘ Test run with 388 tests in 36 suites failed after 30.851 seconds with 3 issues.
+
+Deterministic pipe-isolation regression before fix:
+◇ Test run started.
+↳ Testing Library Version: 2403
+↳ Target Platform: arm64e-apple-macos14.0
+◇ Suite ProcessIsolationTests started.
+◇ Test childCannotInheritAnotherCallsPipe() started.
+✘ Test childCannotInheritAnotherCallsPipe() recorded an issue at ProcessIsolationTests.swift:29:9: Expectation failed: result.exitCode == 0
+↳ result.exitCode == 0 → false
+↳   result.exitCode → 1
+✘ Test childCannotInheritAnotherCallsPipe() recorded an issue at ProcessIsolationTests.swift:30:9: Expectation failed: result.stdout == "isolated\nown input\n"
+↳ result.stdout == "isolated\nown input\n" → false
+↳   result.stdout → ""
+↳   "isolated\nown input\n" → "isolated
+    own input
+    "
+✘ Test childCannotInheritAnotherCallsPipe() failed after 0.025 seconds with 2 issues.
+✘ Suite ProcessIsolationTests failed after 0.025 seconds with 2 issues.
+✘ Test run with 1 test in 1 suite failed after 0.025 seconds with 2 issues.
+Note: Some test targets reported failures:
+  - RelayCoreTests (Swift Testing)
+
+Fix: POSIX_SPAWN_CLOEXEC_DEFAULT; same test and default parallel full suite passed without increasing timeouts.

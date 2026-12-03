@@ -1,0 +1,23 @@
+Review date: 2026-11-28 (Asia/Shanghai)
+
+The root reviewer authorized moving exactly three existing allowances with the
+Dravion handler extraction. The total allowance must not increase, and existing
+blocking SQLite work must remain visible. This is a per-file accounting transfer,
+not approval of new blocking work or a claim that the gate passes.
+
+Before: register-core-handlers.ts allowed 17; dravion-handler-registration.ts
+allowed 0. After: the core file allows 14; the extracted file allows 3. The sum
+remains 17. Every other baseline row is unchanged.
+
+The moved calls are registerCcSwitchHandlers, registerDravionToolHandlers and
+registerNativeChatTranslationHandlers. Their exact SQLite destinations occur in
+the original changed-check.final.txt and in blocking-helper.after-async.json.
+The current collector reports core 18 and extracted helper 3. Against the moved
+allowances, the core still exceeds its allowance by 4; the extracted helper is
+fully accounted for. The one newly introduced registration wrapper is included
+in that remaining core count, not granted a new allowance.
+
+Code's new synchronous resolver was removed separately: code-server-ipc.ts now
+has zero blocking-helper references and no allowance. Historical SQLite sources
+continue to fail their existing blocking API/helper checks. Final gate output is
+the authoritative post-transfer result.
